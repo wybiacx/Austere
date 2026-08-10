@@ -24,7 +24,7 @@ from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 class WorkGraphLLM:

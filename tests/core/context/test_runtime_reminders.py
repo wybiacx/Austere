@@ -15,8 +15,8 @@ from austere.core.context.runtime_reminders import (
 )
 from austere.core.persistence.codec import _decode_history_item, _encode_history_item
 from austere.core.prompts.profiles import compact_profile
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.runtime_reminders import _append_reminder, _runtime
-from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def test_render_wraps_each_reminder_in_tags():

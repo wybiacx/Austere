@@ -12,7 +12,7 @@ from austere.core.llm.anthropic_messages import (
     AnthropicMessagesLLM,
 )
 from tests.helpers.anthropic_fakes import _FakeAnthropicClient
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 @pytest.mark.asyncio

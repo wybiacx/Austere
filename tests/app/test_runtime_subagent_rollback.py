@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_background_reminders import (
     _install_background_exits,
 )
@@ -14,7 +15,6 @@ from tests.helpers.runtime_subagent_reminders import (
     _install_subagent_completions,
     _sub_outcome,
 )
-from tests.llm_helpers import llm_text
 
 
 def test_rollback_past_notification_stashes_lost_notice(tmp_path, monkeypatch):

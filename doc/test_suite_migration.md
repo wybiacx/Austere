@@ -132,7 +132,7 @@ tests/
 | 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 已完成 | 133 个 items 守恒，历史阶段命名文件清零 |
 | 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 已完成 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 已完成 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
-| 11 | 整理跨模块 integration 测试和共享 helper | 待开始 | 无不必要抽象或共享可变状态 |
+| 11 | 整理跨模块 integration 测试和共享 helper | 已完成 | node ID 零变化，helper 全部多消费者且无共享可变状态 |
 | 12 | 最终结构、命名、收集结果和文档收尾 | 待开始 | 全套和 Ruff 通过，迁移记录完整 |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
@@ -550,6 +550,44 @@ tests/
 - **阶段 10 收尾核对**：`ls tests/test_*.py` 无匹配——`tests/` 顶层不再保留任何模块归属明确的测试，阶段 10 的完成条件达成。10A–10F 六个子阶段合计迁移 831 items / 39 个平铺文件，每个子阶段的 node ID 与全仓 2309 items 均逐一守恒。顶层现存 `__init__.py`、`conftest.py`、`llm_helpers.py` 与 `react_playground.py` / `subagent_prototype.py` 两个非测试脚本，全部属于阶段 11 的范围。
 - 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修（阶段 12）。`tests/api/conftest.py` 是新增的隐式继承面：今后放进 `tests/api/` 的文件会自动获得 `isolate_default_settings_path`，阶段 12 可评估是否需要在文档中点明。单测试文件现有两个（`tests/core/context/test_full_history_builder.py`、`tests/core/context/test_plan_mode_switch.py`），是否合并留待阶段 11。
 - 下一阶段：阶段 11，整理跨模块 integration 测试与共享 helper——把 `tests/llm_helpers.py` 迁进 `tests/helpers/` 并改约 75 个模块的 import；确定 `react_playground.py` / `subagent_prototype.py` 两个非测试脚本的落位（`AGENTS.md` 与 `README.md` 都有 `uv run python tests/react_playground.py` 的活命令引用）；复核 `tests/helpers/` 31 个模块有无不必要抽象或跨测试共享可变状态，并评估上述单测试文件与同体重复 helper 的合并。
+
+### 阶段 11：共享 helper 与 integration 整理
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：把 `tests/llm_helpers.py` 迁进 `tests/helpers/` 并改写全部消费者 import；把 `react_playground.py` 与 `subagent_prototype.py` 两个非测试脚本迁进新建的 `tests/playground/`；审查 `tests/helpers/` 与 `tests/integration/` 的抽象合理性并落定单测试文件与同体重复 helper 的处置。未拆分任何测试文件，未改一行测试逻辑或断言，未新增或修改任何 `conftest.py`，未改产品源码。
+- 执行基线：提交 `b191264f`，分支 `feat/sub_agent`，开始时工作区干净；全仓 2309 个 pytest items；`tests/llm_helpers.py` 169 行、`react_playground.py` 597 行、`subagent_prototype.py` 367 行，三者 `sha256` 记入基线。本阶段不移动任何被收集的测试，因此 node ID manifest 的预期结果是与基线**逐行完全相同**（不需要归一化映射），这是比前十个阶段更强的等价性条件。
+- 修改文件：`git mv tests/llm_helpers.py tests/helpers/llm_messages.py`；新建 `tests/playground/__init__.py`（空文件）并 `git mv` 两个脚本进去；改写 79 个文件各 1 行 import；改 2 个脚本 docstring 的用法行；改 `AGENTS.md`、`README.md`、`doc/subagent_design.md` 各 1 处引用；更新本台账。合计 85 个 git 条目（78 处就地改写 + 3 个 rename + 1 个新文件 + 3 处文档）。
+- 命名决定：`tests/helpers/llm_helpers.py` 会与目录名叠词，因此按批准改名为 `llm_messages.py`——它构造的就是 `austere/core/llm/messages.py` 的 `LLMMessage`，与目录内 `anthropic_fakes.py` / `chat_completions_capture.py` 的命名风格一致。文件内容 `sha256` 与基线一致（`10c2007f…`），零改动。
+- import 改写：79 个消费者每个恰好 1 行，改写后 `git diff --numstat` 显示每个文件都是 1 insertion / 1 deletion，且全部 79 个删除行与 79 个新增行逐条比对只有模块路径不同。分布为 `tests/app` 31、`tests/core/orchestration` 12、`tests/core/context` 10、`tests/core/llm` 9、`tests/helpers` 5、`tests/core/persistence` 5，`tests/api` / `tests/integration` / `tests/tui` / `tests/core/instructions` / `tests/core/prompts` / `tests/core/skills` 各 1，以及 `react_playground.py`。
+- 一处 anchor 陷阱：78 个是模块级 import，第 79 个是 `tests/app/test_subagent_executor.py:485` 的**函数内 import**（缩进 4 空格）。首次改写用 `^from` 锚定，把它漏掉了；因为漏掉的是运行期才解析的 import，pytest 收集不会报错，只有该测试实际执行时才炸。改用不锚定行首的替换补上，并以全仓 `grep tests\.llm_helpers` 归零作为收口条件，而不是以「改了 78 个文件」为准。
+- import 排序：改写后 Ruff 报 33 处 I001——`tests.helpers.llm_messages` 在 isort 顺序里落进 `tests.helpers.*` 组内，而原 `tests.llm_helpers` 排在该组之后。用 `uv run ruff check . --select I --fix` 修复（**只选 I 规则**，使 F401 不可能在本阶段删除任何 import，规避阶段 9 记录的那类静默失效）；修复后 79 个文件仍全部是 1 insertion / 1 deletion，说明只有该行位置发生移动。
+- `tests/playground/` 落位理由：两个脚本都不是测试（不以 `test_` 开头，pytest 不收集），但都依赖 `austere` 与（react 侧）`tests.helpers` 测试基建。迁进 `tests/` 的子目录既让顶层符合台账「根目录只保留全局 `conftest.py`」的目标结构，又把对测试基建的依赖留在 `tests/` 内；移进 `scripts/` 会让发布脚本目录反向依赖测试基建，故未采纳。
+- **修好了一条一直是坏的文档命令**：`AGENTS.md` 与 `README.md` 里的 `uv run python tests/react_playground.py` 实测报 `ModuleNotFoundError: No module named 'tests'`——Python 3.11+ 把脚本自身目录而不是 cwd 放进 `sys.path[0]`，而该脚本 import `tests.llm_helpers`；只有脚本自己 docstring 里的 `PYTHONPATH=.` 形式能跑。本阶段统一改为 `-m` 形式（`python -m` 会把 cwd 放进 `sys.path`，无需环境变量）：`uv run python -m tests.playground.react_playground` 与 `uv run python -m tests.playground.subagent_prototype`。两条命令 `--help` 实跑通过、退出码 0；两个脚本除 docstring 用法行（react 4 行、subagent 1 行）与 react 侧那 1 行 import 外零改动。
+- `tests/helpers/` 审查结论（本阶段不改代码，只落定并记录）：
+  - 31 个 helper 模块**全部有 ≥2 个消费者**，没有单消费者的多余抽象。分布是 2 个消费者 8 个模块、3 个 4 个、4 个 6 个、5 个 4 个、6 个 3 个，以及 `tui_approval` 9、`repl_commands` / `runtime_reminders` / `tui_events` 各 11、`tui_tool_renderers` 12、新迁入的 `llm_messages` 79。
+  - 模块级赋值共 7 处，**没有跨测试共享的可变状态**：`BIG_TEXT` / `SMALL_TEXT` / `FILLER_TEXT` / `PLAN_SYSTEM_MARKER` 是字符串常量，`_BACKEND = select_backend()` 与由它派生的 `requires_sandbox` 是一次性主机探测（求值时机在阶段 9 已记录），`web_fetch_module` 是 `importlib.import_module` 得到的模块对象，测试对它的改动一律走 `monkeypatch`。
+  - 全仓 0 处「测试模块 import 测试模块」：`grep` 确认没有任何 `tests.<pkg>.test_*` 形式的导入，helper 只从 `tests.helpers.*` 单向流出。
+- 同体重复 helper：**全部保留，不跨原文件去重**，并用 AST 抽取源码逐对 `sha256` 复核了「同体」这一说法（前序阶段只是文字断言，本阶段第一次给出证据）：
+  - `_encoded_user_message`（`helpers/rollback.py` 与 `helpers/sqlite_run_store.py`）2 份逐字节相同。
+  - `_TtyStdin`（`helpers/tui_approval.py` 与 `tui/test_input_app_keys_escape.py`）2 份逐字节相同。
+  - `clean_env` 3 份逐字节相同（阶段 10E 刻意复制）。
+  - `reset_bash_server_state` 15 份、恰好 2 种实现（bash 版 7 份、sandbox 版 8 份），与阶段 9 记录一致。
+  - **一处对阶段 10F 记录的更正**：`FinalOnlyLLM` 家族 4 份中只有 3 份同体（`helpers/runtime.py::FinalOnlyLLM`、`app/test_agent_session.py::_FinalOnlyLLM`、`integration/test_layer_boundaries.py::_FinalOnlyLLM`，忽略前导下划线后指纹相同）；第 4 份 `helpers/sdk_api.py::_FinalOnlyLLM` 是**不同实现**——多一个 `__init__(text="ok")` 参数化文本，且 usage 带 `prompt_tokens` / `completion_tokens`。阶段 10F 把它写作「第 4 份函数体相同的定义」不准确，实际它与 `_runtime` / `_provider` 那类同名不同体的 fake 属于同一类。
+  - 保留理由：四组重复各自服务互不相交的消费簇，合并会让 api / app / integration 或 tools 目录内互相耦合，属于台账「只有存在多个稳定消费者时才抽取共享 helper」要避免的抽象；`clean_env` 与 `reset_bash_server_state` 还是 fixture，共享后被 import 的 fixture 名在模块体内没有静态引用，Ruff F401 会删掉 import 并**静默失去隔离**（阶段 9 / 10E 已验证过这个陷阱）。
+- 单测试文件与 integration 归属（阶段 10F 留下的待决项，本阶段落定，均不改代码）：
+  - `tests/core/context/test_full_history_builder.py`(1) 与 `test_plan_mode_switch.py`(1) 保持独立文件。前者对应 `FullHistoryBuilder` 这个与 Adaptive 系列并列的独立 builder；后者是 AGENTS.md「plan mode 两层强制」里 context 层的那一层见证。合并进邻近文件会让文件名不再指向被测符号，收益只是少一个文件。
+  - `tests/integration/` 保持 2 个文件：`test_layer_boundaries.py`(4) 是 app/api↔tui 分层契约的 4 个见证（2 个子进程 import 检查、1 个 headless 跑通、1 个 renderer 源码 grep），`test_tool_graph.py`(11) 是 graph × executor × artifact × history 的端到端，两者都没有单一主要归属模块，符合台账对 `tests/integration/` 的定义。
+- 等价性检查：本阶段不移动任何被收集的测试，因此直接以未归一化的 manifest 比对——迁移前后 2309 个 node ID `diff` **逐行完全相同**。`tests/helpers/llm_messages.py` 的 `sha256` 与基线一致；两个脚本除上述用法行/import 行外无改动。
+- 收集条件：无变化。两个脚本不以 `test_` 开头，`tests/playground/` 里没有任何被收集项；全仓仍为 2309 items。
+- 测试隔离语义：未新增或修改任何 `conftest.py`，全仓仍只有 3 个（根、`tui`、`api`）。`tests/playground/` 不含测试，因此新增的 `__init__.py` 不引入任何 fixture 继承面。
+- 独立验证：`tests/integration` 与两个单测试文件定向执行 `17 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过（33 处 I001 由 `--select I --fix` 修复，全程没有任何 import 被删除）。
+- 产品源码改动：无。文档改动 3 处，全部是失效或即将失效的路径/命令引用。
+- 偏差：一处。计划写「79 个文件各 1 行 `^from` 开头的 import」，实际有 1 处是函数内缩进 import，`^` 锚定漏改；已按上文补齐并把收口条件从「改了 N 个文件」改成「全仓旧引用归零」。归属、命名与范围无偏差。
+- 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修（阶段 12）。两个 playground 脚本只验证了 `--help` 路径；它们的实际交互执行需要 provider API key，未在本阶段实跑。
+- 下一阶段：阶段 12，迁移收尾——拆分 `tests/tui/test_prompt.py`（894 行 / 50 items）与 `test_renderer.py`（847 行 / 34 items）这两个仅存的超阈值文件；重命名名不副实的 `test_filesystem_server.py`；修 `test_git_commands.py` 的 6 处 cwd 泄漏与 `tests/tui/conftest.py` 的失效 skip 条目；刷新结构文档并写入迁移总收尾。
 
 ## 后续阶段记录模板
 

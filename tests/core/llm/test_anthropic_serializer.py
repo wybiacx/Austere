@@ -12,7 +12,7 @@ from austere.core.llm.messages import (
     TextBlock,
     normalize_tools,
 )
-from tests.llm_helpers import llm_messages_from_dicts
+from tests.helpers.llm_messages import llm_messages_from_dicts
 
 
 def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():

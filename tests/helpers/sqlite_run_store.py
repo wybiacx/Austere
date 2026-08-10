@@ -9,7 +9,7 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def _make_run(run_id: str = "run_sqlite") -> Run:

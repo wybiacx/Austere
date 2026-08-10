@@ -7,7 +7,7 @@ from austere.core.context.history_metadata import node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_semantic_replay_merges_turn_finished_events_in_ts_order():

@@ -7,6 +7,7 @@ from austere.core.runtime.plan import (
 )
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_background_reminders import (
     _install_background_exits,
     _notified_events,
@@ -18,7 +19,6 @@ from tests.helpers.runtime_subagent_reminders import (
     _sub_outcome,
     _subagent_notified_events,
 )
-from tests.llm_helpers import llm_text
 
 
 def test_begin_turn_inlines_short_subagent_answer(tmp_path, monkeypatch):

@@ -19,8 +19,8 @@ from austere.core.persistence import (
 )
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.journal import ToolInvocationRecord
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.persistence_snapshot import _make_run
-from tests.llm_helpers import llm_from_dict
 
 
 def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):

@@ -3,9 +3,9 @@ from __future__ import annotations
 from austere.core.runtime.plan import (
     is_plan_active,
 )
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_reminder_tools import _observation, _set_tasks, _task
 from tests.helpers.runtime_reminders import _runtime
-from tests.llm_helpers import llm_text
 
 
 def test_task_reminder_snapshots_unfinished_tasks(tmp_path):

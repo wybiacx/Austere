@@ -15,8 +15,8 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.filtered import FilteredToolProvider, ToolSelection
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.runtime import _make_runtime
-from tests.llm_helpers import llm_from_dict
 
 
 def _guidance_probe_provider(*, skip: frozenset[str] = frozenset()) -> LocalToolProvider:

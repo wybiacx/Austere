@@ -28,9 +28,9 @@ from austere.core.tools.implementations.plan_mode import (
     build_plan_mode_provider,
 )
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_reminder_tools import _observation, _task, _tool_call_chunks
 from tests.helpers.runtime_reminders import _runtime
-from tests.llm_helpers import llm_text
 
 PLAN_SYSTEM_MARKER = "You are Austere in plan mode"
 

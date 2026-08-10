@@ -25,9 +25,9 @@ from austere.core.tools.providers import (
     RiskLevel,
 )
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.tool_execution import _provider
 from tests.helpers.tool_policies import _approval_policy, _writes_and_runs_policy
-from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class ToolThenFinalLLM:

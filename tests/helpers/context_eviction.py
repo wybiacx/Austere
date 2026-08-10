@@ -7,7 +7,7 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.llm.messages import llm_message_text
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult, ToolResultOutput
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def _observation(

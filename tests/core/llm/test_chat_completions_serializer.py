@@ -15,7 +15,7 @@ from austere.core.llm.messages import (
     normalize_tools,
     serialize_llm_messages_to_openai_chat,
 )
-from tests.llm_helpers import llm_messages_from_dicts
+from tests.helpers.llm_messages import llm_messages_from_dicts
 
 
 def test_phase1_chat_completion_serializer_roundtrips_current_text_tool_shapes():

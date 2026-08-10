@@ -15,7 +15,7 @@ uv run pytest tests/core/orchestration/test_graph_engine.py  # single file
 uv run pytest -k app_views           # by keyword
 uv run ruff check .
 uv run ruff format .
-uv run python tests/react_playground.py  # interactive ReAct playground
+uv run python -m tests.playground.react_playground  # interactive ReAct playground
 uv run python scripts/build_wheel.py     # release build: Cython platform wheel + validation
 uv run python scripts/clean_build.py --dry-run --include-dist
 

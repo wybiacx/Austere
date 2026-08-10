@@ -13,8 +13,8 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_reminders import _runtime
-from tests.llm_helpers import llm_text
 
 
 def test_interrupt_reminder_explains_canceled_tool_calls(tmp_path):

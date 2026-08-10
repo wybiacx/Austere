@@ -9,7 +9,7 @@
 搁置的三个问题：隔离收益是否成立、成本是否可接受、回流结论是否可直接使用。
 
 用法：
-    uv run python tests/subagent_prototype.py [--mode solo|delegate|both]
+    uv run python -m tests.playground.subagent_prototype [--mode solo|delegate|both]
         [--task "..."] [--provider X --model Y] [--sub-provider X --sub-model Y]
         [--max-steps N] [--sub-max-steps N]
 

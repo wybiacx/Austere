@@ -11,7 +11,7 @@ from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_replay_view_enriches_memory_tool_results_from_journal():

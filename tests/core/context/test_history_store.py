@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.context import HistoryStore
 from austere.core.context.history_store import HistoryItemKind
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_m3_append_summary_writes_summary_item():

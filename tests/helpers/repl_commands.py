@@ -18,7 +18,7 @@ from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import LLMMessage
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
-from tests.llm_helpers import llm_text
+from tests.helpers.llm_messages import llm_text
 
 
 def _runtime(tmp_path) -> AgentRuntimeV2:

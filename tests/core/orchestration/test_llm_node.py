@@ -24,9 +24,9 @@ from austere.core.runtime.interrupts import (
     InterruptReason,
     InterruptStateKey,
 )
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.llm_node_fakes import DetailsOnlyReasoningLLM, ReasoningOnlyLLM
 from tests.helpers.runtime import _make_runtime
-from tests.llm_helpers import llm_text
 
 
 class SlowStreamingLLM:

@@ -6,6 +6,7 @@ import pytest
 
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_background_reminders import (
     _install_background_exits,
 )
@@ -16,7 +17,6 @@ from tests.helpers.runtime_subagent_reminders import (
     _install_subagent_completions,
     _sub_outcome,
 )
-from tests.llm_helpers import llm_text
 
 
 def _append_tool_result_text(runtime, tool_name: str, text: str) -> None:

@@ -6,7 +6,7 @@ from austere.core.context import HistoryStore
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from tests.helpers.context_adaptive_builder import _adaptive_window, _tool_call, _tool_observation
-from tests.llm_helpers import llm_assistant, llm_from_dict
+from tests.helpers.llm_messages import llm_assistant, llm_from_dict
 
 
 def _image_message(artifact_id: str, size_bytes: int, count: int = 1) -> LLMMessage:

@@ -12,8 +12,8 @@ from austere.core.runtime.interrupts import (
 )
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.runtime import FinalOnlyLLM
-from tests.llm_helpers import llm_from_dict
 
 
 class CalculatorLoopLLM:

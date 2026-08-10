@@ -16,8 +16,8 @@ from austere.core.persistence import (
 )
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.sqlite_run_store import _encoded_user_message, _make_run
-from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_path):

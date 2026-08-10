@@ -16,8 +16,8 @@ from austere.core.persistence import (
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.sqlite_run_store import _encoded_user_message, _make_run
-from tests.llm_helpers import llm_from_dict
 
 
 def test_sqlite_run_store_default_root_uses_current_home(monkeypatch, tmp_path):

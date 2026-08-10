@@ -7,7 +7,7 @@ from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult, ToolResultOutput
 from austere.core.tools.flow.journal import ToolInvocationRecord
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def _record_finished_tool_output(runtime: AgentRuntimeV2, invocation_id: str, stored, *, created_at: float) -> None:

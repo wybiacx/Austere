@@ -43,7 +43,7 @@ from austere.core.tools.implementations.subagent import subagent_tool_instructio
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
 from austere.core.tools.implementations.web import web_tools_instruction
 from scripts.prompt_inventory import build_inventory
-from tests.llm_helpers import llm_text
+from tests.helpers.llm_messages import llm_text
 
 
 def test_tool_instruction_sources_keep_stable_names_and_priorities():

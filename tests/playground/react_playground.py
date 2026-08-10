@@ -2,10 +2,10 @@
 """austere.core ReAct playground (M3: adaptive context + compact gate).
 
 Usage:
-  PYTHONPATH=. uv run python tests/react_playground.py
-  PYTHONPATH=. uv run python tests/react_playground.py --provider openrouter
-  PYTHONPATH=. uv run python tests/react_playground.py --tools mcp --mcp-config config/mcp.local.json
-  PYTHONPATH=. uv run python tests/react_playground.py --token-budget 16000 --compact-threshold 0.8
+  uv run python -m tests.playground.react_playground
+  uv run python -m tests.playground.react_playground --provider openrouter
+  uv run python -m tests.playground.react_playground --tools mcp --mcp-config config/mcp.local.json
+  uv run python -m tests.playground.react_playground --token-budget 16000 --compact-threshold 0.8
 
 Commands:
   /exit, /quit    Exit
@@ -30,7 +30,7 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 

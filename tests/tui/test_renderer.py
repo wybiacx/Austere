@@ -26,7 +26,7 @@ from austere.tui.renderer import (
     print_wake_notice,
 )
 from austere.tui.theme import GLYPHS
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 # The first block of a replayed assistant text segment carries the ● bullet.

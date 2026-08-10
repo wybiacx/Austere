@@ -6,7 +6,7 @@ from austere.core.context import HistoryStore, TiktokenCounter
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 @pytest.mark.asyncio

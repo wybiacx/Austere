@@ -7,13 +7,13 @@ from austere.core.context.history_store import HistoryItemKind
 from austere.core.runtime.human import HumanStateKey, is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.tools.contracts.call import ToolCall
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
     CompactOnlyLLM,
     _install_compact_llm,
     _runtime,
     _session,
 )
-from tests.llm_helpers import llm_from_dict
 
 
 @pytest.mark.asyncio

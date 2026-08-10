@@ -215,7 +215,7 @@ uv run pytest                          # 全套
 uv run pytest tests/tui                # 仅 TUI
 uv run pytest tests/core/orchestration/test_graph_engine.py  # 单文件
 uv run pytest -k app_views             # 按关键字
-uv run python tests/react_playground.py # 交互式 ReAct playground
+uv run python -m tests.playground.react_playground  # 交互式 ReAct playground
 uv run ruff check . && uv run ruff format .
 ```
 

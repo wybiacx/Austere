@@ -18,7 +18,7 @@ from austere.core.tools.contracts.result import ToolResult
 from tests.helpers.app_views import (
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_views_project_messages_and_summary(tmp_path):

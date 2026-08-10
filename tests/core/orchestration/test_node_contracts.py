@@ -18,7 +18,7 @@ from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 def test_phase0_run_state_pending_tool_calls_contract():

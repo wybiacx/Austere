@@ -6,8 +6,8 @@ from austere.core.context.runtime_reminders import (
 from austere.core.runtime.plan import (
     is_plan_active,
 )
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_reminders import _runtime
-from tests.llm_helpers import llm_text
 
 
 def test_begin_turn_appends_reminder_after_user_message(tmp_path):

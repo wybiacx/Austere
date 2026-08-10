@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.context import HistoryStore, TiktokenCounter
 from austere.core.context.builders.full_history import FullHistoryBuilder
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 @pytest.mark.asyncio

@@ -15,7 +15,7 @@ from austere.core.persistence import (
 from austere.core.resources import ResourceCapability, ResourceError
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):

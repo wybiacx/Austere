@@ -8,7 +8,7 @@ from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import LLMMessage
 from austere.core.prompts.model import PromptLayer
 from tests.helpers.context_adaptive_builder import _adaptive_window, _tool_call, _tool_observation
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 async def _adaptive_messages(store: HistoryStore) -> list[dict]:

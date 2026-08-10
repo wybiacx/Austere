@@ -14,7 +14,7 @@ from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes import LLMNode
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
 from austere.core.runtime.run import RunState
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 class DummyLLM(BaseLLM):

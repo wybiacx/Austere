@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.llm.openrouter import OpenRouterLLM
 from tests.helpers.chat_completions_capture import _CaptureClient
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 @pytest.mark.asyncio

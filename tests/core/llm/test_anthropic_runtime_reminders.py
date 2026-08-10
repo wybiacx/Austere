@@ -5,7 +5,7 @@ from austere.core.context.runtime_reminders import (
     runtime_reminder_message,
 )
 from austere.core.llm.anthropic_messages import serialize_llm_messages_to_anthropic
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_anthropic_serialization_accepts_consecutive_user_messages():

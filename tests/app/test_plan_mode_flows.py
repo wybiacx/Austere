@@ -28,6 +28,7 @@ from austere.core.tools.implementations.plan_mode import (
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_TOOL,
 )
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.plan_mode import (
     PLAN_SYSTEM_MARKER,
     _plan_text,
@@ -35,7 +36,6 @@ from tests.helpers.plan_mode import (
     _SilentReplUI,
     _tool_call_chunks,
 )
-from tests.llm_helpers import llm_text
 
 
 class _ApprovalScript:

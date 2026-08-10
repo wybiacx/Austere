@@ -5,8 +5,8 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.context.runtime_reminders import (
     RuntimeReminder,
 )
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.runtime_reminders import _append_reminder, _runtime
-from tests.llm_helpers import llm_from_dict
 
 
 def test_history_replay_hides_reminders():

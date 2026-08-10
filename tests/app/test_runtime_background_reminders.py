@@ -14,6 +14,7 @@ from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_background_reminders import (
     _install_background_exits,
     _notified_events,
@@ -21,7 +22,6 @@ from tests.helpers.runtime_background_reminders import (
 )
 from tests.helpers.runtime_reminder_tools import _tool_call_chunks
 from tests.helpers.runtime_reminders import _runtime
-from tests.llm_helpers import llm_text
 
 
 def test_begin_wake_turn_returns_none_without_pending(tmp_path, monkeypatch):

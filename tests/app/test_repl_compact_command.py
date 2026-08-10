@@ -12,6 +12,7 @@ from austere.core.llm import StreamChunk
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.tools.contracts.call import ToolCall
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.repl_commands import (
     CompactOnlyLLM,
     RecordingReplUI,
@@ -23,7 +24,6 @@ from tests.helpers.repl_commands import (
     _session,
     run_manual_compact_v2,
 )
-from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class BlockingCompactLLM:

@@ -9,7 +9,7 @@ from austere.core.llm.messages import (
     LLMToolResult,
     TextBlock,
 )
-from tests.llm_helpers import llm_assistant, llm_user
+from tests.helpers.llm_messages import llm_assistant, llm_user
 
 
 def test_phase2_token_counter_counts_tool_result_content_once():

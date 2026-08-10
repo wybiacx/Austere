@@ -15,7 +15,7 @@ from austere.core.tools.providers import RiskLevel
 from tests.helpers.app_views import (
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_replay_view_prefers_run_events_over_step_events(tmp_path):

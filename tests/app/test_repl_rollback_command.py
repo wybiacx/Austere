@@ -11,13 +11,13 @@ from austere.app.attachments import (
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import CheckpointsView, RollbackScope
 from austere.core.persistence import FileMutationOperation, WorkspaceMutation
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
     RecordingReplUI,
     _handle_command,
     _message_texts,
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
 
 
 class RollbackSelectingReplUI(RecordingReplUI):

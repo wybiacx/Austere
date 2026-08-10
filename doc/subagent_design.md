@@ -110,7 +110,7 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 
 ## 9. 原型验证记录（2026-08）
 
-一次性 A/B 原型（`tests/subagent_prototype.py`，保留备查，不属于演进方向；pytest 不收集）验证隔离收益。方法：同一探查任务（"找出仓库所有路径解析/校验/越界检查位置，回流 file:line + 职责"）跑两遍——solo（主 agent 用完整第一方工具面自己做）vs delegate（注入 `spawn_explorer` 工具并指示委托；子 agent = `austere.ask` 复用完整 headless runtime + 只读 `ToolSelection`（SAFE/READS_FS）+ 内存 run store，无人类信道）。
+一次性 A/B 原型（`tests/playground/subagent_prototype.py`，保留备查，不属于演进方向；pytest 不收集）验证隔离收益。方法：同一探查任务（"找出仓库所有路径解析/校验/越界检查位置，回流 file:line + 职责"）跑两遍——solo（主 agent 用完整第一方工具面自己做）vs delegate（注入 `spawn_explorer` 工具并指示委托；子 agent = `austere.ask` 复用完整 headless runtime + 只读 `ToolSelection`（SAFE/READS_FS）+ 内存 run store，无人类信道）。
 
 | 指标 | solo | delegate |
 |---|---|---|

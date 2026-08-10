@@ -13,7 +13,7 @@ from austere.core.llm.messages import (
 )
 from austere.core.llm.openrouter import OpenRouterLLM
 from tests.helpers.chat_completions_capture import _CaptureClient
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_phase0_chat_completion_kwargs_preserve_openai_request_shape():

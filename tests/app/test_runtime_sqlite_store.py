@@ -10,7 +10,7 @@ from austere.core.persistence import (
     restore_run,
 )
 from austere.core.runtime.step import Step, StepOutput, Usage
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):

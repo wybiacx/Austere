@@ -17,7 +17,7 @@ from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import Run
 from austere.core.tools.contracts.call import ToolCall
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 @pytest.mark.asyncio

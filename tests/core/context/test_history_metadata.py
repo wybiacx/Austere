@@ -13,7 +13,7 @@ from austere.core.context.history_metadata import (
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_history_metadata_round_trips_explicit_fields():

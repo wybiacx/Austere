@@ -482,7 +482,7 @@ async def test_background_spawn_completes_and_notifies_next_turn(monkeypatch, tm
     """集成:真实 executor 后台跑完 → 答案落盘 → 下一 turn 的 reminder 送达。"""
     from austere.app.runtime import AgentRuntimeV2
     from austere.core.instructions import InstructionBundle
-    from tests.llm_helpers import llm_text
+    from tests.helpers.llm_messages import llm_text
 
     llm = _ReadThenAnswerLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))

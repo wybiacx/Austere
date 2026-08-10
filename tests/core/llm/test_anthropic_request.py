@@ -8,7 +8,7 @@ from austere.core.llm.messages import (
     LLMMessage,
     TextBlock,
 )
-from tests.llm_helpers import llm_messages_from_dicts
+from tests.helpers.llm_messages import llm_messages_from_dicts
 
 
 def test_phase1_anthropic_request_supports_thinking_kwarg():

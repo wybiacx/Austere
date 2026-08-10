@@ -10,7 +10,7 @@ from austere.core.runtime.run import Run
 from tests.helpers.app_views import (
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_runs_view_marks_human_pause_as_waiting(tmp_path):

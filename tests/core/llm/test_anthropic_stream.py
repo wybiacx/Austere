@@ -13,7 +13,7 @@ from austere.core.llm.anthropic_messages import (
 )
 from austere.core.llm.errors import LLMStreamInterrupted
 from tests.helpers.anthropic_fakes import _FakeAnthropicClient
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():

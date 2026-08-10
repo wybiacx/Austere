@@ -4,12 +4,12 @@ import pytest
 
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.run import Run
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
     RecordingReplUI,
     _handle_command,
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
 
 
 @pytest.mark.asyncio

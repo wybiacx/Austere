@@ -22,7 +22,7 @@ from tests.helpers.context_eviction import (
     _observation,
     _two_turn_store,
 )
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 class RecordingLLM:

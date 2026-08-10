@@ -14,8 +14,8 @@ from austere.core.persistence import (
     snapshot_run,
 )
 from austere.core.runtime.run import Run
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.rollback import _encoded_user_message
-from tests.llm_helpers import llm_from_dict
 
 
 def _checkpoint(run: Run, sequence: int, kind: str = "turn_start") -> RunCheckpoint:

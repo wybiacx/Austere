@@ -14,9 +14,9 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import EventKind
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.runtime_reminder_tools import _observation, _set_tasks, _task
 from tests.helpers.runtime_reminders import _append_reminder, _runtime
-from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def _noop_emit(kind, payload) -> None:

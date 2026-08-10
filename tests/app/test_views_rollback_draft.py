@@ -10,7 +10,7 @@ from austere.core.context.history_metadata import HistoryMetadata
 from tests.helpers.app_views import (
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def _turn_checkpoint(runtime: AgentRuntimeV2):

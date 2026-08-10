@@ -11,7 +11,7 @@ from austere.core.persistence import (
     snapshot_run,
 )
 from austere.core.runtime.run import Run
-from tests.llm_helpers import llm_from_dict
+from tests.helpers.llm_messages import llm_from_dict
 
 
 class TextNode:

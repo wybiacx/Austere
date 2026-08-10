@@ -18,7 +18,7 @@ from austere.core.skills import (
 )
 from austere.core.skills.parse import split_frontmatter
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 def _write_skill(root, name, *, description="do a thing", body="Instructions here.", extra=None):

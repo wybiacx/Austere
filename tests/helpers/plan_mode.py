@@ -30,7 +30,7 @@ from austere.core.tools.implementations.user_question import (
 )
 from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.local import LocalToolProvider
-from tests.llm_helpers import llm_text
+from tests.helpers.llm_messages import llm_text
 
 PLAN_SYSTEM_MARKER = "You are Austere in plan mode"
 

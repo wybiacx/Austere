@@ -15,6 +15,7 @@ from austere.core.runtime.run import Run
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
     CompactOnlyLLM,
     RecordingReplUI,
@@ -24,7 +25,6 @@ from tests.helpers.repl_commands import (
     _message_texts,
     _runtime,
 )
-from tests.llm_helpers import llm_from_dict
 
 
 class SelectingReplUI(RecordingReplUI):

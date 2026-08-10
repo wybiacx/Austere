@@ -14,8 +14,8 @@ from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.executor import ToolExecutor
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.local_tool_provider import _provider
-from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class FakeStreamingLLM:

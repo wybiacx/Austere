@@ -8,6 +8,7 @@ from austere.app.attachments import (
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
     CompactOnlyLLM,
     RecordingReplUI,
@@ -16,7 +17,6 @@ from tests.helpers.repl_commands import (
     _session,
     run_manual_compact_v2,
 )
-from tests.llm_helpers import llm_from_dict
 
 
 @pytest.mark.asyncio

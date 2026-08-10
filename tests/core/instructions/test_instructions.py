@@ -15,7 +15,7 @@ from austere.core.instructions import (
 )
 from austere.core.prompts.catalog import REACT_SAFETY_PROMPT, REACT_TURN_ENDING_PROMPT
 from austere.core.prompts.profiles import react_profile
-from tests.llm_helpers import llm_from_dict, llm_text
+from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 def test_resolve_instructions_turns_static_sources_into_prompt_layers():
