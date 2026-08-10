@@ -34,7 +34,6 @@ def pytest_collection_modifyitems(config, items):
             "test_next_submission_reraises_interrupt",
             "test_pending_fragments_render_indented_marker",
             "test_signal_interrupt_keeps_active_set",
-            "test_ctrl_c_signals_interrupt_and_clears_line",
             "test_ctrl_c_during_turn_requests_stop_instead_of_interrupt",
             "test_ctrl_d_during_turn_keeps_eof_semantics",
             "test_esc_after_begin_turn_is_honored",

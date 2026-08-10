@@ -99,8 +99,8 @@ tests/                          # 按源码主要边界组织，顶层不放测�
 │   └── persistence/ prompts/ resources/ skills/ tools/
 ├── integration/                # 跨包契约：分层边界、工具与图的端到端
 ├── tui/                        # TUI 渲染器、事件、审批、输入框（自带 conftest.py）
-├── helpers/                    # 多消费者共享的无状态测试基建
-├── llm_helpers.py              # LLM 消息构造器（全仓测试导入）
+├── helpers/                    # 多消费者共享的无状态测试基建（含 llm_messages.py）
+├── playground/                 # 交互式脚本，非测试；pytest 不收集
 └── conftest.py                 # 全局 HOME 隔离入口
 ```
 

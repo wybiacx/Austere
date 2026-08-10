@@ -133,7 +133,7 @@ tests/
 | 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 已完成 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 已完成 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
 | 11 | 整理跨模块 integration 测试和共享 helper | 已完成 | node ID 零变化，helper 全部多消费者且无共享可变状态 |
-| 12 | 最终结构、命名、收集结果和文档收尾 | 待开始 | 全套和 Ruff 通过，迁移记录完整 |
+| 12 | 最终结构、命名、收集结果和文档收尾 | 已完成 | 全仓无超阈值测试文件，全套和 Ruff 通过，迁移记录完整 |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
 
@@ -588,6 +588,104 @@ tests/
 - 偏差：一处。计划写「79 个文件各 1 行 `^from` 开头的 import」，实际有 1 处是函数内缩进 import，`^` 锚定漏改；已按上文补齐并把收口条件从「改了 N 个文件」改成「全仓旧引用归零」。归属、命名与范围无偏差。
 - 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修（阶段 12）。两个 playground 脚本只验证了 `--help` 路径；它们的实际交互执行需要 provider API key，未在本阶段实跑。
 - 下一阶段：阶段 12，迁移收尾——拆分 `tests/tui/test_prompt.py`（894 行 / 50 items）与 `test_renderer.py`（847 行 / 34 items）这两个仅存的超阈值文件；重命名名不副实的 `test_filesystem_server.py`；修 `test_git_commands.py` 的 6 处 cwd 泄漏与 `tests/tui/conftest.py` 的失效 skip 条目；刷新结构文档并写入迁移总收尾。
+
+### 阶段 12：最终结构、命名、收集结果与文档收尾
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分 `tests/tui/test_prompt.py` 与 `test_renderer.py` 这两个仅存的超阈值文件；重命名名不副实的 `test_filesystem_server.py`；修 `test_git_commands.py` 的 6 处 cwd 泄漏与 `tests/tui/conftest.py` 的失效 skip 条目；刷新结构文档并写入迁移总收尾。未改产品源码。
+- 执行基线：提交 `491e4ebd`，分支 `feat/sub_agent`，开始时工作区干净；`test_prompt.py` 894 行 50 items 60 个顶层定义（50 测试 + 10 helper/常量）、`test_renderer.py` 847 行 34 items 36 个顶层定义（34 测试 + 2 常量），阶段合计 84 items、96 个定义纳入指纹基线；全仓 2309 个 items。
+- 修改文件：删除 2 个原 TUI 测试文件，新增 `tests/tui/` 下 5 个 `test_prompt_*.py` 与 4 个 `test_renderer_*.py`；`git mv tests/core/tools/test_filesystem_server.py → test_filesystem_toolset.py`；改 `tests/core/tools/test_git_commands.py`（6 处 ×2 行）、`tests/integration/test_layer_boundaries.py`（1 行注释）、`tests/tui/conftest.py`（删 1 行）、`doc/v2_current_structure.md`（tests 树 2 行）；更新本台账。不新增 `tests/helpers/` 模块，不新增或修改任何 `conftest.py`（除上述删行外）。
+- `test_prompt.py` 五路拆分（50 items）：`test_prompt_toolbar_styles.py`(9，样式表与底栏片段、`_context_status_fragments`)、`test_prompt_read_prompt.py`(5，`read_prompt` 绑定与 one-shot 回显)、`test_prompt_select_app.py`(12，`_build_select_app` 的窗口/取消/数字快捷键/分页/表头)、`test_prompt_question_wizard.py`(21，`ask_user_question` live wizard 整节)、`test_prompt_input_history.py`(3，持久输入历史整节)。
+- `test_renderer.py` 四路拆分（34 items）：`test_renderer_static_screens.py`(5，banner/help/info/user message/stats)、`test_renderer_wake_notice.py`(6，`print_wake_notice` 与 `_wake_style`)、`test_renderer_replay_history.py`(11，history replay、semantic run replay、memory/journal 元数据、`_replay_tool_status_line`)、`test_renderer_replay_events.py`(12，event/step-backed run replay、turn marker、plan block、stream flush)。后两个文件名与 `tests/app/test_views_replay_events.py` / `test_views_replay_semantic.py` 呼应：views 侧构造 view model，renderer 侧渲染它。
+- 三处按「主要被测行为」而非原文件顺序/分节的归属判断：（1）`test_select_prompt_renders_header_above_title` 位于原文件末尾、落在 input-history banner 之下，但断言 select 屏表头，归 select 文件；（2）`test_select_prompt_menu_styles_use_default_background` 与 `test_select_prompt_menu_matches_wizard_gray_white_scheme` 名字带 select，但消费 `_style_rules` 解析 `PROMPT_STYLE`，断言的是样式表，归 styles 文件；（3）`test_run_replay_renders_approved_plan_as_plan_block`(history 驱动) 与 `test_event_backed_run_replay_renders_approved_plan_as_plan_block`(event 驱动) 是同一契约的两种模式，一并留在 events 文件，不因驱动方式拆散这对对照。
+- 分节 banner：两个 banner 所辖测试各自整节落入同一新文件，随迁（阶段 4/5/8 先例）。`# ── persistent input history hardening ──` 连同其下方两行 NOTE 注释一起随迁——该注释解释「`create_input_history` 在模块加载期导入，因此 conftest 的 autouse monkeypatch 影响不到它」，是这 3 个测试成立的前提。
+- Helper 结果：**不新增任何共享 helper**。事前用 AST 逐测试统计引用关系，确认 `test_prompt.py` 的 10 个模块级定义全部只被单一目标文件消费——`_status`(3 消费者)、`_style_rules`(5) 进 styles 文件，`_select_binding`(2) 进 select 文件，`_WIZARD_VIEW` / `_drive_wizard` / `_wizard_lines` / `_SizedDummyOutput` / `_build_sized_wizard` / `_render_wizard_app` / `_render_wizard_lines` 7 个全部进 wizard 文件。`_select_binding` 在原文件里定义于其消费者之后，拆分后保持原相对顺序，不做重排。
+- `_MARGIN` 复制一份：`test_renderer.py` 的 `_MARGIN`（1 行常量）被 replay_history 与 replay_events 两个新文件消费，按阶段 4 的先例和 `tests/tui/` 既有惯例（`test_layout.py` 等文件本来就各自定义 margin 常量）在两个文件内各自定义，不为 1 行常量新建共享模块。`_FIRST_MARGIN` 连同其上方 1 行说明注释随 events 文件。
+- 等价性检查：AST 重抽 9 个新文件的顶层定义，与基线 96 个定义以 `(名称, 源码)` 多重集比较——**零缺失**，唯一的「多余」恰是第 2 份 `_MARGIN`，且与第 1 份逐字节相同（同一 `(名称, 源码)` 键计数为 2）。Ruff 自动修复 184 处后重跑该比对结果不变。node ID 侧把 9 个新文件与 1 处重命名归一化回原路径后，84 个阶段 node IDs 与 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏、无多余、无重复。
+- 陷阱预检与复核：两个原文件**都没有模块级 fixture**，因此阶段 9/10E 的 F401 陷阱不适用；6 处函数内 import（`ATELIER_THEME` / `os` / `InMemoryHistory` / `ANSI` / `ReplayToolResult` / `_replay_tool_status_line`）与各自文件的模块级 import 无重名，阶段 4 的 F811 陷阱不适用；修复后的指纹比对直接证明两者都没有发生。
+- 收集条件：两个原文件均无 parametrize、skip、xfail 或收集期平台条件；`@pytest.mark.asyncio` 原样保留。`tests/tui/conftest.py` 的 Windows skip 名单按**测试名**匹配，名单里的名字全部来自 `test_input_app_*.py`，与本次拆分无交集，收集期语义未变。
+- 文件规模：9 个新文件最大 428 行（`test_renderer_replay_events.py`），最小 47 行。**全仓自此没有任何超过 800 行的测试文件**，最大的是 `tests/app/test_runtime_recovery_batch_controls.py`(736 行)。
+- 命名收尾：`test_filesystem_server.py` → `test_filesystem_toolset.py`（2 items，`sha256` 与基线一致的纯重命名）。文件内 `from ... import toolset as filesystem_server` 的别名**保持不动**——改别名等于改测试体。另做了一次全仓文件名 ↔ import 路径扫描，除该文件外没有其他明确名不副实的命名；扫描报出的其余 45 个「名字与 import 路径不重合」文件（如 `test_bash_env.py`、`test_approval_panel_content.py`、`test_repl_compact_tiering.py`）都是前序阶段刻意采用的行为簇命名，不改。测试函数名一律未改，包括 `test_m0_*` / `test_m2_*` / `test_m3_*` 这类历史前缀（阶段 10D 已定）。
+- **cwd 泄漏修复与实测证据**（阶段 10B 定位、跨 10B–11 一直挂账的预存缺陷）：`tests/core/tools/test_git_commands.py` 的 `test_outside_repo_raises`、`test_not_a_repo_returns_error` 与 4 个 `test_no_repo_error` 共 6 处，`os.chdir(non_repo)` 后 `finally` 只 `os.chdir(tmp_path)`，从不恢复进程原始 cwd。每处改两行——加 `original_cwd = os.getcwd()`，`finally` 改为 `os.chdir(original_cwd)`——与同文件 `repo` fixture 和 `test_git_provider.py:177-182` 的既有写法完全一致；不引入 `monkeypatch.chdir`（那会改测试签名）。断言、测试名、类结构不变（`git diff` 恰好 12 增 6 改）。
+- 该修复用一个 `pytest_runtest_logfinish` 钩子插件实测验证：修复前该文件恰好报告 **6** 处「测试结束后进程 cwd 不等于起始 cwd」，修复后为 **0**，整个 `tests/core/tools/` 目录也是 0。**同时确认 pytest 9.0.3 不会自动恢复 cwd**（用一个 `/tmp` 下的合成用例作对照：前一个测试 chdir 走后，后一个测试看到的就是被改过的 cwd），所以这不是被运行器兜住的假问题。
+- 两次探针失败也一并记录：第一版探针挂在 `pytest_runtest_teardown` 上，报告的却是每个消费 `repo` fixture 的测试都「泄漏」——因为该钩子跑在 fixture finalizer **之前**，看到的是 fixture 自己的 chdir；第二版加了 `-q` 但没加 `-s`，钩子里的 `print` 被 pytest 的全局捕获吞掉，于是连合成对照用例都报不出泄漏，一度误以为「泄漏不存在」。最终版改用 `pytest_runtest_logfinish`（teardown 完成之后）并显式 `-s`，先在合成用例上验证探针本身能报出泄漏，再用它测被改文件。**先验证测量工具，再用它下结论**。
+- `tests/integration/test_layer_boundaries.py` 顶部注释原文是「部分测试会 chdir 进临时目录且不恢复」，在本阶段后失真，改写为「收集顺序不该决定这个断言能否成立」。`REPO_ROOT` 由 `__file__` 推导的实现**保留不动**：它对将来任何收集顺序变化免疫，比依赖「没人再泄漏 cwd」更可靠。
+- `tests/tui/conftest.py` 删除失效 skip 条目 `test_ctrl_c_signals_interrupt_and_clears_line`（阶段 4B 记录的待处理项，对应测试早已改名）。删除后重新逐名验证：名单剩余 16 个名字全部命中真实测试函数。
+- 文档收尾：`doc/v2_current_structure.md` 的 `tests/` 树删掉阶段 11 已移走的 `llm_helpers.py` 一行，`helpers/` 行补注「含 `llm_messages.py`」，并新增 `playground/` 行；该文档其余部分复核后与源码一致，未改。对 `austere/`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`doc/*.md`（排除本台账与 `doc/reduce_approval/`、`doc/provider_adapters_multimodal/` 两份历史记录）做全量 `tests/...py` 引用可解析性扫描：11 条引用全部命中真实文件，2 条报警经核实是英文散文（`austere/tui/input_app.py` 的 "in tests/headless"、`doc/agent_reference.md` 的 "project tests/builds"），不是路径。
+- 最终结构自检：`tests/` 顶层只有 `__init__.py`、`conftest.py` 与 6 个目录；13 个测试子目录全部有 `__init__.py`；无 800 行以上测试文件；全仓 3 个 `conftest.py`；无 `m0`/`m1`/`_v2`/`phase` 等历史阶段命名文件；无临时脚本、manifest 或调试文件残留（等价性脚本与 cwd 探针全部写在 `/tmp` 下，跑完即删）。
+- 独立验证：9 个新 TUI 文件均单独收集和执行通过——9 / 5 / 12 / 21 / 3 / 5 / 6 / 11 / 12，合计 84 项；重命名后的 `test_filesystem_toolset.py` 单独执行 `2 passed`。
+- 联合验证：`tests/tui` `576 passed, 3 skipped`；`tests/core/tools` + `tests/integration` `733 passed`；阶段 10B 那条失败复现路径（git 文件排在 integration 之前的同一次会话）`64 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 自动修复 184 处，全部是删除 9 个新文件从原 import 块继承的冗余 import 以及重排 import 顺序。
+- 产品源码改动：无（`git diff -- austere/` 为空）。
+- 偏差：无归属、命名或范围偏差。计划里没有预见到 cwd 探针需要 `-s` 与 `logfinish` 才可信，这部分过程与结论已按上文记入。
+- 遗留风险：本阶段与整个迁移都在 macOS 上完成，全仓 3 个既有平台 skip（`tests/tui/test_clipboard.py` 的 Windows PowerShell 剪贴板控制流，2 个测试 3 项）以及各阶段记录的 `win32` / `nt` / `darwin` 条件分支未在对应平台复验。
+
+## 迁移总收尾
+
+阶段 0–12 全部完成。以下是迁移结束时的事实快照，供后续维护者据此判断新测试该放哪里。
+
+### 最终结构与规模
+
+```text
+tests/                     2309 items / 232 个测试文件
+├── api/                     38 items /  4 文件   公共 SDK（自带 conftest.py）
+├── app/                    483 items / 50 文件   CLI、REPL、runtime 装配、session、views、settings
+├── core/
+│   ├── artifacts/            2 items /  1 文件
+│   ├── context/             93 items / 13 文件
+│   ├── instructions/        17 items /  1 文件
+│   ├── llm/                103 items / 18 文件
+│   ├── orchestration/       85 items / 14 文件
+│   ├── persistence/         84 items / 16 文件
+│   ├── prompts/             21 items /  2 文件
+│   ├── resources/           49 items /  4 文件
+│   ├── skills/              22 items /  1 文件
+│   └── tools/              718 items / 51 文件
+├── integration/             15 items /  2 文件   跨包契约与端到端
+├── tui/                    579 items / 55 文件   （自带 conftest.py）
+├── helpers/                 —— 31 个共享 helper 模块（全部 ≥2 消费者）
+├── playground/              —— 2 个交互式脚本，pytest 不收集
+├── __init__.py
+└── conftest.py              全局 HOME 隔离入口
+```
+
+最大测试文件 736 行，全部低于 800 行审查阈值。
+
+### 隐式继承面（新增测试时必须知道）
+
+- `tests/conftest.py`：`isolate_home` autouse（改写 `HOME` / `USERPROFILE`，防止写进真实 `~/.austere`）与 `create_symlink` fixture，作用于**全部**测试。
+- `tests/tui/conftest.py`：`reset_v2_display`、`in_memory_input_history` 两个 autouse，`recording_console` 按需 fixture，以及 Windows 控制台 skip 名单（按测试名匹配，16 个名字全部来自 `test_input_app_*.py`）。放进 `tests/tui/` 的新文件自动落入其作用域。
+- `tests/api/conftest.py`：`isolate_default_settings_path` autouse（monkeypatch `DEFAULT_SETTINGS_PATH` + 设 dummy `DEEPSEEK_API_KEY`）。放进 `tests/api/` 的新文件自动获得它。
+- 其余目录**没有**目录级 conftest，这是刻意的：阶段 9 / 10E 都曾评估过用 conftest 收敛重复 fixture，结论是那会改变目录内既有文件的隔离语义。
+- `tests.helpers.*` 之所以可导入，是因为 `pyproject.toml` 的 `[tool.pytest.ini_options] pythonpath = ["."]`；`tests/playground/` 的脚本不经 pytest 运行，因此必须用 `python -m tests.playground.<name>` 而不是 `python tests/playground/<name>.py`。
+
+### 刻意保留的同体重复（不要「顺手去重」）
+
+| 定义 | 份数 | 位置 |
+|---|---:|---|
+| `reset_bash_server_state` | 15（2 种实现） | `tests/core/tools/test_bash_*.py` 7 份、`test_sandbox_*.py` 8 份 |
+| `clean_env` | 3 | `tests/app/test_settings_{openrouter,provider_resolution,runtime_params}.py` |
+| `FinalOnlyLLM` 家族 | 3 同体 + 1 异体 | `helpers/runtime.py`、`app/test_agent_session.py`、`integration/test_layer_boundaries.py`；`helpers/sdk_api.py` 是不同实现 |
+| `_encoded_user_message` | 2 | `helpers/rollback.py`、`helpers/sqlite_run_store.py` |
+| `_TtyStdin` | 2 | `helpers/tui_approval.py`、`tui/test_input_app_keys_escape.py` |
+| `_MARGIN` | 多份 | `tui/test_layout.py`、`test_renderer_replay_*.py` 等各自定义 |
+
+理由统一：这些重复各自服务互不相交的消费簇，合并会让不相干的测试文件互相耦合；其中 fixture 类（`clean_env`、`reset_bash_server_state`）一旦改成跨模块 import，Ruff 的 F401 会删掉 import 并**静默失去隔离**——阶段 9 与 10E 都验证过这个陷阱。
+
+### 新增测试的落位规则（迁移确立的口径）
+
+1. 按**主要被测行为**归属，而不是按 import 了哪些模块；跨包契约与端到端进 `tests/integration/`。
+2. 文件名指向被测符号或行为簇，不带历史阶段/版本前缀。
+3. 单个文件超过约 800 行就要拆，或在本台账里写明保持内聚的理由。
+4. 只有存在 ≥2 个稳定消费者时才把 helper 提进 `tests/helpers/`；场景型 fake 留在使用它的测试文件里。
+5. 不要让一个测试模块 import 另一个测试模块。
+6. 不要引入跨测试共享的可变状态；改全局状态一律走 `monkeypatch` 或 `try/finally` 配对（包括进程 cwd——阶段 12 刚为此付过账）。
+
+### 未覆盖的验证
+
+整个迁移在 macOS 上完成。全仓 3 个平台 skip 与各阶段记录的 `win32` / `os.name == "nt"` / `darwin` 条件分支、无 sandbox backend 主机与无 git 主机的 skip 路径，均未在对应平台复验。
 
 ## 后续阶段记录模板
 

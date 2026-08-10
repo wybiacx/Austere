@@ -63,12 +63,13 @@ class TestFindGitRoot:
     def test_outside_repo_raises(self, tmp_path: Path):
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
+        original_cwd = os.getcwd()
         os.chdir(non_repo)
         try:
             with pytest.raises(GitError, match="No git repository found"):
                 _find_git_root()
         finally:
-            os.chdir(tmp_path)
+            os.chdir(original_cwd)
 
 
 # ── git_status ────────────────────────────────────────────────────────────
@@ -182,12 +183,13 @@ class TestGitStatus:
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
+        original_cwd = os.getcwd()
         os.chdir(non_repo)
         try:
             result = git_status()
             assert result.startswith("Error:")
         finally:
-            os.chdir(tmp_path)
+            os.chdir(original_cwd)
 
     def test_invalid_repo_path(self, repo: Path):
         from austere.core.tools.implementations.git.commands import git_status
@@ -278,12 +280,13 @@ class TestGitLog:
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
+        original_cwd = os.getcwd()
         os.chdir(non_repo)
         try:
             result = git_log()
             assert result.startswith("Error:")
         finally:
-            os.chdir(tmp_path)
+            os.chdir(original_cwd)
 
     def test_non_ascii_commit_message_does_not_crash(self, repo: Path):
         # Regression: _run_git used text=True without encoding on Windows,
@@ -392,12 +395,13 @@ class TestGitDiff:
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
+        original_cwd = os.getcwd()
         os.chdir(non_repo)
         try:
             result = git_diff()
             assert result.startswith("Error:")
         finally:
-            os.chdir(tmp_path)
+            os.chdir(original_cwd)
 
     def test_large_multi_file_diff_degrades_to_summary(self, repo: Path):
         from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_diff
@@ -483,12 +487,13 @@ class TestGitShow:
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
+        original_cwd = os.getcwd()
         os.chdir(non_repo)
         try:
             result = git_show(ref="HEAD")
             assert result.startswith("Error:")
         finally:
-            os.chdir(tmp_path)
+            os.chdir(original_cwd)
 
     def test_large_multi_file_commit_degrades_to_summary(self, repo: Path):
         from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_show
@@ -588,9 +593,10 @@ class TestGitRefs:
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
+        original_cwd = os.getcwd()
         os.chdir(non_repo)
         try:
             result = git_refs()
             assert result.startswith("Error:")
         finally:
-            os.chdir(tmp_path)
+            os.chdir(original_cwd)

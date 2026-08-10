@@ -22,7 +22,7 @@ from austere.core.runtime.human import is_awaiting_human
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 
-# 源码扫描必须独立于进程 cwd：部分测试会 chdir 进临时目录且不恢复。
+# 源码扫描必须独立于进程 cwd：收集顺序不该决定这个断言能否成立。
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
