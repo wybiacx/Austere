@@ -25,20 +25,20 @@ from austere.core.instructions import (
 from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence import SavedRunRecord
 from austere.core.prompts.model import PromptLayer
-from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
+from austere.core.prompts.profiles import compact_profile, explorer_profile, planner_profile, react_profile
 from austere.core.runtime.plan import is_plan_active
 from austere.core.skills import builtin_skills_root, skill_manifest_instruction
 from austere.core.tools.assembly import (
-    react_execution_tool_instruction_sources,
-    shared_first_party_tool_instruction_sources,
+    first_party_tool_instruction_sources,
 )
 from austere.core.tools.flow.planning_scope import planner_llm_tools
 from austere.core.tools.implementations.plan_mode import (
+    ENTER_PLAN_MODE_TOOL,
     PLAN_MODE_ONLY_TOOLS,
     exit_plan_mode_instruction,
     plan_mode_tool_instruction,
 )
-from austere.core.tools.implementations.subagent import subagent_tool_instruction
+from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_NAME, subagent_tool_instruction
 
 if TYPE_CHECKING:
     from austere.app.runtime.core import AgentRuntimeV2
@@ -83,7 +83,7 @@ def reload_skills(rt: AgentRuntimeV2) -> None:
     rt.skill_registry.reload()
     if not rt._runtime_owned_instructions or rt.instructions is None:
         return
-    manifest = skill_manifest_instruction(rt.skill_registry.descriptors())
+    manifest = skill_manifest_instruction(rt.skill_registry.descriptors()) if rt.skills_enabled else None
     manifest_layer = manifest.to_prompt_layer() if manifest is not None else None
     layers = tuple(layer for layer in rt.instructions.layers if layer.name != "instructions.skills")
     if manifest_layer is not None:
@@ -110,15 +110,14 @@ def resolve_runtime_instructions(rt: AgentRuntimeV2) -> InstructionBundle:
         ),
         memory_initialization_error=rt._memory_initialization_error,
     )
-    manifest = skill_manifest_instruction(rt.skill_registry.descriptors())
-    if manifest is not None:
-        sources = (*sources, manifest)
-    # Filesystem read, git, and ask_user_question are available to the
-    # planner, so their guidance is injected alongside the skill manifest.
-    # Filesystem write, shell, web, and task-tool guidance is react-only —
-    # those tools/actions are denied in plan mode — and is appended to the
-    # react context in build_context_builders.
-    sources = (*sources, *shared_first_party_tool_instruction_sources())
+    if rt.skills_enabled:
+        manifest = skill_manifest_instruction(rt.skill_registry.descriptors())
+        if manifest is not None:
+            sources = (*sources, manifest)
+    # Tool guidance is deliberately NOT part of this bundle: it follows each
+    # surface's actually-listed tools and is appended per surface in
+    # build_context_builders (the bundle resolves in __post_init__, before
+    # the executor and its tool listing exist).
     return resolve_instructions(
         sources,
         metadata={"cwd": str(cwd), "workspaces": [str(path) for path in workspaces]},
@@ -240,48 +239,64 @@ def normalize_workspace_key(path: str) -> str:
     return str(Path(path).expanduser().resolve(strict=False))
 
 
-def react_execution_instruction_layers(rt: AgentRuntimeV2) -> tuple[PromptLayer, ...]:
-    """Instruction layers for tools only available in the react execution path.
+def react_surface_instruction_layers(rt: AgentRuntimeV2, tool_names: set[str]) -> tuple[PromptLayer, ...]:
+    """Tool-guidance layers for the react surface.
 
-    Filesystem writes, shell, web, and task tools are denied in plan mode,
-    so their usage guidance must stay out of the shared
-    ``instruction_layers`` (which the planner receives) and be appended to
-    the react context only.
-    The enter_plan_mode guidance follows the same rule: the planner never
-    sees that tool, and it is only injected when the tool is registered.
-    Skipped for caller-owned instruction bundles, matching runtime-owned
-    instruction handling.
+    Guidance is derived from the surface's actually-listed tool names
+    (capability honesty: a ToolSelection that removes a tool removes its
+    guidance with it — most importantly on read-only subagent runtimes).
+    The enter_plan_mode guidance is only injected when the tool is
+    registered. Skipped for caller-owned instruction bundles, matching
+    runtime-owned instruction handling.
     """
     if not rt._runtime_owned_instructions:
         return ()
-    # Same criterion as the environment instruction's tool_mode line, so
-    # the env facts and the shell sandbox workarounds can never disagree
-    # (never assembly.execution_sandboxed, whose backend-availability check
-    # belongs to the approval review profile).
-    sources = list(react_execution_tool_instruction_sources(sandboxed=rt._effective_tool_mode() != "host"))
-    if rt.plan_mode_tool:
+    # sandboxed uses the same criterion as the environment instruction's
+    # tool_mode line, so the env facts and the shell sandbox workarounds can
+    # never disagree (never assembly.execution_sandboxed, whose
+    # backend-availability check belongs to the approval review profile).
+    sources = list(
+        first_party_tool_instruction_sources(tool_names, sandboxed=rt._effective_tool_mode() != "host")
+    )
+    # Both flag AND listing: the flag gates registration, but a ToolSelection
+    # can still deny the registered tool by name — its guidance must follow.
+    if rt.plan_mode_tool and ENTER_PLAN_MODE_TOOL in tool_names:
         sources.append(plan_mode_tool_instruction())
-    return tuple(source.to_prompt_layer() for source in (*sources, *subagent_instruction_sources(rt)))
+    return tuple(
+        source.to_prompt_layer()
+        for source in (*sources, *subagent_instruction_sources(rt, tool_names=tool_names))
+    )
 
 
-def plan_mode_instruction_layers(rt: AgentRuntimeV2) -> tuple[PromptLayer, ...]:
-    """Plan-mode-only guidance (the exit_plan_mode contract).
+def plan_mode_instruction_layers(rt: AgentRuntimeV2, tool_names: set[str]) -> tuple[PromptLayer, ...]:
+    """Tool-guidance layers for the plan-mode surface.
 
-    Follows the react-execution-layer ownership rule: skipped for
-    caller-owned instruction bundles."""
+    Same derivation as the react surface — the planner's narrower tool list
+    yields read/git/ask guidance only — plus the exit_plan_mode contract.
+    Skipped for caller-owned instruction bundles."""
     if not rt._runtime_owned_instructions:
         return ()
-    sources = (exit_plan_mode_instruction(), *subagent_instruction_sources(rt, planner=True))
+    sources = (
+        *first_party_tool_instruction_sources(tool_names),
+        exit_plan_mode_instruction(),
+        *subagent_instruction_sources(rt, planner=True, tool_names=tool_names),
+    )
     return tuple(source.to_prompt_layer() for source in sources)
 
 
-def subagent_instruction_sources(rt: AgentRuntimeV2, *, planner: bool = False) -> tuple[InstructionSource, ...]:
+def subagent_instruction_sources(
+    rt: AgentRuntimeV2, *, planner: bool = False, tool_names: set[str] | None = None
+) -> tuple[InstructionSource, ...]:
     # The explore tool is available in BOTH react and plan mode (read-only,
     # planner-listable), so unlike the react-only sources above its
     # guidance is appended to both surfaces — always conditional on the
     # tool actually being registered (capability honesty: a subagent's own
-    # runtime has no spawn tool and never sees this).
+    # runtime has no spawn tool and never sees this). When the caller knows
+    # the surface's listed tool names, the guidance additionally follows the
+    # listing: a ToolSelection denying `explore` by name takes it with it.
     if rt.subagent_executor is None:
+        return ()
+    if tool_names is not None and SUBAGENT_TOOL_NAME not in tool_names:
         return ()
     # Background bullets (parallel fan-out / the austere://subagent/
     # re-read) follow the registry, not the executor: a sync-only surface
@@ -291,18 +306,38 @@ def subagent_instruction_sources(rt: AgentRuntimeV2, *, planner: bool = False) -
     return (subagent_tool_instruction(background=rt.subagent_registry is not None, planner=planner),)
 
 
+# Resident profile factories for the main (non-plan) surface, selected by
+# AgentRuntimeV2.prompt_profile. Plan/compact contexts are built the same
+# regardless: plan mode is a switch within a session, and the compactor is a
+# generic transcript compressor.
+_MAIN_PROFILE_FACTORIES = {
+    "react": react_profile,
+    "explorer": explorer_profile,
+}
+
+
 def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
     counter = TiktokenCounter()
+    try:
+        main_profile_factory = _MAIN_PROFILE_FACTORIES[rt.prompt_profile]
+    except KeyError:
+        raise ValueError(
+            f"unknown prompt_profile {rt.prompt_profile!r}; expected one of {sorted(_MAIN_PROFILE_FACTORIES)}"
+        ) from None
     # The plan-mode-only tools (write_plan/update_plan/exit_plan_mode) are
     # registered with the provider (plan mode must always have its drafting
     # surface and its exit) but only the plan-mode surface may list them.
     react_tools = [tool for tool in rt.executor.llm_tools() if tool.name not in PLAN_MODE_ONLY_TOOLS]
+    plan_tools = planner_llm_tools(rt.executor.provider)
     react_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,
         token_counter=counter,
         compact_threshold=rt.compact_threshold,
-        prompt_profile=react_profile(),
-        instruction_layers=(*rt.instruction_layers, *react_execution_instruction_layers(rt)),
+        prompt_profile=main_profile_factory(),
+        instruction_layers=(
+            *rt.instruction_layers,
+            *react_surface_instruction_layers(rt, {tool.name for tool in react_tools}),
+        ),
         tools=react_tools,
     )
     plan_context = AdaptiveHistoryBuilder(
@@ -310,8 +345,11 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
         token_counter=counter,
         compact_threshold=rt.compact_threshold,
         prompt_profile=planner_profile(),
-        instruction_layers=(*rt.instruction_layers, *plan_mode_instruction_layers(rt)),
-        tools=planner_llm_tools(rt.executor.provider),
+        instruction_layers=(
+            *rt.instruction_layers,
+            *plan_mode_instruction_layers(rt, {tool.name for tool in plan_tools}),
+        ),
+        tools=plan_tools,
     )
     llm_context = PlanModeSwitchBuilder(
         lambda: is_plan_active(rt.run.state),

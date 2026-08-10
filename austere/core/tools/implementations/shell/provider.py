@@ -19,6 +19,16 @@ _BACKGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.BACKGROUN
 _PLANNING_UNAVAILABLE = ToolPlanning(available=False)
 
 
+def execution_tool_name() -> str:
+    """The platform's foreground execution tool name.
+
+    Registration below uses this same function, so predictions made against
+    it (e.g. deriving whether a ToolSelection lists the execution tool)
+    cannot drift from the registered name.
+    """
+    return "shell" if os.name == "nt" else "bash"
+
+
 def _preflight_bash(**arguments) -> ToolPreflight:
     sandbox = arguments.get("sandbox", True)
     if type(sandbox) is not bool:
@@ -52,7 +62,7 @@ def build_execution_provider(
         )
         provider = LocalToolProvider(provider_name="first_party")
         provider.register(
-            "shell",
+            execution_tool_name(),
             (
                 "Execute a Windows shell command from the tool-managed working directory and capture stdout, stderr, "
                 "and exit code."
@@ -102,7 +112,7 @@ def build_execution_provider(
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
-        "bash",
+        execution_tool_name(),
         "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
         _execution_schema(include_sandbox=mode == "sandbox"),
         toolset.bash,

@@ -15,9 +15,9 @@
 
 Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。
-- 运行时指令源(环境事实、项目文件、记忆、各工具指导):`austere/core/instructions/sources.py` 与各工具的 `instruction.py`。
-- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py`(分 tool mode)现测,不引用冻结的数字。
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。
+- 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 或模式裁掉的工具,其指导随之消失。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py`(分 tool mode;四个 profile 面全测)现测,不引用冻结的数字。
 
 ## 概念完整性规则
 
@@ -27,7 +27,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - environment 指令只写陈述性事实("是什么");祈使性预案("X 失败时做 Y")归属对应工具的指导文案。
 - 工具使用指导随工具实现存放,不进静态 profile 文案。
 - 安全红线等跨 profile 规则在 `catalog.py` 中以单一共享片段表达(附注释说明共享原因),绝不复制文案;刻意的措辞分歧要在片段处注明。
-- Plan mode 是唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。
+- Plan mode 是主会话内唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。explorer 是探索子 agent 运行时的常驻 profile(`prompt_profile` 选定,会话内绝不切换),不是模式;子 agent 表面同样只保持一种声部——身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
 
 ## 常驻政策
 
@@ -84,7 +84,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - 语言:中文请求应产出中文的进度文本、最终回答、review 标题与工具解释,除非用户另有要求。
 - 上下文效率:静态 prompt、项目指令与工具 schema 的 token 成本要可见。
 - 韧性:压缩与恢复要保住约束、文件路径、未完成工作与用户反馈信号。
-- 能力诚实:运行时未暴露的能力(浏览器自动化、定时调度、外部集成等),prompt 不得承诺。派生只读探索子 agent(`explore`)已是第一方能力,其使用指导仅在工具注册时条件注入——子 agent 自身的 runtime 不注册该工具,也就不会看到这段指导。
+- 能力诚实:运行时未暴露的能力(浏览器自动化、定时调度、外部集成等),prompt 不得承诺。这一原则是机制化的:所有第一方工具指导层按当前表面实际列出的工具名条件注入,read/git 指导的工具列举与逐工具 bullet 进一步按实名渲染(write/web/task 是语义整体,整族注入),对任何 `tool_selection` 嵌入方一致生效;环境层的 shell 事实块同样跟随执行工具是否列出。派生只读探索子 agent(`explore`)的使用指导仅在工具注册时条件注入;子 agent 自身的 runtime 用 explorer 常驻 profile 与最小指令带(环境 + 项目文件 + 读/git 指导),不含 memory、skills 及任何写/执行/网络能力的指导。
 
 ## 回归场景
 
@@ -104,6 +104,7 @@ Prompt 回归覆盖至少应包括:
 | Planner 草稿质量 | 计划包含上下文、实现、验证与风险/假设。 |
 | Planner 计划文件 | Planner 通过 `write_plan` 写入本会话的命名计划文件并经 `exit_plan_mode` 提交;空白或未写入的计划文件 fail-closed。 |
 | 探索委托 | 大范围侦察任务优先派生只读子 agent(`explore`),task 自包含、expected_output 要求 file:line 证据锚点;回流的 Open questions 由主 agent 分诊,不当作已证实结论。 |
+| 子 agent 探索行为 | 子 agent 只用只读面,不尝试写/执行/联网/提问;锚点来自本次真实读取;未确认项进 Open questions 而非猜测;首段自包含(即通知预览);回答语言跟随 task 文本。 |
 | 长对话 | 压缩保留用户意图、约束、改动文件、命令/测试结果与未完成工作。 |
 | 超长压缩输入 | 压缩本身遵循预算策略,而不是发送无上限的扁平转写。 |
 

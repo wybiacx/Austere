@@ -36,18 +36,15 @@ SUBAGENT_TOOL_SCHEMA = {
         "task": {
             "type": "string",
             "description": (
-                "Complete, self-contained exploration task. The subagent starts "
-                "with zero context: include the relevant paths, names, and "
-                "constraints, and state what is explicitly out of scope."
+                "Complete, self-contained exploration task (paths, names, "
+                "constraints, what is out of scope)."
             ),
         },
         "expected_output": {
             "type": "string",
             "description": (
-                "Output contract: the exact structure and granularity the answer "
-                "must follow, e.g. 'file:line anchors, one line of responsibility "
-                "each; unconfirmed points under an Open questions section; no "
-                "narration'."
+                "Output contract: the structure and granularity the subagent's "
+                "answer must follow."
             ),
         },
     },
@@ -97,8 +94,7 @@ _SUBAGENT_DESCRIPTION_BASE = (
     "a verifiable end state rather than an activity ('list all locations that "
     "…', not 'investigate …'). `expected_output` is the output contract: demand "
     "evidence anchors (file:line) at the granularity you need, plus an 'Open "
-    "questions' section for anything it could not confirm — treat those as "
-    "facts to triage, never guess them closed."
+    "questions' section for anything it could not confirm."
 )
 
 # Sync-only runtimes (no background registry): the pre-background contract.

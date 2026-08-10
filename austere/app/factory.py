@@ -72,6 +72,9 @@ class HeadlessRuntimeConfig:
     # review plans — or with approval="auto", which auto-approves the plan
     # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
+    # Resident prompt profile for the main surface (see
+    # AgentRuntimeV2.prompt_profile). Subagent runtimes select "explorer".
+    prompt_profile: Literal["react", "explorer"] = "react"
     # Register the explore spawn tool (read-only exploration subagents).
     # Subagent runtimes themselves are built with False, which is what caps
     # spawn nesting at one level; embedders can also opt out.
@@ -90,6 +93,9 @@ class HeadlessRuntimeConfig:
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
+    # Skill tool + Available Skills manifest, gated together (see
+    # AgentRuntimeV2.skills_enabled). Subagent runtimes set False.
+    skills_enabled: bool = True
     autosave: bool = True
     env_file: str | Path | None = None
     llm_options: dict[str, Any] | None = None
@@ -245,6 +251,9 @@ class InMemoryRunStore(IncrementalRunStore):
 
 
 def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
+    # The explorer prompt/surface invariant is enforced by the AgentRuntimeV2
+    # constructor itself (see _validate_explorer_surface) so a directly
+    # constructed runtime cannot bypass it; this factory adds nothing.
     if config.env_file is not None:
         load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
 
@@ -316,10 +325,12 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         autosave=config.autosave,
         run_store_path=run_store_path,
         memory_enabled=config.memory_enabled,
+        skills_enabled=config.skills_enabled,
         run_store=_build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
+        prompt_profile=config.prompt_profile,
         subagent_executor=subagent_executor,
         subagent_background=config.subagent_background,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),

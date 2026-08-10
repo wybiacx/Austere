@@ -84,9 +84,9 @@ plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子�
 
 memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sources` 还会加入 `memory_instruction_source`，注入 memory 根（`austere://memory/`、`austere://memory/global/`、当前 project memory `austere://memory/projects/<workspace_id>/`）、index 摘要片段和使用规则（memory 仅 Markdown，相关时才读、用户明确要求才写）。memory 仅在 `memory_root` 和 `current_project_memory_uri` 都存在时注入；初始化失败时改为注入错误类名。详见 `## Memory`。
 
-skill 子系统（默认开启）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
+skill 子系统（默认开启；`AgentRuntimeV2.skills_enabled=False` 时 manifest 与 `skill` 工具一并关闭，子 agent 运行时即如此）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
-ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；plan-mode context builder 接收同一批共享 layers 外加 `exit_plan_mode` 指令层（write/shell/web 等 react-only 指导层不进入）；compact context 不注入项目指令。
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers。第一方工具指导层不进 bundle：`build_context_builders` 在 start 后按各 surface 实际列出的工具名推导（`first_party_tool_instruction_sources`）并逐面追加——react 面得到全量指导，plan 面因 planner 工具集更窄而只得到 read/git/ask 指导外加 `exit_plan_mode` 指令层，被 `tool_selection` 裁掉的工具其指导随之消失；主表面 profile 由 `AgentRuntimeV2.prompt_profile` 选定（react 或探索子 agent 的 explorer）；compact context 不注入项目指令。
 
 ## ReAct graph
 

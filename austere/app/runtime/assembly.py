@@ -47,7 +47,10 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
             sandbox_writable=rt.sandbox_writable,
             readonly_roots_provider=rt._filesystem_readonly_roots,
             resource_resolver=rt.resource_resolver,
-            skill_registry=rt.skill_registry,
+            # None keeps the skill tool structurally unregistered (the main
+            # gate); the manifest layer follows the same flag in
+            # resolve_runtime_instructions / reload_skills.
+            skill_registry=rt.skill_registry if rt.skills_enabled else None,
             task_state_provider=lambda: rt.run.state.data,
             plan_state_provider=lambda: rt.run.state.data,
             plan_file_store=rt.plan_file_store,

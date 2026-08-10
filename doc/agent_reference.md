@@ -375,13 +375,33 @@ unfinished batch.
 The `explore` tool (`austere/core/tools/implementations/subagent/`, category
 SUBAGENT, risk READS_FS, plan-mode listable) spawns a read-only exploration
 subagent: a full headless runtime with a `SAFE`/`READS_FS`-only tool surface
-(plus name-denies for `explore` itself and the taskless `bash_output`), an
-in-memory run store, and no human channel. The core tool only knows the
-`SubagentExecutor` protocol; the app-layer implementation
+(plus name-denies for `explore` itself, the taskless `bash_output`, `skill`,
+and the four task tools), an in-memory run store, and no human channel. The
+core tool only knows the `SubagentExecutor` protocol; the app-layer
+implementation
 (`austere/app/subagent.py`, wired by `factory.py`/`cli.py` through
 `AgentRuntimeV2.subagent_executor` → `FirstPartyToolConfig.subagent_executor`)
 builds the sub-runtime per spawn, always host + manual + DENY interaction
-port, never inheriting `env_file`. Failures, `max_steps` overruns, and the
+port, never inheriting `env_file`. The sub-runtime's prompt surface is the
+resident `explorer` profile (`prompt_profile="explorer"`; layers in
+`core/prompts/catalog.py`/`profiles.py`): identity, read-only boundaries,
+method (real-read anchors, Open questions), reporting rules (lead with the
+conclusion, answer in the TASK's language), and the shared secrets/prompt-
+disclosure red lines — the per-spawn message carries only TASK + OUTPUT
+CONTRACT (`subagent/prompts.py`). Its instruction band is minimal by design
+(subagent_design.md §6): environment facts without shell lines
+(`_execution_tools_enabled` derives from the selection), project AGENTS.md,
+and read/git tool guidance only (in their execution-less variants: no
+bash/shell fallback, approval-path, or sandbox wording on a surface without
+a shell) — `memory_enabled=False` and `skills_enabled=False` keep memory and
+the skills manifest (and the `skill` tool, gated together) out.
+The explorer prompt/surface invariant is enforced fail-closed by the
+`AgentRuntimeV2` constructor itself (`_validate_explorer_surface`, so direct
+construction cannot bypass it): a tool_selection with allow_risks ⊆
+{SAFE, READS_FS} that also removes `bash_output` and the task tools, plus
+`plan_mode_tool=False` (the selection-exempt plan-drafting tools are a write
+path), `memory_enabled=False`, `skills_enabled=False`, and no subagent
+executor. Failures, `max_steps` overruns, and the
 wall-clock timeout flow back as partial results with the failure reason and an
 explored-trail; sync-path sub-run progress streams through
 `emit_tool_output_delta`. Nesting is capped at one level structurally

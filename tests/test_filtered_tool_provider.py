@@ -102,6 +102,20 @@ def test_empty_selection_is_identity():
     assert _names(filtered) == _names(inner)
 
 
+def test_allows_name_risk_predicts_listing_without_definitions():
+    # The name-level predicate must agree with allows() on the static risk,
+    # so callers can predict a known tool's listing before a provider exists.
+    sel = ToolSelection(
+        allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}),
+        deny_names=frozenset({"bash_output"}),
+    )
+    for definition in _defs():
+        assert sel.allows_name_risk(definition.name, definition.risk) == sel.allows(definition)
+    assert sel.allows_name_risk("read_file", RiskLevel.READS_FS)
+    assert not sel.allows_name_risk("bash", RiskLevel.RUNS_CODE)
+    assert not sel.allows_name_risk("bash_output", RiskLevel.READS_FS)
+
+
 @pytest.mark.asyncio
 async def test_invoke_denies_filtered_tool_defensively():
     inner = _FakeProvider(_defs())

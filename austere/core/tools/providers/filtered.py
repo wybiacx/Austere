@@ -45,21 +45,30 @@ class ToolSelection:
             and not self.deny_risks
         )
 
-    def allows(self, definition: ToolDefinition) -> bool:
-        name = definition.name
+    def allows_name_risk(self, name: str, risk: RiskLevel) -> bool:
+        """Listing predicate on (name, static risk).
+
+        Because FilteredToolProvider filters on the *static* declared risk,
+        this lets callers predict whether a known first-party tool would be
+        listed without needing a ToolDefinition or a constructed provider
+        (e.g. deriving execution-environment prompt facts at bundle-resolve
+        time, before the executor exists).
+        """
         if name in self.deny_names:
             return False
         if self.allow_names is not None and name not in self.allow_names:
             return False
-        # Filter on the declared static risk. Tools with a dynamic ``resolve_risk``
-        # are matched on their base ``risk`` here (the resolver runs later, at
-        # invocation policy time); name-based filtering is exact for those.
-        risk = definition.risk
         if risk in self.deny_risks:
             return False
         if self.allow_risks is not None and risk not in self.allow_risks:
             return False
         return True
+
+    def allows(self, definition: ToolDefinition) -> bool:
+        # Filter on the declared static risk. Tools with a dynamic ``resolve_risk``
+        # are matched on their base ``risk`` here (the resolver runs later, at
+        # invocation policy time); name-based filtering is exact for those.
+        return self.allows_name_risk(definition.name, definition.risk)
 
 
 class FilteredToolProvider(ToolProvider):

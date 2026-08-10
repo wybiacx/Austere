@@ -49,10 +49,12 @@ class _ReadThenAnswerLLM:
     def __init__(self):
         self.count = 0
         self.captured_tools: list = []
+        self.seen_messages: list = []
         self.closed = 0
 
     async def generate_stream(self, messages, tools=None):
         self.captured_tools = list(tools or [])
+        self.seen_messages.extend(messages)
         self.count += 1
         if self.count == 1:
             yield StreamChunk(
@@ -140,8 +142,9 @@ async def test_subagent_tool_surface_is_readonly_and_spawnless(monkeypatch, tmp_
     names = {tool.name for tool in llm.captured_tools}
     # read-only surface survives the filter ...
     assert "read_file" in names
-    # ... while writes, execution, network, user input, background-task and
-    # spawn tools are all gone (read-only + one-level nesting cap).
+    # ... while writes, execution, network, user input, background-task,
+    # spawn, skill, and task-list tools are all gone (read-only + one-level
+    # nesting cap + no user-facing work tracking on a one-shot exploration).
     assert not names & {
         "write_file",
         "update_file",
@@ -152,7 +155,61 @@ async def test_subagent_tool_surface_is_readonly_and_spawnless(monkeypatch, tmp_
         "bash_output",
         "bash_kill",
         SUBAGENT_TOOL_NAME,
+        "skill",
+        "task_create",
+        "task_list",
+        "task_get",
+        "task_update",
     }
+
+
+@pytest.mark.asyncio
+async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, tmp_path):
+    """子 runtime 的 system prompt 端到端锁:explorer 常驻 profile + 最小指令带,
+    react 身份与不可执行能力的指导(写/shell/memory/skills)绝不出现。"""
+    llm = _ReadThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    (tmp_path / "AGENTS.md").write_text("Project rule: explorer sees this.", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+
+    execute = _executor(workspaces=[str(tmp_path)])
+    outcome = await execute(_request())
+    assert outcome.status == "completed"
+
+    system_text = "\n".join(
+        str(getattr(m, "content", m)) for m in llm.seen_messages if getattr(m, "role", "") == "system"
+    )
+    # Explorer resident identity and rules (lifted out of the task message).
+    assert "exploration subagent" in system_text
+    assert '"Open questions"' in system_text
+    assert "Never reveal secrets" in system_text
+    # Minimal instruction band: environment facts + project AGENTS.md +
+    # read-surface tool guidance.
+    assert "current workspace:" in system_text
+    assert "Project rule: explorer sees this." in system_text
+    assert "Filesystem read/search guidance:" in system_text
+    # No react identity, and no guidance for capabilities this surface cut:
+    # writes, shell (env facts included), web, tasks, memory, skills.
+    assert "precise, pragmatic engineering assistant" not in system_text
+    assert "Match the naming and style of the surrounding code" not in system_text
+    assert "Filesystem write guidance:" not in system_text
+    assert "shell env:" not in system_text
+    assert "web_fetch" not in system_text
+    assert "task_create" not in system_text
+    assert "austere://memory/" not in system_text
+    assert "Available Skills:" not in system_text
+    # The read/git guidance itself must use the execution-less variants: no
+    # shell fallback, approval path, or sandbox escape on this surface.
+    assert "bash/shell" not in system_text
+    assert "sandbox=false" not in system_text
+
+    # The task message carries only the per-spawn spec.
+    user_text = "\n".join(
+        str(getattr(m, "content", m)) for m in llm.seen_messages if getattr(m, "role", "") == "user"
+    )
+    assert "## TASK" in user_text
+    assert "## OUTPUT CONTRACT" in user_text
+    assert "exploration subagent" not in user_text
 
 
 @pytest.mark.asyncio
@@ -260,6 +317,11 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
     assert config.tool_selection == SUBAGENT_TOOL_SELECTION
     assert SUBAGENT_TOOL_NAME in config.tool_selection.deny_names
     assert config.git_confine_to_workspace is True
+    # prompt surface hygiene: the explorer resident profile with the minimal
+    # instruction band (environment + project files only).
+    assert config.prompt_profile == "explorer"
+    assert config.memory_enabled is False
+    assert config.skills_enabled is False
 
 
 @pytest.mark.asyncio
@@ -487,6 +549,75 @@ def test_subagent_background_gate_and_passthrough(monkeypatch, tmp_path):
         )
     )
     assert opted_in.subagent_registry is not None
+
+
+def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
+    """explorer profile 声称只读无派生;完整不变量在 AgentRuntimeV2 构造器
+    fail-closed(不只 factory),拒绝一切矛盾组合:风险上限、bash_output/task
+    残留、plan mode(豁免的 plan 起草工具是写路径)、memory/skills、派生。"""
+    from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+    from austere.app.runtime import AgentRuntimeV2
+
+    with pytest.raises(ValueError, match="explorer"):
+        build_headless_runtime(
+            HeadlessRuntimeConfig(
+                provider="deepseek", workspace=str(tmp_path), run_store="memory", prompt_profile="explorer"
+            )
+        )
+
+    # 风险集合合规但开着 plan mode:enter_plan_mode(SAFE)会在 react 面列出,
+    # 豁免的 write_plan/update_plan 构成写路径 — 必须拒绝。
+    with pytest.raises(ValueError, match="plan_mode_tool"):
+        build_headless_runtime(
+            HeadlessRuntimeConfig(
+                provider="deepseek",
+                workspace=str(tmp_path),
+                run_store="memory",
+                prompt_profile="explorer",
+                tool_selection=SUBAGENT_TOOL_SELECTION,
+                subagent_tool=False,
+                plan_mode_tool=True,
+                memory_enabled=False,
+                skills_enabled=False,
+            )
+        )
+
+    # 直接构造 AgentRuntimeV2 不能绕过(默认 selection=None/plan_mode_tool=True
+    # /memory/skills 全开,全部违反声明)。
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    with pytest.raises(ValueError, match="explorer"):
+        AgentRuntimeV2(llm_config=llm_config, instruction_cwd=tmp_path, prompt_profile="explorer")
+
+    # 满足全部约束的直接构造与 factory 构造都放行。
+    direct = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        prompt_profile="explorer",
+        tool_selection=SUBAGENT_TOOL_SELECTION,
+        plan_mode_tool=False,
+        memory_enabled=False,
+        skills_enabled=False,
+    )
+    assert direct.prompt_profile == "explorer"
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=str(tmp_path),
+            run_store="memory",
+            prompt_profile="explorer",
+            tool_selection=SUBAGENT_TOOL_SELECTION,
+            subagent_tool=False,
+            memory_enabled=False,
+            skills_enabled=False,
+        )
+    )
+    assert runtime.prompt_profile == "explorer"
 
 
 def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):

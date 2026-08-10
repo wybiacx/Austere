@@ -145,3 +145,14 @@ cache 三字段（`SDKUsage` 同步补齐）；进度经 `emit_tool_output_delta
 自发委托靠工具描述与 `subagent_tool` 指令层引导（实效待实践观察）。嵌套一层封顶是
 结构性的（子 runtime 不注册派生工具）。子 agent 模型/预算可经 setting.json 顶层
 `subagent` 段覆盖，默认继承主会话（见 `doc/setting_json/README.md`）。
+
+后续的 prompt 治理落地（2026-08）把子 agent 表面收敛为独立声部：子 runtime 的
+system prompt 从复用完整 react profile 改为常驻 explorer profile
+（`core/prompts/catalog.py` 的 EXPLORER_* 层：身份/只读边界/方法/汇报规则 + 共享
+安全红线），原 user message 里的 spec 前导升入该 profile，逐次消息只剩 TASK 与
+OUTPUT CONTRACT——§6 的「最小背景禀赋」由此机制化：指令带只保留环境事实（无
+shell 块）与项目 AGENTS.md，`memory_enabled=False`/`skills_enabled=False` 裁掉
+memory 与 skills（manifest 与 skill 工具同门同灭），task 系工具按名裁掉。同时全
+系统的工具指导层改为按各表面实际列出的工具名条件注入
+（`first_party_tool_instruction_sources`），被 `tool_selection` 裁掉的工具其指导
+随之消失——能力诚实从约定变成机制，受益方不限于子 agent。

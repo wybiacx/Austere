@@ -95,10 +95,11 @@ from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.skills import SkillRegistry, builtin_skills_root
+from austere.core.tools.assembly.instructions import TASK_TOOL_NAMES
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.provider import ToolProvider
+from austere.core.tools.contracts.provider import RiskLevel, ToolProvider
 from austere.core.tools.contracts.result import (
     ToolResult,
     ToolTermination,
@@ -113,6 +114,7 @@ from austere.core.tools.flow.safety_review import (
     CommandSafetyReviewer,
 )
 from austere.core.tools.implementations.shell import background as shell_background
+from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -159,12 +161,24 @@ class AgentRuntimeV2:
     # explicit approval="auto" auto-approves before the callback, executing
     # the plan unreviewed — the configured full-auto semantics.)
     plan_mode_tool: bool = True
+    # Resident prompt profile for the main (non-plan) surface. "react" is the
+    # interactive engineering assistant; "explorer" is the read-only
+    # exploration subagent (see prompts/profiles.explorer_profile). Plan mode
+    # stays the only switched profile — this field selects a runtime's
+    # resident identity, it never switches within a session.
+    prompt_profile: Literal["react", "explorer"] = "react"
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
     autosave: bool = False
     run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
     memory_enabled: bool = True
     memory_root: str | Path | None = None
+    # Skills surface: gates the skill tool registration AND the Available
+    # Skills manifest layer together (same-birth-same-death — a manifest
+    # without the tool, or the tool without the manifest, would each be a
+    # capability lie). Subagent runtimes disable it: skill bodies routinely
+    # instruct write/execute actions a read-only surface cannot perform.
+    skills_enabled: bool = True
     run_store: RunStore | None = None
     tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
@@ -246,6 +260,7 @@ class AgentRuntimeV2:
     _lost_subagent_notice: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
+        self._validate_explorer_surface()
         self._instruction_cwd_path = (
             (Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd())
             .expanduser()
@@ -776,8 +791,62 @@ class AgentRuntimeV2:
     def _snapshot_metadata(self) -> GraphMetadata:
         return instructions_mod.snapshot_metadata(self)
 
+    def _validate_explorer_surface(self) -> None:
+        """Fail closed on prompt/surface contradictions, at the constructor.
+
+        The explorer profile claims a read-only, spawnless surface. Risk
+        subsetting alone cannot honor that claim: the plan-drafting tools
+        are SAFE and selection-exempt (write_plan is a write path once plan
+        mode is entered), the skill/task tools are SAFE, and bash_output is
+        READS_FS. Enforced here — not only in the headless factory — so a
+        directly constructed runtime cannot bypass it. Same
+        fail-instead-of-degrade posture as an explicit ``--tool-mode
+        sandbox`` without a backend."""
+        if self.prompt_profile != "explorer":
+            return
+        problems: list[str] = []
+        selection = self.tool_selection
+        if (
+            selection is None
+            or selection.allow_risks is None
+            or not selection.allow_risks <= {RiskLevel.SAFE, RiskLevel.READS_FS}
+        ):
+            problems.append("a tool_selection whose allow_risks is a subset of {SAFE, READS_FS}")
+        else:
+            stray = [
+                name
+                for name, risk in (
+                    ("bash_output", RiskLevel.READS_FS),
+                    *((task_name, RiskLevel.SAFE) for task_name in sorted(TASK_TOOL_NAMES)),
+                )
+                if selection.allows_name_risk(name, risk)
+            ]
+            if stray:
+                problems.append(f"a tool_selection that removes {', '.join(stray)}")
+        if self.plan_mode_tool:
+            problems.append("plan_mode_tool=False (the selection-exempt plan-drafting tools are a write path)")
+        if self.memory_enabled:
+            problems.append("memory_enabled=False")
+        if self.skills_enabled:
+            problems.append("skills_enabled=False")
+        if self.subagent_executor is not None:
+            problems.append("no subagent_executor (nesting stays structurally capped)")
+        if problems:
+            raise ValueError(
+                "prompt_profile='explorer' claims a read-only, spawnless surface and requires: "
+                + "; ".join(problems)
+            )
+
     def _execution_tools_enabled(self) -> bool:
-        return True
+        # Predicted from the static selection (bash/shell register with
+        # RUNS_CODE and FilteredToolProvider filters on static risk), so the
+        # environment instruction's shell facts follow the actual listing —
+        # a read-only tool_selection surface must not describe a shell
+        # environment it cannot touch. Callable before start(): needs no
+        # executor, matching the __post_init__ bundle-resolve timing.
+        if self.tool_selection is None or self.tool_selection.is_empty():
+            return True
+        return self.tool_selection.allows_name_risk(execution_tool_name(), RiskLevel.RUNS_CODE)
 
     def _effective_tool_mode(self) -> str:
         return self.mcp_mode or self.tool_mode

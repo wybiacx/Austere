@@ -57,13 +57,14 @@ from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel, ToolPlanning
 from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult, ToolResultOutput, ToolTerminationKind
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.flow.policy import PolicyDecision, PolicyResult
 from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES
 from austere.core.tools.implementations.user_question import ASK_USER_QUESTION_TOOL
+from austere.core.tools.providers.filtered import FilteredToolProvider, ToolSelection
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 from tests.llm_helpers import llm_from_dict, llm_text
@@ -559,6 +560,40 @@ def test_reload_skills_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path
     assert "changed mid-run" not in rendered
 
 
+@pytest.mark.asyncio
+async def test_runtime_v2_skills_disabled_drops_manifest_and_tool_together(monkeypatch, tmp_path):
+    # skills_enabled=False must remove BOTH the Available Skills manifest and
+    # the skill tool (a manifest without the tool, or the tool without the
+    # manifest, would each be a capability lie).
+    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
+    skill_dir = tmp_path / ".austere" / "skills" / "project-skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: project-skill\ndescription: should stay invisible\n---\nUse it.\n",
+        encoding="utf-8",
+    )
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        tool_mode="host",
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        skills_enabled=False,
+    )
+
+    assert "instructions.skills" not in {layer.name for layer in runtime.instruction_layers}
+    runtime.reload_skills()
+    assert "instructions.skills" not in {layer.name for layer in runtime.instruction_layers}
+
+    await runtime.start(approval_callback=None)
+    assert "skill" not in {definition.name for definition in runtime.provider.list()}
+
+
 def test_reload_skills_after_resume_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
@@ -661,7 +696,41 @@ def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
     assert "shell env: sensitive values filtered" in rendered
 
 
-def test_runtime_v2_injects_shared_tool_guidance(tmp_path):
+def _guidance_probe_provider(*, skip: frozenset[str] = frozenset()) -> LocalToolProvider:
+    """A provider listing one representative anchor tool per guidance family,
+    mirroring the real tools' static risks and planner listability."""
+    provider = LocalToolProvider()
+
+    async def _noop(**_kwargs) -> ToolResult:
+        return ToolResult(status="ok", text="")
+
+    registrations = (
+        ("read_file", RiskLevel.READS_FS, None),
+        ("git_status", RiskLevel.READS_FS, None),
+        ("ask_user_question", RiskLevel.USER_INPUT, None),
+        ("write_file", RiskLevel.WRITES_FS, None),
+        ("bash", RiskLevel.RUNS_CODE, None),
+        ("web_search", RiskLevel.NETWORK, None),
+        # Task tools are SAFE but planner-unlisted, like the real ones.
+        ("task_create", RiskLevel.SAFE, ToolPlanning(available=False)),
+        # Flag-gated tools whose guidance must also follow the listing.
+        ("explore", RiskLevel.READS_FS, None),
+        ("enter_plan_mode", RiskLevel.SAFE, None),
+    )
+    for name, risk, planning in registrations:
+        if name in skip:
+            continue
+        kwargs = {"risk": risk}
+        if planning is not None:
+            kwargs["planning"] = planning
+        provider.register(name, f"{name} probe", {"type": "object", "properties": {}}, _noop, **kwargs)
+    return provider
+
+
+def test_runtime_v2_bundle_carries_no_tool_guidance(tmp_path):
+    # Tool guidance follows each surface's actual tool listing (appended in
+    # build_context_builders); the runtime-owned bundle keeps only
+    # environment/project/memory/skills layers.
     runtime = AgentRuntimeV2(
         llm_config={
             "provider": "chat_completions",
@@ -674,19 +743,22 @@ def test_runtime_v2_injects_shared_tool_guidance(tmp_path):
     )
 
     layer_names = {layer.name for layer in runtime.instruction_layers}
-    assert "instructions.filesystem_read" in layer_names
-    assert "instructions.git_tools" in layer_names
-    assert "instructions.ask_user_question" in layer_names
-    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
-    assert "read_file" in rendered
-    assert "git_status" in rendered
-    # Task-tool guidance is react-only, never in the shared (planner-visible)
-    # layers.
-    assert "instructions.task_tools" not in layer_names
-    assert "task_create" not in rendered
+    assert not any(
+        name in layer_names
+        for name in (
+            "instructions.filesystem_read",
+            "instructions.git_tools",
+            "instructions.ask_user_question",
+            "instructions.filesystem_write",
+            "instructions.shell_execution",
+            "instructions.web_tools",
+            "instructions.task_tools",
+        )
+    )
+    assert "instructions.environment" in layer_names
 
 
-def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(tmp_path):
+def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={
             "provider": "chat_completions",
@@ -698,35 +770,116 @@ def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(
         instruction_cwd=tmp_path,
     )
 
-    # Shared instruction_layers go to the planner; filesystem write, shell,
-    # web, and task tools must be absent because those tools/actions are
-    # denied in plan mode.
-    shared_names = {layer.name for layer in runtime.instruction_layers}
-    assert "instructions.filesystem_write" not in shared_names
-    assert "instructions.shell_execution" not in shared_names
-    assert "instructions.web_tools" not in shared_names
-    assert "instructions.task_tools" not in shared_names
-    # Filesystem read, git, and ask_user_question remain shared.
-    assert "instructions.filesystem_read" in shared_names
-    assert "instructions.git_tools" in shared_names
-    assert "instructions.ask_user_question" in shared_names
-
-    # React context appends write/shell/web/task guidance alongside the shared
-    # layers.
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.executor = ToolExecutor(_guidance_probe_provider())
     llm_context, _compact_context = runtime.build_context_builders()
+
+    # React lists the full probe set, so every guidance family appears.
     react_names = {layer.name for layer in llm_context.react.instruction_layers}
+    assert "instructions.filesystem_read" in react_names
+    assert "instructions.git_tools" in react_names
+    assert "instructions.ask_user_question" in react_names
     assert "instructions.filesystem_write" in react_names
     assert "instructions.shell_execution" in react_names
     assert "instructions.web_tools" in react_names
     assert "instructions.task_tools" in react_names
-    # Plan-mode context keeps only shared layers plus the exit guidance.
+
+    # The planner listing keeps only safe/read-only/user-input tools, so its
+    # guidance shrinks to read/git/ask plus the exit contract.
     plan_names = {layer.name for layer in llm_context.plan.instruction_layers}
+    assert "instructions.filesystem_read" in plan_names
+    assert "instructions.git_tools" in plan_names
+    assert "instructions.ask_user_question" in plan_names
     assert "instructions.filesystem_write" not in plan_names
     assert "instructions.shell_execution" not in plan_names
     assert "instructions.web_tools" not in plan_names
     assert "instructions.task_tools" not in plan_names
     assert "instructions.exit_plan_mode" in plan_names
+
+
+def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
+    # Capability honesty for any tool_selection embedder: a filtered-out tool
+    # takes its usage guidance with it.
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+    )
+
+    selection = ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}))
+    runtime.executor = ToolExecutor(FilteredToolProvider(_guidance_probe_provider(), selection))
+    llm_context, _compact_context = runtime.build_context_builders()
+
+    react_names = {layer.name for layer in llm_context.react.instruction_layers}
+    assert "instructions.filesystem_read" in react_names
+    assert "instructions.git_tools" in react_names
+    assert "instructions.filesystem_write" not in react_names
+    assert "instructions.shell_execution" not in react_names
+    assert "instructions.web_tools" not in react_names
+    assert "instructions.ask_user_question" not in react_names
+
+
+def test_runtime_v2_plan_and_subagent_guidance_follow_listing(tmp_path):
+    # The flag-gated guidance layers (enter_plan_mode, explore) must ALSO
+    # follow the listing: a ToolSelection denying those tools by name takes
+    # their guidance with it, or the model keeps calling absent tools.
+    async def fake_spawn(request, *, on_event=None):  # pragma: no cover - never invoked
+        raise NotImplementedError
+
+    def react_layer_names(selection):
+        runtime = AgentRuntimeV2(
+            llm_config={
+                "provider": "chat_completions",
+                "model_name": "test",
+                "api_key": "not-needed",
+                "base_url": "http://127.0.0.1/v1",
+            },
+            mcp_mode="sandbox",
+            instruction_cwd=tmp_path,
+            tool_selection=selection,
+            subagent_executor=fake_spawn,
+        )
+        provider = _guidance_probe_provider()
+        runtime.executor = ToolExecutor(
+            FilteredToolProvider(provider, selection) if selection is not None else provider
+        )
+        llm_context, _compact_context = runtime.build_context_builders()
+        return {layer.name for layer in llm_context.react.instruction_layers}
+
+    unrestricted = react_layer_names(None)
+    assert "instructions.plan_mode_tool" in unrestricted
+    assert "instructions.subagent_tool" in unrestricted
+
+    denied = react_layer_names(ToolSelection(deny_names=frozenset({"explore", "enter_plan_mode"})))
+    assert "instructions.plan_mode_tool" not in denied
+    assert "instructions.subagent_tool" not in denied
+
+
+def test_runtime_v2_read_only_selection_drops_shell_environment_facts(tmp_path):
+    # A selection without RUNS_CODE cannot list bash/shell, so the environment
+    # layer must not describe a shell environment (capability honesty for any
+    # tool_selection embedder, most importantly the explore subagent runtime).
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="host",
+        instruction_cwd=tmp_path,
+        tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})),
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "first-party tools: enabled" in rendered
+    assert "shell env:" not in rendered
+    assert "workspace paths:" not in rendered
+    assert "Commands start at the workspace root" not in rendered
 
 
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):

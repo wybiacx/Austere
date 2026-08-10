@@ -2,17 +2,12 @@ from __future__ import annotations
 
 SUBAGENT_TOOL_PRIORITY = 65
 
+# Division of labor with the tool description (which owns when-to-use and
+# the call contract: task self-containment, verifiable end state, anchors +
+# Open questions in expected_output): this standing layer keeps only the
+# result-disposal discipline — what to do with an answer once it flows back.
 _SUBAGENT_GUIDANCE = """\
 Exploration delegation (the explore tool is available):
-- Delegating reconnaissance protects your own context window: the subagent
-  burns its context reading files so yours keeps only the conclusions. Prefer
-  it over reading through many files yourself when you need the map, not the
-  raw text.
-- Write `task` as a verifiable end state, not an activity: "list every
-  location that resolves or validates filesystem paths, with file:line", not
-  "investigate path handling".
-- Always demand evidence anchors (file:line) in `expected_output`, sized so
-  you can spot-check the claims without re-reading the files yourself.
 - Spot-check a few returned anchors instead of re-reading everything the
   subagent read — re-reading forfeits the isolation you delegated for.
 - Items under "Open questions" in the result are unconfirmed by definition.

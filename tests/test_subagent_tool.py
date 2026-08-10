@@ -254,13 +254,16 @@ async def test_spawn_cancellation_not_swallowed():
 # --- subagent prompt ------------------------------------------------------
 
 
-def test_render_subagent_prompt_carries_spec_fields():
+def test_render_subagent_prompt_carries_only_per_spawn_spec():
+    # Identity, boundaries, and reporting rules live in the resident explorer
+    # profile (one voice per surface); the per-spawn message is TASK +
+    # OUTPUT CONTRACT alone.
     prompt = render_subagent_prompt(SubagentRequest(task="map the sandbox", expected_output="anchors only"))
-    assert "read-only exploration subagent" in prompt
-    assert "## TASK\nmap the sandbox" in prompt
+    assert prompt.startswith("## TASK\nmap the sandbox")
     assert "## OUTPUT CONTRACT" in prompt
     assert prompt.endswith("anchors only")
-    assert "Open questions" in prompt
+    assert "read-only exploration subagent" not in prompt
+    assert "Open questions" not in prompt
 
 
 # --- background spawn -----------------------------------------------------

@@ -66,11 +66,24 @@ def resolve_subagent_max_concurrent(settings: Settings | None) -> int:
 # (NETWORK), and bash_kill (MANAGES_PROCESS). bash_output must be denied by
 # name: its static risk is READS_FS, but without bash/run_in_background the
 # sub-run has no tasks to read — it would be a dead tool inviting misuse.
-# Denying the spawn tool by name is defensive only; nesting is capped
-# structurally by building the sub-runtime without a subagent executor.
+# The task tools (SAFE) are denied by name too: they track user-visible work
+# units, and an exploration is a single bounded task with no user — four
+# dead schemas inviting misuse. Denying the spawn tool and skill by name is
+# defensive only; both are cut structurally (the sub-runtime is built
+# without a subagent executor and with skills_enabled=False).
 SUBAGENT_TOOL_SELECTION = ToolSelection(
     allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}),
-    deny_names=frozenset({SUBAGENT_TOOL_NAME, "bash_output"}),
+    deny_names=frozenset(
+        {
+            SUBAGENT_TOOL_NAME,
+            "bash_output",
+            "skill",
+            "task_create",
+            "task_list",
+            "task_get",
+            "task_update",
+        }
+    ),
 )
 
 _EXPLORED_LINE_LIMIT = 100
@@ -128,6 +141,17 @@ def build_subagent_spawn_executor(
                 # env_file stays unset: load_dotenv(override=True) would leak
                 # into the parent's process environment.
                 subagent_tool=False,
+                # The explorer resident profile owns the sub-run's identity,
+                # boundaries, and reporting rules; the per-spawn message
+                # carries only TASK + OUTPUT CONTRACT.
+                prompt_profile="explorer",
+                # Minimal background endowment (subagent_design.md §6): the
+                # instruction band keeps environment facts + project
+                # AGENTS.md only. Memory is user-preference context and its
+                # write guidance is unactionable here; skills routinely
+                # instruct write/execute actions a read-only surface denies.
+                memory_enabled=False,
+                skills_enabled=False,
                 # Strict git scope: without it a workspace nested in a larger
                 # repository lets default git calls walk up and expose
                 # sibling content the read-only boundary promises to exclude.

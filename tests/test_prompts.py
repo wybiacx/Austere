@@ -11,6 +11,11 @@ from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
+    EXPLORER_BOUNDARIES_PROMPT,
+    EXPLORER_IDENTITY_PROMPT,
+    EXPLORER_METHOD_PROMPT,
+    EXPLORER_REPORTING_PROMPT,
+    EXPLORER_SAFETY_PROMPT,
     PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
     REACT_DELIVERY_PROMPT,
@@ -22,9 +27,11 @@ from austere.core.prompts.catalog import (
     REACT_TURN_ENDING_PROMPT,
     ROLE_PROMPT,
     RUNTIME_REMINDER_CONTRACT_PROMPT,
+    TRUTH_AND_CONTEXT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
+from austere.core.prompts.profiles import compact_profile, explorer_profile, planner_profile, react_profile
+from austere.core.tools.assembly import first_party_tool_instruction_sources
 from austere.core.tools.implementations.filesystem import (
     filesystem_read_instruction,
     filesystem_write_instruction,
@@ -65,6 +72,64 @@ def test_tool_instruction_sources_keep_stable_names_and_priorities():
         ("filesystem_write", 64),
         ("subagent_tool", 65),
     ]
+
+
+def test_tool_guidance_families_anchor_on_any_member_name():
+    # An allow_names selection can subset a family (rg without read_file,
+    # git_diff without git_status); the family's guidance must still follow
+    # the surviving tools.
+    sources = first_party_tool_instruction_sources({"rg", "git_diff"})
+    assert [source.name for source in sources] == ["filesystem_read", "git_tools"]
+
+
+def test_read_git_guidance_render_only_listed_family_members(monkeypatch):
+    # Per-name rendering: guidance never claims a family member the
+    # selection removed.
+    import austere.core.tools.implementations.filesystem.common as fs_common
+
+    monkeypatch.setattr(fs_common, "_RG_PATH", "/usr/bin/rg")
+    contents = {s.name: s.content for s in first_party_tool_instruction_sources({"read_file", "git_diff"})}
+
+    read_content = contents["filesystem_read"]
+    assert "read_file" in read_content
+    for absent in ("list_directory", "find_files", "rg", "file_info"):
+        assert absent not in read_content
+
+    git_content = contents["git_tools"]
+    assert "git_diff" in git_content
+    for absent in ("git_status", "git_log", "git_show", "git_refs"):
+        assert absent not in git_content
+    # The degradation bullet names only the listed degradable tool.
+    assert "Large git_diff output degrades" in git_content
+
+    # Per-tool behavior bullets follow their tool: the search-preference and
+    # default-exclude bullets return once rg/find_files are listed.
+    full = {
+        s.name: s.content
+        for s in first_party_tool_instruction_sources({"read_file", "find_files", "rg", "bash"})
+    }
+    assert "prefer the `rg` tool" in full["filesystem_read"]
+    assert "find_files skips common noisy directories" in full["filesystem_read"]
+    assert "find_files skips" not in read_content
+
+
+def test_read_git_guidance_drop_shell_wording_without_execution_tools():
+    # Execution-less surfaces (plan mode, the explorer subagent) must not be
+    # pointed at bash/shell fallbacks or approval/sandbox machinery.
+    no_exec = {s.name: s.content for s in first_party_tool_instruction_sources({"read_file", "git_status"})}
+    assert set(no_exec) == {"filesystem_read", "git_tools"}
+    for content in no_exec.values():
+        lowered = content.lower()
+        assert "bash" not in lowered
+        assert "shell" not in lowered
+        assert "sandbox" not in lowered
+        assert "approval" not in lowered
+    # With an execution tool listed, the shell-aware variants return.
+    with_exec = {
+        s.name: s.content for s in first_party_tool_instruction_sources({"read_file", "git_status", "bash"})
+    }
+    assert "bash/shell" in with_exec["git_tools"]
+    assert "bash/shell" in with_exec["filesystem_read"]
 
 
 def test_prompt_profile_layer_order_is_stable_by_priority_then_definition_order():
@@ -136,6 +201,42 @@ def test_react_profile_keeps_split_layer_order_available():
     ]
 
 
+def test_explorer_profile_keeps_split_layer_order_available():
+    assembler = PromptAssembler(explorer_profile())
+
+    assert [layer.name for layer in assembler.ordered_layers()] == [
+        "explorer.identity",
+        "explorer.truth",
+        "explorer.boundaries",
+        "explorer.method",
+        "explorer.runtime_reminders",
+        "explorer.reporting",
+        "explorer.safety",
+    ]
+    assert [
+        (message.role, llm_text(message)) for message in assembler.render_profile_messages(merge_adjacent_roles=False)
+    ] == [
+        ("system", EXPLORER_IDENTITY_PROMPT),
+        ("system", TRUTH_AND_CONTEXT_PROMPT),
+        ("system", EXPLORER_BOUNDARIES_PROMPT),
+        ("system", EXPLORER_METHOD_PROMPT),
+        ("system", RUNTIME_REMINDER_CONTRACT_PROMPT),
+        ("system", EXPLORER_REPORTING_PROMPT),
+        ("system", EXPLORER_SAFETY_PROMPT),
+    ]
+
+
+def test_explorer_profile_reuses_shared_fragments_verbatim():
+    # Safety red lines are single shared fragments (concept integrity): the
+    # explorer safety body must be exactly the react safety layer's tail, and
+    # the truth block is the same constant the planner prompt embeds.
+    explorer_safety_body = EXPLORER_SAFETY_PROMPT.split("Safety:\n", 1)[1]
+    assert explorer_safety_body in REACT_SAFETY_PROMPT
+    assert TRUTH_AND_CONTEXT_PROMPT in PLAN_SYSTEM_PROMPT
+    # The language rule for the answer lives in the reporting layer.
+    assert "main language of the TASK text" in EXPLORER_REPORTING_PROMPT
+
+
 def test_prompt_assembler_orders_extra_layers_with_profile_layers():
     extra = (
         PromptLayer(
@@ -183,10 +284,14 @@ def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
         PromptAssembler(planner_profile()).render_profile_messages(extra_layers=runtime_only.layers)
     )
 
-    assert set(counts) == {"react", "planner", "compact"}
+    assert set(counts) == {"react", "planner", "explorer", "compact"}
     assert all(isinstance(tokens, int) and tokens > 0 for tokens in counts.values())
     assert counts["react"] > counts["compact"]
     assert counts["planner"] > counts["compact"]
+    # The explorer subagent surface is a per-spawn cold-start fixed cost, so
+    # it must stay well below the react surface (soft relation, no frozen
+    # thresholds).
+    assert counts["explorer"] < counts["react"]
     assert counts["react"] > react_without_tool_instructions
     assert counts["planner"] > planner_without_tool_instructions
 
