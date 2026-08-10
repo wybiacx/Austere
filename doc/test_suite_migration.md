@@ -125,7 +125,7 @@ tests/
 | 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 已完成 | 99 个 items 守恒，定向、全套和 Ruff 通过 |
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 已完成 | 74 个 items 守恒，定向、全套和 Ruff 通过 |
 | 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 已完成 | 84 个 items 守恒，定向、全套和 Ruff 通过 |
-| 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 待开始 | 平台条件保持，定向和全套验证通过 |
+| 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 已完成 | 152 个 items 与全部平台条件守恒，定向、全套和 Ruff 通过 |
 | 10 | 将剩余平铺小测试按主要模块迁入最终目录 | 待开始 | `tests/` 顶层不再保留模块归属明确的测试 |
 | 11 | 整理跨模块 integration 测试和共享 helper | 待开始 | 无不必要抽象或共享可变状态 |
 | 12 | 最终结构、命名、收集结果和文档收尾 | 待开始 | 全套和 Ruff 通过，迁移记录完整 |
@@ -354,6 +354,29 @@ tests/
 - 偏差：无归属或范围偏差。
 - 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。`tests/` 顶层仍有 `tests/test_history_metadata.py`（14 测试）与 `tests/test_m1_orchestration_context.py`（2 测试）两个 context / orchestration 归属明确的小文件，按阶段划分留给阶段 10；`tests/core/context/test_full_history_builder.py` 当前只有 1 个测试，是否与其他 builder 文件合并留待阶段 11 决定。
 - 下一阶段：阶段 9，拆分 `tests/test_bash_server.py`（1373 行）与 `tests/test_shell_sandbox.py`（1369 行），迁入 `tests/core/tools/`；计划必须显式验收两个文件里的平台条件分支保持不变。
+
+### 阶段 9：bash server 与 sandbox 测试模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分 `tests/test_bash_server.py` 与 `tests/test_shell_sandbox.py`；未触碰 `tests/test_shell_server.py`、`tests/test_bash_approval_prefixes.py`、`tests/test_command_risk.py` 或其他平铺测试，未改测试逻辑，未新增或修改任何 `conftest.py`，未新建测试子目录，未改产品源码。
+- 执行基线：提交 `e1914459`，分支 `feat/sub_agent`，开始时工作区干净；`test_bash_server.py` 1373 行、64 个顶层测试、6 个 helper、1 个 autouse fixture、78 items；`test_shell_sandbox.py` 1369 行、73 个顶层测试、13 个 helper/常量、1 个 autouse fixture、74 items；阶段合计 137 个顶层测试、19 个 helper/常量、2 个 fixture（共 158 个顶层定义）、152 items，全仓 2309 个 items。
+- 修改文件：删除 2 个原测试文件；新增 `tests/core/tools/` 下 7 个 `test_bash_*.py` 与 8 个 `test_sandbox_*.py`，以及 `tests/helpers/` 下 2 个共享 helper 模块；更新本台账。
+- 目标归属：bash 侧按 env 装配（9）、命令安全（8）、进程与流式执行（10）、后台任务（12）、`bash_output` 等待与取消（8）、输出解码与回车归一（10）、sandbox denial（7）分 7 个文件；sandbox 侧按 Seatbelt profile（5）、bwrap argv（4）、backend 选择与 probe（3）、facade 装配（10）、真实沙箱执行（10）、git metadata 只读覆盖（12）、symlink `.git` 守卫（7）、extra writable roots（22）分 8 个文件。
+- Autouse fixture 处理（本阶段与阶段 1–8 的关键差异）：两个原文件各带一个**同名但实现不同**的 module-level autouse fixture `reset_bash_server_state`——bash 版 teardown 清空 `background.set_task_exit_listener(None)`，sandbox 版 teardown 重新 `bash_server.configure(...)`。批准的处理方式是平铺 + 每个新文件逐字节复制：bash 侧 7 份、sandbox 侧 8 份，共 15 份，每份与原定义逐字节一致。理由：（1）放进 `tests/core/tools/conftest.py` 会让该目录 15 个既有工具测试也被 autouse 影响，改变既有隔离语义；（2）新建 `tests/core/tools/shell/`、`sandbox/` 子目录并各配 conftest 虽可零重复，但会新增目录层级，且目录级 autouse 会限制阶段 10 的 `test_shell_server.py` / `test_bash_approval_prefixes.py` / `test_command_risk.py` 落位；（3）抽进 `tests/helpers/` 后 import 不可行——被 import 的 fixture 名在模块体内未被使用，Ruff 的 F401 会直接删掉它并静默失去隔离；（4）仓库现有惯例本就是每个 shell 测试模块自带一份 reset fixture（`test_shell_server.py` 另有自己的 `reset_shell_server_state`）。生成器以「每个新测试文件的 fixture 数 == 1」做硬断言，落盘后复核 15 个文件各 1 份。
+- Helper 结果：19 个原顶层 helper/常量全部有唯一归属。10 个进入 `tests/helpers/` 的 2 个窄模块——`bash_server.py` 收 `_run_context_token`（5 消费者，跨 background 与 wait）、`_start_background_task_as`（3，跨两文件）、`_background_task_id`（9，跨 wait 与 decoding）；`shell_sandbox.py` 收 `_FakeBackend`（3）、`_RecordingBackend`（11，跨 4 个文件）、`_BACKEND`、`requires_sandbox`（17，跨 4 个文件）、`_text`（6，跨 4 个文件）、`_SymlinkBlindBackend`（4，跨两文件）、`_symlinked_git_workspace`（6，跨两文件）。其余 9 个随唯一消费文件移动：`_canceled_context_token`、`_ExitAfterReadProc`、`_PassthroughBackend`、`_CompletedFakeProc`、`requires_git`、`_make_repo`、`_commit_count`、`_SymlinkProtectingBackend`、`_non_scratch_host_dir`。没有共享可变状态，没有测试模块互相导入。
+- 一处继承方向与阶段 5 相反的判断：`_SymlinkProtectingBackend` 只有 1 个消费者因而本地化，它继承共享模块里的 `_RecordingBackend`——本地类 import 共享基类不构成测试模块互相导入，因此不需要像阶段 5 的 `PromptingReplUI` 那样上提。
+- 等价性检查：137 个完整 decorated test definitions 与 19 个 helper/常量 definitions（合计 156 个唯一定义）与迁移前源码逐字节一致，以 `(名称, 源码)` 多重集比较无差异；两个 fixture 按源码文本区分（不按同名合并），bash 版恰好出现 7 次、sandbox 版恰好出现 8 次，与目标文件数一致。归一化模块前缀后的 152 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 平台条件核对（台账在阶段 8 记录里要求的显式验收项）：迁移后逐条重新统计，与基线完全一致——`skipif(sys.platform == "win32")` 共 31 个，按 reason 文案分别是 `POSIX bash background test` ×22、`POSIX bash test` ×4、`preexec_fn not supported on Windows` ×3、`workspace root detection differs on Windows` ×1、`POSIX bash foreground test` ×1（reason 字符串逐字节保留）；另有 `sys.platform != "darwin"` ×1、`POSIX /etc path semantics` ×1、`os.path.realpath("/etc") == "/etc"` ×1；`@requires_sandbox` ×17、`@requires_git` ×5；3 处 parametrize（`sandbox` ×6、`stderr` ×10、`missing` ×2）与 1 处 `@pytest.mark.asyncio` 原样保留。
+- 一处收集期求值时机的变化：`_BACKEND = select_backend()` 与由它派生的 `requires_sandbox` 原本在 `test_shell_sandbox.py` 导入时求值一次，迁入 `tests/helpers/shell_sandbox.py` 后改为首个消费模块导入该 helper 时求值一次。`select_backend()` 是纯主机探测，取值与 skip 判定不变；`requires_git`（`__import__("shutil").which("git")`）本地化到 git metadata 文件，求值时机不变。
+- 文件规模：最大新测试文件为 `tests/core/tools/test_sandbox_extra_writable_roots.py`，共 411 行；15 个测试文件和 2 个 helper 文件全部低于 800 行。
+- 独立验证：15 个新测试文件均单独收集和执行通过，单独运行合计 152 项。
+- 联合验证：阶段文件 `152 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 在生成后自动修复 274 处问题，全部是删除各新文件从原 import 块继承的冗余 import 以及重排 import 顺序；15 份 fixture 是文件内定义而非 import，不在 F401 作用范围内，落盘后复核每个文件仍恰好 1 份，且 156 个唯一定义指纹与基线完全一致。
+- 偏差：无归属或范围偏差。
+- 遗留风险：本阶段在 macOS（有 Seatbelt backend）上完成，152 项全部实际执行、0 skip；因此 31 个 `win32` skip 分支、`sys.platform != "darwin"` 分支、无 backend 主机的 `requires_sandbox` skip 路径和无 git 主机的 `requires_git` skip 路径均未在对应平台复验，全仓 3 个既有 skip 同样未在其他平台验证。`tests/` 顶层仍有 `tests/test_shell_server.py`（337 行、17 测试，自带 `reset_shell_server_state` autouse fixture）、`tests/test_bash_approval_prefixes.py`（225 行）、`tests/test_command_risk.py`（312 行）三个 shell/tools 归属明确的小文件，均在 800 行阈值以下，留给阶段 10；本阶段刻意没有为它们建立目录级 conftest，落位不受限。
+- 下一阶段：阶段 10，盘点并迁移 `tests/` 顶层剩余的平铺小测试，使顶层不再保留模块归属明确的测试；盘点时需一并明确 `tests/test_plan_mode.py`（1236 行）、`test_sdk_api.py`（1032 行）、`test_settings_file.py`（1012 行）、`test_rollback.py`（943 行）、`test_git_tools.py`（844 行）这些超阈值文件的处置。
 
 ## 后续阶段记录模板
 
