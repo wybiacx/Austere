@@ -25,7 +25,8 @@ from austere.tui.theme import GLYPHS
 # Keeping unknown names raw guarantees an injective, unambiguous mapping. The
 # LLM-facing tool name is untouched — this is a terminal-display transform only.
 # Debug listings (/tools, /history) intentionally show the raw registered name.
-# tests/tui/test_tool_renderers.py asserts every registered renderer is mapped.
+# tests/tui/test_tool_renderers_registry.py asserts every registered renderer
+# is mapped.
 _TOOL_DISPLAY_NAMES = {
     # filesystem
     "read_file": "Read",

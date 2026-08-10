@@ -119,7 +119,8 @@ tests/
 | 1 | 拆分综合工具测试，迁入 `tests/core/tools/`、`resources/`、`artifacts/`、`persistence/`、`integration/` 等最终目录 | 已完成 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
 | 2 | 拆分综合 runtime 测试，迁入 `tests/app/`、`tests/core/runtime/`、`orchestration/` 等目录 | 已完成 | 101 个 items 守恒，定向、全套和 Ruff 通过 |
 | 3 | 拆分 runtime reminder 测试，迁入 `tests/app/` 与 `tests/core/context/` 等目录 | 已完成 | 85 个 items 守恒，定向、全套和 Ruff 通过 |
-| 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 待开始 | TUI fixture 语义不变，TUI 与全套验证通过 |
+| 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 233 个 items 守恒，定向、全套和 Ruff 通过 |
+| 4B | 拆分 TUI approval 和 input app 大文件，保持在 `tests/tui/` 下形成内聚文件 | 待开始 | 本阶段 manifest 守恒，收集期 skip 名单语义不变 |
 | 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
@@ -130,6 +131,12 @@ tests/
 | 12 | 最终结构、命名、收集结果和文档收尾 | 待开始 | 全套和 Ruff 通过，迁移记录完整 |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
+
+阶段 4B 是在阶段 4 计划期间追加的新行，原因记录如下：盘点 `tests/tui/` 时确认
+`test_approval.py`（1235 行、52 items）和 `test_input_app.py`（1239 行、81 items）
+同样超过 800 行审查阈值，需要拆分；但把它们并入阶段 4 会让单个阶段达到 366 items，
+明显偏离阶段 1–3（177/101/85 items）的规模节奏，削弱独立验收和回归定位能力。因此
+新增编号 4B 单独执行，阶段 5–12 的编号和范围保持不变。
 
 ## 阶段记录
 
@@ -209,6 +216,29 @@ tests/
 - 偏差：批准计划最初将 `_append_user_text` 归为 subagent recovery 文件本地 helper；实施前引用检查确认 rollback 测试也消费该 helper，因此将其与其他跨 subagent 文件 helper 一并迁入 `tests/helpers/runtime_subagent_reminders.py`，避免重复定义或测试模块互相导入。测试归属和阶段范围无其他偏差。
 - 遗留风险：本阶段在 macOS 上完成；阶段测试没有平台 skip，但 `os.name` 的 Windows 运行期分支未在 Windows 上补跑，全仓 20 个既有平台 skip 未在其他平台验证。
 - 下一阶段：规划并拆分 TUI events 和 tool renderer 大文件，在 `tests/tui/` 下形成内聚测试文件。
+
+### 阶段 4：TUI events 与 tool renderer 测试模块化拆分
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：只拆分 `tests/tui/test_events.py` 与 `tests/tui/test_tool_renderers.py`；未触碰 `test_approval.py`、`test_input_app.py` 或其他 TUI 测试，未改变任何测试逻辑。
+- 执行基线：提交 `78db7aa9`，分支 `feat/sub_agent`，开始时工作区干净；`test_events.py` 2301 行、109 个顶层测试、8 个顶层 helper/常量、115 个 pytest items（3 处 parametrize 各 3 例）；`test_tool_renderers.py` 1815 行、118 个顶层测试、4 个顶层 helper/常量、118 个 items；阶段合计 233 items，全仓 2309 个 items。
+- 修改文件：删除 2 个原综合测试文件；新增 `tests/tui/` 下 11 个 `test_events_*.py` 与 12 个 `test_tool_renderers_*.py`、`tests/helpers/` 下 2 个共享 helper 模块；修改 `austere/tui/layout.py` 1 处注释；更新本台账。
+- 目标归属：events 的 109 个测试按流式与运行生命周期、工具调用与输出流、提交块与 bullet、只读批次、调用行标签与路径显示、完成结果与抑制、策略与安全审查、合并块、后台与 explore 块、通知、间距共 11 个文件；tool_renderers 的 118 个测试按注册表与通用回退、文件读取、write_file、update_file、review diff、bash 审批、bash 结果、工具类小工具、web、plan/skill、task 与 ask_user_question、explore 共 12 个文件。全部留在 `tests/tui/`，`tests/tui/conftest.py` 的 fixture 与 Windows skip 名单未改动。
+- 两处按“主要被测行为”而非原文件顺序的归属判断：`test_plan_phase_reads_fold_into_one_2b_line` 虽位于原文件 `plan phase spacing` 分节，但断言的是只读批次折叠为一行 2b，归入 read-only batch 文件；`test_pre_background_run_replay_keeps_merged_block_and_bullet` 断言 explore 回放仍是合并块加 bullet，归入 background blocks 文件。两个原分节 banner 注释因所辖测试被拆散而未随迁。
+- Helper 结果：12 个原顶层 helper/常量定义全部有唯一归属。`_event`、`_bullet_triplet` 进 `tests/helpers/tui_events.py`，`_render_to_text`、`_syntax_blocks` 进 `tests/helpers/tui_tool_renderers.py`，四者都是无状态纯函数；`_complete_bash`、`_stream_then_complete_bash`、`_background_notified_event`、`_explore_ctx` 随唯一消费文件移动；`_UPDATE_SUMMARY`/`_UPDATE_DIFF`（含其上方 3 行说明注释）随 result suppression 文件；`_MARGIN` 按 `tests/tui/` 既有惯例在需要它的 2 个文件内各自定义。没有共享可变状态，没有测试模块互相导入。
+- 等价性检查：227 个完整 decorated test definitions 与 12 个 helper/常量 definitions（合计 239 个定义）与迁移前源码逐字节一致；归一化模块前缀后的 233 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 收集条件：3 处 parametrize（policy deny 显示名 ×3、safety verdict ×3、turn outcome ×3）原样保留，展开后阶段仍为 233 items；本阶段测试无 async、skip、xfail 或收集期平台条件。
+- 文件规模：最大新测试文件为 read-only batch 测试，共 356 行；23 个测试文件和 2 个 helper 文件全部低于 800 行。
+- 独立验证：23 个新测试文件均单独收集和执行通过，单独运行合计 233 项。
+- 联合验证：阶段文件 `233 passed`；`tests/tui` 目录 `576 passed, 3 skipped`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。为排除 skip 数与阶段 1–3 记录（20 skipped）的差异来自本次改动，同日在 `78db7aa9` 上用临时 worktree 复跑基线，同样是 `2306 passed, 3 skipped`；差异属于早期运行的环境漂移，与本阶段无关。临时 worktree 已删除。
+- 静态检查：`uv run ruff check .` 通过。Ruff 在生成后删除和排序了从原综合 import 块继承的 332 处冗余 import 项。
+- 产品源码改动：仅 `austere/tui/layout.py` 中指向被删除测试文件的 1 处注释改为指向 `tests/tui/test_tool_renderers_registry.py`，无行为变化。测试内作为命令字符串出现的 `"tests/tui/test_events.py "` 属于测试数据，保持原样。
+- 已处理问题：Ruff 的 F811 自动修复删除了 `test_web_search_shows_and_clears_live_shimmer` 与 `test_web_fetch_live_shimmer_shows_domain` 函数内的 `import austere.tui.display as v2_display`（新文件继承的模块级同名导入使其成为重复定义）。为保持测试定义逐字节不变且不引入 lint suppression，改为删除该文件不再需要的模块级 `v2_display` 导入并还原两处函数内导入，随后指纹比对全部一致。
+- 偏差：无归属或范围偏差。按批准在总体阶段表中追加阶段 4B 行（原因见“总体阶段”节），阶段 5–12 编号不变。
+- 遗留风险：本阶段在 macOS 上完成，`test_shorten_display_path_relativizes_windows_*` 等测试的 Windows 运行期分支未在 Windows 上补跑；`test_display_tool_name_*` 的被测符号在 `austere/tui/layout.py`，本阶段随渲染器注册表文件归属，是否与既有 `tests/tui/test_layout.py` 合并留待阶段 10/11 决定。
+- 下一阶段：阶段 4B，拆分 `tests/tui/test_approval.py`（52 items）与 `tests/tui/test_input_app.py`（81 items）；计划必须显式验收 `tests/tui/conftest.py::pytest_collection_modifyitems` 的 Windows skip 名单（17 个测试名全部来自 `test_input_app.py`，按测试名而非文件匹配）语义不变。
 
 ## 后续阶段记录模板
 

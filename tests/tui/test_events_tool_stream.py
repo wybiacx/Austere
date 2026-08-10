@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+from austere.core.runtime.event import EventKind
+from austere.tui import display as v2_display
+from austere.tui import events as events_module
+from austere.tui.events import on_event_v2
+from tests.helpers.tui_events import _event
+
+
+def test_tool_call_started_hides_display_and_defers_until_policy(recording_console):
+    # A SAFE tool resolves to "allow" and flushes its held call block there;
+    # write/execution tools stay held for their merged completion instead.
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="calculator",
+            arguments={"expression": "1+1"},
+        )
+    )
+    assert v2_display.get_display().mode == "idle"
+    # The call block waits for the authorization outcome.
+    assert "Calculator" not in recording_console.export_text()
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
+    out = recording_console.export_text()
+    assert "Calculator" in out
+    assert "1+1" in out
+
+
+def test_task_tools_render_nothing_on_ok(recording_console):
+    # Task tools surface in the pinned live task panel, so a successful call
+    # leaves no trace in the transcript at all.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="task_update",
+            arguments={"taskId": "2", "status": "in_progress"},
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="task_update",
+            arguments={"taskId": "2", "status": "in_progress"},
+            status="ok",
+            text="[2] 设计数据库 schema (in_progress)\ndescription: 设计字段\nblocks: ['3']",
+            provider_metadata={"tasks": [{"id": "2", "status": "in_progress", "subject": "设计数据库 schema"}]},
+        )
+    )
+    assert recording_console.export_text() == ""
+
+
+def test_task_tool_errors_still_reach_the_transcript(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="task_update",
+            arguments={"taskId": "99"},
+            status="error",
+            text="Error: unknown task id 99",
+        )
+    )
+    out = recording_console.export_text()
+    assert "TaskUpdate" in out
+    assert "unknown task id 99" in out
+
+
+def test_tool_call_started_prefers_display_arguments(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="mystery_tool",
+            arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash.txt"},
+            display_arguments={"file_path": "austere://tool-output/bash.txt"},
+        )
+    )
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="mystery_tool"))
+
+    out = recording_console.export_text()
+    assert "austere://tool-output/bash.txt" in out
+    assert "/tmp/runs/run_1/tool_outputs/bash.txt" not in out
+
+
+def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="read_file",
+            arguments={"file_path": "x.py"},
+            status="ok",
+            text="file contents",
+        )
+    )
+    out = recording_console.export_text()
+    assert "file contents" not in out
+
+
+def test_tool_output_delta_renders_latest_lines(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            stream="stdout",
+            text="".join(f"line {index}\n" for index in range(1, 13)),
+            sequence=1,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert out == ""
+    assert v2_display.get_display().mode == "tool_output"
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+    assert window.omitted == 0
+    assert [line for _stream, line in window.lines] == [f"line {index}" for index in range(1, 13)]
+
+    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
+    # head + ⎿ branch (omitted notice + 4 output lines); no blank line, no │ rail.
+    # The omitted notice is extra chrome, not one of the 4 body lines: the head
+    # promises "latest 4 lines" and exactly 4 output lines are shown.
+    assert len(lines) == 6
+    assert "Bash · output · latest 4 lines" in rendered
+    assert "⎿ ... earlier output omitted" in rendered
+    assert "│" not in rendered
+    assert "line 8" not in rendered
+    assert "line 9" in rendered
+    assert "line 12" in rendered
+
+
+def test_tool_output_delta_marks_stderr(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            stream="stderr",
+            text="warning\n",
+            sequence=1,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert out == ""
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+    assert window.lines == [("stderr", "warning")]
+
+
+def test_streamed_tool_completion_does_not_repeat_full_output(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            stream="stdout",
+            text="hello\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            arguments={"command": "echo hello"},
+            status="ok",
+            text="hello\n[exit code: 0]",
+            duration_ms=12,
+        )
+    )
+
+    out = recording_console.export_text()
+    # The completion is ONE merged block: exit + duration on the command head,
+    # command above the streamed tail, no separate `Bash · output` neighbor.
+    assert "Bash · exit 0 · 12ms" in out
+    assert "echo hello" in out
+    assert "⎿ hello" in out
+    assert "│" not in out
+    assert "Bash · output" not in out
+    assert "latest 10 lines" not in out
+    assert out.count("Bash") == 1
+    # Command and streamed tail each show once (the command contains "hello" too).
+    assert out.count("hello") == 2
+    assert "invocation:invocation_1" not in events_module._tool_output_windows
+
+
+def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_2",
+            tool_call_id="call_2",
+            stream="stdout",
+            text="boom\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_2",
+            tool_call_id="call_2",
+            arguments={"command": "false"},
+            status="ok",
+            text="boom\n[exit code: 1]",
+            duration_ms=5,
+        )
+    )
+    out = recording_console.export_text()
+    # A non-zero exit folded into the merged head reads as "error", never "ok".
+    assert "Bash · error · exit 1 · 5ms" in out
+    assert "false" in out
+    assert "⎿ boom" in out
+    assert "│" not in out
+    assert out.count("Bash") == 1
+
+
+def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
+    window = events_module._ToolOutputWindow(name="bash", lines=[("stdout", "x" * 1000)])
+
+    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
+
+    # head + ⎿ omitted notice + 4 wrapped body lines = 6 total (no blank, no │).
+    assert len(lines) == 6
+    assert "Bash · output · latest 4 lines" in rendered
+    assert "⎿ ... earlier output omitted" in rendered
+    assert "│" not in rendered
+
+
+def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
+    window = events_module._ToolOutputWindow(
+        name="bash",
+        lines=[("stdout", f"line {index}") for index in range(500)],
+    )
+    original_render_lines = recording_console.render_lines
+    calls = 0
+
+    def counted_render_lines(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_render_lines(*args, **kwargs)
+
+    monkeypatch.setattr(recording_console, "render_lines", counted_render_lines)
+
+    recording_console.render_lines(events_module._render_tool_output_window(window))
+
+    assert calls < 20
+
+
+def test_tool_output_delta_updates_live_without_scrollback_blocks(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            stream="stdout",
+            text="one\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            stream="stdout",
+            text="two\n",
+            sequence=2,
+        )
+    )
+
+    assert recording_console.export_text() == ""
+    assert v2_display.get_display().mode == "tool_output"
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+    assert window.lines == [("stdout", "one"), ("stdout", "two")]
