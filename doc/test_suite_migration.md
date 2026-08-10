@@ -123,7 +123,7 @@ tests/
 | 4B | 拆分 TUI approval 和 input app 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 133 个 items 守恒，定向、全套和 Ruff 通过 |
 | 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 已完成 | 127 个 items 守恒，定向、全套和 Ruff 通过 |
 | 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 已完成 | 99 个 items 守恒，定向、全套和 Ruff 通过 |
-| 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
+| 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 已完成 | 74 个 items 守恒，定向、全套和 Ruff 通过 |
 | 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 待开始 | 平台条件保持，定向和全套验证通过 |
 | 10 | 将剩余平铺小测试按主要模块迁入最终目录 | 待开始 | `tests/` 顶层不再保留模块归属明确的测试 |
@@ -307,6 +307,29 @@ tests/
 - 偏差：无归属或范围偏差。
 - 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。`doc/provider_adapters_multimodal/plan.md` 是已完成迁移的历史记录，按批准保持原样不改写，其中引用的旧路径映射如下：`tests/test_provider_adapter_phase0_contracts.py` → `tests/core/llm/test_chat_completions_request.py` / `test_chat_completions_serializer.py` / `test_openrouter.py` / `test_messages.py` 与 `tests/core/orchestration/test_llm_node_provider_contract.py` / `test_node_contracts.py`；`tests/test_provider_adapter_phase1.py` → `tests/core/llm/test_anthropic_*.py` 五个文件与 `test_chat_completions_serializer.py` / `test_messages.py`；`tests/test_provider_adapter_phase2.py` → `tests/core/llm/test_chat_completions_serializer.py`、`tests/core/orchestration/test_llm_node_provider_contract.py`、`tests/core/context/test_token_counter.py`；`tests/test_provider_adapter_phase4.py` → `tests/core/llm/` 下 chat_completions / anthropic / openai_responses / capability 共 11 个文件与 `tests/core/orchestration/test_llm_node_provider_contract.py`；该文档第 593 行的定向验证命令应改读 `uv run pytest tests/core/llm`。`tests/core/context/test_token_counter.py` 当前只有 1 个测试，阶段 8 会把 `tests/test_m3_context.py` 的 8 个 TokenCounter 测试追加进同一文件。`tests/` 顶层仍有 `tests/test_llm_retry.py`（10 测试）与 `tests/test_llm_router.py`（5 测试）两个 core/llm 归属明确的小文件，按阶段划分留给阶段 10。
 - 下一阶段：阶段 7，拆分 `tests/test_sqlite_run_store.py`（1574 行、43 测试）与 `tests/test_m5_persistence.py`（876 行、31 测试），迁入 `tests/core/persistence/`。
+
+### 阶段 7：SQLite / persistence 测试模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分 `tests/test_sqlite_run_store.py` 与 `tests/test_m5_persistence.py`；未触碰 `tests/test_persistence_import_hygiene.py`、`tests/test_plan_file_store.py` 或其他平铺测试，未改测试逻辑，未改任何 `conftest.py`，未改产品源码。
+- 执行基线：提交 `6d77e660`，分支 `feat/sub_agent`，开始时工作区干净；`test_sqlite_run_store.py` 1574 行、43 个顶层测试、2 个 helper；`test_m5_persistence.py` 876 行、31 个顶层测试、3 个 helper；阶段合计 74 个顶层测试、5 个 helper（共 79 个顶层定义）、74 items，全仓 2309 个 items。
+- 修改文件：删除 2 个原测试文件；新增 `tests/core/persistence/` 下 11 个测试文件、`tests/app/` 下 1 个、`tests/core/orchestration/` 下 1 个，以及 `tests/helpers/` 下 2 个共享 helper 模块；修改 `doc/v2_current_structure.md` 1 处测试路径引用；更新本台账。目标目录的 `__init__.py` 均已存在，无需新增。
+- 目标归属：`tests/core/persistence/` 收 67 个测试——m5 侧按 snapshot codec（11）、snapshot 事件（8）、snapshot schema 拒绝（3）、file run store（6）分 4 个文件；sqlite 侧按 store 基础（10）、事件（6）、checkpoint（7）、artifact（5）、schema 版本拒绝（6）、tool invocation journal（3）、runtime instructions（2）分 7 个文件。
+- 两处按「主要被测行为」而非原文件归属的判断：`test_sqlite_run_store.py` 里 4 个驱动 `AgentRuntimeV2` 的测试（增量 checkpoint 不走全量 snapshot、autosave 轻量化 step inputs、注入 store + latest workspace 匹配、latest 跳过不支持的 schema）断言的是 runtime 的持久化装配而非 store 本身，按阶段 2 先例迁入 `tests/app/test_runtime_sqlite_store.py`；`test_m5_persistence.py` 里 3 个 async 测试断言 `GraphEngine` 的节点边界恢复、完成不重跑和失败节点重试，迁入 `tests/core/orchestration/test_engine_checkpoint.py`。既有的 `tests/app/test_runtime_persistence.py` 保持零改动。
+- Helper 结果：5 个原顶层 helper 全部有唯一归属。3 个进入 `tests/helpers/` 的 2 个窄模块——`persistence_snapshot.py` 收 m5 的 `_make_run`（12 个消费者，跨 4 个文件），`sqlite_run_store.py` 收 sqlite 的 `_make_run`（29 个消费者，跨 7 个文件）与 `_encoded_user_message`（3 个消费者，跨 2 个文件）；`TextNode` 与 `FailOnceNode` 随唯一消费文件进 `test_engine_checkpoint.py`。没有共享可变状态，没有测试模块互相导入。
+- 两个原文件各有一份同名但不同实现的 `_make_run`（sqlite 版带 `run_id` 参数并构造 SQLite 侧夹具），因此按阶段 5 两份 `_runtime` 的先例分属两个 helper 模块，不跨文件去重；没有任何新文件同时需要两份。
+- 等价性检查：74 个完整 decorated test definitions 与 5 个 helper definitions（合计 79 个定义）与迁移前源码逐字节一致，以 `(名称, 源码)` 多重集比较无差异；归一化模块前缀后的 74 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 收集条件：3 处 `@pytest.mark.asyncio`（全部在 `test_engine_checkpoint.py`）原样保留；两个原文件均无 parametrize、skip、xfail 或收集期平台条件。
+- 文件规模：最大新测试文件为 `tests/core/persistence/test_sqlite_schema_versions.py`，共 295 行；13 个测试文件和 2 个 helper 文件全部低于 800 行。
+- 独立验证：13 个新测试文件均单独收集和执行通过，单独运行合计 74 项。
+- 联合验证：阶段文件 `74 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 在生成后自动修复 542 处问题，全部是删除各新文件从原 import 块继承的冗余 import 以及重排 import 顺序；生成后重新抽取的 79 个定义指纹与基线完全一致，没有出现阶段 4 那种函数内 import 被 F811 误删的情况。
+- 产品源码改动：无。`doc/v2_current_structure.md` 的 `tests/` 树中指向被删除文件的 `test_sqlite_run_store.py` 一行改为 `core/persistence/test_*.py`，无行为变化；整棵 `tests/` 树已因阶段 1–7 累积失真（未列出 `core/`、`app/`、`helpers/`、`integration/` 等目录），全面刷新留给阶段 12。
+- 偏差：无归属或范围偏差。
+- 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。`tests/` 顶层仍有 `tests/test_persistence_import_hygiene.py`（1 测试）与 `tests/test_plan_file_store.py`（7 测试）两个 persistence 归属明确的小文件，按阶段划分留给阶段 10。
+- 下一阶段：阶段 8，拆分 `tests/test_m3_context.py`（1426 行、51 测试）与 `tests/test_context_eviction.py`（626 行、33 测试），迁入 `tests/core/context/`。
 
 ## 后续阶段记录模板
 

@@ -96,7 +96,7 @@ tests/
 ├── test_filesystem_*.py        # filesystem split tests: paths/provider/reads/search/writes/facade
 ├── test_sdk_api.py             # SDK Client/ask tests
 ├── test_llm_router.py          # ModelRouter tests
-├── test_sqlite_run_store.py    # SQLite persistence tests
+├── core/persistence/test_*.py  # snapshot codec / file store / SQLite persistence tests
 ├── test_git_tools.py           # Git read-only tools tests
 ├── test_skills.py              # Skill registry / tool / manifest tests
 └── tui/test_*.py               # TUI tests
