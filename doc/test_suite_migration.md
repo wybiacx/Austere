@@ -117,7 +117,7 @@ tests/
 |---:|---|---|---|
 | 0 | 建立目标目录决策、迁移规则和长期台账 | 已完成 | 目标结构、归属规则和记录模板明确 |
 | 1 | 拆分综合工具测试，迁入 `tests/core/tools/`、`resources/`、`artifacts/`、`persistence/`、`integration/` 等最终目录 | 已完成 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
-| 2 | 拆分综合 runtime 测试，迁入 `tests/app/`、`tests/core/runtime/`、`orchestration/` 等目录 | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
+| 2 | 拆分综合 runtime 测试，迁入 `tests/app/`、`tests/core/runtime/`、`orchestration/` 等目录 | 已完成 | 101 个 items 守恒，定向、全套和 Ruff 通过 |
 | 3 | 拆分 runtime reminder 测试，迁入 `tests/app/` 与 `tests/core/context/` 等目录 | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 待开始 | TUI fixture 语义不变，TUI 与全套验证通过 |
 | 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
@@ -169,6 +169,26 @@ tests/
 - 偏差：无范围或归属偏差；实现过程中只补齐了生成器遗漏的文件头 import。
 - 遗留风险：新增 `tests/__init__.py` 将 tests namespace package 固化为普通 package，当前全套测试已覆盖本仓库导入行为，但外部只加载单个测试文件的非标准调用方式未单独验证。
 - 下一阶段：规划综合 runtime 测试的模块归属和拆分边界。
+
+### 阶段 2：综合 runtime 测试模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：只拆分 `tests/test_runtime_v2.py`；未触碰 runtime reminder、REPL command 或其他平铺测试。
+- 执行基线：提交 `4d9938a7`，分支 `feat/sub_agent`，开始时工作区干净；原文件 3761 行、100 个顶层测试函数、24 个顶层 helper/fake、101 个 pytest items，全仓 2309 个 pytest items。
+- 修改文件：删除原综合测试文件；新增 `tests/app/__init__.py`、`tests/app/` 下 10 个 runtime/runner 测试文件、`tests/core/orchestration/` 下 2 个 node 测试文件，以及 `tests/helpers/` 下 3 个共享 helper 模块；更新本台账。
+- 目标归属：app runtime 与 runner 迁入 10 个文件、共 67 个顶层测试；core orchestration 迁入 2 个文件、共 33 个顶层测试。主要被测行为均在 app runtime/runner 或 orchestration node，因此没有为满足目录名称而强行迁入 `tests/core/runtime/`。
+- Helper 结果：24 个原顶层 helper/fake 全部有唯一归属；`FinalOnlyLLM`、`_make_runtime`、两个 reasoning fake 及两个 recovery helper 共 6 个定义进入 3 个窄共享模块，其余 18 个场景型 fake/helper 随唯一消费文件移动，没有共享可变状态。
+- 等价性检查：100 个完整 decorated test definitions 和 24 个 helper/fake definitions 与迁移前源码逐字节一致；归一化后的 101 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 收集条件：39 个 async 测试均保留 asyncio marker；唯一参数化测试仍按两个 `restore_workspace` 值展开；本阶段没有 skip、xfail 或收集期平台条件。
+- 文件规模：最大新测试文件为 recovery batch controls 测试，共 736 行；全部 12 个测试文件低于 800 行。
+- 独立验证：12 个新测试文件均单独收集和执行通过；参数化展开后合计 101 项。
+- 联合验证：阶段文件 `101 passed`。
+- 全仓验证：`2289 passed, 20 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 在生成后只删除和排序从原综合 import 块继承的冗余 import，没有修改测试定义。
+- 偏差：无。目标测试直接位于 `tests/app/`，没有机械复制 `austere/app/runtime/` 内部目录层级。
+- 遗留风险：本阶段测试在 macOS 上完成；阶段测试本身无平台 skip，全仓 20 个既有平台 skip 未在其他平台补跑。
+- 下一阶段：规划并拆分 `tests/test_runtime_reminders.py`，迁入 `tests/app/` 与 `tests/core/context/` 等主要归属目录。
 
 ## 后续阶段记录模板
 

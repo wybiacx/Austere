@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from austere.app.runtime import AgentRuntimeV2
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
+from austere.core.instructions import InstructionBundle
+from austere.core.persistence import (
+    SQLiteRunStore,
+    SQLiteToolInvocationJournal,
+    snapshot_run,
+)
+from austere.core.runtime.event import EventKind
+from austere.core.runtime.run import Run
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.result import ToolResult, ToolTerminationKind
+from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
+from tests.helpers.runtime_recovery import _runtime_for_sqlite_journal, _save_pending_tool_run
+
+
+def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_unknown")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_unknown:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_unknown",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_unknown")
+
+    restored = runtime.tool_journal.get(invocation_id)
+    assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert len(tool_items) == 1
+    observation = tool_items[0].content
+    assert observation.tool_call_id == "call_1"
+    assert observation.result.status == "error"
+    assert "may have executed" in observation.result.text
+    unknown_event = next(
+        event for event in runtime.run.events if event.kind == EventKind.TOOL_INVOCATION_UNKNOWN
+    )
+    # The durable event carries only the minimal identifier (the command), so
+    # recovery can name the affected target without persisting full arguments.
+    assert unknown_event.payload.get("arguments") == {"command": "touch x"}
+
+def test_unknown_event_arguments_keeps_only_minimal_identifier():
+    from austere.app.runtime.recovery import _unknown_event_arguments
+
+    # Write payloads are stripped to the target path — content never persisted.
+    assert _unknown_event_arguments({"file_path": "a.py", "content": "x" * 10_000}) == {"file_path": "a.py"}
+    assert _unknown_event_arguments(
+        {"file_path": "a.py", "old_string": "y" * 10_000, "new_string": "z" * 10_000}
+    ) == {"file_path": "a.py"}
+    # Commands are normalized and truncated for display.
+    assert _unknown_event_arguments({"command": "  make    test  "}) == {"command": "make test"}
+    assert _unknown_event_arguments({"command": "a" * 200}) == {"command": "a" * 80}
+    # Nothing identifying → empty payload, not an error.
+    assert _unknown_event_arguments({"expression": "2+2"}) == {}
+
+def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_file_runtime", history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="call_1", name="bash", arguments='{"command": "touch x"}')]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(tmp_path / "runs")
+    invocation_id = "run_file_runtime:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_file_runtime",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        instructions=InstructionBundle(),
+        run_store_path=tmp_path / "runs",
+        run_store=store,
+    )
+    runtime.load_run("run_file_runtime")
+
+    assert isinstance(runtime.tool_journal, SQLiteToolInvocationJournal)
+    assert runtime.run.state.pending_tool_calls == []
+    restored = runtime.tool_journal.get(invocation_id)
+    assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert len(tool_items) == 1
+    assert tool_items[0].content.result.termination is not None
+    assert tool_items[0].content.result.termination.kind == ToolTerminationKind.UNKNOWN_AFTER_CRASH
+
+def test_runtime_load_recovers_completed_journal_result_missing_from_memory(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_completed")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_completed:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_completed",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+    journal.record_finished(invocation_id, ToolResult(status="ok", text="created"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_completed")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert len(tool_items) == 1
+    observation = tool_items[0].content
+    assert observation.result.status == "ok"
+    assert observation.result.text == "created"
+    assert tool_items[0].metadata.recovered_from_journal is True
+
+def test_runtime_load_keeps_planned_unstarted_invocation_pending(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_planned")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_planned:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_planned",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_planned")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
+    assert list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)) == []
