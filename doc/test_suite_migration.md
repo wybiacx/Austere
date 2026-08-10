@@ -122,7 +122,7 @@ tests/
 | 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 233 个 items 守恒，定向、全套和 Ruff 通过 |
 | 4B | 拆分 TUI approval 和 input app 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 133 个 items 守恒，定向、全套和 Ruff 通过 |
 | 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 已完成 | 127 个 items 守恒，定向、全套和 Ruff 通过 |
-| 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
+| 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 已完成 | 99 个 items 守恒，定向、全套和 Ruff 通过 |
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 待开始 | 平台条件保持，定向和全套验证通过 |
@@ -284,6 +284,29 @@ tests/
 - 偏差：无归属或范围偏差。规划阶段把 `test_app_views.py` 纳入本阶段（台账阶段 5 行原文为“REPL/command 大文件”，next-stage 注记写的是 `test_repl_v2_commands.py`“等 REPL/command 大文件”），理由是它同为 app 命令面的超阈值文件（1308 行），且不属于阶段 6–9 的任何既定范围，若留到阶段 10 的“剩余平铺小测试”与其体量不符。
 - 遗留风险：本阶段在 macOS 上完成，`test_parse_attach_path_arg_preserves_windows_backslashes` 的 Windows 语义未在 Windows 上复验，全仓 3 个既有 skip 未在其他平台验证。`tests/integration/test_layer_boundaries.py` 当前只有 1 个测试，`tests/test_runners_headless.py` 是否并入留待阶段 10/11。`tests/` 顶层仍有 `test_plan_mode.py`（1236 行）、`test_sdk_api.py`（1032 行）、`test_settings_file.py`（1012 行）、`test_rollback.py`（943 行）、`test_m5_persistence.py`（876 行）、`test_git_tools.py`（844 行）超过 800 行阈值，且都不在阶段 6–9 的既定范围内，需在阶段 10 盘点时明确处置。
 - 下一阶段：阶段 6，拆分 provider adapter 大文件（`tests/test_provider_adapter_phase4.py` 1824 行等），迁入 `tests/core/llm/`。
+
+### 阶段 6：provider adapter 测试模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分四个 `tests/test_provider_adapter_phase*.py`；未触碰 `tests/test_llm_retry.py`、`tests/test_llm_router.py` 或其他平铺测试，未改测试逻辑，未改任何 `conftest.py`，未改产品源码。
+- 执行基线：提交 `f5a5c402`，分支 `feat/sub_agent`，开始时工作区干净；phase0 530 行 13 测试 15 items（1 处 parametrize ×3）、phase1 583 行 17 测试 19 items（1 处 parametrize ×3）、phase2 165 行 4 测试、phase4 1824 行 61 测试；阶段合计 95 个顶层测试、16 个顶层 helper（共 111 个顶层定义）、99 items，全仓 2309 个 items。
+- 范围决定：四个 phase 文件全收，而不是只拆超过 800 行阈值的 phase4。四个文件测的是同一批 adapter（chat_completions / anthropic / openai_responses），只拆 phase4 会让 anthropic 与 chat_completions 测试长期分居 `tests/core/llm/` 与 `tests/` 顶层两处；台账「目录规则」也要求迁移结束后不保留按历史阶段命名的平铺文件。
+- 修改文件：删除 4 个原测试文件；新增 `tests/core/llm/` 下 15 个测试文件、`tests/core/orchestration/` 下 2 个、`tests/core/context/` 下 1 个，以及 `tests/helpers/` 下 2 个共享 helper 模块；更新本台账。目标目录的 `__init__.py` 均已存在，无需新增。
+- 目标归属：`tests/core/llm/` 收 83 个测试（chat_completions 请求 / reasoning / 序列化器 3 个文件，openrouter 1 个，neutral message 投影 1 个，anthropic 序列化器 / stream / client / request / prompt cache 5 个，openai_responses 序列化器 / config / parser / stream 4 个，跨 provider capability 策略 1 个）；`tests/core/orchestration/` 收 11 个；`tests/core/context/` 收 1 个。
+- 三处按「主要被测行为」而非原文件归属的判断：phase0/1/2/4 中 8 个断言 `LLMNode` 如何消费 adapter 输出（done message、tool call 聚合、usage/reasoning 保留、neutral context messages）的测试进 `tests/core/orchestration/test_llm_node_provider_contract.py`；phase0 中 3 个断言 `RunState.pending_tool_calls`、`ToolNode` 参数消费和 `NodeResult.message_metadata` 索引的测试与 provider 无关，进 `tests/core/orchestration/test_node_contracts.py`；phase2 的 `token_counter_counts_tool_result_content_once` 断言的是 `TiktokenCounter`，进 `tests/core/context/test_token_counter.py`。两个既有文件 `tests/core/orchestration/test_llm_node.py` 与 `test_tool_node.py` 保持零改动，便于逐字节比对。
+- Helper 结果：16 个原顶层 helper 全部有唯一归属。8 个进入 `tests/helpers/` 的 2 个窄模块——`chat_completions_capture.py` 收 phase0 的 `_CaptureClient` / `_CaptureChat` / `_CaptureCompletions` / `_RawObject`（被 request 与 openrouter 两个文件消费），`anthropic_fakes.py` 收 phase1 的 `_FakeAnthropicClient` / `_FakeAnthropicMessages` / `_FakeAnthropicStream` / `_FakeAnthropicObject`（被 anthropic client 与 stream 两个文件消费）；其余 8 个随唯一消费文件移动。没有共享可变状态，没有测试模块互相导入。
+- 一处同名冲突驱动的归属判断：phase0 与 phase2 各有一份同名但实现不同的 `_CaptureChat` / `_CaptureCompletions`。因此 phase2 的 `openai_adapter_serializes_neutral_messages_to_chat_request` 放进 `test_chat_completions_serializer.py`（携带 phase2 那份本地 capture 栈），而不是与 phase0 wire-shape 测试同处 `test_chat_completions_request.py`——否则同一文件会同时需要两份同名类。按阶段 4B/5 的先例保留这份重复，不跨 phase 去重。
+- 等价性检查：95 个完整 decorated test definitions 与 16 个 helper definitions（合计 111 个定义）与迁移前源码逐字节一致，以 `(名称, 源码)` 多重集比较无差异；归一化模块前缀后的 99 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 收集条件：19 处 `@pytest.mark.asyncio` 原样保留；2 处 parametrize（chat completion wire shape ×3、anthropic base_url `/v1` 后缀 ×3）原样保留，展开后阶段仍为 99 items；本阶段没有 skip、xfail 或收集期平台条件。
+- 文件规模：最大新测试文件为 `tests/core/orchestration/test_llm_node_provider_contract.py`，共 430 行；18 个测试文件和 2 个 helper 文件全部低于 800 行。
+- 独立验证：18 个新测试文件均单独收集和执行通过，单独运行合计 99 项。
+- 联合验证：阶段文件 `99 passed`；`tests/core/llm`、两个 orchestration 文件与 `tests/core/context/test_token_counter.py` 合计 `100 passed`（多出的 1 项是既有的 `test_anthropic_runtime_reminders.py`）。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 在生成后自动修复 805 处问题，全部是删除各新文件从原 import 块继承的冗余 import 以及重排 import 顺序，没有出现阶段 4 那种函数内 import 被 F811 误删的情况——生成后重新抽取的 111 个定义指纹与基线完全一致，可直接证明这一点。
+- 偏差：无归属或范围偏差。
+- 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。`doc/provider_adapters_multimodal/plan.md` 是已完成迁移的历史记录，按批准保持原样不改写，其中引用的旧路径映射如下：`tests/test_provider_adapter_phase0_contracts.py` → `tests/core/llm/test_chat_completions_request.py` / `test_chat_completions_serializer.py` / `test_openrouter.py` / `test_messages.py` 与 `tests/core/orchestration/test_llm_node_provider_contract.py` / `test_node_contracts.py`；`tests/test_provider_adapter_phase1.py` → `tests/core/llm/test_anthropic_*.py` 五个文件与 `test_chat_completions_serializer.py` / `test_messages.py`；`tests/test_provider_adapter_phase2.py` → `tests/core/llm/test_chat_completions_serializer.py`、`tests/core/orchestration/test_llm_node_provider_contract.py`、`tests/core/context/test_token_counter.py`；`tests/test_provider_adapter_phase4.py` → `tests/core/llm/` 下 chat_completions / anthropic / openai_responses / capability 共 11 个文件与 `tests/core/orchestration/test_llm_node_provider_contract.py`；该文档第 593 行的定向验证命令应改读 `uv run pytest tests/core/llm`。`tests/core/context/test_token_counter.py` 当前只有 1 个测试，阶段 8 会把 `tests/test_m3_context.py` 的 8 个 TokenCounter 测试追加进同一文件。`tests/` 顶层仍有 `tests/test_llm_retry.py`（10 测试）与 `tests/test_llm_router.py`（5 测试）两个 core/llm 归属明确的小文件，按阶段划分留给阶段 10。
+- 下一阶段：阶段 7，拆分 `tests/test_sqlite_run_store.py`（1574 行、43 测试）与 `tests/test_m5_persistence.py`（876 行、31 测试），迁入 `tests/core/persistence/`。
 
 ## 后续阶段记录模板
 
