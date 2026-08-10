@@ -93,7 +93,7 @@ austere/
 
 tests/
 ├── test_*.py                   # core/app tests
-├── test_filesystem_*.py        # filesystem split tests: paths/provider/reads/search/writes/facade
+├── core/tools/test_filesystem_*.py  # filesystem split tests: paths/provider/reads/search/writes/facade
 ├── test_sdk_api.py             # SDK Client/ask tests
 ├── test_llm_router.py          # ModelRouter tests
 ├── core/persistence/test_*.py  # snapshot codec / file store / SQLite persistence tests

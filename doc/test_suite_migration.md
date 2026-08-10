@@ -126,11 +126,26 @@ tests/
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 已完成 | 74 个 items 守恒，定向、全套和 Ruff 通过 |
 | 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 已完成 | 84 个 items 守恒，定向、全套和 Ruff 通过 |
 | 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 已完成 | 152 个 items 与全部平台条件守恒，定向、全套和 Ruff 通过 |
-| 10 | 将剩余平铺小测试按主要模块迁入最终目录 | 待开始 | `tests/` 顶层不再保留模块归属明确的测试 |
+| 10A | 将 filesystem 工具测试迁入 `tests/core/tools/` | 已完成 | 109 个 items 守恒，定向、全套和 Ruff 通过 |
+| 10B | 将 shell / git 工具测试迁入 `tests/core/tools/`，拆分 `test_git_tools.py` | 待开始 | 169 个 items 守恒，定向、全套和 Ruff 通过 |
+| 10C | 将 executor / safety / provider / task / subagent 工具测试迁入 `tests/core/tools/` | 待开始 | 145 个 items 守恒，定向、全套和 Ruff 通过 |
+| 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 待开始 | 133 个 items 守恒，历史阶段命名文件清零 |
+| 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 待开始 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
+| 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 待开始 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
 | 11 | 整理跨模块 integration 测试和共享 helper | 待开始 | 无不必要抽象或共享可变状态 |
 | 12 | 最终结构、命名、收集结果和文档收尾 | 待开始 | 全套和 Ruff 通过，迁移记录完整 |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
+
+阶段 10 在其计划期间被拆分为 10A–10F 六个子阶段，原文的单行「阶段 10」被这六行取代，
+原因记录如下：盘点 `tests/` 顶层确认剩余 39 个平铺测试文件共 831 个 pytest items，是阶段
+1–9 单阶段规模（74–233 items）的 3.6 倍，一次执行会明显偏离台账已建立的规模节奏，削弱独立
+验收和回归定位能力。子阶段边界按目标模块目录切分，规模落在 98–177 items，与既有阶段可比。
+其中只有 5 个文件超过 800 行阈值（`test_plan_mode.py` 1236、`test_sdk_api.py` 1032、
+`test_settings_file.py` 1012、`test_rollback.py` 943、`test_git_tools.py` 844），按批准全部
+拆分而不是原样平移；其余 34 个文件以平移归位为主。`tests/llm_helpers.py`（被 75 个测试模块
+导入）与 `react_playground.py` / `subagent_prototype.py` 两个非测试脚本按批准留给阶段 11 的
+共享 helper 整理，不在阶段 10 任何子阶段的范围内。阶段 11–12 的编号和范围保持不变。
 
 阶段 4B 是在阶段 4 计划期间追加的新行，原因记录如下：盘点 `tests/tui/` 时确认
 `test_approval.py`（1235 行、52 items）和 `test_input_app.py`（1239 行、81 items）
@@ -377,6 +392,30 @@ tests/
 - 偏差：无归属或范围偏差。
 - 遗留风险：本阶段在 macOS（有 Seatbelt backend）上完成，152 项全部实际执行、0 skip；因此 31 个 `win32` skip 分支、`sys.platform != "darwin"` 分支、无 backend 主机的 `requires_sandbox` skip 路径和无 git 主机的 `requires_git` skip 路径均未在对应平台复验，全仓 3 个既有 skip 同样未在其他平台验证。`tests/` 顶层仍有 `tests/test_shell_server.py`（337 行、17 测试，自带 `reset_shell_server_state` autouse fixture）、`tests/test_bash_approval_prefixes.py`（225 行）、`tests/test_command_risk.py`（312 行）三个 shell/tools 归属明确的小文件，均在 800 行阈值以下，留给阶段 10；本阶段刻意没有为它们建立目录级 conftest，落位不受限。
 - 下一阶段：阶段 10，盘点并迁移 `tests/` 顶层剩余的平铺小测试，使顶层不再保留模块归属明确的测试；盘点时需一并明确 `tests/test_plan_mode.py`（1236 行）、`test_sdk_api.py`（1032 行）、`test_settings_file.py`（1012 行）、`test_rollback.py`（943 行）、`test_git_tools.py`（844 行）这些超阈值文件的处置。
+
+### 阶段 10A：filesystem 工具测试归位
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：只把 6 个 `tests/test_filesystem_*.py` 平移进 `tests/core/tools/`；未触碰任何其他平铺测试，未改一行测试逻辑，未新增或修改任何 `conftest.py`，未新增 `tests/helpers/` 模块，未改产品源码。
+- 执行基线：提交 `68584265`，分支 `feat/sub_agent`，开始时工作区干净；6 个文件合计 1667 行（paths 269 / provider 109 / reads 115 / search 655 / server 34 / writes 485）、109 items（19/7/8/43/2/30），全仓 2309 个 items。
+- 阶段 10 盘点结果（写入本记录以免后续子阶段重复分析）：`tests/` 顶层 39 个平铺测试文件、831 items；其中只有 5 个文件超过 800 行阈值。分解为 10A–10F 的原因见「总体阶段」节。
+- 修改文件：6 个测试文件 `git mv` 到 `tests/core/tools/`（文件名不变）；修改 `doc/v2_current_structure.md` 1 处测试路径引用；更新本台账。目标目录的 `__init__.py` 已存在，无需新增。
+- 目标归属：6 个文件的被测符号全部在 `austere/core/tools/implementations/filesystem/`（`paths` / `provider` / `reads` / `search` / `state` / `toolset` / `writes` / `replace` / `common`），与 `tests/core/tools/` 已有的 29 个 bash / sandbox / executor / policy 等工具测试同属一个边界，因此整文件平移即可，没有任何跨目录归属判断。
+- 纯平移而非拆分的依据：最大文件 `test_filesystem_search.py` 655 行，6 个文件全部低于 800 行审查阈值。
+- Helper 结果：不新增共享 helper。6 个文件各自的 fixture 都是模块级本地定义（`_use_host_workspace` ×4、`_use_windows_path_semantics`、参数化 `search_tool`），随文件移动；6 个文件互不导入、也未被其他测试模块导入，且都不引用 `tests.llm_helpers`，因此不受阶段 11 共享 helper 整理的影响。
+- 文件名保持不变，包括名不副实的 `test_filesystem_server.py`（实际测 `toolset` facade）。重命名不是阶段 10 的完成条件，留给阶段 12 的命名收尾，以换取本子阶段最纯的等价性证明。
+- 等价性检查：6 个文件搬移前后的 `sha256` 逐个一致（内容逐字节相同，比阶段 1–9 的逐定义指纹更强，因此本子阶段不再单独抽取定义指纹）；`git status` 显示 6 个 100% 相似度的 rename、0 insertions 0 deletions。归一化模块前缀（`tests/core/tools/test_filesystem_*.py` ↔ `tests/test_filesystem_*.py`）后，109 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏、无多余、无重复。
+- 收集条件：2 处 `@pytest.mark.asyncio`（均在 `test_filesystem_provider.py`）与 1 处参数化 fixture（`search_tool`，`ids=["rg","grep"]`，3 个测试各展开 2 例 + 1 例 = 7 items）原样保留；本子阶段没有 `parametrize` 装饰器、skip、xfail 或收集期平台条件。
+- 测试隔离语义：`tests/core/tools/` 没有目录级 `conftest.py`（阶段 9 刻意未建），6 个文件移动前后都只继承根 `tests/conftest.py` 的 `isolate_home` autouse 与 `create_symlink` fixture，隔离语义未变。
+- 文件规模：6 个文件规模未变，最大 655 行，全部低于 800 行。
+- 独立验证：6 个文件在新路径下均单独收集和执行通过，单独运行合计 109 项（19/7/8/43/2/30）。
+- 联合验证：阶段文件 `109 passed`；`tests/core/tools` 目录 `373 passed`（109 个迁入项 + 既有 264 项），确认没有污染该目录既有 29 个测试文件。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；本子阶段没有任何 import 改动，Ruff 无自动修复。
+- 偏差：无归属或范围偏差。计划中把 `tests/core/tools/` 既有测试文件数写作 27，落盘复核为 29，仅为计划文本的计数误差，不影响归属或验证。
+- 遗留风险：本子阶段在 macOS 上完成，`test_filesystem_paths.py` 的 `_use_windows_path_semantics` fixture 所模拟的 Windows 路径语义仍是模拟而非真机验证，全仓 3 个既有平台 skip 未在其他平台验证。`tests/` 顶层仍有 33 个平铺测试文件、722 items，由 10B–10F 处理。
+- 下一阶段：阶段 10B，把 `tests/test_shell_server.py`（17）、`test_bash_approval_prefixes.py`（15）、`test_command_risk.py`（65，5 个 `TestXxx` 类）、`test_git_metadata.py`（8）平移进 `tests/core/tools/`，并把 `test_git_tools.py`（64 items、844 行、9 个 `TestXxx` 类）按测试类拆为 git 命令 / 注册 / risk resolver 三个文件；合计 169 items。计划必须显式处理类内测试的 node ID 形态（`文件::类::方法`），并验收 `test_shell_server.py` 自带的 `reset_shell_server_state` autouse fixture 语义不变。
 
 ## 后续阶段记录模板
 
