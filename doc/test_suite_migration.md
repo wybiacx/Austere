@@ -116,7 +116,7 @@ tests/
 | 阶段 | 范围 | 状态 | 完成条件摘要 |
 |---:|---|---|---|
 | 0 | 建立目标目录决策、迁移规则和长期台账 | 已完成 | 目标结构、归属规则和记录模板明确 |
-| 1 | 拆分综合工具测试，迁入 `tests/core/tools/`、`resources/`、`artifacts/`、`persistence/`、`integration/` 等最终目录 | 待规划 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
+| 1 | 拆分综合工具测试，迁入 `tests/core/tools/`、`resources/`、`artifacts/`、`persistence/`、`integration/` 等最终目录 | 已完成 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
 | 2 | 拆分综合 runtime 测试，迁入 `tests/app/`、`tests/core/runtime/`、`orchestration/` 等目录 | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 3 | 拆分 runtime reminder 测试，迁入 `tests/app/` 与 `tests/core/context/` 等目录 | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 待开始 | TUI fixture 语义不变，TUI 与全套验证通过 |
@@ -147,6 +147,28 @@ tests/
 - 偏差：最初考虑继续在 `tests/` 顶层创建拆分文件，已根据目标架构放弃；后续拆分直接进入最终模块目录。
 - 遗留风险：阶段 1 中部分综合工具测试同时涉及 executor、resource resolver、persistence 和 orchestration，必须在计划中逐项确定主要归属。
 - 下一阶段：进入计划模式，制定阶段 1 的精确符号映射、目录归属、helper 所有权、迁移顺序和自动验证方案。
+
+### 阶段 1：综合工具测试模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：将综合工具测试中的全部测试按主要被测行为迁入 `tests/core/` 与 `tests/integration/` 的最终模块目录；未顺带迁移其他平铺小测试。
+- 执行基线：提交 `556ecc44`，开始时工作区干净；132 个顶层测试函数、177 个 pytest items，全仓 2309 个 pytest items。
+- 修改文件：删除原 4194 行综合测试文件；新增 22 个模块化测试文件、3 个共享 helper 模块和 9 个 package 初始化文件；更新本台账。
+- 目标归属：tools 96 个顶层测试，resources 20 个，persistence 2 个，orchestration 2 个，artifacts 2 个，integration 10 个，合计 132 个。
+- Helper 结果：23 个原顶层 helper 全部有唯一归属；其中 7 个进入 `tests/helpers/` 的 3 个窄模块，其余 16 个随单一测试文件移动。场景型 LLM、MCP、clock 和 recorder fake 均保持测试本地，没有新增共享可变状态。
+- 等价性检查：132 个完整 decorated test definitions 和 23 个 helper definitions 与迁移前源码逐字节一致；归一化后的 177 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 文件规模：最大新测试文件为 MCP provider 测试，共 482 行；全部 22 个测试文件低于 800 行。
+- 独立验证：22 个新测试文件均单独执行通过；参数化展开后合计 177 项。
+- 联合验证：阶段目录 `177 passed`。
+- 全仓验证：`2289 passed, 20 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；未新增 `@pytest.mark.integration`，目录归属没有改变现有 marker 语义。
+- 已处理问题：
+  - 首次运行原文件时，tiktoken 下载 `cl100k_base` 缓存经本地代理发生瞬时 SSL EOF，结果为 176 passed、1 failed；未修改文件时单独重跑失败项通过，缓存就绪后完整原文件为 `177 passed`。
+  - 初次生成时每个新文件继承了综合 import 块；Ruff 自动删除和排序 1920 个冗余 import 项后，发现 output-persistence 文件缺少原有 `web_fetch_module` module import。只补齐文件头 import 后，定向和全套验证均通过，测试定义未改变。
+- 偏差：无范围或归属偏差；实现过程中只补齐了生成器遗漏的文件头 import。
+- 遗留风险：新增 `tests/__init__.py` 将 tests namespace package 固化为普通 package，当前全套测试已覆盖本仓库导入行为，但外部只加载单个测试文件的非标准调用方式未单独验证。
+- 下一阶段：规划综合 runtime 测试的模块归属和拆分边界。
 
 ## 后续阶段记录模板
 
