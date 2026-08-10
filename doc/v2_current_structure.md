@@ -97,7 +97,7 @@ tests/
 ├── test_sdk_api.py             # SDK Client/ask tests
 ├── test_llm_router.py          # ModelRouter tests
 ├── core/persistence/test_*.py  # snapshot codec / file store / SQLite persistence tests
-├── test_git_tools.py           # Git read-only tools tests
+├── core/tools/test_git_*.py    # Git read-only tools tests: commands/provider/metadata
 ├── test_skills.py              # Skill registry / tool / manifest tests
 └── tui/test_*.py               # TUI tests
 ```

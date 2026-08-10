@@ -127,7 +127,7 @@ tests/
 | 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 已完成 | 84 个 items 守恒，定向、全套和 Ruff 通过 |
 | 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 已完成 | 152 个 items 与全部平台条件守恒，定向、全套和 Ruff 通过 |
 | 10A | 将 filesystem 工具测试迁入 `tests/core/tools/` | 已完成 | 109 个 items 守恒，定向、全套和 Ruff 通过 |
-| 10B | 将 shell / git 工具测试迁入 `tests/core/tools/`，拆分 `test_git_tools.py` | 待开始 | 169 个 items 守恒，定向、全套和 Ruff 通过 |
+| 10B | 将 shell / git 工具测试迁入 `tests/core/tools/`，拆分 `test_git_tools.py` | 已完成 | 169 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10C | 将 executor / safety / provider / task / subagent 工具测试迁入 `tests/core/tools/` | 待开始 | 145 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 待开始 | 133 个 items 守恒，历史阶段命名文件清零 |
 | 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 待开始 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
@@ -416,6 +416,32 @@ tests/
 - 偏差：无归属或范围偏差。计划中把 `tests/core/tools/` 既有测试文件数写作 27，落盘复核为 29，仅为计划文本的计数误差，不影响归属或验证。
 - 遗留风险：本子阶段在 macOS 上完成，`test_filesystem_paths.py` 的 `_use_windows_path_semantics` fixture 所模拟的 Windows 路径语义仍是模拟而非真机验证，全仓 3 个既有平台 skip 未在其他平台验证。`tests/` 顶层仍有 33 个平铺测试文件、722 items，由 10B–10F 处理。
 - 下一阶段：阶段 10B，把 `tests/test_shell_server.py`（17）、`test_bash_approval_prefixes.py`（15）、`test_command_risk.py`（65，5 个 `TestXxx` 类）、`test_git_metadata.py`（8）平移进 `tests/core/tools/`，并把 `test_git_tools.py`（64 items、844 行、9 个 `TestXxx` 类）按测试类拆为 git 命令 / 注册 / risk resolver 三个文件；合计 169 items。计划必须显式处理类内测试的 node ID 形态（`文件::类::方法`），并验收 `test_shell_server.py` 自带的 `reset_shell_server_state` autouse fixture 语义不变。
+
+### 阶段 10B：shell / git 工具测试归位
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：把 `tests/test_shell_server.py`、`test_bash_approval_prefixes.py`、`test_command_risk.py`、`test_git_metadata.py` 平移进 `tests/core/tools/`，并拆分 `tests/test_git_tools.py`；未触碰其他平铺测试，未新增或修改任何 `conftest.py`，未改产品源码。因暴露出一个预存的测试顺序依赖缺陷，额外修改了 `tests/integration/test_layer_boundaries.py` 的路径解析（见「已处理问题」）。
+- 执行基线：提交 `12d81c24`，分支 `feat/sub_agent`，开始时工作区干净；`test_shell_server.py` 337 行 17 items（1 个 autouse fixture `reset_shell_server_state`）、`test_bash_approval_prefixes.py` 225 行 15 items（2 个 helper）、`test_command_risk.py` 312 行 65 items（5 个 `TestXxx` 类，无模块级 helper）、`test_git_metadata.py` 101 行 8 items（无 helper）、`test_git_tools.py` 844 行 64 items（9 个 `TestXxx` 类 + 3 个模块级 async 测试 + 4 helper + 2 fixture，共 18 个顶层定义）；阶段合计 169 items，全仓 2309 个 items。
+- 修改文件：4 个测试文件 `git mv` 到 `tests/core/tools/`（文件名不变）；删除 `tests/test_git_tools.py`，新增 `tests/core/tools/test_git_commands.py`（596 行）、`tests/core/tools/test_git_provider.py`（235 行）与 `tests/helpers/git_tools.py`（23 行）；修改 `tests/integration/test_layer_boundaries.py`；修改 `doc/v2_current_structure.md` 1 处测试路径引用；更新本台账。目标目录的 `__init__.py` 均已存在。
+- 目标归属：4 个平移文件的被测符号在 `austere/core/tools/implementations/shell/`（`shell_server` / `bash_prefix_approval` / `command_risk`）与 `git/metadata.py`，与阶段 9 迁入同目录的 15 个 bash / sandbox 测试同属一个边界，整文件平移即可。`test_git_tools.py` 按被测源码模块拆开：6 个命令类（`TestFindGitRoot` / `TestGitStatus` / `TestGitLog` / `TestGitDiff` / `TestGitShow` / `TestGitRefs`，49 items）对应 `git/commands.py` 进 `test_git_commands.py`；`TestRegistration`、`TestOutOfScopeRiskResolver`、`TestConfinedRiskResolver` 与 3 个 `test_first_party_git_*` async 测试（15 items）对应 `git/provider.py` 与 `assembly/first_party.py`，进 `test_git_provider.py`。
+- 拆为 2 个文件而非计划草案的 3 个：原文件 797–800 行有一段说明性注释，把两个 `test_first_party_git_*_outside_workspace` 显式指向 `TestOutOfScopeRiskResolver`（"The approval gate lives in resolve_out_of_scope_risk … see TestOutOfScopeRiskResolver"）。把注册与 risk resolver 分成两个文件会让这段注释变成跨文件失效指针；而 `TestRegistration` 断言的 `resolve_risk.__func__ is GitToolset.resolve_out_of_scope_risk` 与两个 resolver 类本来就测同一个 `provider.py`。合成一个 `test_git_provider.py` 后注释指向仍在同文件内，且 235 行远低于 800 行阈值。该注释逐字节随迁。
+- Helper 结果：原文件 6 个 helper/fixture 中 5 个有唯一归属。`_init_repo`（commands 侧经 `repo` fixture 消费、provider 侧被 `TestConfinedRiskResolver` 与 3 个 async 测试消费）与它调用的 `_make_commit`（commands 13 处、provider 1 处）跨两个目标文件，进新建的 `tests/helpers/git_tools.py`；`_write_marker_command`（仅 commands 3 处，连同它专用的 `shlex` / `sys` import）与 `repo` / `populated_repo` 两个 fixture 随 `test_git_commands.py` 本地化。4 个平移文件的 helper（`reset_shell_server_state` autouse fixture、`_approval_policy`、`_provider`）随文件移动。没有共享可变状态，没有测试模块互相导入。
+- 分节 banner：沿用阶段 4/5/8 先例。`# ── _find_git_root ──`、`# ── git_status ──`、`# ── git_log ──`、`# ── git_diff ──`、`# ── git_show ──`、`# ── git_refs ──` 各只辖一个类，六个全部随迁进 commands 文件；`# ── Registration ──` 只辖 `TestRegistration`，随迁进 provider 文件；`# ── Fixtures ──` 所辖定义被拆到 helper 模块与 commands 文件两处，未随迁。
+- 等价性检查：4 个平移文件的 `sha256` 与基线逐个一致，`git status` 显示 4 个 100% 相似度 rename。拆分侧用 AST 抽取完整 decorated 定义（含 decorator 起始行到函数末行），新 3 个文件的 17 个顶层定义与基线 18 个以 `(名称, 源码)` 多重集比较，恰好只差被删除的 `_write_and_add` 一项，其余 17 个逐字节一致；Ruff 自动修复后重跑该比对，结果不变，证明没有出现阶段 4 那种函数内 import 被 F811 误删的情况。node ID 侧把两个新 git 文件归一化回 `tests/test_git_tools.py`、4 个平移文件归一化回顶层路径后，169 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏、无多余、无重复。
+- 类内测试的 node ID 形态（台账在阶段 10A 记录里要求的显式验收项）：`test_command_risk.py` 的 5 个类与 `test_git_tools.py` 的 9 个类，其 node ID 是 `文件::类::方法`；归一化只替换文件路径段，类名与方法名逐字未变，因此 65 项与 64 项在 `Counter` 比较中全部匹配。
+- 收集条件：7 处 `@pytest.mark.asyncio`（bash_approval 4、git provider 3）、1 处 `@pytest.mark.parametrize`（bash_approval `command` ×3）、1 处 `@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")`（`TestOutOfScopeRiskResolver::test_symlink_escape_escalates`，reason 字符串逐字节保留）原样保留；本阶段没有新增 skip 或 xfail。
+- 测试隔离语义：`tests/core/tools/` 仍无目录级 `conftest.py`，5 个文件移动前后都只继承根 `tests/conftest.py`。`test_shell_server.py` 自带的 `reset_shell_server_state` autouse fixture 作用域仍是模块级，不会外溢到目录内其他 40 个文件。
+- 文件规模：最大新测试文件为 `test_git_commands.py`，596 行（原 844 行）；全部新文件与平移文件均低于 800 行。
+- 独立验证：6 个文件均单独收集和执行通过，单独运行合计 169 项（17 / 15 / 65 / 8 / 49 / 15）。
+- 联合验证：阶段文件 `169 passed`；`tests/core/tools` 目录 `542 passed`（41 个测试文件）。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 只在 `test_git_provider.py` 修复了 1 处 import 排序，没有删除任何 import。
+- 已处理问题（预存的测试顺序依赖缺陷）：首次全套运行出现 `tests/integration/test_layer_boundaries.py::test_tui_renderer_does_not_reach_into_runtime_or_history_objects` 失败。根因是两个各自独立的既有问题叠加——（1）该测试用 cwd 相对路径 `Path("austere/tui/renderer.py")` 读源码，是全仓唯一一个依赖进程 cwd 的测试；（2）git 命令测试中有 6 个（`test_outside_repo_raises`、`test_not_a_repo_returns_error`、4 个 `test_no_repo_error`）`os.chdir` 进临时目录后，`finally` 只 chdir 回 `tmp_path` 而从不恢复进程原始 cwd（它们没消费会恢复 cwd 的 `repo` fixture）。迁移前 `tests/test_git_tools.py` 在收集顺序上排在 `tests/integration/` 之后，泄漏碰不到它；迁入 `tests/core/tools/` 后排到了前面。已在提交 `12d81c24`（本阶段之前）的临时 worktree 上按同样文件顺序复现同一处失败（`1 failed, 64 passed`），确认缺陷与本阶段的改动无关，临时 worktree 已删除。按批准只修消费端：`test_layer_boundaries.py` 改为从 `__file__` 推导 `REPO_ROOT` 再拼路径，断言内容与 forbidden 列表完全未变，且对 10C–10F 后续改变收集顺序免疫。6 处 cwd 泄漏本身未修，记入遗留风险。
+- 偏差：两处，均已批准。（1）`test_git_tools.py` 拆为 2 个文件而非阶段 10 计划草案里的 3 个，理由见上。（2）`_write_and_add`（原 38–41 行）经全仓检索确认零消费者，是原文件里的死代码，按批准在本阶段删除而非随文件搬迁——这是 10B 唯一一处不属于纯重新归属的测试侧改动；删除后 `Path` / `subprocess` 仍被其他定义需要，import 不受影响，Ruff 也不会报未使用的模块级函数。
+- 旧路径映射（`doc/reduce_approval/` 下两份已完成工作的历史记录按阶段 6 对 `doc/provider_adapters_multimodal/plan.md` 的先例保持原样不改写）：`phase1_git_tools.md` 引用的 `tests/test_git_tools.py` → `tests/core/tools/test_git_commands.py` 与 `test_git_provider.py`（其第 555 行的定向命令应改读 `uv run pytest tests/core/tools/test_git_commands.py tests/core/tools/test_git_provider.py`）；`phase2_prefix_dynamic_risk.md` 引用的 `tests/test_command_risk.py` → `tests/core/tools/test_command_risk.py`（其第 560 行的定向命令路径同步前移），其中引用的 `tests/test_m0.py` 将在阶段 10D 处理。
+- 遗留风险：本阶段在 macOS 上完成，`test_symlink_escape_escalates` 的 `os.name == "nt"` skip 分支未在 Windows 上复验，全仓 3 个既有平台 skip 未在其他平台验证。git 命令测试中 6 处不恢复进程 cwd 的 `os.chdir` 仍然存在；当前全仓已无 cwd 相对路径读取，因此无实际影响，但它是一颗顺序依赖的地雷，留给阶段 12 收尾时处理。`tests/` 顶层仍有 28 个平铺测试文件、553 items，由 10C–10F 处理。
+- 下一阶段：阶段 10C，把 `tests/test_executor_safety_review.py`（28）、`test_safety_review.py`（48）、`test_filtered_tool_provider.py`（9）、`test_task_tools.py`（18）、`test_subagent_tool.py`（17）、`test_subagent_background.py`（25）平移进 `tests/core/tools/`，合计 145 items，预期全部为纯平移；计划需复核这 6 个文件是否带 module-level autouse fixture（`test_subagent_background.py` 涉及后台任务注册表状态），以及是否与目录内既有 41 个文件重名。
 
 ## 后续阶段记录模板
 
