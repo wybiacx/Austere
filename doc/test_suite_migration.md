@@ -120,7 +120,7 @@ tests/
 | 2 | 拆分综合 runtime 测试，迁入 `tests/app/`、`tests/core/runtime/`、`orchestration/` 等目录 | 已完成 | 101 个 items 守恒，定向、全套和 Ruff 通过 |
 | 3 | 拆分 runtime reminder 测试，迁入 `tests/app/` 与 `tests/core/context/` 等目录 | 已完成 | 85 个 items 守恒，定向、全套和 Ruff 通过 |
 | 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 233 个 items 守恒，定向、全套和 Ruff 通过 |
-| 4B | 拆分 TUI approval 和 input app 大文件，保持在 `tests/tui/` 下形成内聚文件 | 待开始 | 本阶段 manifest 守恒，收集期 skip 名单语义不变 |
+| 4B | 拆分 TUI approval 和 input app 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 133 个 items 守恒，定向、全套和 Ruff 通过 |
 | 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
@@ -239,6 +239,29 @@ tests/
 - 偏差：无归属或范围偏差。按批准在总体阶段表中追加阶段 4B 行（原因见“总体阶段”节），阶段 5–12 编号不变。
 - 遗留风险：本阶段在 macOS 上完成，`test_shorten_display_path_relativizes_windows_*` 等测试的 Windows 运行期分支未在 Windows 上补跑；`test_display_tool_name_*` 的被测符号在 `austere/tui/layout.py`，本阶段随渲染器注册表文件归属，是否与既有 `tests/tui/test_layout.py` 合并留待阶段 10/11 决定。
 - 下一阶段：阶段 4B，拆分 `tests/tui/test_approval.py`（52 items）与 `tests/tui/test_input_app.py`（81 items）；计划必须显式验收 `tests/tui/conftest.py::pytest_collection_modifyitems` 的 Windows skip 名单（17 个测试名全部来自 `test_input_app.py`，按测试名而非文件匹配）语义不变。
+
+### 阶段 4B：TUI approval 与 input app 测试模块化拆分
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：只拆分 `tests/tui/test_approval.py` 与 `tests/tui/test_input_app.py`；未触碰其他 TUI 测试，未改测试逻辑，未改 `tests/tui/conftest.py`。
+- 执行基线：提交 `897a8aa7`，分支 `feat/sub_agent`，开始时工作区干净；`test_approval.py` 1235 行、49 个顶层测试、5 个 helper、52 个 items（1 处 parametrize ×4）、44 个 async；`test_input_app.py` 1239 行、79 个顶层测试、9 个 helper、81 个 items（1 处 parametrize ×3）、34 个 async；阶段合计 133 items，全仓 2309 个 items。
+- 修改文件：删除 2 个原综合测试文件；新增 `tests/tui/` 下 9 个 `test_approval_*.py` 与 7 个 `test_input_app_*.py`、`tests/helpers/` 下 2 个共享 helper 模块；更新本台账。无任何产品源码改动（`austere/` 下没有引用这两个文件）。
+- 目标归属：approval 的 49 个测试按决策与审批模式、bash 前缀审批、选择屏、exit_plan_mode、user question、面板内容、安全审查、决策记录、tty 面板共 9 个文件；input_app 的 79 个测试按按键与 ESC、粘贴与附件、草稿与提交、执行区与 tick、turn 结束标记、中断与退出确认、后台唤醒共 7 个文件。全部留在 `tests/tui/`。
+- 三处按“主要被测行为”而非原文件顺序的归属判断：`test_approval_decision_record_carries_safety_verdict` 归入 safety review 文件（断言决策记录里的审查结论，并消费 `_invocation_with_safety_review`）；`test_ctrl_c_during_turn_requests_stop_instead_of_interrupt` 与 `test_ctrl_d_during_turn_keeps_eof_semantics` 归入 interrupts 文件；`test_failed_paste_still_disarms_the_exit_confirmation` 断言退出确认被解除，归 interrupts 而非 paste。原文件 `background wake display surface` 分节 banner 未随迁，文件名已承载该语义。
+- Helper 结果：14 个原顶层 helper 全部有唯一归属。`_frontend`、`_invocation`、`_TtyStdin` 进 `tests/helpers/tui_approval.py`，`_controller`、`_patch_clipboard`、`_bindings` 进 `tests/helpers/tui_input_app.py`；`_decision_bullet_triplet`、`_invocation_with_safety_review`、`_gated_clipboard`、`_tail_command_text`、`_run_one_tick`、`_turn_finished_event`、`_ctrl_c_event` 以及 `test_input_app.py` 自带的 `_TtyStdin` 副本随唯一消费文件移动。没有共享可变状态或测试模块互相导入。
+- `_TtyStdin` 在两个原文件中本来就是两份逐字节相同的定义：approval 的那份跨 3 个新文件消费而进共享模块，input_app 的那份只有 1 个消费文件因而保持本地。保留既有重复，不跨 approval/input_app 去重，避免两个 helper 模块互相耦合。
+- 等价性检查：128 个完整 decorated test definitions 与 14 个 helper definitions（合计 142 个定义）与迁移前源码逐字节一致；归一化模块前缀后的 133 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致。
+- 收集条件：78 个 `@pytest.mark.asyncio`（approval 44、input_app 34）原样保留；2 处 parametrize（rollback scope ×4、退出确认按键 ×3）原样保留，展开后阶段仍为 133 items；本阶段没有新增 skip 或 xfail。
+- 文件规模：最大新测试文件为 exec region 测试，共 292 行；16 个测试文件和 2 个 helper 文件全部低于 800 行。
+- 独立验证：16 个新测试文件均单独收集和执行通过，单独运行合计 133 项。
+- 联合验证：阶段文件 `133 passed`；`tests/tui` 目录 `576 passed, 3 skipped`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 在生成后只删除和排序从原 import 块继承的 195 处冗余 import，本阶段没有出现阶段 4 那种函数内 import 被 F811 误删的情况（两个原文件的函数内 import 与模块级导入无重名）。
+- 测试基建观察（本阶段未改）：`tests/tui/conftest.py::pytest_collection_modifyitems` 的 Windows 控制台 skip 名单中 `test_ctrl_c_signals_interrupt_and_clears_line` 在当前测试中已不存在（对应测试早已改名为 `test_second_ctrl_c_signals_interrupt_and_restores_status_row`），按名匹配下属于无效条目。名单其余 16 个名字在拆分后仍全部位于 `tests/tui/` 下，conftest 依然作用于它们，收集期语义未变。该无效条目留给阶段 11/12 处理。
+- 偏差：无。规划时未标注 `test_input_app.py` 的参数化，实施中确认为 1 处 ×3（退出确认按键），与 81 items 的基线一致，不影响任何归属。
+- 遗留风险：本阶段在 macOS 上完成，`tests/tui/conftest.py` 的 Windows 控制台 skip 路径未在 Windows 上复验。`tests/tui/` 仍有 `test_prompt.py`（894 行）与 `test_renderer.py`（847 行）略高于 800 行阈值，是否拆分留待阶段 10 盘点剩余平铺文件时决定。
+- 下一阶段：阶段 5，拆分 `tests/test_repl_v2_commands.py`（2132 行）等 REPL/command 大文件，迁入 `tests/app/`。
 
 ## 后续阶段记录模板
 
