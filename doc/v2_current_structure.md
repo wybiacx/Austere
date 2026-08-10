@@ -139,7 +139,8 @@ First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`b
 ## 测试
 
 ```bash
-uv run pytest
-uv run pytest tests
-uv run pytest tests/tui
+uv run pytest                                           # 全套
+uv run pytest tests/core/tools                          # 单个模块目录
+uv run pytest tests/app tests/api                       # 多个目录
+uv run pytest tests/tui/test_renderer_replay_events.py  # 单文件
 ```

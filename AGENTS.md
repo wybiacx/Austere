@@ -12,7 +12,7 @@ uv sync                              # install / refresh deps
 uv run pytest                        # full test suite
 uv run pytest tests/tui              # only TUI tests
 uv run pytest tests/core/orchestration/test_graph_engine.py  # single file
-uv run pytest -k app_views           # by keyword
+uv run pytest -k views               # by keyword
 uv run ruff check .
 uv run ruff format .
 uv run python -m tests.playground.react_playground  # interactive ReAct playground
@@ -171,6 +171,14 @@ austere/tui/    # terminal adapter and renderers
 - Focused checks are fine during iteration, but finish with the full suite
   when changing package layout, persistence, tool policy, or TUI event
   dispatch.
+- `tests/` mirrors the source boundaries (`tests/core/<module>/`, `tests/app/`,
+  `tests/api/`, `tests/tui/`; genuinely cross-package or end-to-end contracts
+  go in `tests/integration/`). A new test belongs with its primary behavior
+  under test, not with everything it imports; scenario fakes stay in the test
+  file and only move into `tests/helpers/` once two or more files consume
+  them. No shared mutable state across tests (process cwd included), no test
+  module importing another test module, and split a file that grows past
+  ~800 lines. See `doc/test_suite_migration.md`.
 
 ## References
 
@@ -183,3 +191,6 @@ austere/tui/    # terminal adapter and renderers
   and non-terminal frontend guidance.
 - `doc/prompt_governance.md`: prompt residency, conceptual integrity rules,
   and prompt regression policy.
+- `doc/test_suite_migration.md`: test layout decisions, ownership rules,
+  shared-helper policy, conftest inheritance surfaces, and the migration
+  ledger.
