@@ -112,7 +112,7 @@ TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输
 
 `austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `TaskPanelView` 等）和对应 `build_*_view()` 构造器。`ReplayToolResult` 把持久化工具结果的 `display_diff` 与 `display_metadata` 带到 replay；live completed event 与 replay 都经 `ToolRenderContext` 进入同一 renderer，保证 UI-only 载荷在实时与恢复展示中一致。
 
-`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/test_app_views.py` 用 grep 守 renderer 不读 runtime/history/provider 内部。
+`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/integration/test_layer_boundaries.py` 用 grep 守 renderer 不读 runtime/history/provider 内部。
 
 ## First-party 工具模块
 

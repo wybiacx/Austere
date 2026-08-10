@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+from austere.app.views import (
+    ReplayEviction,
+    build_messages_view,
+    build_replay_view,
+    build_runs_view,
+    build_stats_view,
+    build_summary_view,
+    build_task_panel_view,
+    build_tools_view,
+)
+from austere.core.context.eviction import EvictionRecord
+from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
+from tests.helpers.app_views import (
+    _runtime,
+)
+from tests.llm_helpers import llm_from_dict
+
+
+def test_views_project_messages_and_summary(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    runtime.history.append_message(
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"function": {"name": "bash", "arguments": "{}"}}],
+            }
+        )
+    )
+    runtime.history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "echo hi"},
+            result=ToolResult(status="ok", text="hi"),
+        )
+    )
+    runtime.history.append_summary("older context")
+
+    messages = build_messages_view(runtime.history)
+    assert [item.kind for item in messages.items] == ["message", "message", "tool_result", "summary"]
+    assert messages.items[1].tool_names == ("bash",)
+    assert messages.items[2].tool_name == "bash"
+    assert messages.items[2].tool_status == "ok"
+
+    summary = build_summary_view(runtime.history)
+    assert summary.has_summary is True
+    assert summary.text == "older context"
+
+
+def test_views_render_eviction_markers(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    runtime.history.append_message(llm_from_dict({"role": "assistant", "content": "working on it"}))
+    record = EvictionRecord(floor_item_id="f1", reason="auto", evicted_count=2, tokens_saved=3500)
+    runtime.history.append_eviction(record.to_content())
+    runtime.history.append_eviction({"nonsense": True})  # 损坏标记不渲染
+
+    messages = build_messages_view(runtime.history)
+    assert [item.kind for item in messages.items] == ["message", "message", "eviction"]
+    assert "2 stale tool results" in messages.items[2].text
+    assert "3500 tokens saved" in messages.items[2].text
+
+    # 纯 history 回放
+    history_replay = build_replay_view(runtime.history)
+    history_evictions = [entry for entry in history_replay.entries if isinstance(entry, ReplayEviction)]
+    assert len(history_evictions) == 1
+    assert "context eviction" in history_evictions[0].text
+
+    # SQLite 恢复的语义回放(assistant 消息触发合成事件分支)
+    run_replay = build_replay_view(runtime.run)
+    assert run_replay.event_backed is True
+    run_evictions = [entry for entry in run_replay.entries if isinstance(entry, ReplayEviction)]
+    assert len(run_evictions) == 1
+
+
+def test_views_project_tools_runs_and_stats(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "persist"}))
+    runtime.run.state.steps.append(
+        Step(
+            id="step_1",
+            node_id="llm",
+            inputs=ContextWindow(
+                estimated_tokens=75,
+                truncation_report=TruncationReport(original_tokens=75, final_tokens=75, overflow_tokens=0),
+            ),
+            output=StepOutput(text="ok"),
+            usage=Usage(
+                prompt_tokens=31,
+                completion_tokens=11,
+                total_tokens=42,
+                cache_hit_tokens=20,
+                cache_miss_tokens=10,
+                cache_write_tokens=4,
+            ),
+        )
+    )
+    saved = runtime.save_run()
+
+    tools = build_tools_view(runtime)
+    assert [(tool.name, tool.risk) for tool in tools.tools] == [("bash", "runs_code")]
+
+    runs = build_runs_view(runtime)
+    assert [(run.run_id, run.graph_name, run.status) for run in runs.runs] == [
+        (saved.run_id, "plannable_react", "incomplete")
+    ]
+
+    stats = build_stats_view(runtime)
+    assert stats.run_id == runtime.run.id
+    assert stats.steps == 1
+    assert stats.total_tokens == 42
+    assert stats.last_reported_prompt_tokens == 31
+    assert stats.cache_hit_tokens == 20
+    assert stats.cache_miss_tokens == 10
+    assert stats.cache_write_tokens == 4
+    assert stats.cache_hit_rate == 20 / 30
+    assert stats.context_tokens == 75
+    assert stats.compact_at_tokens == 180000
+    assert stats.context_overflow_tokens == 0
+    assert stats.steps_by_node == {"llm": 1}
+
+
+def test_stats_node_timings_aggregate_and_sort(tmp_path):
+    runtime = _runtime(tmp_path)
+    # A tools-node step duration includes any human approval wait; per-tool
+    # execution time lives on ToolResult.duration_ms. The aggregation here is
+    # over Step.duration_ms as recorded by the engine.
+    durations = [("llm", 1200), ("tools", 400), ("llm", 800), ("gate", 5)]
+    for index, (node_id, duration_ms) in enumerate(durations):
+        runtime.run.state.steps.append(
+            Step(
+                id=f"step_{index}",
+                node_id=node_id,
+                inputs=ContextWindow(),
+                output=StepOutput(text="ok"),
+                usage=Usage(),
+                duration_ms=duration_ms,
+            )
+        )
+
+    stats = build_stats_view(runtime)
+
+    assert [(row.node_id, row.count, row.total_ms, row.avg_ms, row.max_ms) for row in stats.node_timings] == [
+        ("llm", 2, 2000, 1000, 1200),
+        ("tools", 1, 400, 400, 400),
+        ("gate", 1, 5, 5, 5),
+    ]
+
+
+def test_usage_projects_provider_cache_fields():
+    deepseek_usage = Usage.from_dict(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "total_tokens": 110,
+            "prompt_cache_hit_tokens": 64,
+            "prompt_cache_miss_tokens": 36,
+        }
+    )
+    openrouter_usage = Usage.from_dict(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "prompt_tokens_details": {"cached_tokens": 75, "cache_write_tokens": 8},
+        }
+    )
+    zero_hit_usage = Usage.from_dict(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "prompt_tokens_details": {"cached_tokens": 0},
+        }
+    )
+
+    assert deepseek_usage.cache_hit_tokens == 64
+    assert deepseek_usage.cache_miss_tokens == 36
+    assert deepseek_usage.cache_hit_rate == 0.64
+    assert openrouter_usage.cache_hit_tokens == 75
+    assert openrouter_usage.cache_miss_tokens == 25
+    assert openrouter_usage.cache_write_tokens == 8
+    assert zero_hit_usage.cache_hit_tokens == 0
+    assert zero_hit_usage.cache_miss_tokens == 100
+    assert zero_hit_usage.cache_hit_rate == 0.0
+
+
+def test_build_task_panel_view_projects_run_state_tasks(tmp_path):
+    runtime = _runtime(tmp_path)
+    assert build_task_panel_view(runtime).rows == ()
+
+    runtime.run.state.data["tasks"] = {
+        "seq": 2,
+        "items": {
+            "1": {"id": "1", "status": "completed", "subject": "A", "extra": "ignored"},
+            "2": {"id": "2", "status": "in_progress", "subject": "B"},
+        },
+    }
+    rows = build_task_panel_view(runtime).rows
+    assert [(r.id, r.status, r.subject) for r in rows] == [
+        ("1", "completed", "A"),
+        ("2", "in_progress", "B"),
+    ]
+
+
+def test_stats_last_reported_prompt_tokens_skips_unreported_usage(tmp_path):
+    runtime = _runtime(tmp_path)
+    for index, usage in enumerate((Usage(prompt_tokens=31, total_tokens=42), Usage())):
+        runtime.run.state.steps.append(
+            Step(
+                id=f"step_{index}",
+                node_id="llm",
+                inputs=ContextWindow(estimated_tokens=75 + index),
+                output=StepOutput(text="ok"),
+                usage=usage,
+            )
+        )
+
+    stats = build_stats_view(runtime)
+
+    assert stats.last_reported_prompt_tokens == 31

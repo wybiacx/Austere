@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from austere.app import repl as repl_module
+from austere.app.attachments import (
+    PromptSubmission,
+)
+from austere.app.session import AgentSession
+from austere.core.llm import SingleModelRouter
+from austere.core.runtime.event import EventKind
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.implementations.shell import background as shell_background
+from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.repl_commands import (
+    CaptureMessagesLLM,
+    RecordingReplUI,
+    SubmissionReplUI,
+    _message_texts,
+    _runtime,
+)
+
+
+class _FakeBackgroundExits:
+    def __init__(self, entries):
+        self.entries = list(entries)
+        self.marked: list[str] = []
+        self.listeners: list[object] = []
+
+    def pending(self, run_id: str):
+        return tuple(entry for entry in self.entries if entry.task_id not in self.marked)
+
+    def mark(self, task_ids):
+        self.marked.extend(task_ids)
+
+
+def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
+    fake = _FakeBackgroundExits(entries)
+    monkeypatch.setattr(shell_background, "pending_exit_notifications", fake.pending)
+    monkeypatch.setattr(shell_background, "mark_exit_notified", fake.mark)
+    # Keep repl_v2's enable_background_wake from installing a real global
+    # listener that would outlive the test.
+    monkeypatch.setattr(shell_background, "set_task_exit_listener", fake.listeners.append)
+    return fake
+
+
+def _bg_task_exit(task_id: str = "abc123") -> shell_background.BackgroundTaskExit:
+    return shell_background.BackgroundTaskExit(task_id=task_id, command="sleep 5", pid=4242, exit_code=0)
+
+
+class WakeCapableReplUI(RecordingReplUI):
+    """Blocks the prompt until the wake turn ends, then submits /exit."""
+
+    supports_background_wake = True
+
+    def __init__(self):
+        super().__init__()
+        self.wake_begins = 0
+        self.wake_ends = 0
+        self.release_exit = asyncio.Event()
+
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        await self.release_exit.wait()
+        return PromptSubmission(text="/exit")
+
+    def begin_wake_turn_display(self) -> None:
+        self.wake_begins += 1
+
+    def end_wake_turn_display(self) -> None:
+        self.wake_ends += 1
+        self.release_exit.set()
+
+
+class WakeCapableSubmissionReplUI(SubmissionReplUI):
+    supports_background_wake = True
+
+    def __init__(self, submissions):
+        super().__init__(submissions)
+        self.wake_begins = 0
+
+    def begin_wake_turn_display(self) -> None:
+        self.wake_begins += 1
+
+    def end_wake_turn_display(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    fake = _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = WakeCapableReplUI()
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    assert frontend.wake_begins == 1
+    assert frontend.wake_ends == 1
+    assert fake.marked == ["abc123"]
+    # The wake bubble travels as a durable event now (rendered by the TUI
+    # handler), emitted after the notification landed in history.
+    notified = [event for event in runtime.run.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
+    assert [event.payload for event in notified] == [
+        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+    ]
+    # The wake turn opened with the completion reminder and ran the graph.
+    assert any("task 'abc123'" in text for text in _message_texts(runtime.history))
+
+
+@pytest.mark.asyncio
+async def test_repl_submission_outranks_pending_wake(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = WakeCapableSubmissionReplUI([])  # immediately submits /exit
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # Both race branches were ready; the submission won and no wake turn ran.
+    assert frontend.wake_begins == 0
+
+
+class InterruptingWakeReplUI(RecordingReplUI):
+    """Ctrl+C at the idle prompt while the wake race is armed."""
+
+    supports_background_wake = True
+
+    def begin_wake_turn_display(self) -> None:
+        return None
+
+    def end_wake_turn_display(self) -> None:
+        return None
+
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        raise KeyboardInterrupt
+
+
+@pytest.mark.asyncio
+async def test_repl_idle_interrupt_exits_through_the_wake_race(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])  # nothing pending: the doorbell never rings
+    session = AgentSession(runtime, background_wake=True)
+    frontend = InterruptingWakeReplUI()
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # The interrupt reached repl_v2's exit handler instead of escaping the
+    # prompt task and taking the event loop down with it.
+    assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
+
+
+@pytest.mark.asyncio
+async def test_repl_without_wake_capability_never_races(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = SubmissionReplUI([])  # duck-typed fake without the wake surface
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # No wake turn ran: the pending exit was never drained.
+    assert fake.marked == []

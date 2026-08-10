@@ -121,7 +121,7 @@ tests/
 | 3 | 拆分 runtime reminder 测试，迁入 `tests/app/` 与 `tests/core/context/` 等目录 | 已完成 | 85 个 items 守恒，定向、全套和 Ruff 通过 |
 | 4 | 拆分 TUI events 和 tool renderer 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 233 个 items 守恒，定向、全套和 Ruff 通过 |
 | 4B | 拆分 TUI approval 和 input app 大文件，保持在 `tests/tui/` 下形成内聚文件 | 已完成 | 133 个 items 守恒，定向、全套和 Ruff 通过 |
-| 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
+| 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 已完成 | 127 个 items 守恒，定向、全套和 Ruff 通过 |
 | 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
 | 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
@@ -262,6 +262,28 @@ tests/
 - 偏差：无。规划时未标注 `test_input_app.py` 的参数化，实施中确认为 1 处 ×3（退出确认按键），与 81 items 的基线一致，不影响任何归属。
 - 遗留风险：本阶段在 macOS 上完成，`tests/tui/conftest.py` 的 Windows 控制台 skip 路径未在 Windows 上复验。`tests/tui/` 仍有 `test_prompt.py`（894 行）与 `test_renderer.py`（847 行）略高于 800 行阈值，是否拆分留待阶段 10 盘点剩余平铺文件时决定。
 - 下一阶段：阶段 5，拆分 `tests/test_repl_v2_commands.py`（2132 行）等 REPL/command 大文件，迁入 `tests/app/`。
+
+### 阶段 5：REPL/command 大文件模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分 `tests/test_repl_v2_commands.py` 与 `tests/test_app_views.py`；未触碰 `tests/test_cli_v2.py`、`tests/test_agent_session.py` 或其他平铺测试，未改测试逻辑，未改任何 `conftest.py`。
+- 执行基线：提交 `dd0d82d5`，分支 `feat/sub_agent`，开始时工作区干净；`test_repl_v2_commands.py` 2132 行、86 个顶层测试、31 个顶层 helper/fake、86 个 items；`test_app_views.py` 1308 行、41 个顶层测试、2 个顶层 helper、41 个 items；阶段合计 127 items，全仓 2309 个 items。
+- 修改文件：删除 2 个原综合测试文件；新增 `tests/app/` 下 11 个 `test_repl_*.py` 与 6 个 `test_views_*.py`、`tests/integration/test_layer_boundaries.py`、`tests/helpers/` 下 2 个共享 helper 模块；修改 `doc/v2_current_structure.md` 1 处测试路径引用；更新本台账。`tests/app/`、`tests/helpers/`、`tests/integration/` 的 `__init__.py` 均已存在，无需新增。无任何产品源码改动。
+- 目标归属：repl 的 86 个测试按 session 基础、`/attach` 参数解析、attachment 流转、`/compact` 分级、compact skip 路径、`/compact` 命令生命周期、`/checkpoints` 与 `/rollback`、stop、`/resume`、`/delete-run` 与 `/prune-runs`、后台唤醒竞态共 11 个文件；views 的 40 个测试按投影、runs/resume candidates、event-backed replay、语义 replay 合并、journal 富化、rollback draft 共 6 个文件。
+- 一处跨目录归属判断：`test_tui_renderer_does_not_reach_into_runtime_or_history_objects` 不断言任何 view 行为，而是 grep `austere/tui/renderer.py` 源码守 app↔tui 分层契约，因此按“主要被测行为”迁入 `tests/integration/test_layer_boundaries.py`，而不是留在 `tests/app/`。同类的 `tests/test_runners_headless.py` 本阶段不动，是否并入同一文件留待阶段 10/11。原文件的两处分节 banner（`# ── /compact 分级(第一级工具结果淘汰)`、`# background wake race`）因所辖测试被拆散而未随迁，语义由文件名承载。
+- Helper 结果：33 个原顶层 helper/fake 全部有唯一归属。14 个进入 `tests/helpers/` 的 2 个窄模块——`repl_commands.py` 收 `_runtime`、`_message_texts`、`CompactOnlyLLM`、`CaptureMessagesLLM`、`_install_compact_llm`、`_session`、`_handle_command`、`run_manual_compact_v2`、`StopReplUI`、`RecordingReplUI`、`PromptingReplUI`、`SinglePromptReplUI`、`SubmissionReplUI` 共 13 个，`app_views.py` 收 views 那份注册 bash 工具的 `_runtime`；其余 19 个场景型 fake/helper 随唯一消费文件移动。两个原文件各有一份同名但不同实现的 `_runtime`，因此分属两个 helper 模块，不做跨文件去重。没有共享可变状态，没有测试模块互相导入。
+- 一处继承驱动的判断：`PromptingReplUI` 本身只被 attachment flow 文件的 3 个测试消费，但本地化到 stop 文件的 `StopPromptingReplUI` 继承它；为避免测试模块互相导入，`PromptingReplUI` 进共享模块。
+- 等价性检查：127 个完整 decorated test definitions 与 33 个 helper definitions（合计 160 个定义）与迁移前源码逐字节一致，以 `(名称, 源码)` 多重集比较无差异；归一化模块前缀后的 127 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 收集条件：两个原文件均无 parametrize、skip、xfail 或收集期平台条件。80 处 `@pytest.mark.asyncio` 原样保留，其中 `test_manual_compact_input_boundary_reports_state_changes` 本来就是被 asyncio marker 装饰的同步 `def`，保持原样未做“修正”。
+- 文件规模：最大新测试文件为 replay events 测试，共 414 行；18 个测试文件和 2 个 helper 文件全部低于 800 行。
+- 独立验证：18 个新测试文件均单独收集和执行通过，单独运行合计 127 项。
+- 联合验证：阶段文件 `127 passed`；`tests/app`、`tests/integration`、`tests/helpers` 三目录合计 `283 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 在生成后只删除和排序从原 import 块继承的 844 处冗余 import，本阶段没有出现阶段 4 那种函数内 import 被 F811 误删的情况——生成后重新抽取的 160 个定义指纹与基线完全一致，可直接证明这一点。
+- 偏差：无归属或范围偏差。规划阶段把 `test_app_views.py` 纳入本阶段（台账阶段 5 行原文为“REPL/command 大文件”，next-stage 注记写的是 `test_repl_v2_commands.py`“等 REPL/command 大文件”），理由是它同为 app 命令面的超阈值文件（1308 行），且不属于阶段 6–9 的任何既定范围，若留到阶段 10 的“剩余平铺小测试”与其体量不符。
+- 遗留风险：本阶段在 macOS 上完成，`test_parse_attach_path_arg_preserves_windows_backslashes` 的 Windows 语义未在 Windows 上复验，全仓 3 个既有 skip 未在其他平台验证。`tests/integration/test_layer_boundaries.py` 当前只有 1 个测试，`tests/test_runners_headless.py` 是否并入留待阶段 10/11。`tests/` 顶层仍有 `test_plan_mode.py`（1236 行）、`test_sdk_api.py`（1032 行）、`test_settings_file.py`（1012 行）、`test_rollback.py`（943 行）、`test_m5_persistence.py`（876 行）、`test_git_tools.py`（844 行）超过 800 行阈值，且都不在阶段 6–9 的既定范围内，需在阶段 10 盘点时明确处置。
+- 下一阶段：阶段 6，拆分 provider adapter 大文件（`tests/test_provider_adapter_phase4.py` 1824 行等），迁入 `tests/core/llm/`。
 
 ## 后续阶段记录模板
 
