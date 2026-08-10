@@ -124,7 +124,7 @@ tests/
 | 5 | 拆分 REPL/command 大文件，迁入 `tests/app/` | 已完成 | 127 个 items 守恒，定向、全套和 Ruff 通过 |
 | 6 | 拆分 provider adapter 大文件，迁入 `tests/core/llm/` | 已完成 | 99 个 items 守恒，定向、全套和 Ruff 通过 |
 | 7 | 拆分 SQLite/persistence 大文件，迁入 `tests/core/persistence/` | 已完成 | 74 个 items 守恒，定向、全套和 Ruff 通过 |
-| 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 待开始 | 本阶段 manifest 守恒并完成完整验收 |
+| 8 | 拆分 context 大文件，迁入 `tests/core/context/` | 已完成 | 84 个 items 守恒，定向、全套和 Ruff 通过 |
 | 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 待开始 | 平台条件保持，定向和全套验证通过 |
 | 10 | 将剩余平铺小测试按主要模块迁入最终目录 | 待开始 | `tests/` 顶层不再保留模块归属明确的测试 |
 | 11 | 整理跨模块 integration 测试和共享 helper | 待开始 | 无不必要抽象或共享可变状态 |
@@ -330,6 +330,30 @@ tests/
 - 偏差：无归属或范围偏差。
 - 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。`tests/` 顶层仍有 `tests/test_persistence_import_hygiene.py`（1 测试）与 `tests/test_plan_file_store.py`（7 测试）两个 persistence 归属明确的小文件，按阶段划分留给阶段 10。
 - 下一阶段：阶段 8，拆分 `tests/test_m3_context.py`（1426 行、51 测试）与 `tests/test_context_eviction.py`（626 行、33 测试），迁入 `tests/core/context/`。
+
+### 阶段 8：context 测试模块化迁移
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分 `tests/test_m3_context.py` 与 `tests/test_context_eviction.py`；未触碰 `tests/test_history_metadata.py`、`tests/test_m1_orchestration_context.py` 或其他平铺测试，未改测试逻辑，未改任何 `conftest.py`，未改产品源码。
+- 执行基线：提交 `b174c3e9`，分支 `feat/sub_agent`，开始时工作区干净；`test_m3_context.py` 1426 行、51 个顶层测试、8 个 helper；`test_context_eviction.py` 626 行、33 个顶层测试、9 个 helper/常量；阶段合计 84 个顶层测试、17 个 helper/常量（共 101 个顶层定义）、84 items，全仓 2309 个 items。
+- 修改文件：删除 2 个原测试文件；新增 `tests/core/context/` 下 9 个测试文件、`tests/core/orchestration/` 下 3 个，以及 `tests/helpers/` 下 2 个共享 helper 模块；改写阶段 6 建的 `tests/core/context/test_token_counter.py`（追加 8 个测试）；更新本台账。
+- 目标归属：`tests/core/context/` 收 64 个测试——m3 侧按 HistoryStore summary（7）、TokenCounter（8，追加进阶段 6 已建文件）、FullHistoryBuilder（1）、AdaptiveHistoryBuilder 图片预算（5）/ 基础投影（4）/ reasoning 保留（9）分 6 个文件；eviction 侧按合格性与 stub 与 record 编解码（8）、apply（6）、propose 与尾部豁免（8）、builder 集成（8）分 4 个文件。`tests/core/orchestration/` 收 20 个。
+- 三处按「主要被测行为」而非原文件分节归属的判断：m3 的 8 个 SummarizeNode 测试断言的是节点自身的 summary 契约与重试语义，进 `tests/core/orchestration/test_summarize_node.py`；m3 的 9 个测试用 `build_react_graph` + `GraphEngine` 驱动整图（引擎持久化 summary、ReAct compact 路由、gate 压缩），主要被测行为在编排路由而非 context 投影，进 `tests/core/orchestration/test_compact_route.py`；eviction 的 3 个 gate→engine 端到端测试同理进 `tests/core/orchestration/test_eviction_route.py`。
+- 一处按行为而非 banner 的归属判断：`test_builder_flat_transcript_uses_evicted_view_without_proposing` 位于原文件 `# ── gate → engine 端到端 ──` banner 之下，但它直接构造 `AdaptiveHistoryBuilder` 断言 flat 模式只应用不试算，消费的是 `CharCounter` / `_two_turn_store` 而非 `_react_graph` / `RecordingLLM`，因此归入 `tests/core/context/test_eviction_builder.py`。
+- Helper 结果：17 个原顶层 helper/常量全部有唯一归属。10 个进入 `tests/helpers/` 的 2 个窄模块——`context_adaptive_builder.py` 收 `_tool_call`、`_tool_observation`（各 7 个消费者）与 `_adaptive_window`（8 个消费者），三者都跨 images 与 reasoning 两个文件；`context_eviction.py` 收 `_observation`（25 个消费者）、`_store_with`（15）、`BIG_TEXT`（27）、`SMALL_TEXT`（3）、`FILLER_TEXT`（3，含其行尾中文注释）、`CharCounter`（8）、`_two_turn_store`（6），全部跨 2 个及以上目标文件。其余 7 个随唯一消费文件移动：`_image_message` / `_image_turn` / `_user_image_flags` 进 images 文件，`_adaptive_messages` 进 reasoning 文件，`SummaryLLM` 进 `test_summarize_node.py`，`RecordingLLM` / `_react_graph` 进 `test_eviction_route.py`。没有共享可变状态，没有测试模块互相导入。
+- 分节 banner：整节测试落入同一新文件的 banner 随迁；被拆散的 banner 不随迁，语义由文件名承载（阶段 4/5 先例）。
+- 等价性检查：84 个完整 decorated test definitions 与 17 个 helper/常量 definitions（合计 101 个定义）与迁移前源码逐字节一致，以 `(名称, 源码)` 多重集比较无差异；阶段 6 迁入 `test_token_counter.py` 的 `test_phase2_token_counter_counts_tool_result_content_once` 与阶段 6 落盘时逐字节一致，本阶段只在其后追加定义。归一化模块前缀后的 84 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏或重复。
+- 收集条件：44 处 `@pytest.mark.asyncio`（m3 38、eviction 6）原样保留；两个原文件均无 parametrize、skip、xfail 或收集期平台条件。
+- 文件规模：最大新测试文件为 `tests/core/orchestration/test_compact_route.py`，共 538 行；13 个测试文件（含追加后的 `test_token_counter.py`）和 2 个 helper 文件全部低于 800 行。
+- 独立验证：13 个新/改写测试文件均单独收集和执行通过，单独运行合计 85 项（84 个阶段项 + `test_token_counter.py` 里阶段 6 迁入的 1 项）。
+- 联合验证：阶段文件 `85 passed`（同上）。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过。
+- 已处理问题：Ruff 自动修复 391 处冗余 import 与排序后，`tests/core/context/test_token_counter.py` 残留 1 个 F811——阶段 6 迁入的定义来自 phase2（`from austere.core.context.token_counter import TiktokenCounter`），本阶段追加的 m3 定义来自 `from austere.core.context import TiktokenCounter`，两条 import 绑定同一个 re-export 类，合并 header 后重复。Ruff 未自动修复（该 F811 的修复不安全）。只删除了重复的模块级 `from austere.core.context import TiktokenCounter` 一行，保留同时提供 `IMAGE_CONTEXT_TOKEN_CAP` 的那条；没有加 lint suppression，随后 101 个定义指纹仍与基线完全一致。
+- 偏差：无归属或范围偏差。
+- 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。`tests/` 顶层仍有 `tests/test_history_metadata.py`（14 测试）与 `tests/test_m1_orchestration_context.py`（2 测试）两个 context / orchestration 归属明确的小文件，按阶段划分留给阶段 10；`tests/core/context/test_full_history_builder.py` 当前只有 1 个测试，是否与其他 builder 文件合并留待阶段 11 决定。
+- 下一阶段：阶段 9，拆分 `tests/test_bash_server.py`（1373 行）与 `tests/test_shell_sandbox.py`（1369 行），迁入 `tests/core/tools/`；计划必须显式验收两个文件里的平台条件分支保持不变。
 
 ## 后续阶段记录模板
 
