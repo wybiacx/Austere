@@ -128,7 +128,7 @@ tests/
 | 9 | 拆分 bash server 和 sandbox 大文件，迁入 `tests/core/tools/` | 已完成 | 152 个 items 与全部平台条件守恒，定向、全套和 Ruff 通过 |
 | 10A | 将 filesystem 工具测试迁入 `tests/core/tools/` | 已完成 | 109 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10B | 将 shell / git 工具测试迁入 `tests/core/tools/`，拆分 `test_git_tools.py` | 已完成 | 169 个 items 守恒，定向、全套和 Ruff 通过 |
-| 10C | 将 executor / safety / provider / task / subagent 工具测试迁入 `tests/core/tools/` | 待开始 | 145 个 items 守恒，定向、全套和 Ruff 通过 |
+| 10C | 将 executor / safety / provider / task / subagent 工具测试迁入 `tests/core/tools/` | 已完成 | 145 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 待开始 | 133 个 items 守恒，历史阶段命名文件清零 |
 | 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 待开始 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 待开始 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
@@ -442,6 +442,32 @@ tests/
 - 旧路径映射（`doc/reduce_approval/` 下两份已完成工作的历史记录按阶段 6 对 `doc/provider_adapters_multimodal/plan.md` 的先例保持原样不改写）：`phase1_git_tools.md` 引用的 `tests/test_git_tools.py` → `tests/core/tools/test_git_commands.py` 与 `test_git_provider.py`（其第 555 行的定向命令应改读 `uv run pytest tests/core/tools/test_git_commands.py tests/core/tools/test_git_provider.py`）；`phase2_prefix_dynamic_risk.md` 引用的 `tests/test_command_risk.py` → `tests/core/tools/test_command_risk.py`（其第 560 行的定向命令路径同步前移），其中引用的 `tests/test_m0.py` 将在阶段 10D 处理。
 - 遗留风险：本阶段在 macOS 上完成，`test_symlink_escape_escalates` 的 `os.name == "nt"` skip 分支未在 Windows 上复验，全仓 3 个既有平台 skip 未在其他平台验证。git 命令测试中 6 处不恢复进程 cwd 的 `os.chdir` 仍然存在；当前全仓已无 cwd 相对路径读取，因此无实际影响，但它是一颗顺序依赖的地雷，留给阶段 12 收尾时处理。`tests/` 顶层仍有 28 个平铺测试文件、553 items，由 10C–10F 处理。
 - 下一阶段：阶段 10C，把 `tests/test_executor_safety_review.py`（28）、`test_safety_review.py`（48）、`test_filtered_tool_provider.py`（9）、`test_task_tools.py`（18）、`test_subagent_tool.py`（17）、`test_subagent_background.py`（25）平移进 `tests/core/tools/`，合计 145 items，预期全部为纯平移；计划需复核这 6 个文件是否带 module-level autouse fixture（`test_subagent_background.py` 涉及后台任务注册表状态），以及是否与目录内既有 41 个文件重名。
+
+### 阶段 10C：executor / safety / provider / task / subagent 工具测试归位
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：把 6 个 core/tools 归属明确的平铺文件平移进 `tests/core/tools/`；未触碰其他平铺测试，未改一行测试逻辑，未新增或修改任何 `conftest.py`，未新增 `tests/helpers/` 模块，未改产品源码，未改任何非台账文档。
+- 执行基线：提交 `2a337c7b`，分支 `feat/sub_agent`，开始时工作区干净；`test_executor_safety_review.py` 615 行 28 items、`test_safety_review.py` 480 行 48 items、`test_filtered_tool_provider.py` 139 行 9 items、`test_task_tools.py` 263 行 18 items、`test_subagent_tool.py` 434 行 17 items、`test_subagent_background.py` 606 行 25 items；阶段合计 2537 行、145 items，全仓 2309 个 items。
+- 修改文件：6 个测试文件 `git mv` 到 `tests/core/tools/`（文件名不变）；更新本台账。目标目录的 `__init__.py` 已存在，无需新增。
+- 目标归属：6 个文件的被测符号分别是 `ToolExecutor` 的 LLM 安全审查流（`flow/executor.py` + `flow/safety_review.py`）、`CommandSafetyReviewer`（`flow/safety_review.py`）、`FilteredToolProvider`（`providers/filtered.py`）、task 工具（`implementations/tasks/`）、subagent 工具（`implementations/subagent/`）与 `SubagentTaskRegistry`（`implementations/subagent/background.py`），全部在 `austere/core/tools/` 之下，与目录内已有的 41 个工具测试同属一个边界，因此整文件平移即可，没有任何跨目录归属判断。
+- 纯平移而非拆分的依据：6 个文件最大 615 行，全部低于 800 行审查阈值。
+- Helper 结果：不新增共享 helper。6 个文件里**没有任何 `@pytest.fixture`**，因此也不存在 module-level autouse fixture —— 台账在阶段 10B 记录里点名要复核的 `test_subagent_background.py` 注册表状态问题不存在：它每个测试经本地 `_registry(tmp_path, executor, ...)` 构造独立的 `SubagentTaskRegistry`，对模块全局的改动一律走 `monkeypatch.setattr`（自动恢复）或 `set_tool_execution_context` / `reset_tool_execution_context` 的 `try/finally` token 配对，没有跨测试泄漏。6 个文件的 helper 全部是模块级本地函数/类（如 `_StubReviewer`、`_FakeLLM`、`_FakeProvider`、`_GatedExecutor`、`_registry`），随各自文件移动。模块级状态只有两个不可变常量（`_TASK_TOOLS` 集合字面量、`RUN_ID` 字符串）。
+- 6 个文件互不导入、不消费 `tests/helpers/`、不引用 `tests.llm_helpers`，也没有被其他测试模块导入，因此不受阶段 11 共享 helper 整理的影响。
+- 顺序依赖预检（阶段 10B 的教训）：6 个文件均无 `__file__`、无 `os.chdir`、无 cwd 相对路径读取，因此把它们的收集顺序前移不会重演 10B 那类问题。搬移前另按新顺序做过一次模拟联跑（6 个文件 + `tests/integration` + `tests/tui/test_renderer.py`）得到 `191 passed`。
+- 命名冲突核对：`tests/core/tools/` 迁入前的 41 个测试文件中没有这 6 个文件名；既有的 `test_executor.py`、`test_first_party_assembly.py`、`test_user_question.py` 与新迁入的名字互不相同。迁入后该目录共 47 个测试文件。
+- 等价性检查：6 个文件搬移前后的 `sha256` 逐个一致（内容逐字节相同）；`git status` 显示 6 个 100% 相似度 rename、0 insertions 0 deletions。归一化模块前缀后，145 个阶段 node IDs 和 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏、无多余、无重复。
+- 收集条件：92 处 `@pytest.mark.asyncio`、7 处 `@pytest.mark.parametrize`（`test_executor_safety_review.py` 2 处：`sandbox` ×6，其中 `[]` 与 `{}` 两个对象参数生成 `sandbox4` / `sandbox5` id；`result` ×3，参数由 `_uncertain_result()` / `_dangerous_result()` / `_unavailable_result()` 在收集期求值并生成 `result0`–`result2` id；`test_safety_review.py` 5 处）、1 处 `@pytest.mark.skipif(os.name == "nt", reason="sandbox argument is POSIX-only")` 全部原样保留，展开后阶段仍为 145 items。无 skip、xfail 或其他收集期平台条件。纯平移不改变 helper 在收集期的求值时机（仍是各自模块导入时）。
+- 测试隔离语义：`tests/core/tools/` 仍无目录级 `conftest.py`，6 个文件移动前后都只继承根 `tests/conftest.py` 的 `isolate_home` autouse 与 `create_symlink` fixture。
+- 文件规模：6 个文件规模未变，最大 615 行，全部低于 800 行。
+- 独立验证：6 个文件在新路径下均单独收集和执行通过，单独运行合计 145 项（28 / 48 / 9 / 18 / 17 / 25）。
+- 联合验证：阶段文件 `145 passed`；`tests/core/tools` 目录 `687 passed`（47 个测试文件），确认没有污染既有 41 个文件。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；本子阶段没有任何 import 改动，Ruff 无自动修复。
+- 旧路径映射：`doc/reduce_approval/phase3_llm_safety_review.md` 是已完成工作的历史记录，按阶段 6 / 10B 的先例保持原样不改写；其第 29 行引用的 `tests/test_safety_review.py` → `tests/core/tools/test_safety_review.py`、`tests/test_executor_safety_review.py` → `tests/core/tools/test_executor_safety_review.py`。`doc/v2_current_structure.md` 的 `tests/` 树中没有指向这 6 个文件的行，本子阶段无需改动它。
+- 偏差：无归属或范围偏差。
+- 遗留风险：本子阶段在 macOS 上完成，`test_malformed_sandbox_value_is_rejected_before_review_or_approval` 的 `os.name == "nt"` skip 分支未在 Windows 上复验，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修，留给阶段 12。`tests/` 顶层仍有 22 个平铺测试文件、408 items，由 10D–10F 处理。
+- 下一阶段：阶段 10D，把 core 其余 13 个平铺小文件（133 items）迁入 `tests/core/` 下各模块目录：`test_history_metadata.py`(14)→`context/`；`test_llm_retry.py`(10)、`test_llm_router.py`(5)→`llm/`；`test_persistence_import_hygiene.py`(1)、`test_plan_file_store.py`(10)→`persistence/`；`test_graph_metadata.py`(5)、`test_m1_graph.py`(10)、`test_m1_orchestration_context.py`(2)→`orchestration/`；`test_m0.py`(16) 按主要被测行为拆到 orchestration / tools / context；`test_prompts.py`(20)→`prompts/`；`test_instructions.py`(17)→新建 `instructions/`；`test_skills.py`(22)→新建 `skills/`；`test_clean_memory_skeletons.py`(1)→`resources/`。计划需处理：`m0` / `m1` 历史阶段命名的消除、`test_m0.py` 的跨目录归属逐项确定、两个新目录的 `__init__.py`，以及这批文件中 9 个消费 `tests.llm_helpers` 的模块在阶段 11 搬迁 helper 时的影响面。
 
 ## 后续阶段记录模板
 
