@@ -131,7 +131,7 @@ tests/
 | 10C | 将 executor / safety / provider / task / subagent 工具测试迁入 `tests/core/tools/` | 已完成 | 145 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 已完成 | 133 个 items 守恒，历史阶段命名文件清零 |
 | 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 已完成 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
-| 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 待开始 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
+| 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 已完成 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
 | 11 | 整理跨模块 integration 测试和共享 helper | 待开始 | 无不必要抽象或共享可变状态 |
 | 12 | 最终结构、命名、收集结果和文档收尾 | 待开始 | 全套和 Ruff 通过，迁移记录完整 |
 
@@ -521,6 +521,35 @@ tests/
 - 偏差：无归属、命名或范围偏差。
 - 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修，留给阶段 12。`clean_env` 的 3 份复制是刻意保留的重复，若将来 `tests/app/` 需要目录级 conftest，可一并收敛（阶段 12 可评估）。`tests/` 顶层仅剩 3 个平铺测试文件、98 items。
 - 下一阶段：阶段 10F，阶段 10 的收尾——拆分 `tests/test_plan_mode.py`（37 items、1236 行、8 个 banner 分节，跨 core/tools、core/context、app、core/persistence）、`tests/test_rollback.py`（22 items、943 行，分 store 层与 runtime 层）、`tests/test_sdk_api.py`（39 items、1032 行）并新建 `tests/api/`，合计 98 items。完成后 `tests/` 顶层不再保留任何模块归属明确的测试。计划需复核：`test_sdk_api.py` 自带的 `isolate_default_settings_path` autouse fixture（与 `tests/app/test_subagent_executor.py` 那份同名但相互独立）、`doc/v2_current_structure.md` 仍指向 `test_sdk_api.py` 的一行测试树引用，以及三个文件的 helper 跨目标文件消费情况。
+
+### 阶段 10F：plan mode / rollback / SDK 测试拆分（阶段 10 收尾）
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：拆分 `tests/` 顶层最后 3 个文件（全部超过 800 行阈值），新建 `tests/api/`；未改产品源码。
+- 执行基线：提交 `265c18bc`，分支 `feat/sub_agent`，开始时工作区干净；`test_plan_mode.py` 1236 行 37 items 56 个顶层定义（8 个 banner 分节）、`test_rollback.py` 943 行 22 items 27 个顶层定义、`test_sdk_api.py` 1032 行 39 items 46 个顶层定义；连同追加目标 `test_layer_boundaries.py` 原有 5 个定义，共 134 个定义纳入指纹基线。阶段合计 98 items，全仓 2309 个 items。
+- 修改文件：删除 3 个原测试文件；新增 `tests/api/`（`__init__.py` + `conftest.py` + 4 个测试文件）、`tests/core/tools/` 下 2 个、`tests/core/context/` 下 1 个、`tests/core/persistence/` 下 1 个、`tests/app/` 下 4 个测试文件，以及 `tests/helpers/` 下 3 个共享模块；改写 `tests/integration/test_layer_boundaries.py`（追加 1 个测试）；刷新 `doc/v2_current_structure.md` 的 `tests/` 树；更新本台账。
+- `test_plan_mode.py` 五路拆分（37 items）：按 8 个 banner 分节归入被测层——`tests/core/tools/test_plan_mode_tools.py`（plan-mode 工具本身，11）、`tests/core/tools/test_plan_mode_enforcement.py`（policy 2 + executor 越界拒绝 7 + `test_tool_selection_cannot_filter_out_plan_mode_only_tools` 1，共 10）、`tests/core/context/test_plan_mode_switch.py`（`PlanModeSwitchBuilder`，1）、`tests/app/test_plan_mode_flows.py`（端到端图流程 5 + headless 安全 2，共 7）、`tests/app/test_plan_mode_persistence.py`（legacy 快照与 resume 降级 6 + repl 命令 2，共 8）。
+- 一处按「主要被测行为」而非原分节的归属判断：`test_tool_selection_cannot_filter_out_plan_mode_only_tools` 原在 legacy snapshots 分节，但断言的是 AGENTS.md 的「`tool_selection` 组合而非放松 plan-mode 限制」契约，归入 enforcement 文件。
+- `test_plan_mode_switch.py` 只有 1 个测试，按批准单独成文件：AGENTS.md 把 plan mode 定义为**两层强制**（context 层的 `PlanModeSwitchBuilder` + `ToolExecutor`），目录归属忠于该契约，不为避免小文件把 context 层测试塞进 `tests/core/tools/`。
+- `test_rollback.py` 三路拆分（22 items）：`tests/core/persistence/test_rollback_store.py`（store 层 mutation 记录与 checkpoint 剪枝，3 funcs / 4 items，唯一的 `store_factory` parametrize 落此）、`tests/app/test_runtime_rollback.py`（runtime 回退、剪枝、持久化投影同步，13）、`tests/app/test_runtime_rollback_warnings.py`（无法回退时的告警语义，5）。
+- `test_sdk_api.py` 拆分（39 items）：`tests/api/test_client.py`(14)、`tests/api/test_headless_runtime.py`(18 funcs / 19 items)、`tests/api/test_runtime_sessions.py`(3)、`tests/api/test_results.py`(2)，另 1 个跨包归属见下。
+- 跨包归属：`test_import_austere_does_not_import_tui` 按批准并入 `tests/integration/test_layer_boundaries.py` —— 它与阶段 10E 刚并入该文件的 `test_runners_module_does_not_import_tui` 是逐行同构的子进程检查，只是被测入口从 `austere.app.runners` 换成 `austere`。合并后该文件持有同一 app/api↔tui 解耦契约的全部 4 个见证（4 items）。
+- **`tests/api/conftest.py`（本次迁移唯一一次为非 tui 目录建 conftest）**：原文件的 module-level autouse fixture `isolate_default_settings_path`（monkeypatch `DEFAULT_SETTINGS_PATH`、设 dummy `DEEPSEEK_API_KEY`）拆分后 4 个文件都需要。按批准放进目录级 conftest 而非像阶段 9（15 份 `reset_bash_server_state`）、阶段 10E（3 份 `clean_env`）那样复制：`tests/api/` 由本阶段新建、目录内只有这 4 个文件，作用域与拆分前原模块**完全一致**，不影响任何既有测试；阶段 9/10E 反对 conftest 的理由（会波及目录内既有测试）在空目录上不成立。并入 integration 的那个测试跑子进程、不需要该 fixture，因此不受影响。落盘后复核全仓仍只有 3 个 conftest（根、tui、api）。
+- Helper 结果：3 个原文件的 33 个 helper/常量全部有唯一归属。10 个进 `tests/helpers/plan_mode.py`（`_runtime` 被 4 个目标文件消费、`_plan_provider` 被 3 个，另有 `PLAN_SYSTEM_MARKER`、`_SilentReplUI`、`_provider`、`_plan_executor`、`_plan_text`、`_tool_call_chunks`、`PlanFlowLLM`、`_first_party_plan_config`）；2 个进 `tests/helpers/rollback.py`（`_started_runtime` 18 处调用跨两个 app 文件、`_encoded_user_message` 跨 store 与 app 文件）；2 个进 `tests/helpers/sdk_api.py`（`_FinalOnlyLLM` 跨 3 个 api 文件、`_write_settings` 跨 2 个）。其余 19 个随唯一消费文件。没有共享可变状态，没有测试模块互相导入。
+- 保留的两处同体重复（沿用阶段 4B/5/6/7/10D/10E 一贯先例，不跨原文件去重）：`tests/helpers/rollback.py::_encoded_user_message` 与阶段 7 建的 `tests/helpers/sqlite_run_store.py::_encoded_user_message` 逐字节相同；`tests/helpers/sdk_api.py::_FinalOnlyLLM` 是仓库里第 4 份函数体相同的定义（另三份在 `tests/helpers/runtime.py::FinalOnlyLLM`、`tests/app/test_agent_session.py`、`tests/integration/test_layer_boundaries.py`）。两处都没有任何新文件同时需要两份。
+- 等价性检查：AST 重抽 17 个目标文件（含 `tests/api/conftest.py`）的顶层定义，与基线 134 个以 `(名称, 源码)` 多重集比较，**零缺失、零多余**，`isolate_default_settings_path` 恰好 1 份且在 conftest 里。Ruff 自动修复 498 处后重跑该比对结果不变——阶段 4 的 F811 陷阱与阶段 9 的 F401 陷阱均未复发。node ID 侧把 3 个原文件的 12 个去向与 1 个跨包合并归一化后，98 个阶段 node IDs 与 2309 个全仓 node IDs 均以 `Counter` 比较完全一致。
+- 收集条件：46 处 `@pytest.mark.asyncio` 与 2 处 `@pytest.mark.parametrize` 原样保留，展开 id 逐字未变（`[InMemoryRunStore]` / `[SQLiteRunStore]`，以及四元组 `[anthropic-main-anthropic_messages-ANTHROPIC_API_KEY-1000000]` / `[openai-main-openai_responses-OPENAI_API_KEY-200000]`）。本阶段无 skip、xfail 或平台条件。
+- 文件规模：最大新测试文件为 `tests/app/test_runtime_rollback.py`，544 行（原 943 行）；16 个新测试文件与 3 个 helper 模块全部低于 800 行。
+- 独立验证：13 个目标文件均单独收集和执行通过——11 / 10 / 1 / 7 / 8 / 4 / 13 / 5 / 14 / 19 / 3 / 2 / 4，合计 101 项（98 个阶段项 + `test_layer_boundaries.py` 原有的 3 项）。
+- 联合验证：`tests/api` + `tests/app` + `tests/core` + `tests/integration` 合计 `1730 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过。
+- 引用扫描（10D/10E 的教训）：对 `austere/`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`doc/v2_current_structure.md` 全量扫描，4 条 `tests/...py` 引用全部命中真实文件；全仓（除台账与历史文档外）已无指向这 3 个原文件的引用。
+- 偏差：一处，属于把阶段 12 的部分文档收尾提前。`doc/v2_current_structure.md` 的 `tests/` 树自阶段 1 起累积失真，台账在阶段 7 记录里把「全面刷新」留给了阶段 12；但本阶段完成后该树仍写着顶层有 `test_*.py` 与 `test_sdk_api.py`，与本阶段的头号结果（顶层平铺测试清零）直接矛盾，因此现在按真实结构重写为目录级视图并加了一行指向本台账。阶段 12 仍需复核该文档其余部分。归属、拆分与范围无偏差。
+- **阶段 10 收尾核对**：`ls tests/test_*.py` 无匹配——`tests/` 顶层不再保留任何模块归属明确的测试，阶段 10 的完成条件达成。10A–10F 六个子阶段合计迁移 831 items / 39 个平铺文件，每个子阶段的 node ID 与全仓 2309 items 均逐一守恒。顶层现存 `__init__.py`、`conftest.py`、`llm_helpers.py` 与 `react_playground.py` / `subagent_prototype.py` 两个非测试脚本，全部属于阶段 11 的范围。
+- 遗留风险：本阶段在 macOS 上完成，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修（阶段 12）。`tests/api/conftest.py` 是新增的隐式继承面：今后放进 `tests/api/` 的文件会自动获得 `isolate_default_settings_path`，阶段 12 可评估是否需要在文档中点明。单测试文件现有两个（`tests/core/context/test_full_history_builder.py`、`tests/core/context/test_plan_mode_switch.py`），是否合并留待阶段 11。
+- 下一阶段：阶段 11，整理跨模块 integration 测试与共享 helper——把 `tests/llm_helpers.py` 迁进 `tests/helpers/` 并改约 75 个模块的 import；确定 `react_playground.py` / `subagent_prototype.py` 两个非测试脚本的落位（`AGENTS.md` 与 `README.md` 都有 `uv run python tests/react_playground.py` 的活命令引用）；复核 `tests/helpers/` 31 个模块有无不必要抽象或跨测试共享可变状态，并评估上述单测试文件与同体重复 helper 的合并。
 
 ## 后续阶段记录模板
 

@@ -90,3 +90,20 @@ async def test_run_react_v2_runs_headless():
     assert run.state.current_node == "human"
     assert is_awaiting_human(run.state) is True
     assert [step.node_id for step in run.state.steps] == ["gate", "llm", "human"]
+
+
+def test_import_austere_does_not_import_tui():
+    code = (
+        "import sys; "
+        "import austere; "
+        "leaked = sorted(m for m in sys.modules if m.startswith('austere.tui')); "
+        "print(repr(leaked))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert eval(result.stdout.strip()) == []

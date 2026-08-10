@@ -91,16 +91,20 @@ austere/
 │   └── tool_renderers.py       # tool renderer registry
 └── logging.py
 
-tests/
-├── test_*.py                   # core/app tests
-├── core/tools/test_filesystem_*.py  # filesystem split tests: paths/provider/reads/search/writes/facade
-├── test_sdk_api.py             # SDK Client/ask tests
-├── core/llm/test_router.py     # ModelRouter tests
-├── core/persistence/test_*.py  # snapshot codec / file store / SQLite persistence tests
-├── core/tools/test_git_*.py    # Git read-only tools tests: commands/provider/metadata
-├── core/skills/test_skills.py  # Skill registry / tool / manifest tests
-└── tui/test_*.py               # TUI tests
+tests/                          # 按源码主要边界组织，顶层不放测试
+├── api/                        # 公共 SDK：Client/ask、headless runtime、结果抽取
+├── app/                        # CLI、REPL 命令、runtime 装配、session、views、settings
+├── core/
+│   ├── artifacts/ context/ instructions/ llm/ orchestration/
+│   └── persistence/ prompts/ resources/ skills/ tools/
+├── integration/                # 跨包契约：分层边界、工具与图的端到端
+├── tui/                        # TUI 渲染器、事件、审批、输入框（自带 conftest.py）
+├── helpers/                    # 多消费者共享的无状态测试基建
+├── llm_helpers.py              # LLM 消息构造器（全仓测试导入）
+└── conftest.py                 # 全局 HOME 隔离入口
 ```
+
+测试归属规则、目录决策与迁移台账见 `doc/test_suite_migration.md`。
 
 ## App Session 契约
 
