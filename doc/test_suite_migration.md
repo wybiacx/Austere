@@ -129,7 +129,7 @@ tests/
 | 10A | 将 filesystem 工具测试迁入 `tests/core/tools/` | 已完成 | 109 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10B | 将 shell / git 工具测试迁入 `tests/core/tools/`，拆分 `test_git_tools.py` | 已完成 | 169 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10C | 将 executor / safety / provider / task / subagent 工具测试迁入 `tests/core/tools/` | 已完成 | 145 个 items 守恒，定向、全套和 Ruff 通过 |
-| 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 待开始 | 133 个 items 守恒，历史阶段命名文件清零 |
+| 10D | 将 core 其余平铺小文件迁入 context/llm/persistence/orchestration/prompts/instructions/skills/resources | 已完成 | 133 个 items 守恒，历史阶段命名文件清零 |
 | 10E | 将 app 平铺测试迁入 `tests/app/`，拆分 `test_settings_file.py` | 待开始 | 177 个 items 守恒，定向、全套和 Ruff 通过 |
 | 10F | 拆分 `test_plan_mode.py` / `test_rollback.py` / `test_sdk_api.py`，新建 `tests/api/` | 待开始 | 98 个 items 守恒，`tests/` 顶层不再保留模块归属明确的测试 |
 | 11 | 整理跨模块 integration 测试和共享 helper | 待开始 | 无不必要抽象或共享可变状态 |
@@ -468,6 +468,33 @@ tests/
 - 偏差：无归属或范围偏差。
 - 遗留风险：本子阶段在 macOS 上完成，`test_malformed_sandbox_value_is_rejected_before_review_or_approval` 的 `os.name == "nt"` skip 分支未在 Windows 上复验，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修，留给阶段 12。`tests/` 顶层仍有 22 个平铺测试文件、408 items，由 10D–10F 处理。
 - 下一阶段：阶段 10D，把 core 其余 13 个平铺小文件（133 items）迁入 `tests/core/` 下各模块目录：`test_history_metadata.py`(14)→`context/`；`test_llm_retry.py`(10)、`test_llm_router.py`(5)→`llm/`；`test_persistence_import_hygiene.py`(1)、`test_plan_file_store.py`(10)→`persistence/`；`test_graph_metadata.py`(5)、`test_m1_graph.py`(10)、`test_m1_orchestration_context.py`(2)→`orchestration/`；`test_m0.py`(16) 按主要被测行为拆到 orchestration / tools / context；`test_prompts.py`(20)→`prompts/`；`test_instructions.py`(17)→新建 `instructions/`；`test_skills.py`(22)→新建 `skills/`；`test_clean_memory_skeletons.py`(1)→`resources/`。计划需处理：`m0` / `m1` 历史阶段命名的消除、`test_m0.py` 的跨目录归属逐项确定、两个新目录的 `__init__.py`，以及这批文件中 9 个消费 `tests.llm_helpers` 的模块在阶段 11 搬迁 helper 时的影响面。
+
+### 阶段 10D：core 其余平铺小测试归位
+
+- 日期：2026-08-10。
+- 状态：已完成。
+- 范围：把 13 个 core 归属明确的平铺文件分发到 `tests/core/` 下 7 个模块目录（其中 2 个新建），拆分 `tests/test_m0.py`，消除全部 `m0` / `m1` 历史阶段文件命名；未触碰 app / api / tui 平铺测试，未新增或修改任何 `conftest.py`。因移动导致仓库内 4 处路径引用失效，一并修正（见「仓库内引用更新」）。
+- 执行基线：提交 `026a798c`，分支 `feat/sub_agent`，开始时工作区干净；13 个文件合计 3025 行、133 items，全仓 2309 个 items。`test_m0.py` 609 行 20 个顶层定义，`test_m1_graph.py` 210 行 12 个顶层定义，追加目标 `tests/core/context/test_history_store.py` 原有 7 个定义，三者合计 39 个定义纳入指纹基线。
+- 修改文件：12 个测试文件 `git mv` 到新路径；删除 `tests/test_m0.py`，新增 `tests/core/orchestration/test_react_graph.py`、`tests/core/tools/test_local_provider.py`、`tests/core/tools/test_executor_risk_and_preflight.py` 与 `tests/helpers/local_tool_provider.py`；新建 `tests/core/instructions/__init__.py`、`tests/core/skills/__init__.py`（与其他 `tests/core/*/__init__.py` 一致，均为空文件）；修改 `AGENTS.md`、`README.md`、`doc/v2_current_structure.md`、`austere/core/persistence/snapshot.py` 各 1 处路径引用；更新本台账。
+- 目标归属与命名：10 个纯平移/重命名——`test_history_metadata.py`→`core/context/`（原名）、`test_llm_retry.py`→`core/llm/test_retry.py`、`test_llm_router.py`→`core/llm/test_router.py`、`test_plan_file_store.py`→`core/persistence/`（原名）、`test_graph_metadata.py`→`core/orchestration/`（原名）、`test_m1_orchestration_context.py`→`core/orchestration/test_context_scoped_graphs.py`、`test_prompts.py`→`core/prompts/`（原名）、`test_instructions.py`→新建 `core/instructions/`（原名）、`test_skills.py`→新建 `core/skills/`（原名）、`test_clean_memory_skeletons.py`→`core/resources/test_memory.py`。命名策略按批准：台账硬性要求的 `m0`/`m1` 历史阶段命名必须消除，另顺带去掉 4 处冗余前缀（目录已是 `llm/` / `persistence/` / `resources/`），与目标目录既有惯例一致（`core/llm/` 现有 `test_messages.py` / `test_openrouter.py` 均无 `llm_` 前缀）。目标目录经核对无任何文件名冲突。
+- **测试函数名一律未改**，包括含历史前缀的 `test_m0_react_graph_runs_llm_tool_loop`：改名会直接破坏 node ID 等价性，且仓库既有惯例本就保留这类名字（`tests/core/tools/test_executor.py` 的 `test_m2_auto_edits_*`、`tests/core/context/test_history_store.py` 的 `test_m3_*`）。台账「目录规则」的硬性要求针对的是文件名，不是测试名。
+- `test_m0.py` 五路拆分（16 items）：`test_react_graph.py`（新建，4 个 react 图 / 空回复重试测试）、`test_graph_engine.py`（追加 1 个 `test_graph_engine_records_failed_node_step_and_event`）、`test_local_provider.py`（新建，2 个 `LocalToolProvider` 测试）、`test_executor_risk_and_preflight.py`（新建，8 个 executor / execution-provider 测试）、`test_history_store.py`（追加 1 个 `test_history_store_len_and_duplicate_ids`）。两处追加按批准落在主题完全对应的既有/重命名文件里，沿用阶段 8 把 8 个测试追加进既有 `test_token_counter.py` 的先例；两个追加目标原有的 import 已覆盖被追加定义的全部需要，因此追加没有改动它们的 import 块。
+- Helper 结果：`test_m0.py` 的 4 个顶层 helper 全部有唯一归属。`_provider`（注册单个 `echo` 工具的 `LocalToolProvider`）被 `test_react_graph.py` 3 处与 `test_local_provider.py` 1 处消费，跨 2 个目标文件，进新建的 `tests/helpers/local_tool_provider.py`；`FakeStreamingLLM`、`EmptyThenAnswerLLM` 随 `test_react_graph.py`，`FailingNode` 随追加进 `test_graph_engine.py` 的那个测试。8 个 executor 测试不消费任何模块级 helper，各自内联构造 provider。`tests/helpers/tool_execution.py` 已有一个**同名但实现不同**的 `_provider`（注册 `bash` + `echo`、参数是 `command`），按阶段 5 / 6 / 7 的先例保留这份重复不做跨文件去重，两者分属不同 helper 模块，没有任何新文件同时需要两份。没有共享可变状态，没有测试模块互相导入。
+- 等价性检查：10 个纯平移文件的 `sha256` 与基线逐个一致（100% rename）。拆分与追加侧用 AST 抽取完整 decorated 定义，重新抽取后 39 个定义与基线以 `(名称, 源码)` 多重集比较**零缺失、零多余**（本子阶段不删除任何定义）；Ruff 自动修复 37 处后重跑该比对，结果不变，证明没有出现阶段 4 那种函数内 import 被 F811 误删的情况。node ID 侧把 12 处重命名一一映射、`test_m0.py` 的 5 个去向（含两个落在既有宿主文件里的追加测试按测试名识别）归一化回原路径后，133 个阶段 node IDs 与 2309 个全仓 node IDs 均以 `Counter` 比较完全一致，无遗漏、无多余、无重复。
+- 收集条件：34 处 `@pytest.mark.asyncio`、2 处 `@pytest.mark.parametrize`（`test_plan_file_store.py` 的 `run_id` ×4，含 `"a\\b"` 与 `"run\x00id"` 这类需转义的 node ID；`test_prompts.py` 1 处）、2 处 `@pytest.mark.skipif(os.name == "nt", reason="sandbox backends are POSIX-only")` 全部原样保留。无 skip / xfail。
+- 必要的路径深度修正：`test_persistence_import_hygiene.py` 第 19 行 `PERSISTENCE_ROOT = Path(__file__).resolve().parents[1] / "austere" / ...` 依赖它位于 `tests/` 一层之下；迁到 `tests/core/persistence/test_import_hygiene.py` 后改为 `parents[3]`。这是本子阶段唯一一处必要的测试文件内容修改，只改索引数字（`git diff` 恰好 1 行），断言与扫描逻辑不变。**计划里「路径错了会响亮失败」的判断是错的**：`Path.glob` 对不存在的目录返回空迭代器，offenders 恒为空，测试会**静默通过**而不再守住任何不变式。因此落盘后额外做了一次显式验证——导入该模块打印 `PERSISTENCE_ROOT`，确认它解析到 `austere/core/persistence` 且实际扫描到 14 个 `.py` 文件，而不是仅凭「测试通过」下结论。
+- 仓库内引用更新（4 处，均为路径失效）：`AGENTS.md` 的单文件命令示例 `uv run pytest tests/test_m1_graph.py` 与 `README.md` 的同一条中文命令示例改为 `uv run pytest tests/core/orchestration/test_graph_engine.py`（改后实跑确认 `11 passed`）；`doc/v2_current_structure.md` 的 `test_llm_router.py`、`test_skills.py` 两行测试树引用同步前移；`austere/core/persistence/snapshot.py:16` 指向被移动测试的注释改为新路径。落盘后对 `austere/` + `README.md` + `AGENTS.md` + `CLAUDE.md` + `doc/v2_current_structure.md` 做了一次全量 `tests/...py` 引用可解析性扫描，5 条引用全部命中真实文件。
+- 产品源码改动：仅 `austere/core/persistence/snapshot.py` 的 1 行注释路径，无行为变化（`git diff -- austere/` 只有这一对增删行）。
+- 文件规模：最大新测试文件为 `test_executor_risk_and_preflight.py`，329 行；全部新建与迁入文件均低于 800 行。
+- 独立验证：16 个目标文件均单独收集和执行通过——14 / 8 / 10 / 5 / 1 / 10 / 5 / 11 / 2 / 4 / 2 / 8 / 20 / 17 / 22 / 1，合计 140 项（133 个阶段项 + `test_history_store.py` 原有的 7 项）。
+- 联合验证：`tests/core` 目录 `1168 passed`。
+- 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。
+- 静态检查：`uv run ruff check .` 通过；Ruff 自动修复 37 处，全部是删除 3 个新文件从 `test_m0.py` 继承的冗余 import 以及重排 import 顺序。
+- 偏差：一处。计划 B 段写「路径索引错误会导致测试响亮失败」，实际是会静默通过（见上），因此改为落盘后显式验证 `PERSISTENCE_ROOT` 的解析结果与扫描文件数。归属、命名与范围无偏差；`AGENTS.md`/`README.md`/`snapshot.py` 三处引用修正中，计划只预见到 `AGENTS.md` 一处，另两处是落盘后全量扫描发现的同类失效引用。
+- 阶段 11 影响面：本批 13 个文件中有 8 个消费 `tests.llm_helpers`（`test_history_metadata`、`test_router`、`test_prompts`、`test_graph_engine`、`test_react_graph`、`test_context_scoped_graphs`、`test_instructions`、`test_skills`），阶段 11 把 `tests/llm_helpers.py` 迁进 `tests/helpers/` 时需一并改这 8 个模块的 import 行。
+- 旧路径映射：`doc/reduce_approval/phase2_prefix_dynamic_risk.md` 是已完成工作的历史记录，按阶段 6 / 10B / 10C 先例保持原样不改写；其第 21 行引用的 `tests/test_m0.py` → `tests/core/tools/test_executor_risk_and_preflight.py`（executor/provider 集成测试部分）与 `tests/core/tools/test_local_provider.py`、`tests/core/orchestration/test_react_graph.py`、`tests/core/orchestration/test_graph_engine.py`、`tests/core/context/test_history_store.py`。
+- 遗留风险：本子阶段在 macOS 上完成，`test_prompts.py` 的 2 处 `os.name == "nt"` skip 分支未在 Windows 上复验，全仓 3 个既有平台 skip 未在其他平台验证。阶段 10B 记录的 6 处 git 命令测试 cwd 泄漏仍未修，留给阶段 12。`tests/core/context/test_full_history_builder.py` 仍只有 1 个测试（阶段 8 留下的待决项）。`tests/` 顶层仍有 9 个平铺测试文件、275 items，由 10E–10F 处理。
+- 下一阶段：阶段 10E，把 `tests/test_agent_session.py`(17)、`test_cli_v2.py`(47)、`test_attachments.py`(10)、`test_subagent_executor.py`(15) 平移进 `tests/app/`，把 `test_runners_headless.py`(2) 并入 `tests/integration/test_layer_boundaries.py`，并按分节拆分 `test_settings_file.py`(86，1012 行)，合计 177 items。计划需复核：`test_cli_v2.py` 的 1 个测试类、`test_settings_file.py` 的分节边界与 61 个测试函数到 86 items 的参数化展开、以及这批文件是否带 cwd / `__file__` 依赖。
 
 ## 后续阶段记录模板
 

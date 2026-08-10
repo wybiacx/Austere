@@ -95,10 +95,10 @@ tests/
 ├── test_*.py                   # core/app tests
 ├── core/tools/test_filesystem_*.py  # filesystem split tests: paths/provider/reads/search/writes/facade
 ├── test_sdk_api.py             # SDK Client/ask tests
-├── test_llm_router.py          # ModelRouter tests
+├── core/llm/test_router.py     # ModelRouter tests
 ├── core/persistence/test_*.py  # snapshot codec / file store / SQLite persistence tests
 ├── core/tools/test_git_*.py    # Git read-only tools tests: commands/provider/metadata
-├── test_skills.py              # Skill registry / tool / manifest tests
+├── core/skills/test_skills.py  # Skill registry / tool / manifest tests
 └── tui/test_*.py               # TUI tests
 ```
 

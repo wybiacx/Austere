@@ -11,7 +11,7 @@ bullet of a few lines here, and the full contract belongs in
 uv sync                              # install / refresh deps
 uv run pytest                        # full test suite
 uv run pytest tests/tui              # only TUI tests
-uv run pytest tests/test_m1_graph.py # single file
+uv run pytest tests/core/orchestration/test_graph_engine.py  # single file
 uv run pytest -k app_views           # by keyword
 uv run ruff check .
 uv run ruff format .

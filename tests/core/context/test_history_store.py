@@ -58,3 +58,10 @@ def test_m3_items_after_returns_empty_for_unknown_id():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "one"}))
     assert list(store.items_after("nonexistent")) == []
+
+
+def test_history_store_len_and_duplicate_ids():
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hi"}))
+
+    assert len(history) == 1

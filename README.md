@@ -213,7 +213,7 @@ uv run python scripts/clean_build.py [--include-dist] [--dry-run]  # 清理
 ```bash
 uv run pytest                          # 全套
 uv run pytest tests/tui                # 仅 TUI
-uv run pytest tests/test_m1_graph.py   # 单文件
+uv run pytest tests/core/orchestration/test_graph_engine.py  # 单文件
 uv run pytest -k app_views             # 按关键字
 uv run python tests/react_playground.py # 交互式 ReAct playground
 uv run ruff check . && uv run ruff format .

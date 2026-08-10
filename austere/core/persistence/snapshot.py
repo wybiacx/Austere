@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     # 在导入 sources 之前已绑定 InstructionBundle，且常规入口
     # （austere/__init__→api→app.runtime）总是先加载 instructions。
     # TYPE_CHECKING 化让 persistence 的可导入性不再依赖这些顺序；
-    # 不变式由 tests/test_persistence_import_hygiene.py 钉住。
+    # 不变式由 tests/core/persistence/test_import_hygiene.py 钉住。
     from austere.core.instructions import InstructionBundle
 
 SNAPSHOT_SCHEMA_VERSION = 5

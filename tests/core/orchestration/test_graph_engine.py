@@ -208,3 +208,29 @@ async def test_node_failed_event_carries_timing_payload():
     assert len(failed) == 1
     assert failed[0].payload["duration_ms"] >= 0
     assert failed[0].payload["context_build_ms"] >= 0
+
+
+class FailingNode:
+    id = "fail"
+
+    async def run(self, ctx: NodeContext):
+        raise RuntimeError("boom")
+
+
+@pytest.mark.asyncio
+async def test_graph_engine_records_failed_node_step_and_event():
+    run = Run(id="run_fail", history=HistoryStore())
+    graph = Graph(nodes={"fail": FailingNode()}, entry="fail")
+    events = []
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await GraphEngine(max_auto_steps=1).run(graph, run, on_event=events.append)
+
+    assert run.state.done is False
+    assert run.state.current_node == "fail"
+    assert len(run.state.steps) == 1
+    failed_step = run.state.steps[0]
+    assert failed_step.node_id == "fail"
+    assert failed_step.output.error == "RuntimeError: boom"
+    assert EventKind.NODE_FAILED in {event.kind for event in failed_step.events}
+    assert EventKind.NODE_FAILED in {event.kind for event in events}

@@ -16,7 +16,7 @@ persistence-first 的导入顺序。
 import ast
 from pathlib import Path
 
-PERSISTENCE_ROOT = Path(__file__).resolve().parents[1] / "austere" / "core" / "persistence"
+PERSISTENCE_ROOT = Path(__file__).resolve().parents[3] / "austere" / "core" / "persistence"
 FORBIDDEN_MODULE_PREFIXES = ("austere.core.instructions", "austere.core.resources")
 
 
