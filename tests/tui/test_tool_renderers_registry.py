@@ -126,8 +126,6 @@ def test_display_tool_name_maps_first_party_and_preserves_unknown():
     assert display_tool_name("bash") == "Bash"
     assert display_tool_name("git_status") == "GitStatus"
     assert display_tool_name("explore") == "Explore"
-    # subagent_kill has no dedicated renderer, so the renderer-coverage test
-    # cannot catch a missing label — pinned here explicitly (bash_kill's peer).
     assert display_tool_name("subagent_kill") == "SubagentKill"
     # Unknown / external (MCP) tools keep their raw registered name verbatim —
     # never a lossy PascalCase rule that could collide with a first-party tool.

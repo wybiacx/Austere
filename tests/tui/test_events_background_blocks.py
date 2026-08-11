@@ -49,6 +49,64 @@ def test_background_companion_tools_render_one_block_per_call(recording_console)
     assert "task_id:" not in out
 
 
+def test_subagent_kill_renders_in_the_background_companion_grammar(recording_console):
+    # subagent_kill is bash_kill's peer (same task_id argument, same one-line
+    # status result), so it must land in the same block grammar. Without a
+    # registered renderer it fell to the generic one, which spells the argument
+    # out as a `│ task_id: …` table, prints the id twice (call block AND result
+    # block), and carries no ● — leaving the block two columns left of every
+    # neighbor.
+    from austere.tui.theme import PALETTE
+
+    args = {"task_id": "c4e116659635"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="subagent_kill", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="subagent_kill"))
+    # Held: the result re-renders the head, so authorization commits nothing.
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="subagent_kill",
+            arguments=args,
+            status="ok",
+            text="[killed subagent task 'c4e116659635']",
+        )
+    )
+    # Read the bullet before exporting: export_text() clears the record buffer.
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+    out = recording_console.export_text()
+    assert "SubagentKill · c4e116659635" in out
+    assert "⎿ [killed subagent task 'c4e116659635']" in out
+    assert out.count("SubagentKill") == 1
+    assert "task_id:" not in out
+    assert "│" not in out
+
+
+def test_subagent_kill_failure_keeps_the_loud_status(recording_console):
+    # A refused kill (unknown id, foreign owner, still terminating) is the case
+    # the model must actually read: it keeps the red ● and the status word.
+    from austere.tui.theme import PALETTE
+
+    args = {"task_id": "zzz"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="subagent_kill", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="subagent_kill"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="subagent_kill",
+            arguments=args,
+            status="error",
+            text="no such subagent task: 'zzz'",
+        )
+    )
+    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
+    out = recording_console.export_text()
+    assert "SubagentKill · error · zzz" in out
+    assert "⎿ no such subagent task: 'zzz'" in out
+
+
 def test_background_companion_wait_stream_stays_live_only(recording_console):
     # A blocking bash_output(wait=...) tails the task live, but the committed
     # record is still the companion block: the raw stream carries neither the

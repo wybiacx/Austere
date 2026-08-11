@@ -1613,6 +1613,18 @@ class ExploreRenderer(ToolRenderer):
         return subagent_cost_summary(meta, fallback_duration_ms=duration_ms)
 
 
+class SubagentKillRenderer(_BackgroundTaskCompanionRenderer):
+    """停止后台探索子 agent —— bash_kill 的同族,共用后台伴生工具的块语法。
+
+    两者严格同构:同一个 `task_id` 参数、同一条「一行状态消息」结果,所以共用
+    同一个基类而不是自成一格。没有它就落到 generic renderer,那是这个语法体系
+    里唯一一块把参数摊成 `│ key: value` 表格、把同一个 task id 在 call 与
+    result 两块里各打一遍、且头行不带 ● 因而比左右邻居左移两列的块。
+    """
+
+    name = "subagent_kill"
+
+
 def is_explore_background_spawn(ctx: ToolRenderContext) -> bool:
     """Whether this explore result is a background spawn confirmation.
 
@@ -1803,6 +1815,7 @@ def _register_builtins() -> None:
         ExitPlanModeRenderer(),
         AskUserQuestionRenderer(),
         ExploreRenderer(),
+        SubagentKillRenderer(),
     ):
         register(renderer)
     for name in TASK_TOOL_NAMES:
