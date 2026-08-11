@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ssl
+
 import pytest
 
 from austere.core.agents import build_react_graph
@@ -130,6 +132,48 @@ async def test_m3_summarize_node_retries_derailed_output_then_succeeds():
     )
     # Both calls' token usage is accounted, not just the retry's.
     assert result.usage.total_tokens == 2
+
+
+@pytest.mark.asyncio
+async def test_summarize_node_mid_stream_retry_discards_partial_prefix(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
+
+    class MidStreamFailThenCompliantLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate_stream(self, messages, tools=None):
+            self.calls += 1
+            if self.calls == 1:
+                yield StreamChunk(delta_type="text", text="<summary>truncated prefi")
+                raise ssl.SSLError("record layer failure")
+            yield StreamChunk(delta_type="text", text="<summary>clean summary</summary>")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    from austere.core.context.window import ContextWindow
+    from austere.core.orchestration.node import NodeContext
+
+    llm = MidStreamFailThenCompliantLLM()
+    node = SummarizeNode("compact", SingleModelRouter(llm))
+    ctx = NodeContext(
+        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": COMPACT_SYSTEM_PROMPT})]),
+        history=HistoryStore(),
+        state=object(),  # type: ignore
+        run_id="r1",
+        step_id="s1",
+        node_id="compact",
+        emit=lambda k, p: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert llm.calls == 2
+    # Without the retry_reset handling the discarded prefix would concatenate
+    # in front of the restarted stream and break <summary> compliance.
+    assert result.summary == "clean summary"
 
 
 @pytest.mark.asyncio

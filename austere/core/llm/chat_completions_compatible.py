@@ -14,7 +14,7 @@ from austere.core.llm.capability_policy import (
     should_pass_parallel_tool_calls,
     should_pass_reasoning_option,
 )
-from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.errors import LLMProviderStreamError
 from austere.core.llm.messages import (
     ContentBlock,
     ImageBlock,
@@ -29,21 +29,6 @@ from austere.core.llm.messages import (
 )
 from austere.core.llm.reasoning_details import normalize_chat_reasoning_details
 from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
-
-_TRANSPORT_ERROR_NAMES = frozenset(
-    (
-        "RemoteProtocolError",
-        "ReadError",
-        "ReadTimeout",
-        "ConnectError",
-        "ConnectTimeout",
-        "PoolTimeout",
-        "WriteError",
-        "WriteTimeout",
-        "APIConnectionError",
-        "APITimeoutError",
-    )
-)
 
 
 @dataclass
@@ -304,21 +289,6 @@ def finish_chat_completion_stream(state: StreamParseState) -> StreamChunk:
     )
 
 
-def is_stream_transport_error(exc: Exception) -> bool:
-    cls = type(exc)
-    root_module = cls.__module__.split(".", 1)[0]
-    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "openai"}
-
-
-def stream_interrupted_error(exc: Exception) -> LLMStreamInterrupted:
-    message = str(exc) or type(exc).__name__
-    return LLMStreamInterrupted(message)
-
-
-def is_model_stream_delta(chunk: StreamChunk) -> bool:
-    return chunk.delta_type in {"text", "reasoning", "tool_call"}
-
-
 _DEFAULT_CAPABILITIES = ModelCapabilities(
     tool_calling=True,
     json_mode=True,
@@ -394,15 +364,22 @@ class ChatCompletionsCompatibleLLM(BaseLLM):
         )
         stream = await self.client.chat.completions.create(**client_kwargs)
         state = StreamParseState(reasoning_details=[])
-        yielded_model_delta = False
         try:
             async for chunk in stream:
                 for parsed in parse_chat_completion_stream_chunk(chunk.model_dump(), state):
-                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(parsed)
                     yield parsed
-        except Exception as exc:
-            if yielded_model_delta and is_stream_transport_error(exc):
-                raise stream_interrupted_error(exc) from exc
+        except openai.APIError as exc:
+            # Exact-type check on purpose: the SDK raises the bare class only
+            # for an in-band error payload on an established (HTTP 200)
+            # stream. Subclasses (APIStatusError/APIConnectionError) keep
+            # their status/transport classification in the retry layer, which
+            # owns all retry/restart/pause decisions.
+            if type(exc) is openai.APIError:
+                raise LLMProviderStreamError(
+                    str(exc),
+                    error_type=str(exc.type or ""),
+                    error_code=str(exc.code or ""),
+                ) from exc
             raise
 
         yield finish_chat_completion_stream(state)

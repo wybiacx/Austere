@@ -166,6 +166,61 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
 
+### Stream Retry / Restart / Pause
+
+`austere.core.llm.retry.generate_stream_with_retries` is the single owner of
+all retry decisions. Provider adapters only NORMALIZE: an in-band error
+arriving on an established (HTTP 200) stream becomes an
+`LLMProviderStreamError` subclass carrying the provider's structured
+`error_type` / `error_code` — they never convert to `LLMStreamInterrupted`
+and never track whether deltas were yielded. SDK shapes to know: the openai
+SDK raises the *bare* `APIError` class (no `status_code`) for gateway-style
+top-level `{"error": ...}` SSE payloads on both the chat-completions and
+responses paths (native Responses `error` / `response.failed` events reach
+Austere's parser instead), and the anthropic SDK maps in-stream `error`
+events through `_make_status_error` against the 200-status streaming
+response, so they arrive as the generic `APIStatusError(status_code=200)`.
+
+Classification: in-band stream errors default to retryable (the stream was
+established, so auth and request shape already passed) unless their
+`error_type`/`error_code` is on the non-retryable denylist
+(invalid_request/auth/permission/quota/content-filter classes plus permanent
+Responses/gateway codes like `invalid_prompt` and `context_length_exceeded`;
+the denylist is a safety valve, not a catalog — a missing permanent code
+costs one bounded run through the retry budget). Transport errors and
+retryable HTTP statuses classify as before. A server `Retry-After` header
+(delta-seconds or HTTP-date, both capped at 60s) overrides the scheduled
+delay.
+
+Decision matrix — pre-delta: retryable → back off and retry, non-retryable →
+raise, exhausted → `LLMRetryExhaustedError`. Post-delta: retryable → yield a
+`retry_reset` chunk and re-request from scratch (discard-and-restart);
+non-retryable or exhausted → `LLMStreamInterrupted` (graceful pause keeping
+the last attempt's partial). The `retry_reset` chunk is a hard consumer
+contract: every node that accumulates stream deltas (`LLMNode`,
+`LLMStructNode`, `SummarizeNode`) must drop all buffers on it, or a
+restarted stream concatenates onto the discarded attempt. The same contract
+extends to `run.events` consumers: discarded-attempt deltas stay in the
+in-memory event list (only persistence strips live-only kinds), so any view
+replaying deltas must treat the LAST mid-stream `LLM_RETRYING` event of a
+step (`phase == "mid_stream_after_delta"`, durable across persistence) as
+the discard boundary and drop that step's earlier text/thinking deltas —
+see `views._drop_discarded_stream_deltas`; otherwise live-process and
+restored replays tell different stories.
+
+The backoff schedule resolves as explicit `retry_delays`
+(SDK/`HeadlessRuntimeConfig`/`ask`/`Client` keyword — no CLI flag) >
+setting.json runtime knob (model > provider `defaults`) > built-in
+`1,2,5,5,15,15,15,30,30`; the array length IS the retry budget and every
+entry must be a positive finite number (1e309 parses as +inf and NaN passes
+naive sign checks — both are rejected so `asyncio.sleep` can never hang a
+turn). It is threaded
+runtime → `build_react_graph` / `build_manual_compact_graph` → node
+constructors → `generate_stream_with_retries(delays=...)`; subagent runtimes
+inherit through the same assembly. The safety-review `generate()` call
+deliberately has NO retry wrapper: reviewer failure degrades to manual
+approval, and a long backoff there would block the approval flow.
+
 ## SDK API
 
 External embedding should prefer `austere.ask` / `austere.Client` over direct

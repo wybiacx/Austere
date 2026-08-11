@@ -58,6 +58,28 @@ class RawTransportInterruptedStreamLLM:
         yield StreamChunk(delta_type="text", text="partial")
         raise ssl.SSLError("record layer failure")
 
+class MidStreamFailThenSuccessLLM:
+    def __init__(self, exc: Exception):
+        self.exc = exc
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            yield StreamChunk(delta_type="text", text="partial")
+            raise self.exc
+        yield StreamChunk(delta_type="text", text="ok")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+class MidStreamNonRetryableLLM:
+    def __init__(self):
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        yield StreamChunk(delta_type="text", text="partial")
+        raise StatusCodeError(400)
+
 class ConnectFailingLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
         raise RuntimeError("connect failed")
@@ -269,7 +291,33 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
     ]
 
 @pytest.mark.asyncio
-async def test_llm_node_raw_transport_error_after_delta_is_stream_interrupted():
+async def test_llm_node_mid_stream_retryable_error_discards_partial_and_restreams(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
+    runtime = _make_runtime()
+    llm = MidStreamFailThenSuccessLLM(ssl.SSLError("record layer failure"))
+    node = LLMNode("llm", SingleModelRouter(llm))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    result = await node.run(ctx)
+
+    assert llm.calls == 2
+    # The discarded partial must not concatenate into the restarted stream.
+    assert result.output_text == "ok"
+    assert result.stop is False
+    retry_events = [payload for kind, payload in events if kind == EventKind.LLM_RETRYING]
+    assert [payload["phase"] for payload in retry_events] == ["mid_stream_after_delta"]
+    assert [kind for kind, _payload in events].count(EventKind.LLM_STREAM_INTERRUPTED) == 0
+
+@pytest.mark.asyncio
+async def test_llm_node_mid_stream_retry_exhaustion_pauses_with_last_partial(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
     runtime = _make_runtime()
     node = LLMNode("llm", SingleModelRouter(RawTransportInterruptedStreamLLM()))
     events: list[tuple[EventKind, dict]] = []
@@ -281,7 +329,25 @@ async def test_llm_node_raw_transport_error_after_delta_is_stream_interrupted():
     assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
     assert result.message_metadata[0].source == "provider_stream"
     assert "record layer failure" in result.message_metadata[0].reason
+    retry_events = [payload for kind, payload in events if kind == EventKind.LLM_RETRYING]
+    assert [payload["phase"] for payload in retry_events] == ["mid_stream_after_delta"] * 9
     assert [kind for kind, _payload in events].count(EventKind.LLM_STREAM_INTERRUPTED) == 1
+
+@pytest.mark.asyncio
+async def test_llm_node_mid_stream_non_retryable_error_pauses_without_retry():
+    runtime = _make_runtime()
+    llm = MidStreamNonRetryableLLM()
+    node = LLMNode("llm", SingleModelRouter(llm))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    result = await node.run(ctx)
+
+    assert llm.calls == 1
+    assert result.stop is True
+    assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
+    assert "HTTP 400" in result.message_metadata[0].reason
+    assert [kind for kind, _payload in events if kind == EventKind.LLM_RETRYING] == []
 
 @pytest.mark.asyncio
 async def test_llm_node_retries_retryable_setup_failure_before_delta(monkeypatch):
@@ -303,7 +369,7 @@ async def test_llm_node_retries_retryable_setup_failure_before_delta(monkeypatch
     assert retry_events == [
         {
             "attempt": 1,
-            "max_retries": 5,
+            "max_retries": 9,
             "next_attempt": 2,
             "delay_seconds": 1.0,
             "error_type": "SSLError",
@@ -341,11 +407,23 @@ async def test_llm_node_retry_exhausted_reports_attempts(monkeypatch):
     events: list[tuple[EventKind, dict]] = []
     ctx = await _llm_node_context(runtime, events)
 
-    with pytest.raises(RuntimeError, match="failed after 6 attempts"):
+    with pytest.raises(RuntimeError, match="failed after 10 attempts"):
         await node.run(ctx)
 
-    assert llm.calls == 6
-    assert [payload["attempt"] for kind, payload in events if kind == EventKind.LLM_RETRYING] == [1, 2, 3, 4, 5]
+    assert llm.calls == 10
+    assert [payload["attempt"] for kind, payload in events if kind == EventKind.LLM_RETRYING] == list(range(1, 10))
+
+@pytest.mark.asyncio
+async def test_llm_node_retry_delays_override_sets_budget():
+    runtime = _make_runtime()
+    llm = AlwaysFailingLLM(ssl.SSLError("record layer failure"))
+    node = LLMNode("llm", SingleModelRouter(llm), retry_delays=(0.0,))
+    ctx = await _llm_node_context(runtime)
+
+    with pytest.raises(RuntimeError, match="failed after 2 attempts"):
+        await node.run(ctx)
+
+    assert llm.calls == 2
 
 @pytest.mark.asyncio
 async def test_llm_node_does_not_retry_non_retryable_status(monkeypatch):

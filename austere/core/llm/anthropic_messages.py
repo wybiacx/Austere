@@ -16,7 +16,7 @@ from austere.core.llm.capability_policy import (
     require_vision_capability,
     should_pass_reasoning_option,
 )
-from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.errors import LLMProviderStreamError
 from austere.core.llm.messages import (
     ImageBlock,
     LLMMessage,
@@ -49,22 +49,6 @@ _ANTHROPIC_KWARGS = frozenset(
         "thinking",
     }
 )
-_TRANSPORT_ERROR_NAMES = frozenset(
-    (
-        "RemoteProtocolError",
-        "ReadError",
-        "ReadTimeout",
-        "ConnectError",
-        "ConnectTimeout",
-        "PoolTimeout",
-        "WriteError",
-        "WriteTimeout",
-        "APIConnectionError",
-        "APITimeoutError",
-    )
-)
-
-
 @dataclass
 class AnthropicRequest:
     payload: dict[str, Any]
@@ -80,12 +64,9 @@ class AnthropicStreamParseState:
     tool_blocks: dict[int, dict[str, str]] = field(default_factory=dict)
 
 
-class AnthropicStreamError(RuntimeError):
+class AnthropicStreamError(LLMProviderStreamError):
     def __init__(self, error_type: str, message: str):
-        self.error_type = error_type
-        self.message = message
-        detail = f"{error_type}: {message}" if error_type else message
-        super().__init__(detail or "Anthropic stream error")
+        super().__init__(message or ("" if error_type else "Anthropic stream error"), error_type=error_type)
 
 
 def build_anthropic_messages_request(
@@ -497,14 +478,13 @@ def normalize_anthropic_usage(raw: Any) -> dict[str, Any]:
     return usage
 
 
-def is_anthropic_stream_transport_error(exc: Exception) -> bool:
-    cls = type(exc)
-    root_module = cls.__module__.split(".", 1)[0]
-    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "anthropic"}
-
-
-def is_model_stream_delta(chunk: StreamChunk) -> bool:
-    return chunk.delta_type in {"text", "reasoning", "tool_call"}
+def _stream_error_from_status(exc: anthropic.APIStatusError) -> AnthropicStreamError:
+    body = exc.body if isinstance(exc.body, dict) else {}
+    error = body.get("error") if isinstance(body.get("error"), dict) else {}
+    return AnthropicStreamError(
+        str(error.get("type") or ""),
+        str(error.get("message") or "") or str(exc),
+    )
 
 
 _DEFAULT_CAPABILITIES = ModelCapabilities(
@@ -571,19 +551,22 @@ class AnthropicMessagesLLM(BaseLLM):
             capabilities=self.capabilities,
         )
         state = AnthropicStreamParseState()
-        yielded_model_delta = False
         try:
             stream = await self.client.messages.create(**request.payload)
             async for event in stream:
                 raw = _sdk_object_to_dict(event)
                 for chunk in parse_anthropic_stream_event(raw, state):
-                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
                     yield chunk
-        except Exception as exc:
-            if yielded_model_delta and (
-                is_anthropic_stream_transport_error(exc) or isinstance(exc, AnthropicStreamError)
-            ):
-                raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
+        except anthropic.APIStatusError as exc:
+            # An in-band `error` SSE event on an established stream: the SDK
+            # maps it through `_make_status_error` against the streaming
+            # response, whose HTTP status is 200, so it arrives as the generic
+            # APIStatusError fallback. Normalize it so the retry layer (the
+            # sole owner of retry/restart/pause decisions) can classify by
+            # the provider's structured error type. Real status errors
+            # (non-200) are raised before iteration starts and pass through.
+            if exc.status_code == 200:
+                raise _stream_error_from_status(exc) from exc
             raise
 
         yield finish_anthropic_stream(state)

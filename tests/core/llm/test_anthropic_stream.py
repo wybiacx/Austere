@@ -11,7 +11,6 @@ from austere.core.llm.anthropic_messages import (
     finish_anthropic_stream,
     parse_anthropic_stream_event,
 )
-from austere.core.llm.errors import LLMStreamInterrupted
 from tests.helpers.anthropic_fakes import _FakeAnthropicClient
 from tests.helpers.llm_messages import llm_from_dict
 
@@ -86,7 +85,10 @@ async def test_phase1_anthropic_stream_error_before_delta_preserves_provider_err
 
 
 @pytest.mark.asyncio
-async def test_phase1_anthropic_stream_error_after_delta_is_interrupted():
+async def test_phase1_anthropic_stream_error_after_delta_propagates_normalized():
+    # The provider only normalizes; the retry layer owns the
+    # retry/restart/pause decision, so the error keeps its provider shape
+    # even after deltas were yielded.
     llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
     llm.client = _FakeAnthropicClient(
         [
@@ -97,7 +99,7 @@ async def test_phase1_anthropic_stream_error_after_delta_is_interrupted():
 
     chunks = []
     try:
-        with pytest.raises(LLMStreamInterrupted, match="overloaded_error: Overloaded"):
+        with pytest.raises(AnthropicStreamError, match="overloaded_error: Overloaded"):
             async for chunk in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})]):
                 chunks.append(chunk)
     finally:
@@ -109,7 +111,7 @@ async def test_phase1_anthropic_stream_error_after_delta_is_interrupted():
 
 
 @pytest.mark.asyncio
-async def test_phase1_anthropic_sdk_transport_error_after_delta_is_interrupted():
+async def test_phase1_anthropic_sdk_transport_error_after_delta_passes_through():
     llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
     llm.client = _FakeAnthropicClient(
         [
@@ -123,7 +125,7 @@ async def test_phase1_anthropic_sdk_transport_error_after_delta_is_interrupted()
 
     chunks = []
     try:
-        with pytest.raises(LLMStreamInterrupted, match="peer closed connection"):
+        with pytest.raises(anthropic.APIConnectionError, match="peer closed connection"):
             async for chunk in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})]):
                 chunks.append(chunk)
     finally:
@@ -132,3 +134,57 @@ async def test_phase1_anthropic_sdk_transport_error_after_delta_is_interrupted()
     assert len(chunks) == 1
     assert chunks[0].delta_type == "text"
     assert chunks[0].text == "partial"
+
+
+def _sdk_in_band_status_error(body: object) -> anthropic.APIStatusError:
+    # What the anthropic SDK actually raises for an in-band `error` SSE event:
+    # `_make_status_error` runs against the streaming response, whose HTTP
+    # status is 200, so it falls through to the generic APIStatusError.
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return anthropic.APIStatusError(
+        str(body),
+        response=httpx.Response(200, request=request),
+        body=body,
+    )
+
+
+@pytest.mark.asyncio
+async def test_phase1_anthropic_sdk_in_band_status_error_is_normalized():
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
+    llm.client = _FakeAnthropicClient(
+        [
+            _sdk_in_band_status_error(
+                {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+            ),
+        ]
+    )
+
+    try:
+        with pytest.raises(AnthropicStreamError, match="overloaded_error: Overloaded") as excinfo:
+            [_ async for _ in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})])]
+    finally:
+        await llm.close()
+
+    assert excinfo.value.error_type == "overloaded_error"
+    assert isinstance(excinfo.value.__cause__, anthropic.APIStatusError)
+
+
+@pytest.mark.asyncio
+async def test_phase1_anthropic_non_200_status_error_passes_through():
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
+    llm.client = _FakeAnthropicClient(
+        [
+            anthropic.APIStatusError(
+                "internal error",
+                response=httpx.Response(500, request=request),
+                body={"type": "error", "error": {"type": "api_error", "message": "internal error"}},
+            ),
+        ]
+    )
+
+    try:
+        with pytest.raises(anthropic.APIStatusError, match="internal error"):
+            [_ async for _ in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})])]
+    finally:
+        await llm.close()

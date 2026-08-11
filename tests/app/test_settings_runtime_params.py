@@ -121,20 +121,35 @@ def test_runtime_params_model_overrides_provider_defaults(tmp_path, clean_env, m
     monkeypatch.setenv("MY_DS_KEY", "secret")
     settings = _ds_settings(
         tmp_path,
-        {"token_budget": 50000, "compact_threshold": 0.7, "max_steps": 9},
-        provider_defaults={"token_budget": 800000, "compact_threshold": 0.95, "max_steps": 3},
+        {"token_budget": 50000, "compact_threshold": 0.7, "max_steps": 9, "retry_delays": [2, 4.5]},
+        provider_defaults={
+            "token_budget": 800000,
+            "compact_threshold": 0.95,
+            "max_steps": 3,
+            "retry_delays": [10, 10, 10],
+        },
     )
-    budget, threshold, max_steps = resolve_runtime_settings("my-ds", settings=settings, model="pro")
-    assert (budget, threshold, max_steps) == (50000, 0.7, 9)
+    result = resolve_runtime_settings("my-ds", settings=settings, model="pro")
+    assert result == (50000, 0.7, 9, (2.0, 4.5))
 
 
 def test_runtime_params_fall_back_to_provider_defaults(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("MY_DS_KEY", "secret")
     settings = _ds_settings(
         tmp_path,
-        provider_defaults={"token_budget": 800000, "compact_threshold": 0.95, "max_steps": 3},
+        provider_defaults={
+            "token_budget": 800000,
+            "compact_threshold": 0.95,
+            "max_steps": 3,
+            "retry_delays": [10, 20],
+        },
     )
-    assert resolve_runtime_settings("my-ds", settings=settings, model="pro") == (800000, 0.95, 3)
+    assert resolve_runtime_settings("my-ds", settings=settings, model="pro") == (
+        800000,
+        0.95,
+        3,
+        (10.0, 20.0),
+    )
 
 
 def test_cli_args_override_file_runtime_params(tmp_path, clean_env, monkeypatch):
@@ -151,14 +166,67 @@ def test_cli_args_override_file_runtime_params(tmp_path, clean_env, monkeypatch)
         settings=settings,
         model="pro",
     )
-    assert result == (123, 0.5, 2)
+    assert result == (123, 0.5, 2, None)
 
 
 def test_runtime_settings_defaults_without_file():
-    budget, threshold, max_steps = resolve_runtime_settings("deepseek")
+    budget, threshold, max_steps, retry_delays = resolve_runtime_settings("deepseek")
     assert budget == DEFAULT_TOKEN_BUDGETS["deepseek"]
     assert threshold == DEFAULT_COMPACT_THRESHOLD
     assert max_steps is None
+    assert retry_delays is None
+
+
+def test_retry_delays_do_not_leak_into_generation_params(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("MY_DS_KEY", "secret")
+    settings = _ds_settings(
+        tmp_path,
+        {"retry_delays": [2, 4]},
+        provider_defaults={"retry_delays": [10]},
+    )
+    config = resolve_config("my-ds", "pro", settings=settings)
+    assert "retry_delays" not in config
+
+
+def test_invalid_retry_delays_in_model_are_rejected(tmp_path):
+    # 1e309 overflows to +inf via json.loads and NaN is accepted as a literal;
+    # both must be rejected or asyncio.sleep would hang the turn forever.
+    for bad in ([], [0], [-1], [True], ["5"], "5", 5, [1e309], [float("nan")]):
+        with pytest.raises(SettingsError, match="retry_delays"):
+            load_settings(
+                _write(
+                    tmp_path,
+                    {
+                        "providers": {
+                            "my-ds": {
+                                "type": "anthropic_messages",
+                                "models": {"pro": {"model_name": "x", "retry_delays": bad}},
+                            }
+                        }
+                    },
+                )
+            )
+
+
+def test_invalid_retry_delays_in_provider_defaults_are_rejected(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("MY_DS_KEY", "secret")
+    for bad in ([0.0], [1e309], [float("nan")]):
+        settings = _ds_settings(tmp_path, provider_defaults={"retry_delays": bad})
+        with pytest.raises(ValueError, match="retry_delays"):
+            resolve_runtime_settings("my-ds", settings=settings, model="pro")
+
+
+def test_explicit_retry_delays_override_file(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("MY_DS_KEY", "secret")
+    settings = _ds_settings(tmp_path, {"retry_delays": [9, 9]})
+    result = resolve_runtime_settings("my-ds", retry_delays=[1, 2.5], settings=settings, model="pro")
+    assert result[3] == (1.0, 2.5)
+
+
+def test_invalid_explicit_retry_delays_are_rejected():
+    for bad in ([], [float("inf")], [float("nan")], [0]):
+        with pytest.raises(ValueError, match="retry_delays"):
+            resolve_runtime_settings("deepseek", retry_delays=bad)
 
 
 def test_invalid_compact_threshold_in_file_is_rejected(tmp_path):

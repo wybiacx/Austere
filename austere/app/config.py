@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -66,6 +68,7 @@ class _Selection:
     token_budget_default: int | None = None
     compact_threshold: float | None = None
     max_steps: int | None = None
+    retry_delays: tuple[float, ...] | None = None
     capabilities: ModelCapabilities | None = None
     openrouter_session: bool = False
 
@@ -163,6 +166,11 @@ def _resolve_file_selection(
         if model_entry.max_steps is not None
         else _defaults_int(entry.defaults, "max_steps", entry.alias)
     )
+    retry_delays = (
+        model_entry.retry_delays
+        if model_entry.retry_delays is not None
+        else _defaults_delays(entry.defaults, entry.alias)
+    )
 
     capabilities = ModelCapabilities(**model_entry.capabilities) if model_entry.capabilities else None
 
@@ -177,12 +185,13 @@ def _resolve_file_selection(
         token_budget_default=token_budget,
         compact_threshold=compact_threshold,
         max_steps=max_steps,
+        retry_delays=retry_delays,
         capabilities=capabilities,
         openrouter_session=_openrouter_session_enabled(entry),
     )
 
 
-_RUNTIME_KEYS = ("token_budget", "compact_threshold", "max_steps")
+_RUNTIME_KEYS = ("token_budget", "compact_threshold", "max_steps", "retry_delays")
 
 
 def _openrouter_session_enabled(entry: ProviderEntry) -> bool:
@@ -236,6 +245,26 @@ def _defaults_threshold(defaults: dict, alias: str) -> float | None:
     return float(value)
 
 
+def _defaults_delays(defaults: dict, alias: str) -> tuple[float, ...] | None:
+    value = defaults.get("retry_delays")
+    if value is None:
+        return None
+    return _validate_retry_delays(value, f"for provider '{alias}'")
+
+
+def _validate_retry_delays(value: object, where: str) -> tuple[float, ...]:
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError(f"retry_delays {where} must be a non-empty sequence of positive finite numbers")
+    delays: list[float] = []
+    for item in value:
+        # isfinite: 1e309 overflows to +inf and NaN passes `<= 0` — either
+        # would make asyncio.sleep hang a turn instead of exhausting retries.
+        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) or item <= 0:
+            raise ValueError(f"retry_delays {where} must contain only positive finite numbers")
+        delays.append(float(item))
+    return tuple(delays)
+
+
 def resolve_model_name(provider: str, model: str | None, settings: Settings | None = None) -> str:
     return _resolve_selection(provider, model, settings).model_name
 
@@ -260,15 +289,18 @@ def resolve_runtime_settings(
     token_budget: int | None = None,
     compact_threshold: float | None = None,
     max_steps: int | None = None,
+    retry_delays: Sequence[float] | None = None,
     settings: Settings | None = None,
     model: str | None = None,
-) -> tuple[int, float, int | None]:
-    """Resolve the runtime-global knobs (precedence: CLI arg > file > default).
+) -> tuple[int, float, int | None, tuple[float, ...] | None]:
+    """Resolve the runtime-global knobs (precedence: explicit arg > file > default).
 
-    Returns ``(token_budget, compact_threshold, max_steps)``. The CLI passes its
-    explicit values as the keyword args here; ``None`` means "not set on the CLI"
-    so the file value (per-model override > provider defaults) or built-in
-    default applies.
+    Returns ``(token_budget, compact_threshold, max_steps, retry_delays)``.
+    Explicit keyword args come from the CLI or ``HeadlessRuntimeConfig``;
+    ``None`` means "not set explicitly" so the file value (per-model override
+    > provider defaults) or built-in default applies. ``retry_delays`` has no
+    CLI flag — its explicit channel is the SDK/headless config; the final
+    ``None`` means the built-in schedule in ``austere.core.llm.retry``.
     """
     selection = _resolve_selection(provider, model, settings)
     resolved_budget = resolve_token_budget(provider, token_budget, settings, model)
@@ -279,7 +311,11 @@ def resolve_runtime_settings(
     else:
         resolved_threshold = DEFAULT_COMPACT_THRESHOLD
     resolved_max_steps = max_steps if max_steps is not None else selection.max_steps
-    return resolved_budget, resolved_threshold, resolved_max_steps
+    if retry_delays is not None:
+        resolved_delays = _validate_retry_delays(retry_delays, "from the caller")
+    else:
+        resolved_delays = selection.retry_delays
+    return resolved_budget, resolved_threshold, resolved_max_steps, resolved_delays
 
 
 def resolve_sandbox_writable(

@@ -56,6 +56,9 @@ class HeadlessRuntimeConfig:
     max_steps: int | None = None
     token_budget: int | None = None
     compact_threshold: float | None = None
+    # LLM retry backoff schedule; None follows setting.json (`retry_delays`
+    # runtime key) or the built-in schedule. The length is the retry budget.
+    retry_delays: Sequence[float] | None = None
     minimal_env: bool = False
     env_allow: Sequence[str] | None = None
     # Extra sandbox-writable roots. None follows setting.json sandbox.writable
@@ -261,11 +264,12 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(config.provider, config.model, settings)
     # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
-    token_budget, compact_threshold, max_steps = resolve_runtime_settings(
+    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
         provider,
         token_budget=config.token_budget,
         compact_threshold=config.compact_threshold,
         max_steps=config.max_steps,
+        retry_delays=config.retry_delays,
         settings=settings,
         model=model,
     )
@@ -319,6 +323,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
+        retry_delays=retry_delays,
         minimal_env=config.minimal_env,
         env_allow=list(config.env_allow or []),
         sandbox_writable=sandbox_writable,

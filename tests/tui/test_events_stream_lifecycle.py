@@ -74,6 +74,63 @@ def test_llm_retrying_renders_network_retry_notice(recording_console):
     assert "SSLError" in out
 
 
+def test_llm_retrying_mid_stream_discards_pending_tail_and_renders_notice(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="pending tail"))
+    on_event_v2(
+        _event(
+            EventKind.LLM_RETRYING,
+            attempt=3,
+            max_retries=9,
+            next_attempt=4,
+            delay_seconds=5.0,
+            error_type="LLMProviderStreamError",
+            phase="mid_stream_after_delta",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "stream failed mid-response" in out
+    assert "restarting in 5s" in out
+    # Nothing reached scrollback, so the notice must not blame text above.
+    assert "discarded attempt" not in out
+    dm = v2_display.get_display()
+    assert dm.mode == "idle"
+    assert dm._md_buffer == ""
+    # The unflushed tail is dropped, not committed to scrollback as if final.
+    assert "pending tail" not in out
+
+
+def test_llm_retrying_mid_stream_owns_up_to_flushed_scrollback_text(recording_console):
+    # Two structural paragraphs: the first becomes committable, and a forced
+    # ticker flush lands it in scrollback before the failure arrives.
+    # export_text() clears the recording buffer, so capture in two segments.
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="Intro paragraph.\n\nSecond paragraph tail"))
+    v2_display.get_display().flush_deferred_markdown(force=True)
+    before_retry = recording_console.export_text()
+    assert "Intro paragraph." in before_retry
+
+    on_event_v2(
+        _event(
+            EventKind.LLM_RETRYING,
+            attempt=1,
+            max_retries=9,
+            next_attempt=2,
+            delay_seconds=5.0,
+            error_type="LLMProviderStreamError",
+            phase="mid_stream_after_delta",
+        )
+    )
+
+    # Normalize whitespace: the notice line wraps at the console width.
+    after_retry = " ".join(recording_console.export_text().split())
+    # Scrollback text is irrevocable: nothing gets unprinted, and the notice
+    # says whose text it is instead of claiming a full discard.
+    assert "text above is from a discarded attempt" in after_retry
+    assert "restarting in 5s" in after_retry
+    # The unflushed tail was still dropped.
+    assert "Second paragraph tail" not in before_retry + after_retry
+
+
 def test_llm_stream_interrupted_renders_notice(recording_console):
     on_event_v2(
         _event(

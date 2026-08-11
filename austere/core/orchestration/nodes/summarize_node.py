@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 
 from austere.core.llm import ModelRouter
 from austere.core.llm.messages import LLMMessage, TextBlock
@@ -40,10 +41,18 @@ class SummaryComplianceError(RuntimeError):
 
 
 class SummarizeNode:
-    def __init__(self, id: str, model_router: ModelRouter, *, purpose: str = "compact"):
+    def __init__(
+        self,
+        id: str,
+        model_router: ModelRouter,
+        *,
+        purpose: str = "compact",
+        retry_delays: Sequence[float] | None = None,
+    ):
         self.id = id
         self.model_router = model_router
         self.purpose = purpose
+        self.retry_delays = retry_delays
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         llm = await self.model_router.acquire(self.id, self.purpose)
@@ -83,6 +92,7 @@ class SummarizeNode:
         async for chunk in generate_stream_with_retries(
             lambda: llm.generate_stream(messages, None),
             on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
+            delays=self.retry_delays,
         ):
             if chunk.delta_type == "text":
                 content += chunk.text
@@ -90,6 +100,11 @@ class SummarizeNode:
                 ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text})
             elif chunk.delta_type == "done":
                 usage = chunk.usage
+            elif chunk.delta_type == "retry_reset":
+                # Mid-stream retry discarded this attempt; without this reset
+                # the restarted stream would concatenate onto the partial.
+                content = ""
+                usage = None
         return content, usage
 
 

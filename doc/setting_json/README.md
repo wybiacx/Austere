@@ -187,11 +187,18 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 已知的正常 miss 场景:compact 触发后前缀重写(一次性);历史图片累计超过 12MiB 字节预算时最旧图片被移出上下文(每张图至多发生一次;预算内历史图片随稳定前缀重发、正常命中);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
 
 ### 3. runtime(框架自用,不进请求)
-`token_budget`、`compact_threshold`、`max_steps`。
+`token_budget`、`compact_threshold`、`max_steps`、`retry_delays`。
 
 - 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
 - `compact_threshold` ∈ [0, 1];缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。
 - `token_budget` 缺省按 adapter kind 取 `DEFAULT_TOKEN_BUDGETS`;`max_steps` 缺省 `None`。
+- `retry_delays`:LLM 流式请求的重试退避梯度,**正有限数**数组(秒;`1e309` 溢出为
+  +inf、`NaN` 字面量都会被拒绝),**数组长度即重试预算**
+  (最大重试次数 = 长度,总尝试次数 = 长度 + 1)。缺省用内置梯度
+  `[1, 2, 5, 5, 15, 15, 15, 30, 30]`(快启动吸收瞬时抖动,后段应对持续过载)。
+  响应带 `Retry-After` 头时优先采用(秒数与 HTTP-date 两种形式都支持,封顶 60 秒),
+  无头才按梯度。没有 CLI flag;SDK/headless 可用 `retry_delays` 显式参数覆盖本文件。
+  按 provider 稳定性调:过载频繁的服务可加长后段,如 `[1, 2, 5, 15, 30, 60, 60]`。
 - 注意:它们放在 `defaults` 里和生成参数混在一起没关系,解析时会被识别为 runtime 键、不会泄漏进 LLM 请求。
 
 ### 4. 能力 `capabilities`(model 级,可选)
@@ -351,7 +358,7 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
 ## 优先级
 
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
-- **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)> 文件(model > provider `defaults`)> 内置默认。
+- **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)或 SDK 显式参数(`retry_delays` 只有这一条显式通道,无 CLI flag)> 文件(model > provider `defaults`)> 内置默认。
 - **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
 - **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(200 步、600 秒)。
 

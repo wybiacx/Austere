@@ -142,6 +142,9 @@ class AgentRuntimeV2:
     # Matches app.config.DEFAULT_COMPACT_THRESHOLD (the CLI always resolves and
     # passes an explicit value; this default covers direct embedding).
     compact_threshold: float = 0.9
+    # LLM retry backoff schedule (the `retry_delays` runtime knob); the length
+    # is the retry budget. None = the built-in schedule in austere.core.llm.retry.
+    retry_delays: tuple[float, ...] | None = None
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)

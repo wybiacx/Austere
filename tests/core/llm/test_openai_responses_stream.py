@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import httpx
+import openai
+import pytest
+
 from austere.core.llm.messages import (
     LLMToolCall,
     TextBlock,
 )
 from austere.core.llm.openai_responses import (
+    OpenAIResponsesLLM,
     OpenAIResponsesStreamError,
     OpenAIResponsesStreamParseState,
     finish_openai_responses_stream,
     parse_openai_responses_stream_event,
     serialize_llm_messages_to_openai_responses,
 )
+from tests.helpers.llm_messages import llm_from_dict
 
 
 def test_phase4_openai_responses_stream_parser_maps_events_to_stream_chunks():
@@ -278,11 +284,12 @@ def test_phase4_openai_responses_stream_parser_raises_on_error_event():
 
     try:
         parse_openai_responses_stream_event(
-            {"type": "response.failed", "response": {"error": {"message": "failed"}}},
+            {"type": "response.failed", "response": {"error": {"message": "failed", "code": "server_error"}}},
             state,
         )
     except OpenAIResponsesStreamError as exc:
         assert str(exc) == "failed"
+        assert exc.error_code == "server_error"
     else:
         raise AssertionError("expected OpenAIResponsesStreamError")
 
@@ -297,5 +304,79 @@ def test_phase4_openai_responses_stream_parser_reads_top_level_error_event_messa
         )
     except OpenAIResponsesStreamError as exc:
         assert str(exc) == "rate limited"
+        assert exc.error_code == "rate_limit_exceeded"
     else:
         raise AssertionError("expected OpenAIResponsesStreamError")
+
+
+class _FakeResponsesEvent:
+    def __init__(self, raw):
+        self._raw = raw
+
+    def model_dump(self):
+        return self._raw
+
+
+class _FakeResponsesStream:
+    def __init__(self, events):
+        self._events = list(events)
+
+    def __aiter__(self):
+        return self._iterate()
+
+    async def _iterate(self):
+        for event in self._events:
+            if isinstance(event, Exception):
+                raise event
+            yield _FakeResponsesEvent(event)
+
+
+class _FakeResponsesClient:
+    class _Responses:
+        def __init__(self, events):
+            self._events = events
+
+        async def create(self, **kwargs):
+            return _FakeResponsesStream(self._events)
+
+    def __init__(self, events):
+        self.responses = self._Responses(events)
+
+
+@pytest.mark.asyncio
+async def test_phase4_openai_responses_sdk_bare_api_error_is_normalized():
+    # The openai SDK pre-empts gateway-style top-level `{"error": ...}` SSE
+    # payloads on an established stream and raises the bare APIError class.
+    llm = OpenAIResponsesLLM("model", "not-needed")
+    llm.client = _FakeResponsesClient(
+        [
+            openai.APIError(
+                "Our servers are currently overloaded. Please try again later.",
+                httpx.Request("POST", "https://api.openai.com/v1/responses"),
+                body={"message": "overloaded", "type": "server_error", "code": "overloaded"},
+            ),
+        ]
+    )
+
+    with pytest.raises(OpenAIResponsesStreamError, match="currently overloaded") as excinfo:
+        [_ async for _ in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})])]
+
+    assert excinfo.value.error_type == "server_error"
+    assert excinfo.value.error_code == "overloaded"
+    assert type(excinfo.value.__cause__) is openai.APIError
+
+
+@pytest.mark.asyncio
+async def test_phase4_openai_responses_sdk_api_error_subclass_passes_through():
+    llm = OpenAIResponsesLLM("model", "not-needed")
+    llm.client = _FakeResponsesClient(
+        [
+            openai.APIConnectionError(
+                message="peer closed connection",
+                request=httpx.Request("POST", "https://api.openai.com/v1/responses"),
+            ),
+        ]
+    )
+
+    with pytest.raises(openai.APIConnectionError, match="peer closed connection"):
+        [_ async for _ in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})])]

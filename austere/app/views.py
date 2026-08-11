@@ -551,12 +551,45 @@ def build_replay_view(
     return _build_history_replay_view(run_or_history, tool_records=tool_records)
 
 
+def _drop_discarded_stream_deltas(events: list[Event]) -> list[Event]:
+    """Drop stream deltas that a mid-stream retry discarded.
+
+    The retry layer restarts the request from scratch after deltas were
+    yielded; history keeps only the surviving attempt, but in-memory
+    ``run.events`` still holds every attempt's deltas. Without this filter the
+    live-process replay would concatenate discarded and final attempts, while
+    a persisted-and-restored run (whose live-only deltas were stripped) shows
+    only the final text. The mid-stream LLM_RETRYING event is the durable
+    discard boundary (it survives persistence, unlike the deltas): per step,
+    everything streamed before the LAST such event was discarded.
+    """
+    last_reset_index: dict[str, int] = {}
+    for index, event in enumerate(events):
+        if (
+            event.kind == EventKind.LLM_RETRYING
+            and event.step_id
+            and event.payload.get("phase") == "mid_stream_after_delta"
+        ):
+            last_reset_index[event.step_id] = index
+    if not last_reset_index:
+        return events
+    return [
+        event
+        for index, event in enumerate(events)
+        if not (
+            event.kind in (EventKind.TEXT_DELTA, EventKind.THINKING_DELTA)
+            and event.step_id in last_reset_index
+            and index < last_reset_index[event.step_id]
+        )
+    ]
+
+
 def _build_run_replay_view(
     run: Run,
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView:
-    events = _events_for_replay(run)
+    events = _drop_discarded_stream_deltas(_events_for_replay(run))
     if not has_display_replay_events(events):
         semantic_view = _build_semantic_event_replay_view(run, tool_records=tool_records)
         if semantic_view is not None:

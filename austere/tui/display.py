@@ -313,6 +313,29 @@ class DisplayManager:
         self._stream_printed_any = False
         self._stream_last_structural = False
 
+    def discard_stream(self) -> bool:
+        """Drop the unflushed stream tail WITHOUT committing it to scrollback.
+
+        Mid-stream retry path: the partial attempt is being discarded and the
+        request restarted, so the pending tail must not be committed as if it
+        were final output (hide() would). Text already flushed into scrollback
+        is irrevocable — returns True when such text exists, so the retry
+        notice can say so instead of claiming a full discard.
+        """
+        if self._mode != "streaming":
+            return False
+        scrollback_has_attempt_text = self._stream_printed_any
+        self._md_buffer = ""
+        self._deferred_markdown_chunks = []
+        self._last_transcript_flush = None
+        self._mode = "idle"
+        if self._stream_printed_any:
+            get_console().line(1)
+            self._transcript_tail = ""
+        self._stream_printed_any = False
+        self._stream_last_structural = False
+        return scrollback_has_attempt_text
+
     def reset(self) -> None:
         """彻底清状态，REPL 每轮开始时调用。"""
         self.hide()

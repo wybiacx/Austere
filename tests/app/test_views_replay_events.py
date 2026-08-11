@@ -6,6 +6,7 @@ from austere.app.views import (
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
+from austere.core.persistence import GraphMetadata, restore_run, snapshot_run
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
@@ -56,6 +57,100 @@ def test_replay_view_prefers_run_events_over_step_events(tmp_path):
     assert view.event_backed is True
     assert [type(entry).__name__ for entry in view.entries] == ["ReplayUserPrompt", "ReplayEvent"]
     assert view.entries[1].event.payload["text"] == "from run events"
+
+
+def _stream_event(kind: EventKind, payload: dict, ts: float, step_id: str = "step_1") -> Event:
+    return Event(run_id="run_1", step_id=step_id, node_id="llm", kind=kind, payload=payload, ts=ts)
+
+
+def _replay_delta_texts(view) -> list[str]:
+    return [
+        entry.event.payload.get("text")
+        for entry in view.entries
+        if type(entry).__name__ == "ReplayEvent" and entry.event.kind == EventKind.TEXT_DELTA
+    ]
+
+
+def test_replay_drops_deltas_discarded_by_mid_stream_retry():
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "go"}))
+    history.get(user_id).ts = 0.5
+    final_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "final answer"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(final_id).ts = 4.0
+    run = Run(id="run_1", history=history)
+    run.events.extend(
+        [
+            _stream_event(EventKind.TEXT_DELTA, {"text": "discarded partial"}, 1.0),
+            _stream_event(EventKind.THINKING_DELTA, {"text": "discarded thinking"}, 1.5),
+            _stream_event(
+                EventKind.LLM_RETRYING,
+                {"phase": "mid_stream_after_delta", "attempt": 1, "delay_seconds": 5.0},
+                2.0,
+            ),
+            _stream_event(EventKind.TEXT_DELTA, {"text": "final answer"}, 3.0),
+        ]
+    )
+
+    live_view = build_replay_view(run)
+
+    # The live-process replay must not concatenate the discarded attempt.
+    assert _replay_delta_texts(live_view) == ["final answer"]
+
+    # And the persisted-then-restored replay reaches the same transcript, so
+    # the same run cannot tell two different stories.
+    restored = restore_run(
+        snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
+    )
+    restored_view = build_replay_view(restored)
+    assert _replay_delta_texts(restored_view) == ["final answer"]
+
+
+def test_replay_keeps_last_attempt_deltas_after_mid_stream_exhaustion():
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "go"}))
+    history.get(user_id).ts = 0.5
+    run = Run(id="run_1", history=history)
+    run.events.extend(
+        [
+            _stream_event(EventKind.TEXT_DELTA, {"text": "attempt one"}, 1.0),
+            _stream_event(
+                EventKind.LLM_RETRYING,
+                {"phase": "mid_stream_after_delta", "attempt": 1, "delay_seconds": 5.0},
+                2.0,
+            ),
+            # The final attempt's partial survives (it is what history keeps
+            # via the stream-interrupted pause).
+            _stream_event(EventKind.TEXT_DELTA, {"text": "attempt two partial"}, 3.0),
+        ]
+    )
+
+    view = build_replay_view(run)
+
+    assert _replay_delta_texts(view) == ["attempt two partial"]
+
+
+def test_replay_pre_delta_retry_event_drops_nothing():
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "go"}))
+    history.get(user_id).ts = 0.5
+    run = Run(id="run_1", history=history)
+    run.events.extend(
+        [
+            _stream_event(
+                EventKind.LLM_RETRYING,
+                {"phase": "stream_setup_or_pre_delta", "attempt": 1, "delay_seconds": 1.0},
+                1.0,
+            ),
+            _stream_event(EventKind.TEXT_DELTA, {"text": "answer"}, 2.0),
+        ]
+    )
+
+    view = build_replay_view(run)
+
+    assert _replay_delta_texts(view) == ["answer"]
 
 
 def test_replay_view_empty_tool_records_preserves_event_backed_replay():

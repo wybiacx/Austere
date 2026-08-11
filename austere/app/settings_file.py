@@ -55,6 +55,7 @@ the file shape.
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -94,6 +95,8 @@ class ModelEntry:
     token_budget: int | None = None
     compact_threshold: float | None = None
     max_steps: int | None = None
+    # LLM retry backoff schedule in seconds; the length IS the retry budget.
+    retry_delays: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -308,6 +311,7 @@ def _parse_models(raw: object, provider_alias: str, settings_path: Path) -> dict
                 value.get("compact_threshold"), f"{where}.compact_threshold", settings_path
             ),
             max_steps=_opt_int(value.get("max_steps"), f"{where}.max_steps", settings_path),
+            retry_delays=_opt_delays(value.get("retry_delays"), f"{where}.retry_delays", settings_path),
         )
     return models
 
@@ -519,6 +523,21 @@ def _opt_int(value: object, where: str, settings_path: Path) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise SettingsError(f"'{where}' in {settings_path} must be an integer")
     return value
+
+
+def _opt_delays(value: object, where: str, settings_path: Path) -> tuple[float, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value:
+        raise SettingsError(f"'{where}' in {settings_path} must be a non-empty array of positive numbers")
+    delays: list[float] = []
+    for item in value:
+        # isfinite: JSON numbers like 1e309 parse as +inf and NaN literals are
+        # accepted by json.loads — either would make asyncio.sleep hang a turn.
+        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) or item <= 0:
+            raise SettingsError(f"'{where}' in {settings_path} must contain only positive finite numbers")
+        delays.append(float(item))
+    return tuple(delays)
 
 
 def _opt_threshold(value: object, where: str, settings_path: Path) -> float | None:

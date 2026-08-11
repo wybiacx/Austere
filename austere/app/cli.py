@@ -253,7 +253,7 @@ async def _run(
     # Selection precedence: --provider/--model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(args.provider, args.model, settings)
     # Runtime knobs precedence: CLI arg > setting.json (model > provider defaults) > default.
-    token_budget, compact_threshold, max_steps = resolve_runtime_settings(
+    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
         provider,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
@@ -298,6 +298,7 @@ async def _run(
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
+        retry_delays=retry_delays,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
         sandbox_writable=resolved_sandbox_writable,

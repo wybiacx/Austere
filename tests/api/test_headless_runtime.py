@@ -78,6 +78,22 @@ def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_p
     assert explicit_budget.token_budget == 32_000
 
 
+def test_headless_runtime_threads_explicit_retry_delays(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    default_delays = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    )
+    explicit_delays = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek", workspace=tmp_path, run_store="memory", retry_delays=[1, 2.5]
+        )
+    )
+
+    assert default_delays.retry_delays is None
+    assert explicit_delays.retry_delays == (1.0, 2.5)
+
+
 def test_headless_runtime_reads_settings_file(monkeypatch, tmp_path):
     monkeypatch.setenv("MY_KEY", "secret")
     settings_path = _alias_settings(tmp_path)

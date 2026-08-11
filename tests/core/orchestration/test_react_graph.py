@@ -194,3 +194,19 @@ async def test_react_graph_gives_up_after_persistent_empty_replies():
     assert llm.calls == _MAX_EMPTY_REPLY_RETRIES + 1
     assert result.state.current_node == "human"
     assert is_awaiting_human(result.state) is True
+
+
+def test_react_graph_threads_retry_delays_into_llm_and_compact_nodes():
+    from austere.core.agents import build_manual_compact_graph
+
+    executor = ToolExecutor(_provider())
+    graph = build_react_graph(
+        SingleModelRouter(FakeStreamingLLM()), executor, retry_delays=(2.0, 4.0)
+    )
+    assert graph.graph.nodes["llm"].retry_delays == (2.0, 4.0)
+    assert graph.graph.nodes["compact"].retry_delays == (2.0, 4.0)
+
+    compact = build_manual_compact_graph(
+        SingleModelRouter(FakeStreamingLLM()), retry_delays=(2.0, 4.0)
+    )
+    assert compact.graph.nodes["compact"].retry_delays == (2.0, 4.0)

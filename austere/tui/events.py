@@ -284,6 +284,14 @@ def _on_thinking_delta(_event: Event) -> None:
 
 def _on_llm_retrying(event: Event) -> None:
     _flush_read_only_batch()
+    mid_stream = event.payload.get("phase") == "mid_stream_after_delta"
+    scrollback_has_attempt_text = False
+    if mid_stream:
+        # The retry layer discarded the partial attempt: drop the unflushed
+        # stream tail instead of committing it as if it were final output.
+        # Text already flushed into scrollback cannot be unprinted — the
+        # notice wording owns up to it instead of claiming a full discard.
+        scrollback_has_attempt_text = get_display().discard_stream()
     get_display().hide()
     delay = event.payload.get("delay_seconds")
     attempt = event.payload.get("attempt")
@@ -293,11 +301,17 @@ def _on_llm_retrying(event: Event) -> None:
         delay_text = f"{float(delay):g}"
     except (TypeError, ValueError):
         delay_text = "soon"
+    if mid_stream and scrollback_has_attempt_text:
+        detail = f"stream failed mid-response; text above is from a discarded attempt — restarting in {delay_text}s"
+    elif mid_stream:
+        detail = f"stream failed mid-response; restarting in {delay_text}s"
+    else:
+        detail = f"network unstable; retrying in {delay_text}s"
     text = Text("llm", style="label")
     text.append(f" {GLYPHS['label_sep']} ", style="muted")
     text.append("retry", style="warning")
     text.append(f" {GLYPHS['label_sep']} ", style="muted")
-    text.append(f"network unstable; retrying in {delay_text}s {attempt}/{max_retries} ({error_type})", style="muted")
+    text.append(f"{detail} {attempt}/{max_retries} ({error_type})", style="muted")
     _print_tool_renderable(text)
 
 

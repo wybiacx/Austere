@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.token_counter import TiktokenCounter
@@ -54,6 +56,7 @@ def build_react_graph(
     *,
     llm_context: ContextBuilder | None = None,
     compact_context: ContextBuilder | None = None,
+    retry_delays: Sequence[float] | None = None,
 ) -> CompiledGraph:
     if llm_context is None:
         llm_context = AdaptiveHistoryBuilder(
@@ -71,9 +74,9 @@ def build_react_graph(
 
     nodes = {
         "gate": ContextGateNode("gate"),
-        "llm": LLMNode("llm", model_router, purpose="react"),
+        "llm": LLMNode("llm", model_router, purpose="react", retry_delays=retry_delays),
         "tools": ToolNode("tools", tool_executor),
-        "compact": SummarizeNode("compact", model_router, purpose="compact"),
+        "compact": SummarizeNode("compact", model_router, purpose="compact", retry_delays=retry_delays),
         "human": HumanNode("human"),
     }
     graph = Graph(
@@ -106,6 +109,7 @@ def build_manual_compact_graph(
     model_router: ModelRouter,
     *,
     compact_context: ContextBuilder | None = None,
+    retry_delays: Sequence[float] | None = None,
 ) -> CompiledGraph:
     if compact_context is None:
         compact_context = AdaptiveHistoryBuilder(
@@ -116,7 +120,7 @@ def build_manual_compact_graph(
 
     graph = Graph(
         nodes={
-            "compact": SummarizeNode("compact", model_router, purpose="compact"),
+            "compact": SummarizeNode("compact", model_router, purpose="compact", retry_delays=retry_delays),
             "human": HumanNode("human"),
         },
         entry="compact",

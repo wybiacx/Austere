@@ -90,6 +90,13 @@ austere/tui/    # terminal adapter and renderers
   not be persisted. Snapshots must not serialize graph callables, LLM
   instances, providers, executors, or approval callbacks. Step-scoped events
   live on `Step.events`.
+- Stream retry/restart/pause decisions belong solely to
+  `core/llm/retry.generate_stream_with_retries` (backoff schedule =
+  `retry_delays` runtime knob; Retry-After wins, capped): providers only
+  normalize in-band stream errors into `LLMProviderStreamError` subclasses
+  (never raise `LLMStreamInterrupted` themselves), and the `retry_reset`
+  chunk is a consumer contract — delta-accumulating nodes must drop their
+  buffers on it. See `doc/agent_reference.md` § Stream Retry.
 - `AdaptiveHistoryBuilder` only projects context (summarization belongs in
   `SummarizeNode`); `Graph` stays pure topology.
 - `/rollback` only exactly reverts first-party filesystem `write_file` /
