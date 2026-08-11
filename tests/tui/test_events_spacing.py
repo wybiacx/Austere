@@ -194,3 +194,60 @@ def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console)
     assert out.endswith("user canceled tool approval\n" + _MARGIN + "\n") or out.endswith(
         "user canceled tool approval\n\n"
     )
+
+
+def test_turn_boundary_reset_carries_the_owed_gap(recording_console):
+    """轮次边界不改变 scrollback 长什么样,所以欠的空行必须跨过这次重置。
+
+    turn 标记在后台子 agent/任务面板还在时故意不打尾部空行,改为记账;而这笔债
+    的债主(后台完成通知)落在下一轮里。重置若把账抹掉,通知就会贴死在标记上。
+    """
+    from austere.tui.events import reset_event_stream_v2
+
+    v2_display.get_display().note_transcript_text()
+    assert v2_display.get_display().owes_transcript_gap()
+
+    reset_event_stream_v2()
+    assert v2_display.get_display().owes_transcript_gap()
+
+    # 完整重置(测试隔离、会话级)仍然是清账的那一个。
+    v2_display.reset_display()
+    assert not v2_display.get_display().owes_transcript_gap()
+
+
+def test_background_completion_notice_keeps_its_gap_after_a_turn_marker(recording_console):
+    """`◐ … in background` 标记与后台完成通知之间必须有空行——跨轮次的端到端。"""
+    from austere.app.views import SubagentPanelRow
+    from austere.core.tools.flow.policy import PolicySet
+    from austere.tui.adapter import TerminalAdapter
+    from austere.tui.events import reset_event_stream_v2
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (SubagentPanelRow("c4e116659635", "running", "查符号", "", 12.0),)
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._end_turn()  # 标记不打尾部空行:面板紧贴在下面
+
+    # 子 agent 完成 → REPL 开 wake turn,轮次边界重置在通知之前发生。
+    frontend.begin_wake_turn_display()
+    reset_event_stream_v2()
+    on_event_v2(
+        _event(
+            EventKind.SUBAGENT_TASK_NOTIFIED,
+            tasks=[
+                {
+                    "task_id": "c4e116659635",
+                    "status": "completed",
+                    "uri": "austere://subagent/c4e116659635.md",
+                    "task": "查符号",
+                    "summary": "未找到该符号。",
+                }
+            ],
+        )
+    )
+
+    lines = recording_console.export_text().splitlines()
+    marker = next(index for index, line in enumerate(lines) if "in background" in line)
+    notice = next(index for index, line in enumerate(lines) if "Explore · 查符号" in line)
+    assert notice == marker + 2, lines[marker : notice + 1]
+    assert lines[marker + 1].strip() == ""

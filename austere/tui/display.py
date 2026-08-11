@@ -361,15 +361,23 @@ class DisplayManager:
         self._stream_last_structural = False
         return scrollback_has_attempt_text
 
-    def reset(self) -> None:
-        """彻底清状态，REPL 每轮开始时调用。"""
+    def reset(self, *, keep_transcript_tail: bool = False) -> None:
+        """彻底清状态，REPL 每轮开始时调用。
+
+        ``keep_transcript_tail=True`` 保留 transcript tail：它记的是 scrollback
+        长什么样，而 scrollback 只增不改——轮次边界不改变最后打出去的是哪一行，
+        欠的空行也就必须跨过这次重置（见 ``reset_display_for_turn``）。只跳过
+        末尾那次无条件清零：``hide()`` 仍先跑，所以流已经落过盘、空行已经还过的
+        情形里它自己把 tail 清空，这里不会把还清的债又记回去。
+        """
         self.hide()
         self._md_buffer = ""
         self._deferred_markdown_chunks = []
         self._last_transcript_flush = None
         self._stream_printed_any = False
         self._stream_last_structural = False
-        self._transcript_tail = ""
+        if not keep_transcript_tail:
+            self._transcript_tail = ""
         self._read_batch = None
         self._web_activity = None
 
@@ -544,3 +552,28 @@ def reset_display() -> None:
     if _display is not None:
         _display.shutdown()
     _display = None
+
+
+def reset_display_for_turn() -> None:
+    """Turn-boundary reset: clears per-turn stream state IN PLACE.
+
+    Two things a turn boundary must not destroy, both of which replacing the
+    singleton (``reset_display``) does destroy:
+
+    - The transcript tail. It records what SCROLLBACK ends with, and scrollback
+      is append-only, so no turn boundary changes what the last printed line
+      was. The lazy-gap protocol depends on that debt outliving the turn that
+      took it on: a turn marker that ended blank-less (running subagent / task
+      panel below it) owes its separating blank to whatever prints next, and
+      for a background completion notice that "next" lands in the FOLLOWING
+      turn — on the far side of this reset. Lose the tail and the notice asks
+      ``flush_transcript_gap``, is told nothing is owed, and glues onto the
+      marker.
+    - The redraw hook. ``interactive_session`` registers it once against the
+      instance live at the time and never re-registers, so a swapped instance
+      leaves ``_request_tool_redraw`` a silent no-op for the rest of the
+      session and the tool-output tail falls back to ticker cadence alone.
+
+    ``reset_display`` stays the full teardown (session end, test isolation).
+    """
+    get_display().reset(keep_transcript_tail=True)

@@ -29,7 +29,7 @@ from austere.tui.console import (
     get_console,
     without_output_margin,
 )
-from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display
+from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
     display_tool_name,
     format_elapsed,
@@ -126,7 +126,7 @@ def reset_event_stream_v2() -> None:
     _reset_suppressed_write_result_details()
     _reset_deferred_call_block()
     _suppressed_denied_traces.clear()
-    reset_display()
+    reset_display_for_turn()
 
 
 def commit_pending_tool_blocks() -> None:

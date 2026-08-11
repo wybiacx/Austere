@@ -227,6 +227,45 @@ def test_tool_output_redraw_hook_noop_without_hook():
     assert dm.mode == "tool_output"
 
 
+def test_turn_boundary_reset_keeps_the_redraw_hook_alive(recording_console):
+    # interactive_session registers the hook ONCE against the instance live at
+    # the time and never re-registers. A turn boundary that swaps the singleton
+    # would leave _request_tool_redraw a silent no-op for the rest of the
+    # session, dropping the tool-output tail back to ticker cadence alone.
+    calls: list[int] = []
+    display_module.get_display().set_redraw_hook(lambda: calls.append(1))
+    before = display_module.get_display()
+
+    display_module.reset_display_for_turn()
+
+    after = display_module.get_display()
+    assert after is before
+    after.show_tool_output_lines("bash", [("stdout", "a")])
+    assert calls == [1]
+
+
+def test_turn_boundary_reset_does_not_re_owe_a_gap_the_stream_already_paid(recording_console):
+    # hide() (inside reset) commits the stream tail and prints the separating
+    # blank itself, settling the debt. Carrying a tail captured BEFORE that
+    # would re-owe it and the next static print would stack a second blank.
+    display = display_module.get_display()
+    display.feed_markdown("para one\n\npara two\n\n")
+    display.flush_deferred_markdown(force=True)
+    assert display.owes_transcript_gap()
+
+    display_module.reset_display_for_turn()
+
+    assert recording_console.export_text().endswith("\n")
+    assert not display_module.get_display().owes_transcript_gap()
+
+
+def test_turn_boundary_reset_carries_a_blank_less_marker_tail(recording_console):
+    # The debt the turn marker leaves behind is the one that MUST survive.
+    display_module.get_display().note_transcript_text()
+    display_module.reset_display_for_turn()
+    assert display_module.get_display().owes_transcript_gap()
+
+
 def test_stream_status_does_not_include_raw_markdown_body(recording_console):
     dm = DisplayManager()
     text = "# Title\n\n- item\n\nend"

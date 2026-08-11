@@ -8,6 +8,7 @@ from io import StringIO
 import pytest
 
 from austere.tui import console as v2_console
+from austere.tui import display as v2_display
 from austere.tui.events import reset_event_stream_v2
 
 
@@ -62,10 +63,19 @@ def recording_console() -> v2_console.AustereConsole:
 
 @pytest.fixture(autouse=True)
 def reset_v2_display():
-    """Make sure event/display state is fresh for every test."""
+    """Make sure event/display state is fresh for every test.
+
+    `reset_event_stream_v2` is the TURN-boundary reset: it deliberately carries
+    the transcript tail across, because scrollback outlives a turn. A test does
+    not — each one gets its own recording console — so the tail must be cleared
+    here too, or one test's blank-less ending becomes the next one's stray
+    leading blank.
+    """
     reset_event_stream_v2()
+    v2_display.reset_display()
     yield
     reset_event_stream_v2()
+    v2_display.reset_display()
 
 
 @pytest.fixture(autouse=True)
