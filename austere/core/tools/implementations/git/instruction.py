@@ -54,8 +54,23 @@ def git_tools_instruction(
             )
     if execution_available:
         lines.append(_GIT_SHELL_FALLBACK_BULLET)
+    if "git_log" in present:
+        show_hint = ", or use git_show on one commit" if "git_show" in present else ""
+        lines.append(
+            wrap_bullet(
+                "- git_log omits commit message bodies by default; when full messages "
+                f"are needed, re-query with include_body=true{show_hint}."
+            )
+        )
     degradable = [name for name in ("git_diff", "git_show") if name in present]
     if degradable:
+        lines.append(
+            wrap_bullet(
+                f"- Scout large changes with stat=true on {oxford_join(degradable, 'and')} "
+                "for a file-level summary, then re-query with the `path` parameter for "
+                "the files that matter."
+            )
+        )
         lines.append(
             wrap_bullet(
                 f"- Large {'/'.join(degradable)} output degrades to a file-level "

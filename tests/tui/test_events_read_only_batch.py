@@ -318,6 +318,56 @@ def test_read_only_git_batch_keeps_subcommand_labels(recording_console):
     assert "git · status" not in out
 
 
+def test_read_batch_overlay_shows_git_context_economy_args(recording_console):
+    # The collapsed-tree detail must distinguish a stat=true scout call from a
+    # full-patch call, and surface include_body on git_log — otherwise the
+    # scout-then-requery pair renders as two identical entries.
+    from austere.tui.display import get_display
+
+    calls = [
+        ("git_diff", {"staged": True, "stat": True}),
+        ("git_show", {"ref": "HEAD~2", "stat": True}),
+    ]
+    for name, arguments in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text="ok",
+            )
+        )
+
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert "--staged --stat" in view.recent[0]
+    assert "HEAD~2 --stat" in view.recent[1]
+
+
+def test_read_batch_overlay_shows_git_log_include_body(recording_console):
+    from austere.tui.display import get_display
+
+    args = {"include_body": True}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="git_log", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="git_log",
+            arguments=args,
+            status="ok",
+            text="ok",
+        )
+    )
+
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert "include_body" in view.recent[0]
+
+
 def test_plan_phase_reads_fold_into_one_2b_line(recording_console):
     # Plan-mode reads fold across rounds like normal mode: plan node boundaries
     # (plan_draft) no longer seal the batch, so the whole read burst commits as

@@ -225,8 +225,8 @@ web_search
 `web_search` 用于显式联网搜索，标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
 
 大型工具输出由 provider 在 `ToolDefinition.output_handling.persistence`
-（`OutputPersistenceKind`，默认 `INLINE`）中声明：shell 前台输出与可能产出大
-diff 的 `git_log` / `git_diff` / `git_show` 声明 `FOREGROUND`，`bash_output` /
+（`OutputPersistenceKind`，默认 `INLINE`）中声明：shell 前台输出与全部五个
+只读 git 工具声明 `FOREGROUND`，`bash_output` /
 `shell_output` 声明 `BACKGROUND`，`web_fetch` 声明 `WEB_FETCH`；`web_search` 只
 声明 web category，不声明输出持久化策略。`ToolExecutor` enrich invocation 时把
 该字段复制到 `ToolInvocation.output_handling`，`ToolResultPreparer` 再按该

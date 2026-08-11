@@ -127,6 +127,28 @@ def test_read_git_guidance_drop_shell_wording_without_execution_tools():
     assert "bash/shell" in with_exec["filesystem_read"]
 
 
+def test_git_guidance_mentions_scouting_params_per_name():
+    # Context-economy bullets follow their tools: include_body with git_log,
+    # stat=true with git_diff/git_show, never naming an unlisted member.
+    def git_content(names):
+        return {s.name: s.content for s in first_party_tool_instruction_sources(names)}["git_tools"]
+
+    log_only = git_content({"git_log"})
+    assert "include_body" in log_only
+    assert "git_show" not in log_only
+    assert "stat=true" not in log_only
+
+    log_and_show = git_content({"git_log", "git_show"})
+    assert "include_body" in log_and_show
+    assert "use git_show on one commit" in log_and_show
+
+    diff_only = git_content({"git_diff"})
+    assert "stat=true" in diff_only
+    assert "include_body" not in diff_only
+    for absent in ("git_status", "git_log", "git_show", "git_refs"):
+        assert absent not in diff_only
+
+
 def test_prompt_profile_layer_order_is_stable_by_priority_then_definition_order():
     profile = PromptProfile(
         name="ordered",

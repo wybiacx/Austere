@@ -1232,8 +1232,8 @@ exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
 
 Long-output persistence is capability-driven rather than name-driven. Providers
 set `ToolDefinition.output_handling.persistence` (an `OutputPersistenceKind`,
-default `INLINE`): foreground shell output and the large-output git tools
-(`git_log`, `git_diff`, `git_show`) use `FOREGROUND`, background output readers
+default `INLINE`): foreground shell output and all five read-only git tools
+use `FOREGROUND`, background output readers
 use `BACKGROUND`, and `web_fetch` uses `WEB_FETCH`; `web_search` must not set a
 kind. `ToolExecutor` copies the field onto the `ToolInvocation`, and
 `ToolResultPreparer` reads it to store full output in `ToolOutputStore`, return
@@ -1267,9 +1267,9 @@ walk-up (it is the normal monorepo-subdirectory workflow).
 | Tool | Description |
 | --- | --- |
 | `git_status` | Structured working-tree status (JSON) |
-| `git_log` | Commit history with author, message, date-range, path, and branch filters |
-| `git_diff` | Unified diff with unstaged, staged, and inter-ref modes |
-| `git_show` | Single-commit metadata and diff |
+| `git_log` | Commit history with author, message, date-range, path, and branch filters; commit message bodies omitted unless `include_body=true` |
+| `git_diff` | Unified diff with unstaged, staged, and inter-ref modes; `stat=true` returns the file-level summary instead of the patch |
+| `git_show` | Single-commit metadata, stat summary, and full patch; `stat=true` omits the patch |
 | `git_refs` | Branches and tags with current/tracking info |
 
 The `GitToolset` is workspace-bound: `build_git_provider(workspace=...)` resolves
@@ -1278,18 +1278,30 @@ the default git root from the runtime workspace. The tools are composed into
 own TUI renderer (`GitStatusRenderer` … `GitRefsRenderer` in
 `tui/tool_renderers.py`), all `quiet_result_on_ok`: the call head carries the
 distinguishing argument (`git_log` a ref or `from..to` range plus a non-default
-`n=`, `git_diff` `--staged` or the range, `git_show` the ref, `git_refs` a
+`n=`, `git_diff` `--staged` or the range plus `--stat` when set, `git_show` the
+ref plus `--stat` when set, `git_refs` a
 non-default `ref_type`) and only errors render a result block, so a read-only
 git batch stays a compact tree.
 
-Large outputs are bounded in two layers. `git_diff` and `git_show` degrade
-in-tool when raw output exceeds 50k chars: a multi-file diff is replaced by a
-`--numstat` file-level summary (full paths, insertion/deletion counts) plus a
+Large outputs are bounded in two layers, and the in-tool degradation threshold
+(`_DEGRADE_OUTPUT_CHARS`, 20k chars) is deliberately decoupled from — and well
+below — the 50k `FOREGROUND` persistence cap. `git_diff` and `git_show` degrade
+in-tool when raw output exceeds the threshold: a multi-file diff is replaced by
+a `--numstat` file-level summary (full paths, insertion/deletion counts) plus a
 hint to re-query with the `path` parameter; a single-file diff (or a failed
-summary command) is returned raw. As the backstop, `git_diff`, `git_show`, and
-`git_log` are registered with `FOREGROUND` output handling, so anything still
-over the context limit is truncated by `ToolResultPreparer` with the full text
-persisted to a run output file and a `read_file` continue-read hint.
+summary command) is returned raw. `git_diff`'s `stat=true` mode returns that
+same summary form directly without generating the patch; `git_show`'s
+`stat=true` returns git's native `--stat` block (commit header plus per-file
+histogram) instead. Both are exempt from degradation (already summary-shaped). `git_log` never emits truncated JSON at
+the tool layer: with `include_body=true` an over-threshold result is
+re-serialized without commit bodies behind a plain-text notice pointing at
+`max_count`/`git_show`; the default bodyless output is returned whole even when
+over the threshold (nothing left to drop). As the backstop, all five tools are
+registered with `FOREGROUND` output handling, so anything still over the
+context limit is truncated by `ToolResultPreparer` with the full text persisted
+to a run output file and a `read_file` continue-read hint — the two documented
+residuals being a single-file over-limit diff and a pathological bodyless
+`git_log` past 50k.
 
 Revision arguments are constrained before invoking git. `git_log.ref`,
 `git_diff.from_ref`, `git_diff.to_ref`, and `git_show.ref` reject option-like

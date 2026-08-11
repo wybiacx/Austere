@@ -1156,6 +1156,8 @@ class GitLogRenderer(ToolRenderer):
         max_count = ctx.arguments.get("max_count", 20)
         if max_count != 20:
             extra = f"{extra} n={max_count}" if extra else f"n={max_count}"
+        if ctx.arguments.get("include_body"):
+            extra = f"{extra} include_body" if extra else "include_body"
         return _tool_head("git_log", extra)
 
     def render_result(self, ctx):
@@ -1170,12 +1172,15 @@ class GitDiffRenderer(ToolRenderer):
         staged = ctx.arguments.get("staged", False)
         from_ref = str(ctx.arguments.get("from_ref", ""))
         if staged:
-            return _tool_head("git_diff", "--staged")
-        if from_ref:
+            extra = "--staged"
+        elif from_ref:
             to_ref = str(ctx.arguments.get("to_ref", ""))
             extra = f"{from_ref}..{to_ref}" if to_ref else from_ref
-            return _tool_head("git_diff", extra)
-        return _tool_head("git_diff")
+        else:
+            extra = ""
+        if ctx.arguments.get("stat"):
+            extra = f"{extra} --stat" if extra else "--stat"
+        return _tool_head("git_diff", extra)
 
     def render_result(self, ctx):
         return _safe_error_block("git_diff", ctx) if ctx.status not in ("ok", "") else None
@@ -1187,7 +1192,8 @@ class GitShowRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         ref = str(ctx.arguments.get("ref", "HEAD"))
-        return _tool_head("git_show", ref)
+        extra = f"{ref} --stat" if ctx.arguments.get("stat") else ref
+        return _tool_head("git_show", extra)
 
     def render_result(self, ctx):
         return _safe_error_block("git_show", ctx) if ctx.status not in ("ok", "") else None

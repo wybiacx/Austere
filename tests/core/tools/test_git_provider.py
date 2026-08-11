@@ -31,17 +31,30 @@ class TestRegistration:
         for d in provider.list():
             assert d.risk == RiskLevel.READS_FS, f"{d.name} risk is {d.risk}"
 
-    def test_unbounded_output_tools_are_foreground(self):
+    def test_all_tools_use_foreground_persistence(self):
         from austere.core.tools.contracts.provider import OutputPersistenceKind
         from austere.core.tools.implementations.git import build_git_provider
 
         provider = build_git_provider()
-        persistence = {d.name: d.output_handling.persistence for d in provider.list()}
-        assert persistence["git_diff"] == OutputPersistenceKind.FOREGROUND
-        assert persistence["git_show"] == OutputPersistenceKind.FOREGROUND
-        assert persistence["git_log"] == OutputPersistenceKind.FOREGROUND
-        assert persistence["git_status"] == OutputPersistenceKind.INLINE
-        assert persistence["git_refs"] == OutputPersistenceKind.INLINE
+        for d in provider.list():
+            assert d.output_handling.persistence == OutputPersistenceKind.FOREGROUND, d.name
+
+    def test_context_economy_parameters_registered(self):
+        from austere.core.tools.implementations.git import build_git_provider
+
+        provider = build_git_provider()
+        properties = {d.name: d.schema["properties"] for d in provider.list()}
+        assert "include_body" in properties["git_log"]
+        assert "stat" in properties["git_diff"]
+        assert "stat" in properties["git_show"]
+        # House style: defaults documented in prose, never as a schema key.
+        for schema in (
+            properties["git_log"]["include_body"],
+            properties["git_diff"]["stat"],
+            properties["git_show"]["stat"],
+        ):
+            assert schema["type"] == "boolean"
+            assert "default" not in schema
 
     def test_all_git_tools_carry_out_of_scope_resolver(self):
         from austere.core.tools.implementations.git import build_git_provider
@@ -233,3 +246,29 @@ async def test_first_party_git_tools_accept_repo_path_outside_workspace(tmp_path
     assert "outside.py" in diff_result.text
     assert "feat: add outside marker" in show_result.text
     assert "outside-v1" in refs_result.text
+
+
+@pytest.mark.asyncio
+async def test_first_party_git_context_economy_params_plumb_through(tmp_path: Path):
+    """Guards the GitToolset kwarg plumbing that commands-level tests bypass."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    (repo / "a.py").write_text("print('one')\n")
+    subprocess.run(["git", "add", "a.py"], cwd=repo, capture_output=True, check=True)
+    _make_commit(repo, "feat: add a.py\n\nbody marker text")
+    (repo / "a.py").write_text("print('two')\n")
+
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(repo)]))
+
+    default_log = await provider.invoke("git_log", {})
+    body_log = await provider.invoke("git_log", {"include_body": True})
+    stat_diff = await provider.invoke("git_diff", {"stat": True})
+    stat_show = await provider.invoke("git_show", {"ref": "HEAD", "stat": True})
+
+    assert "body marker text" not in default_log.text
+    assert "body marker text" in body_log.text
+    assert "File-level summary" in stat_diff.text
+    assert "diff --git" not in stat_diff.text
+    assert "feat: add a.py" in stat_show.text
+    assert "diff --git" not in stat_show.text

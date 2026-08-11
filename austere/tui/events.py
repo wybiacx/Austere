@@ -1051,6 +1051,8 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
             parts.append(ref)
         if max_count != 20:
             parts.append(f"n={max_count}")
+        if entry.arguments.get("include_body"):
+            parts.append("include_body")
         return _ReadOnlyTreeItem(root="git", name="git_log", detail=" ".join(parts) if parts else "")
     if entry.name == "git_diff":
         staged = entry.arguments.get("staged")
@@ -1063,13 +1065,16 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
             parts.append("--staged")
         elif from_ref:
             parts.append(f"{from_ref}..{to_ref}" if to_ref else from_ref)
+        if entry.arguments.get("stat"):
+            parts.append("--stat")
         if path:
             parts.append(path)
 
         return _ReadOnlyTreeItem(root="git", name="git_diff", detail=" ".join(parts) if parts else "")
     if entry.name == "git_show":
         ref = str(entry.arguments.get("ref", "HEAD"))
-        return _ReadOnlyTreeItem(root="git", name="git_show", detail=ref)
+        detail = f"{ref} --stat" if entry.arguments.get("stat") else ref
+        return _ReadOnlyTreeItem(root="git", name="git_show", detail=detail)
     if entry.name == "git_refs":
         ref_type = str(entry.arguments.get("ref_type", "all"))
         detail = "" if ref_type == "all" else ref_type

@@ -298,6 +298,63 @@ class TestGitLog:
         result = json.loads(git_log())
         assert any("修复" in entry["subject"] for entry in result)
 
+    def test_body_omitted_by_default(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_log
+
+        _make_commit(repo, "subject line\n\nbody text here")
+        result = json.loads(git_log())
+        entry = result[0]
+        assert entry["subject"] == "subject line"
+        assert "body" not in entry  # key omitted entirely, not nulled
+
+    def test_include_body_returns_body(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_log
+
+        _make_commit(repo, "subject line\n\nbody text here")
+        result = json.loads(git_log(include_body=True))
+        assert result[0]["body"] == "body text here"
+
+    def test_grep_matches_body_without_include_body(self, repo: Path):
+        # --grep matches the full message on the git side; hiding bodies in
+        # the output must not change which commits are returned.
+        from austere.core.tools.implementations.git.commands import git_log
+
+        _make_commit(repo, "plain subject\n\ncontains zebra_needle_xyz somewhere")
+        result = json.loads(git_log(grep="zebra_needle_xyz"))
+        assert len(result) == 1
+        assert result[0]["subject"] == "plain subject"
+        assert "body" not in result[0]
+
+    def test_oversized_bodies_degrade_to_bodyless_json_with_notice(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import _DEGRADE_OUTPUT_CHARS, git_log
+
+        big_body = "body line padding " * 500  # ~9k chars per commit
+        for i in range(3):
+            _make_commit(repo, f"big body commit {i}\n\n{big_body}")
+
+        result = git_log(include_body=True)
+
+        assert result.startswith("Note: commit bodies omitted")
+        assert "git_show" in result
+        assert "max_count" in result
+        entries = json.loads(result.partition("\n\n")[2])
+        assert isinstance(entries, list)
+        assert all("body" not in entry for entry in entries)
+        assert len(result) < _DEGRADE_OUTPUT_CHARS
+
+    def test_oversized_bodies_default_output_is_pure_json(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_log
+
+        big_body = "body line padding " * 500
+        for i in range(3):
+            _make_commit(repo, f"big body commit {i}\n\n{big_body}")
+
+        result = git_log()
+
+        assert not result.startswith("Note:")
+        entries = json.loads(result)
+        assert all("body" not in entry for entry in entries)
+
 
 # ── git_diff ──────────────────────────────────────────────────────────────
 
@@ -404,7 +461,7 @@ class TestGitDiff:
             os.chdir(original_cwd)
 
     def test_large_multi_file_diff_degrades_to_summary(self, repo: Path):
-        from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_diff
+        from austere.core.tools.implementations.git.commands import _DEGRADE_OUTPUT_CHARS, git_diff
 
         for name in ("big_a.txt", "big_b.txt"):
             (repo / name).write_text("".join(f"original {name} line {i}\n" for i in range(1500)))
@@ -420,10 +477,10 @@ class TestGitDiff:
         assert "big_a.txt" in result
         assert "big_b.txt" in result
         assert "Re-run git_diff with the `path` parameter" in result
-        assert len(result) < _MAX_OUTPUT_CHARS
+        assert len(result) < _DEGRADE_OUTPUT_CHARS
 
     def test_large_single_file_diff_returned_raw_for_foreground_truncation(self, repo: Path):
-        from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_diff
+        from austere.core.tools.implementations.git.commands import _DEGRADE_OUTPUT_CHARS, git_diff
 
         (repo / "big.txt").write_text("".join(f"original line {i}\n" for i in range(3000)))
         subprocess.run(["git", "add", "big.txt"], cwd=repo, capture_output=True, check=True)
@@ -434,7 +491,57 @@ class TestGitDiff:
 
         assert "Diff too large for context" not in result
         assert "diff --git" in result
-        assert len(result) > _MAX_OUTPUT_CHARS
+        assert len(result) > _DEGRADE_OUTPUT_CHARS
+
+    def test_stat_mode_returns_file_summary(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        for name in ("one.txt", "two.txt"):
+            (repo / name).write_text("original\n")
+        subprocess.run(["git", "add", "-A"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add files")
+        for name in ("one.txt", "two.txt"):
+            (repo / name).write_text("changed\n")
+
+        result = git_diff(stat=True)
+
+        assert "File-level summary" in result
+        assert "2 files changed" in result
+        assert "one.txt" in result
+        assert "two.txt" in result
+        assert "diff --git" not in result
+        assert "@@" not in result
+
+    def test_stat_mode_with_path(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        for name in ("one.txt", "two.txt"):
+            (repo / name).write_text("original\n")
+        subprocess.run(["git", "add", "-A"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add files")
+        for name in ("one.txt", "two.txt"):
+            (repo / name).write_text("changed\n")
+
+        result = git_diff(path="one.txt", stat=True)
+
+        assert "one.txt" in result
+        assert "two.txt" not in result
+
+    def test_stat_mode_with_staged(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        (repo / "staged.py").write_text("staged content\n")
+        subprocess.run(["git", "add", "staged.py"], cwd=repo, capture_output=True, check=True)
+
+        result = git_diff(staged=True, stat=True)
+
+        assert "staged.py" in result
+        assert "diff --git" not in result
+
+    def test_stat_mode_empty_diff_returns_empty(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        assert git_diff(stat=True) == ""
 
     def test_non_ascii_diff_content_does_not_crash(self, repo: Path):
         # Regression: _run_git used text=True without encoding on Windows,
@@ -496,7 +603,7 @@ class TestGitShow:
             os.chdir(original_cwd)
 
     def test_large_multi_file_commit_degrades_to_summary(self, repo: Path):
-        from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_show
+        from austere.core.tools.implementations.git.commands import _DEGRADE_OUTPUT_CHARS, git_show
 
         for name in ("big_a.txt", "big_b.txt"):
             (repo / name).write_text("".join(f"content {name} line {i}\n" for i in range(1500)))
@@ -512,7 +619,34 @@ class TestGitShow:
         assert "big_a.txt" in result
         assert "big_b.txt" in result
         assert "Re-run git_show with the `path` parameter" in result
-        assert len(result) < _MAX_OUTPUT_CHARS
+        assert len(result) < _DEGRADE_OUTPUT_CHARS
+
+    def test_stat_mode_omits_patch(self, populated_repo: Path):
+        from austere.core.tools.implementations.git.commands import git_show
+
+        result = git_show(ref="HEAD", stat=True)
+
+        assert "Author:" in result
+        assert "feat: add a.py" in result
+        assert "a.py" in result
+        assert "diff --git" not in result
+        assert "@@" not in result
+
+    def test_stat_mode_skips_degradation(self, repo: Path):
+        # Stat output is already summary-shaped: even over the degradation
+        # threshold it is returned whole (FOREGROUND persistence is the bound).
+        from austere.core.tools.implementations.git.commands import _DEGRADE_OUTPUT_CHARS, git_show
+
+        for i in range(600):
+            (repo / f"file_with_a_fairly_long_name_{i:04d}.txt").write_text("x\n")
+        subprocess.run(["git", "add", "-A"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add many files")
+
+        result = git_show(ref="HEAD", stat=True)
+
+        assert len(result) > _DEGRADE_OUTPUT_CHARS
+        assert "too large for context" not in result
+        assert "diff --git" not in result
 
 
 # ── git_refs ──────────────────────────────────────────────────────────────
