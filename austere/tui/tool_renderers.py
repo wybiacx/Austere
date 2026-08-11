@@ -1613,6 +1613,48 @@ class ExploreRenderer(ToolRenderer):
         return subagent_cost_summary(meta, fallback_duration_ms=duration_ms)
 
 
+def is_explore_background_spawn(ctx: ToolRenderContext) -> bool:
+    """Whether this explore result is a background spawn confirmation.
+
+    events.py batches these so the spawns of ONE tool batch fold into one block:
+    a batch of parallel delegations is a single act, and one head line per spawn
+    turns it into a wall of near-identical lines.
+    """
+    return (
+        ctx.name == "explore"
+        and ctx.status in ("", "ok")
+        and isinstance(ctx.display_metadata.get("subagent_background"), dict)
+    )
+
+
+def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableType:
+    """One block for a batch of background spawns: a counted head with each
+    delegation hung under its own ⎿.
+
+    The head drops the per-task detail (the summaries differ, so no shared one
+    exists) and the rows drop the tool name and the `background` word (the head
+    said both). A lone spawn never reaches here — it keeps the single head line
+    that carries its summary and task id inline.
+    """
+    renderer = get_renderer("explore")
+    sep = f" {GLYPHS['label_sep']} "
+    head = _tool_head("explore")
+    head.append(sep, style="muted")
+    head.append(f"{len(contexts)} explorations", style="label.tool")
+    head.append(sep, style="muted")
+    head.append("background", style="muted")
+    rows: list[RenderableType] = [head]
+    for ctx in contexts:
+        spawn = ctx.display_metadata.get("subagent_background")
+        task_id = str(spawn.get("task_id", "") or "") if isinstance(spawn, dict) else ""
+        row = Text(renderer._label(ctx), style="label.tool")
+        if task_id:
+            row.append(sep, style="muted")
+            row.append(f"task {task_id}", style="muted")
+        rows.append(Padding(branch_ruled(row, glyph_style="left_rule.tool"), (0, 0, 0, 2)))
+    return Group(*rows)
+
+
 def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
     """后台子代理完成通知块:与同步合并块同语法(头行摘要 + 成本条 +
     ⎿ 结论摘要),外加一行 austere://subagent/ URI 指向全文。"""

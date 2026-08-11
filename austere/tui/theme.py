@@ -116,4 +116,7 @@ GLYPHS = {
     "spinner": "dots",
     "done": "✓",
     "canceled": "✕",
+    # Turn marker for a turn that ended with background work still running:
+    # neither finished (✓) nor aborted (✕).
+    "running": "◐",
 }

@@ -14,7 +14,11 @@ from austere.core.tools.flow.execution_context import (
 )
 from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import posix as bash_server
-from tests.helpers.bash_server import _run_context_token, _start_background_task_as
+from tests.helpers.bash_server import (
+    _background_task_id,
+    _run_context_token,
+    _start_background_task_as,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -270,6 +274,38 @@ def test_bash_output_on_exited_task_suppresses_pending_notification(tmp_path):
         assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
     finally:
         bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_running_task_count_follows_ownership_and_exit(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+
+    try:
+        assert background.running_task_count("run-a") == 1
+        # Same ownership rule as pending_exit_notifications: another run sees none.
+        assert background.running_task_count("run-b") == 0
+    finally:
+        token = _run_context_token("run-a")
+        try:
+            bash_server.bash_kill(task_id)
+        finally:
+            reset_tool_execution_context(token)
+
+    # A killed task leaves the registry, an exited one stays but stops counting.
+    assert background.running_task_count("run-a") == 0
+    started = bash_server.bash("echo done-bg", "start a short background process", run_in_background=True)
+    exited_id = _background_task_id(started)
+    try:
+        task = bash_server._background_tasks[exited_id]
+        for _ in range(100):
+            if task.proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert task.proc.poll() is not None
+        assert background.running_task_count("") == 0
+    finally:
+        bash_server.bash_kill(exited_id)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")

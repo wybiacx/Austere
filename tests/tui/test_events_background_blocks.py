@@ -269,11 +269,164 @@ def test_background_explore_spawn_commits_small_block_not_merged(recording_conso
     )
 
     assert get_display().tool_tail() is None
+    # Held for the fold: the head line cannot be written before the batch is
+    # known to hold one spawn. The tool node completing seals it a beat later.
+    assert recording_console.export_text() == ""
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 摸清路径处理 · task ab12cd34ef56 · background" in out
     assert "map every path-validation site" not in out
     assert "Do NOT poll" not in out
+
+
+def _spawn_events(summary: str, task_id: str) -> list:
+    args = {"task": f"{summary} 的完整规格", "expected_output": "anchors", "task_summary": summary}
+    return [
+        _event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args),
+        _event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore"),
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=args,
+            status="ok",
+            text=f"[subagent task {task_id} started in background]",
+            display_metadata={"subagent_background": {"task_id": task_id, "task": summary}},
+        ),
+    ]
+
+
+def test_same_batch_explore_spawns_fold_into_one_block(recording_console):
+    # A batch of parallel delegations is a single act; one head line per spawn
+    # turns it into a wall of near-identical lines. The head counts them, each
+    # delegation hangs under its own ⎿ with the summary and task id.
+    for event in _spawn_events("审查子代理核心", "c761ffdec2f9") + _spawn_events("审查 TUI 展示", "e224f62b179a"):
+        on_event_v2(event)
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    assert out.count("Explore") == 1
+    assert "Explore · 2 explorations · background" in out
+    assert "⎿ 审查子代理核心 · task c761ffdec2f9" in out
+    assert "⎿ 审查 TUI 展示 · task e224f62b179a" in out
+    # The head said `background` once; the rows do not repeat it.
+    assert out.count("background") == 1
+
+
+def test_explore_spawns_split_by_another_tool_do_not_fold(recording_console):
+    # Only ADJACENT spawns fold: a read between them means they were not one
+    # act, and folding would also print them out of order.
+    for event in _spawn_events("审查子代理核心", "c761ffdec2f9"):
+        on_event_v2(event)
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments={"file_path": "a.py"}))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments={"file_path": "a.py"},
+            status="ok",
+            text="body",
+        )
+    )
+    for event in _spawn_events("审查 TUI 展示", "e224f62b179a"):
+        on_event_v2(event)
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    assert "explorations" not in out
+    assert "Explore · 审查子代理核心 · task c761ffdec2f9 · background" in out
+    assert "Explore · 审查 TUI 展示 · task e224f62b179a · background" in out
+    # …and in the order they ran, with the read's summary between them.
+    assert out.index("审查子代理核心") < out.index("Read 1 file") < out.index("审查 TUI 展示")
+
+
+def test_sync_explore_after_a_spawn_keeps_transcript_order(recording_console):
+    # The dispatcher keeps a spawn batch open across explore's own events, so
+    # the one explore block that is NOT a spawn has to seal it — otherwise the
+    # merged conclusion prints above the spawn that ran before it.
+    for event in _spawn_events("审查子代理核心", "c761ffdec2f9"):
+        on_event_v2(event)
+    args = {"task": "map every path-validation site", "task_summary": "摸清路径处理"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=args,
+            status="ok",
+            text="paths.py:88 _resolve() is the single funnel",
+            display_metadata={"subagent": {"model": "mini-model", "steps": 9, "usage": {}}},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert out.index("审查子代理核心") < out.index("摸清路径处理")
+
+
+def test_sync_exploration_progress_commits_the_spawns_before_it(recording_console):
+    # A spawn never streams (its sub-run gets a fresh context with no parent
+    # stream sink), so an output delta means a SYNC exploration is running:
+    # commit the spawns now instead of holding them for its whole run.
+    for event in _spawn_events("审查子代理核心", "c761ffdec2f9"):
+        on_event_v2(event)
+    args = {"task": "map every path-validation site", "task_summary": "摸清路径处理"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore"))
+    assert recording_console.export_text() == ""
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="explore",
+            stream="stdout",
+            text='→ read_file({"file_path": "paths.py"})\n',
+        )
+    )
+    assert "Explore · 审查子代理核心 · task c761ffdec2f9 · background" in recording_console.export_text()
+
+
+def test_commit_orders_a_held_call_after_the_spawns_that_preceded_it(recording_console):
+    # Tool calls are sequential, so the held block belongs to a call that
+    # started after the buffered spawns completed. The two coexist through
+    # explore's own STARTED — the one event that does not seal the fold — which
+    # is what an unfinished batch (a stop, a dangling replay STARTED) leaves.
+    from austere.tui.events import commit_pending_tool_blocks
+
+    for event in _spawn_events("审查子代理核心", "c761ffdec2f9"):
+        on_event_v2(event)
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            node_id="tools",
+            name="explore",
+            arguments={"task": "spec", "task_summary": "摸清路径处理"},
+        )
+    )
+    commit_pending_tool_blocks()
+
+    out = recording_console.export_text()
+    assert out.index("审查子代理核心") < out.index("摸清路径处理")
+
+
+def test_replayed_user_prompt_cannot_land_above_a_held_spawn(recording_console):
+    # Replay prints its user prompt / plan / summary blocks directly, outside
+    # the event stream: a turn whose last event-stream item is a spawn (its
+    # TURN_FINISHED lost to a crash) must still commit before the next turn's
+    # prompt, not below it.
+    from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
+    from austere.tui.renderer import print_run_replay
+
+    spawn = _spawn_events("审查子代理核心", "c761ffdec2f9")[-1]
+    print_run_replay(
+        ReplayView(entries=(ReplayEvent(spawn), ReplayUserPrompt(text="下一轮用户提问")), event_backed=True)
+    )
+
+    out = recording_console.export_text()
+    assert out.index("审查子代理核心") < out.index("下一轮用户提问")
 
 
 def test_pre_background_run_replay_keeps_merged_block_and_bullet(recording_console):

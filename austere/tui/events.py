@@ -41,7 +41,13 @@ from austere.tui.layout import (
     status_line,
 )
 from austere.tui.theme import GLYPHS
-from austere.tui.tool_renderers import ToolRenderContext, get_renderer, render_subagent_notice
+from austere.tui.tool_renderers import (
+    ToolRenderContext,
+    get_renderer,
+    is_explore_background_spawn,
+    render_explore_spawn_batch,
+    render_subagent_notice,
+)
 
 _READ_ONLY_BATCH_TOOLS = frozenset(
     {
@@ -100,11 +106,22 @@ def on_event_v2(event: Event) -> None:
     handler = _HANDLERS.get(event.kind)
     if handler is None:
         return
+    # Only spawns that are ADJACENT in one tool batch fold together, so anything
+    # else reaching the transcript seals the batch first. Every tool audit
+    # payload carries "name", so this catches the interleaving tool as well as
+    # the text/lifecycle events. explore's own events keep the batch open — with
+    # one exception: a spawn returns a task id without ever streaming (its sub-run
+    # gets a fresh context and no parent stream sink), so an output delta means a
+    # SYNC exploration is running, and waiting out its whole run before committing
+    # the spawns that preceded it would strand them for minutes.
+    if _explore_spawn_batch and (event.payload.get("name") != "explore" or event.kind is EventKind.TOOL_OUTPUT_DELTA):
+        _flush_explore_spawn_batch()
     handler(event)
 
 
 def reset_event_stream_v2() -> None:
     _reset_read_only_batch()
+    _explore_spawn_batch.clear()
     _reset_tool_output_windows()
     _reset_suppressed_write_result_details()
     _reset_deferred_call_block()
@@ -112,9 +129,29 @@ def reset_event_stream_v2() -> None:
     reset_display()
 
 
-def flush_event_stream_v2() -> None:
+def commit_pending_tool_blocks() -> None:
+    """Seal every block the stream is still holding: the held call block, the
+    explore spawn fold, the read-only batch.
+
+    Anything that prints to the transcript WITHOUT going through on_event_v2 —
+    replay's user prompt / approved plan / summary / eviction blocks — must call
+    this first, or a held block lands below it (and, across a turn boundary,
+    below the next turn's prompt).
+
+    Commits in the order the calls ran: tool calls are sequential, so a held
+    block always belongs to a call that STARTED after every buffered spawn had
+    completed. The two coexist through explore's own STARTED (the one event that
+    does not seal the fold), which is exactly what an unfinished batch leaves
+    behind. The read batch cannot coexist with either — an explore STARTED
+    flushes it, and any non-explore event seals the fold first.
+    """
+    _flush_explore_spawn_batch()
     flush_deferred_tool_call()
     _flush_read_only_batch()
+
+
+def flush_event_stream_v2() -> None:
+    commit_pending_tool_blocks()
     # Commit the blank owed after a trailing tool line before reset() drops
     # the tail state — otherwise the turn-done marker glues onto it.
     get_display().flush_transcript_gap()
@@ -373,6 +410,12 @@ def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
 
+    # The dispatcher lets every explore event through to keep a batch of spawns
+    # open; a sync explore (or a failed spawn) is where that has to end — its
+    # block would otherwise print above the spawns that ran before it.
+    if not is_explore_background_spawn(ctx):
+        _flush_explore_spawn_batch()
+
     if _is_web_activity_tool(ctx.name):
         get_display().clear_web_activity()
 
@@ -512,7 +555,29 @@ def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
     return lines[-budget:]
 
 
+def _flush_explore_spawn_batch() -> None:
+    """Commit the buffered background spawns: one folded block, or the plain
+    head line when the batch turned out to hold a single delegation."""
+    if not _explore_spawn_batch:
+        return
+    contexts = list(_explore_spawn_batch)
+    _explore_spawn_batch.clear()
+    if len(contexts) == 1:
+        ctx = contexts[0]
+        renderer = get_renderer(ctx.name)
+        _print_tool_renderable(renderer.render_result(ctx), bullet_style=renderer.result_bullet_style(ctx))
+        return
+    # A spawn confirmation is in flight, not finished: the machine-view tool hue,
+    # the same one a lone spawn's head takes.
+    _print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="tool")
+
+
 def _print_tool_result(ctx: ToolRenderContext) -> None:
+    if is_explore_background_spawn(ctx):
+        # Held until the batch seals — the head line cannot say "N explorations"
+        # before the batch's last spawn has landed.
+        _explore_spawn_batch.append(ctx)
+        return
     renderer = get_renderer(ctx.name)
     renderable = renderer.render_result(ctx)
     if renderable is None:
@@ -832,26 +897,57 @@ def _choose_done_word() -> str:
     return _last_done_word.capitalize()
 
 
-def print_turn_finished(duration_ms: int, outcome: str, *, trailing_blank: bool = True) -> None:
+def _background_clause(explorations: int, commands: int) -> str:
+    """`2 explorations · 1 command in background`; empty when nothing runs."""
+    sep = f" {GLYPHS['label_sep']} "
+    parts = [
+        f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+        for count, noun in ((explorations, "exploration"), (commands, "command"))
+        if count > 0
+    ]
+    return f"{sep.join(parts)} in background" if parts else ""
+
+
+def print_turn_finished(
+    duration_ms: int,
+    outcome: str,
+    *,
+    trailing_blank: bool = True,
+    background_explorations: int = 0,
+    background_commands: int = 0,
+) -> None:
     """turn 完成标记：`✓ <轮换词> · Xs` / `✕ stopped|canceled|error · Xs`。
 
     live（adapter._end_turn）与回放（_on_turn_finished）共用一个渲染函数：
     ✓/✕ 与耗时在回放中与当时一致；成功词是装饰性轮换，每次渲染重新选取。
     `trailing_blank=False` 时不打尾部空行，只标记 blank-less 结尾，由下一个
     渲染方（pinned task panel、回放的用户块、末尾的 print_blank）供给间距。
+
+    后台任务（子代理 / bash）还在跑时,这一轮的活并没有干完:成功路径改打中性的
+    ◐ 并说明还剩什么,`✓ done` 会是谎话。失败/停止路径保留自己的 ✕ 与结局词——
+    后台状态与这一轮怎么结束是两件事——只补上同一条子句。计数只有 live 有
+    (adapter 从注册表现取);回放不知道当时后台还剩什么,所以不打这条子句。
     """
     # Tool blocks no longer trail a blank; supply the gap when a turn ends
     # right after one (cancel/stop paths).
     get_display().flush_transcript_gap()
+    background = _background_clause(background_explorations, background_commands)
     line = Text()
-    if outcome == "ok":
-        line.append(f"{GLYPHS['done']} ", style="success")
-        line.append(_choose_done_word(), style="muted")
-    else:
+    if outcome != "ok":
         line.append(f"{GLYPHS['canceled']} ", style="warning")
         line.append(outcome, style="muted")
-    line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+        line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    elif background:
+        # No completion word: the glyph and the clause below say where it stands.
+        line.append(f"{GLYPHS['running']} ", style="tool")
+    else:
+        line.append(f"{GLYPHS['done']} ", style="success")
+        line.append(_choose_done_word(), style="muted")
+        line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
     line.append(format_elapsed(duration_ms / 1000), style="muted")
+    if background:
+        line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+        line.append(background, style="muted")
     console = get_console()
     with without_output_margin(console):
         console.print(line)
@@ -877,6 +973,9 @@ def _on_turn_finished(event: Event) -> None:
 
 
 _read_only_batch: list[_ReadOnlyToolCall] = []
+# Background explore spawns held for the fold; sealed by the next event that is
+# not one of theirs (see on_event_v2 / _on_tool_call_completed).
+_explore_spawn_batch: list[ToolRenderContext] = []
 # Call block held between TOOL_CALL_STARTED and the authorization outcome,
 # plus the decision note attached while a write tool runs to completion.
 _deferred_call_block: ToolRenderContext | None = None

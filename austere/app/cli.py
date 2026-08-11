@@ -42,6 +42,7 @@ from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent
 from austere.app.views import SubagentPanelRow
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
+from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.adapter import TerminalAdapter
@@ -320,6 +321,9 @@ async def _run(
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
+    # Read fresh at render time (the run object is replaced on resume), like the
+    # subagent snapshot below.
+    adapter.background_command_count_provider = lambda: shell_background.running_task_count(runtime.run.id)
     if runtime.subagent_registry is not None:
         # Live SubAgent panel: progress bypasses the RunEventSink on purpose —
         # background tasks keep acting while the main run pauses at HumanNode.

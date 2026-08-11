@@ -176,6 +176,10 @@ class TerminalAdapter:
         # registry types). Pulled fresh every render (the turn ticker keeps
         # elapsed moving); None = no panel.
         self.subagent_rows_provider: Callable[[], tuple[SubagentPanelRow, ...]] | None = None
+        # How many background bash/shell tasks are still running, wired by
+        # cli.py the same way. The turn marker asks so it can stop claiming the
+        # work is done; there is no panel for them, so it is a count, not rows.
+        self.background_command_count_provider: Callable[[], int] | None = None
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._controller: ReplInputController | None = None
         # The spinner persists for a whole turn (not per node/mode) and times the
@@ -974,10 +978,16 @@ class TerminalAdapter:
             # Pinned task panel renders directly below in the live region: keep
             # the marker hugging it (blank-less end) instead of pushing a blank
             # between; the next turn still gets its leading gap via the mark.
+            # The SubAgent panel is blank-less too, but for the opposite reason:
+            # it wants a blank, and supplies its own (_exec_region) rather than
+            # committing one that a completion block would then double.
+            subagent_rows = self._running_subagent_rows()
             print_turn_finished(
                 duration_ms,
                 outcome,
-                trailing_blank=not (self._status.get("task_panel") or self._subagent_panel_active()),
+                trailing_blank=not (self._status.get("task_panel") or subagent_rows),
+                background_explorations=len(subagent_rows),
+                background_commands=self._background_command_count(),
             )
         self._turn_active = False
         # Background subagents outlive the turn and their panel animates, so the
@@ -1048,8 +1058,12 @@ class TerminalAdapter:
                 rows.insert(0, [])
         subagent_rows = self._subagent_panel_rows()
         if subagent_rows:
-            if rows:
-                # The panel is its own block, like the overlays above the spinner.
+            if rows or get_display().owes_transcript_gap():
+                # The panel is its own block, like the overlays above the
+                # spinner. With no rows above it, it is "the next renderer" in
+                # the lazy-gap protocol: the turn marker ends blank-less right
+                # above it, and gluing running subagents onto it would read as
+                # part of the marker.
                 rows.append([])
             rows.extend(subagent_rows)
         task_rows = self._task_panel_rows()
@@ -1077,6 +1091,15 @@ class TerminalAdapter:
 
     def _subagent_panel_active(self) -> bool:
         return bool(self._running_subagent_rows())
+
+    def _background_command_count(self) -> int:
+        provider = self.background_command_count_provider
+        if provider is None:
+            return 0
+        try:
+            return max(0, int(provider()))
+        except Exception:
+            return 0
 
     def _subagent_panel_rows(self) -> list[list[tuple[str, str]]]:
         """Pinned SubAgent panel: one block per running background subagent,

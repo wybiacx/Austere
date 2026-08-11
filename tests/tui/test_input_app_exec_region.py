@@ -304,6 +304,22 @@ async def test_ticker_keeps_repainting_for_background_subagents_after_the_turn()
     frontend._stop_live_ticker()
 
 
+def test_subagent_panel_opens_with_a_blank_after_the_turn_marker(recording_console):
+    # The marker ends blank-less so a completion block can own the spacing
+    # later; the panel is the next renderer meanwhile and supplies the gap
+    # itself, otherwise the running blocks glue onto the marker line.
+    from austere.app.views import SubagentPanelRow
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (SubagentPanelRow("t1", "running", "map paths", "", 1.0),)
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._end_turn()
+
+    assert v2_display.get_display().owes_transcript_gap()
+    assert frontend._exec_region()[0] == ("", "\n")
+
+
 @pytest.mark.asyncio
 async def test_ticker_stops_with_the_turn_when_no_subagents_run():
     frontend = TerminalAdapter(PolicySet())

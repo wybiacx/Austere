@@ -142,11 +142,21 @@ def print_run_replay(view: ReplayView) -> None:
 
 def _print_event_replay(view: ReplayView) -> None:
     from austere.tui.display import get_display
-    from austere.tui.events import flush_event_stream_v2, on_event_v2, reset_event_stream_v2
+    from austere.tui.events import (
+        commit_pending_tool_blocks,
+        flush_event_stream_v2,
+        on_event_v2,
+        reset_event_stream_v2,
+    )
 
     reset_event_stream_v2()
 
     for entry in view.entries:
+        if not isinstance(entry, ReplayEvent):
+            # 这些块直接打印、不过事件流,而事件流可能正攥着一个未封口的块
+            # (held call / spawn 折叠 / 读批次)。先封口,否则它会落到这条
+            # 直接打印的下面——跨 turn 时就是落到下一轮的用户提示下面。
+            commit_pending_tool_blocks()
         if isinstance(entry, ReplayUserPrompt):
             get_display().hide()
             _print_replayed_user_prompt(entry.text)

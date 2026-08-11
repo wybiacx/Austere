@@ -134,6 +134,25 @@ def pending_exit_notifications(run_id: str) -> tuple[BackgroundTaskExit, ...]:
     return tuple(pending)
 
 
+def running_task_count(run_id: str) -> int:
+    """Background tasks visible to ``run_id`` whose process has not exited.
+
+    Same ownership rule and same pure-peek discipline as
+    pending_exit_notifications; the frontend asks so a turn marker can say what
+    is still running instead of claiming the work is done. NOT a notification
+    path — it never marks anything, and an exited task simply stops counting
+    here while its exit stays pending for the one drain source.
+    """
+    count = 0
+    for registry in list(_REGISTRIES):
+        for task in list(registry.tasks.values()):
+            if task.owner_run_id and task.owner_run_id != run_id:
+                continue
+            if task.proc.poll() is None:
+                count += 1
+    return count
+
+
 def mark_exit_notified(task_ids: Iterable[str]) -> None:
     wanted = set(task_ids)
     for registry in list(_REGISTRIES):
