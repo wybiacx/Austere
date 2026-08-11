@@ -373,6 +373,10 @@ def test_shell_execution_instruction_names_the_current_platform_tools():
     # The one sanctioned way to wait: a single blocking `wait`, never a sleep.
     assert "once with `wait` (seconds)" in content
     assert "never use it as a sleep" in content
+    # A command whose result is needed to continue runs in the foreground from
+    # the start — background-then-wait is only for already-backgrounded tasks.
+    assert "in the foreground with a sufficient timeout" in content
+    assert "backgrounding it and waiting" in content
     # Sandbox workarounds appear only when the caller marks the run sandboxed.
     assert "Sandbox notes" not in content
 

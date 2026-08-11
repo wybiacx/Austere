@@ -55,13 +55,14 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     command_description = execution_parameters["command"]["description"]
     explanation_description = execution_parameters["explanation"]["description"]
     background_description = execution_parameters["run_in_background"]["description"]
+    timeout_description = execution_parameters["timeout"]["description"]
     assert "sandbox" not in execution_parameters
     assert "tool-managed working directory" in command_description
     assert "Use paths relative" in command_description
     assert "Avoid newline-separated commands" in command_description
     assert "Quote paths that contain spaces" in command_description
     assert "Verify parent directories" in command_description
-    assert "run_in_background instead of shell-level backgrounding" in command_description
+    assert "use the run_in_background parameter instead" in command_description
     assert "without cd" not in command_description
     assert "./benchmark" not in command_description
     assert ".\\benchmark.exe" not in command_description
@@ -72,6 +73,10 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "do not use shell-level backgrounding inside the command" in background_description
     assert "notified automatically when the task exits" in background_description
     assert "do not poll" in background_description
+    # Backgrounding is decision-gated, not category-triggered: the default for a
+    # result-dependent command is foreground with a sufficient timeout.
+    assert "only when you do not need the command to finish" in background_description
+    assert "Prefer a generous foreground timeout" in timeout_description
     if os.name == "nt":
         assert "shell_output" in background_description
         assert "shell_kill" in background_description

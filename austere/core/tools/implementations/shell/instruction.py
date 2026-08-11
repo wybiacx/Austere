@@ -32,17 +32,20 @@ and bash_kill are available for background tasks):
 - Quote paths that contain spaces.
 - Avoid sleep-based waiting when a direct check is available. If a short wait
   is necessary, keep it brief and explain why.
-- For dev servers, watchers, and long-running commands, use
-  `run_in_background` instead of appending `&`. Read output with
+- Background a command (`run_in_background`) only when you do not need it to
+  finish before your next action; never append `&` instead. Read output with
   bash_output and stop tasks with bash_kill when needed.
 - When a background task exits you are notified automatically (with its exit
   code). Do not call bash_output in a loop just to wait for completion: after
   starting a task, continue other work or end your turn, and read the output
   when the notification arrives or when you need interim progress.
-- When you genuinely cannot continue without a background task's result, call
-  bash_output once with `wait` (seconds): it blocks until the task exits or the
-  wait elapses and returns status plus output in one observation. Use one wait
-  instead of chaining several, and never use it as a sleep."""
+- If you know before launching a command that you cannot continue without its
+  result, run it in the foreground with a sufficient timeout instead of
+  backgrounding it and waiting. When an already-backgrounded task's result
+  becomes necessary, call bash_output once with `wait` (seconds): it blocks
+  until the task exits or the wait elapses and returns status plus output in
+  one observation. Use one wait instead of chaining several, and
+  never use it as a sleep."""
 
 _SHELL_EXECUTION_GUIDANCE_WINDOWS = """\
 Shell execution guidelines (shell is available; use its \
@@ -76,17 +79,20 @@ and shell_kill are available for background tasks):
 - Quote paths that contain spaces.
 - Avoid sleep-based waiting when a direct check is available. If a short wait
   is necessary, keep it brief and explain why.
-- For dev servers, watchers, and long-running commands, use
-  `run_in_background` instead of appending `&`. Read output with
+- Background a command (`run_in_background`) only when you do not need it to
+  finish before your next action; never append `&` instead. Read output with
   shell_output and stop tasks with shell_kill when needed.
 - When a background task exits you are notified automatically (with its exit
   code). Do not call shell_output in a loop just to wait for completion: after
   starting a task, continue other work or end your turn, and read the output
   when the notification arrives or when you need interim progress.
-- When you genuinely cannot continue without a background task's result, call
-  shell_output once with `wait` (seconds): it blocks until the task exits or the
-  wait elapses and returns status plus output in one observation. Use one wait
-  instead of chaining several, and never use it as a sleep."""
+- If you know before launching a command that you cannot continue without its
+  result, run it in the foreground with a sufficient timeout instead of
+  backgrounding it and waiting. When an already-backgrounded task's result
+  becomes necessary, call shell_output once with `wait` (seconds): it blocks
+  until the task exits or the wait elapses and returns status plus output in
+  one observation. Use one wait instead of chaining several, and
+  never use it as a sleep."""
 
 # PowerShell 7+ (pwsh) and cmd both support && / || pipeline-chain operators.
 _AMPERSAND_SYNTAX_SUPPORTED = "The `&&`, `||`, and `|` operators work in PowerShell."
