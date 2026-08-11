@@ -265,6 +265,7 @@ def test_web_activity_rows_render_a_shimmering_line():
     text = "".join(fragment for _style, fragment in rows[0])
     assert text.startswith("● ")
     assert 'Searching · "latest news"' in text
+
     # The label characters carry an fg:#rrggbb shimmer whose bright band moves in
     # time (skip the leading pulse bullet + its spacer fragment).
     def brightest(elapsed):

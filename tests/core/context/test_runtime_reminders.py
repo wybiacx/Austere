@@ -25,9 +25,9 @@ def test_render_wraps_each_reminder_in_tags():
     )
 
     assert rendered == (
-        "<runtime-reminder>\nfirst\n</runtime-reminder>\n\n"
-        "<runtime-reminder>\nsecond\n</runtime-reminder>"
+        "<runtime-reminder>\nfirst\n</runtime-reminder>\n\n<runtime-reminder>\nsecond\n</runtime-reminder>"
     )
+
 
 def test_runtime_reminder_message_is_single_user_text_block():
     message = runtime_reminder_message([RuntimeReminder(name="a", content="note")])
@@ -36,6 +36,7 @@ def test_runtime_reminder_message_is_single_user_text_block():
     assert len(message.content) == 1
     assert "<runtime-reminder>" in llm_text(message)
     assert "note" in llm_text(message)
+
 
 def test_collect_skips_throwing_provider_and_empty_content():
     def broken():
@@ -49,12 +50,14 @@ def test_collect_skips_throwing_provider_and_empty_content():
     assert collected == (RuntimeReminder(name="ok", content="keep"),)
     assert collect_runtime_reminders([]) == ()
 
+
 def test_history_metadata_round_trips_runtime_reminder_flag():
     encoded = HistoryMetadata(runtime_reminder=True).to_dict()
 
     assert encoded["runtime_reminder"] is True
     assert HistoryMetadata.from_dict(encoded).runtime_reminder is True
     assert HistoryMetadata.from_dict({}).runtime_reminder is False
+
 
 def test_codec_round_trips_reminder_history_item():
     store = HistoryStore()
@@ -65,6 +68,7 @@ def test_codec_round_trips_reminder_history_item():
 
     assert decoded.metadata.runtime_reminder is True
     assert "<runtime-reminder>" in llm_text(decoded.content)
+
 
 @pytest.mark.asyncio
 async def test_projection_keeps_reminder_in_history_order(tmp_path):
@@ -78,6 +82,7 @@ async def test_projection_keeps_reminder_in_history_order(tmp_path):
     user_texts = [llm_text(message) for message in window.llm_messages if message.role == "user"]
     assert user_texts[-2] == "hello"
     assert "<runtime-reminder>" in user_texts[-1]
+
 
 @pytest.mark.asyncio
 async def test_compact_flat_transcript_excludes_reminders():
@@ -95,6 +100,7 @@ async def test_compact_flat_transcript_excludes_reminders():
     assert "secret-note" not in transcript
     assert "<runtime-reminder>" not in transcript
 
+
 def test_carried_reminders_are_those_after_last_real_user_message():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "turn one"}))
@@ -108,6 +114,7 @@ def test_carried_reminders_are_those_after_last_real_user_message():
     assert len(carried) == 1
     assert "current-note" in llm_text(carried[0])
 
+
 def test_carried_reminders_reset_by_summary_so_recompaction_never_duplicates():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "turn"}))
@@ -120,6 +127,7 @@ def test_carried_reminders_reset_by_summary_so_recompaction_never_duplicates():
 
     assert len(carried) == 1
 
+
 def test_carried_reminders_empty_without_current_turn_reminder():
     store = HistoryStore()
     _append_reminder(store, "old-note")
@@ -127,6 +135,7 @@ def test_carried_reminders_empty_without_current_turn_reminder():
     store.append_message(llm_from_dict({"role": "assistant", "content": "done"}))
 
     assert carried_reminder_messages(store.items()) == ()
+
 
 def test_no_carry_reminders_are_never_carried():
     store = HistoryStore()
@@ -145,6 +154,7 @@ def test_no_carry_reminders_are_never_carried():
 
     assert len(carried) == 1
     assert "directive" in llm_text(carried[0])
+
 
 def test_history_metadata_round_trips_no_carry_flag():
     meta = HistoryMetadata(runtime_reminder=True, runtime_reminder_no_carry=True)

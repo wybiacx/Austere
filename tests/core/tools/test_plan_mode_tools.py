@@ -74,9 +74,7 @@ def test_reentered_plan_mode_cannot_submit_previous_plan():
     data: dict = {}
     plan_files = PlanFileStore(None)
     provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_reenter")
-    toolset = PlanModeToolset(
-        lambda: data, plan_files=plan_files, current_run_id=lambda: "run_reenter"
-    )
+    toolset = PlanModeToolset(lambda: data, plan_files=plan_files, current_run_id=lambda: "run_reenter")
     state = _StateData(data)
 
     activate_plan_mode(state, "first task")
@@ -319,6 +317,4 @@ def test_first_party_assembly_requires_plan_file_store_with_plan_state(tmp_path)
             FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
         )
     with pytest.raises(ValueError, match="current_run_id"):
-        build_first_party_provider(
-            _first_party_plan_config(tmp_path, current_run_id=None)
-        )
+        build_first_party_provider(_first_party_plan_config(tmp_path, current_run_id=None))

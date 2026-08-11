@@ -100,9 +100,7 @@ def test_live_and_committed_command_wrap_identically(recording_console):
     renderer = get_renderer("bash")
     live = [line.strip() for line in _clamped_command_lines(command, renderer.live_context_max_lines)]
 
-    ctx = ToolRenderContext(
-        name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command}
-    )
+    ctx = ToolRenderContext(name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command})
     recording_console.print(renderer.render_merged_result(ctx))
     rows = [line.rstrip() for line in recording_console.export_text().splitlines()]
     head_i = next(i for i, line in enumerate(rows) if "Bash" in line)

@@ -34,6 +34,7 @@ def _committing_provider(committed: list[str], *, cancel_after_body: bool) -> Lo
     )
     return provider
 
+
 def _commit_invocation() -> ToolInvocation:
     return ToolInvocation(
         tool_name="committing_tool",
@@ -43,6 +44,7 @@ def _commit_invocation() -> ToolInvocation:
         step_id="step_1",
         tool_call_id="call_1",
     )
+
 
 @pytest.mark.asyncio
 async def test_canceled_tool_call_signals_the_still_running_body():
@@ -87,6 +89,7 @@ async def test_canceled_tool_call_signals_the_still_running_body():
     assert await asyncio.to_thread(finished.wait, 5) is True
     assert observed_cancel == [True]
 
+
 @pytest.mark.asyncio
 async def test_cancel_after_the_body_returns_discards_its_deferred_commit():
     committed: list[str] = []
@@ -98,6 +101,7 @@ async def test_cancel_after_the_body_returns_discards_its_deferred_commit():
 
     # The result was discarded, so the state change it stood for must not land.
     assert committed == []
+
 
 @pytest.mark.asyncio
 async def test_deferred_commit_applies_once_the_result_survives():

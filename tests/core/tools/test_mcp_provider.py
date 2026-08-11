@@ -37,6 +37,7 @@ class FakeMCPSession:
         self.calls.append((name, arguments))
         return SimpleNamespace(content=[SimpleNamespace(text="4")], isError=False)
 
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_discovers_tools_and_invokes_session():
     session = FakeMCPSession()
@@ -70,11 +71,13 @@ async def test_m2_mcp_provider_discovers_tools_and_invokes_session():
     assert result.text == "4"
     assert session.calls == [("calculate", {"expression": "2 + 2"})]
 
+
 def test_m2_mcp_provider_requires_connect_before_use():
     provider = MCPToolProvider([{"name": "safe", "command": "unused"}])
 
     with pytest.raises(RuntimeError, match="connect"):
         provider.list()
+
 
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_uses_server_default_risk_for_discovered_tools():
@@ -95,6 +98,7 @@ async def test_m2_mcp_provider_uses_server_default_risk_for_discovered_tools():
 
     assert provider.list()[0].risk == RiskLevel.RUNS_CODE
 
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_uses_provider_default_risk_when_server_default_is_unset():
     session = FakeMCPSession()
@@ -108,6 +112,7 @@ async def test_m2_mcp_provider_uses_provider_default_risk_when_server_default_is
     await provider._discover_tools(provider.server_configs[0], session)
 
     assert provider.list()[0].risk == RiskLevel.DANGEROUS
+
 
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_risk_overrides_server_default_risk():
@@ -129,6 +134,7 @@ async def test_m2_mcp_provider_risk_overrides_server_default_risk():
 
     assert provider.list()[0].risk == RiskLevel.SAFE
 
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_rejects_duplicate_discovered_tool_names():
     provider = MCPToolProvider(
@@ -143,6 +149,7 @@ async def test_m2_mcp_provider_rejects_duplicate_discovered_tool_names():
 
     with pytest.raises(RuntimeError, match="Duplicate MCP tool name 'calculate'.*'first'.*'second'"):
         await provider._discover_tools(provider.server_configs[1], FakeMCPSession())
+
 
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
@@ -204,6 +211,7 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
 
     await provider.close()
     assert closed == {"stdio": True, "session": True}
+
 
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_connects_to_sse_server_and_discovers_tools(monkeypatch):
@@ -285,6 +293,7 @@ async def test_m2_mcp_provider_connects_to_sse_server_and_discovers_tools(monkey
     await provider.close()
     assert closed == {"sse": True, "session": True}
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("exc", "message"),
@@ -359,6 +368,7 @@ async def test_m2_mcp_provider_normalizes_sse_connect_errors(monkeypatch, exc, m
 
     assert provider.connected is False
 
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_streamable_http_honors_trust_env(monkeypatch):
     captured = {}
@@ -399,6 +409,7 @@ async def test_m2_mcp_provider_streamable_http_honors_trust_env(monkeypatch):
         "trust_env": True,
     }
 
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(monkeypatch):
     class FailingHTTPContext:
@@ -428,6 +439,7 @@ async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(m
 
     assert provider.connected is False
 
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_unwraps_http_timeout_from_exception_group(monkeypatch):
     class FailingHTTPContext:
@@ -456,6 +468,7 @@ async def test_m2_mcp_provider_unwraps_http_timeout_from_exception_group(monkeyp
         await provider.connect()
 
     assert provider.connected is False
+
 
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():

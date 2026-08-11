@@ -26,8 +26,7 @@ def _line_column_at_offset(text: str, offset: int) -> tuple[int, int]:
 def _truncated_execution_text(text: str, *, tool_name: str, path: str, line: int, column: int) -> str:
     visible = text[:EXECUTION_CONTEXT_OUTPUT_LIMIT]
     message = (
-        f"[output truncated for context at {EXECUTION_CONTEXT_OUTPUT_LIMIT} chars, "
-        f"within line {line}, column {column}]"
+        f"[output truncated for context at {EXECUTION_CONTEXT_OUTPUT_LIMIT} chars, within line {line}, column {column}]"
     )
     if path:
         message += (
@@ -89,10 +88,7 @@ class ToolResultPreparer:
         if persistence_kind == OutputPersistenceKind.BACKGROUND:
             return self._prepare_background_output_result(invocation, result, invocation_id=invocation_id)
 
-        if (
-            persistence_kind != OutputPersistenceKind.FOREGROUND
-            or len(result.text) <= EXECUTION_CONTEXT_OUTPUT_LIMIT
-        ):
+        if persistence_kind != OutputPersistenceKind.FOREGROUND or len(result.text) <= EXECUTION_CONTEXT_OUTPUT_LIMIT:
             return result, result
 
         stored, persist_error = self._store_output(invocation, invocation_id, result.text)

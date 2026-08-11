@@ -167,7 +167,12 @@ async def test_skill_command_can_be_stopped(tmp_path):
         encoding="utf-8",
     )
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=tmp_path,
         instructions=InstructionBundle(),

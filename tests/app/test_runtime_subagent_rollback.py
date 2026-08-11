@@ -38,6 +38,7 @@ def test_rollback_past_notification_stashes_lost_notice(tmp_path, monkeypatch):
     assert "subagent task 'aaaabbbbcccc' was lost by the rollback, but its completed" in notice
     assert "read it at austere://subagent/aaaabbbbcccc.md" in notice
 
+
 @pytest.mark.asyncio
 async def test_rollback_before_spawn_cancels_task_and_stays_silent(tmp_path, monkeypatch):
     from austere.core.tools.implementations.subagent import SubagentRequest
@@ -76,6 +77,7 @@ async def test_rollback_before_spawn_cancels_task_and_stays_silent(tmp_path, mon
     assert registry.tasks[task_id].status == "killed"
     assert registry.pending_completion_notifications(runtime.run.id) == ()
 
+
 def test_rollback_before_spawn_sheds_undrained_completion(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -95,6 +97,7 @@ def test_rollback_before_spawn_sheds_undrained_completion(tmp_path, monkeypatch)
     assert registry.pending_completion_notifications(runtime.run.id) == ()
     assert runtime._lost_subagent_notice is None
     assert runtime.subagent_output_store.exists(runtime.run.id, "aaaabbbbcccc.md")
+
 
 def test_rollback_keeps_deliverable_tasks_spawned_before_checkpoint(tmp_path, monkeypatch):
     from austere.core.tools.implementations.subagent.background import _SubagentTask
@@ -121,6 +124,7 @@ def test_rollback_keeps_deliverable_tasks_spawned_before_checkpoint(tmp_path, mo
     runtime.begin_turn("after rollback")
     reminder_text = llm_text(list(runtime.history.items())[-1].content)
     assert "subagent task 'aaaabbbbcccc' (recon) finished: status=completed" in reminder_text
+
 
 def test_rollback_before_spawn_drops_ghost_even_when_persistence_fails(tmp_path, monkeypatch):
     from austere.core.persistence.subagent_outputs import SubagentOutputStore

@@ -836,8 +836,7 @@ class AgentRuntimeV2:
             problems.append("no subagent_executor (nesting stays structurally capped)")
         if problems:
             raise ValueError(
-                "prompt_profile='explorer' claims a read-only, spawnless surface and requires: "
-                + "; ".join(problems)
+                "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)
             )
 
     def _execution_tools_enabled(self) -> bool:

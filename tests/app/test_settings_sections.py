@@ -43,9 +43,7 @@ def test_safety_review_parses_full_shape(tmp_path):
 
 
 def test_safety_review_allows_builtin_preset_provider(tmp_path):
-    settings = load_settings(
-        _write(tmp_path, {"safety_review": {"provider": "deepseek"}})
-    )
+    settings = load_settings(_write(tmp_path, {"safety_review": {"provider": "deepseek"}}))
     assert settings.safety_review.provider == "deepseek"
     assert settings.safety_review.model is None
     assert settings.safety_review.timeout_seconds is None
@@ -66,9 +64,7 @@ def test_safety_review_allows_builtin_preset_provider(tmp_path):
 )
 def test_safety_review_rejects_malformed_sections(tmp_path, section):
     with pytest.raises(SettingsError):
-        load_settings(
-            _write(tmp_path, {"providers": _SAFETY_PROVIDERS, "safety_review": section})
-        )
+        load_settings(_write(tmp_path, {"providers": _SAFETY_PROVIDERS, "safety_review": section}))
 
 
 # ── subagent section ──────────────────────────────────────────────────────────
@@ -139,12 +135,8 @@ def test_subagent_rejects_malformed_sections(tmp_path, section):
 def test_resolve_subagent_selection_inherits_without_section(tmp_path):
     settings = load_settings(_write(tmp_path, {"providers": _SAFETY_PROVIDERS}))
 
-    assert resolve_subagent_selection(
-        settings, parent_provider="deepseek", parent_model="chat"
-    ) == ("deepseek", "chat")
-    assert resolve_subagent_selection(
-        None, parent_provider="deepseek", parent_model=None
-    ) == ("deepseek", None)
+    assert resolve_subagent_selection(settings, parent_provider="deepseek", parent_model="chat") == ("deepseek", "chat")
+    assert resolve_subagent_selection(None, parent_provider="deepseek", parent_model=None) == ("deepseek", None)
 
 
 def test_resolve_subagent_max_concurrent_defaults_and_override(tmp_path):
@@ -166,9 +158,7 @@ def test_resolve_subagent_selection_replaces_pair_wholesale(tmp_path):
     )
 
     # The parent's model alias must not leak across providers.
-    assert resolve_subagent_selection(
-        settings, parent_provider="deepseek", parent_model="chat"
-    ) == ("my-ds", None)
+    assert resolve_subagent_selection(settings, parent_provider="deepseek", parent_model="chat") == ("my-ds", None)
 
 
 def test_load_settings_sandbox_section_defaults_to_none(tmp_path):

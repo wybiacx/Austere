@@ -24,6 +24,7 @@ class _RecordingMutationRecorder:
     def record_workspace_mutation(self, mutation) -> None:
         self.mutations.append(mutation)
 
+
 @pytest.mark.asyncio
 async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path, monkeypatch):
     monkeypatch.setattr(fs_common, "_RG_PATH", None)  # exercise the grep engine deterministically
@@ -63,6 +64,7 @@ async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path, monk
     assert "not a directory" in list_file_result.text
     assert json.loads(info_result.text)["path"] == str(first.path)
 
+
 @pytest.mark.skipif(not fs_common.ripgrep_available(), reason="ripgrep (rg) not on PATH")
 @pytest.mark.asyncio
 async def test_ripgrep_tool_maps_memory_resource_uris_back_to_display(tmp_path):
@@ -88,6 +90,7 @@ async def test_ripgrep_tool_maps_memory_resource_uris_back_to_display(tmp_path):
     assert rg_data["match_count_returned"] == 1
     assert rg_data["matches"][0]["file"] == "austere://memory/projects/project123/facts.md"
     assert str(memory_root) not in rg_result.text
+
 
 @pytest.mark.asyncio
 async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
@@ -128,6 +131,7 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
     assert preflight.status == "invalid"
     assert "does not support write_text" in preflight.message
     assert stored.path.read_text(encoding="utf-8") == "alpha\n"
+
 
 @pytest.mark.asyncio
 async def test_filesystem_tools_support_memory_resource_uris_without_workspace_rollback(tmp_path, monkeypatch):
@@ -211,6 +215,7 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
     assert "memory root does not support list" in root_find_result.text
     assert json.loads(info_result.text)["path"] == uri
 
+
 @pytest.mark.asyncio
 async def test_write_file_preflight_rejects_invalid_memory_extension_before_approval(tmp_path):
     workspace = tmp_path / "workspace"
@@ -256,6 +261,7 @@ async def test_write_file_preflight_rejects_invalid_memory_extension_before_appr
     assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.NO_CHANGE
     assert "memory resource files must use the .md extension" in outcome.result.text
 
+
 @pytest.mark.asyncio
 async def test_filesystem_readonly_roots_are_readable_but_not_writable(tmp_path):
     workspace = tmp_path / "workspace"
@@ -288,6 +294,7 @@ async def test_filesystem_readonly_roots_are_readable_but_not_writable(tmp_path)
     assert "read-only managed store" in write_result.text
     assert "read-only managed store" in update_result.text
     assert output_file.read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
+
 
 @pytest.mark.asyncio
 async def test_plan_file_is_readable_everywhere_but_writable_only_via_plan_tools(tmp_path):

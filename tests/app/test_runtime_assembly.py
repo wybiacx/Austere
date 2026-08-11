@@ -40,6 +40,7 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
 
     assert captured["configs"] is explicit_configs
 
+
 @pytest.mark.asyncio
 async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch, tmp_path):
     async def fail_build_provider(configs):

@@ -49,6 +49,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     assert llm_text(list(restored.history.items())[0].content) == "persist me"
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
 
+
 def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={
@@ -81,6 +82,7 @@ def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
     runtime.load_run(second.run_id)
     assert runtime.resource_resolver.resolve(uri, ResourceCapability.READ_TEXT).path == second_path
 
+
 def test_runtime_resource_resolver_reports_memory_only_tool_outputs_unavailable():
     from austere.app.factory import InMemoryRunStore
 
@@ -97,6 +99,7 @@ def test_runtime_resource_resolver_reports_memory_only_tool_outputs_unavailable(
     assert runtime.tool_output_store is None
     with pytest.raises(ResourceError, match="durable tool output resources are not available"):
         runtime.resource_resolver.resolve("austere://tool-output/x.txt", ResourceCapability.READ_TEXT)
+
 
 def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
     image_path = tmp_path / "image.png"
@@ -131,6 +134,7 @@ def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
     assert image_block.source == "base64"
     assert restored.run.artifacts.get(image_block.artifact_id).content == b"png bytes"
 
+
 def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={
@@ -149,6 +153,7 @@ def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
     assert [checkpoint.kind for checkpoint in checkpoints] == ["manual_save"]
     assert checkpoints[0].summary == "manual save"
 
+
 def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={
@@ -166,6 +171,7 @@ def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
 
     assert checkpoint is not None
     assert checkpoint.summary == "incremental summary"
+
 
 def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
     workspace = tmp_path / "workspace"
@@ -186,6 +192,7 @@ def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
     assert snapshot.graph.metadata.cwd == str(workspace.resolve())
     assert snapshot.graph.metadata.workspaces == (str(workspace.resolve()),)
     assert snapshot.graph.metadata.tool_mode == "host"
+
 
 def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     runtime = AgentRuntimeV2(
@@ -218,6 +225,7 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     assert loaded.run_id == newer.run_id
     assert loaded.run_id != older.run_id
     assert llm_text(list(restored.history.items())[0].content) == "newer"
+
 
 def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest(tmp_path):
     first_workspace = tmp_path / "first"
@@ -266,6 +274,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
     assert loaded.run_id == first_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
     assert llm_text(list(restored.history.items())[0].content) == "first"
+
 
 def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_latest(tmp_path):
     primary_workspace = tmp_path / "primary"
@@ -317,6 +326,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
     assert loaded.run_id == matching_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
     assert llm_text(list(restored.history.items())[0].content) == "shared"
+
 
 def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_no_match(tmp_path):
     saved_workspace = tmp_path / "saved"

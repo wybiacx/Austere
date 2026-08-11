@@ -23,6 +23,7 @@ def _approval_policy() -> PolicySet:
         ]
     )
 
+
 def _writes_and_runs_policy(*, approval_mode: ApprovalMode = ApprovalMode.MANUAL) -> PolicySet:
     return PolicySet(
         [

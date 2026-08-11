@@ -45,6 +45,7 @@ def _ask_user_question_arguments() -> dict:
         ]
     }
 
+
 def _ask_user_question_provider() -> LocalToolProvider:
     provider = LocalToolProvider()
     provider.register(
@@ -56,6 +57,7 @@ def _ask_user_question_provider() -> LocalToolProvider:
         preflight=preflight_ask_user_question,
     )
     return provider
+
 
 def test_ask_user_question_preflight_validates_schema():
     assert preflight_ask_user_question([]).status == "invalid"
@@ -103,6 +105,7 @@ def test_ask_user_question_preflight_validates_schema():
         == "ok"
     )
 
+
 def test_ask_user_question_schema_exposes_compact_shape_to_llm():
     provider = build_user_question_provider()
     tool = next(definition for definition in provider.list() if definition.name == ASK_USER_QUESTION_TOOL)
@@ -112,6 +115,7 @@ def test_ask_user_question_schema_exposes_compact_shape_to_llm():
     assert "choices" in question_schema["properties"]
     assert "options" not in question_schema["properties"]
     assert "mode" not in question_schema["properties"]
+
 
 def test_ask_user_question_normalizes_compact_arguments():
     normalized = normalize_ask_user_question_arguments(
@@ -142,6 +146,7 @@ def test_ask_user_question_normalizes_compact_arguments():
         ]
     }
 
+
 @pytest.mark.parametrize("option_id", [ASK_USER_QUESTION_CUSTOM_OPTION_ID, ASK_USER_QUESTION_DONE_OPTION_ID])
 def test_ask_user_question_preflight_rejects_reserved_option_ids(option_id):
     preflight = preflight_ask_user_question(
@@ -157,6 +162,7 @@ def test_ask_user_question_preflight_rejects_reserved_option_ids(option_id):
 
     assert preflight.status == "invalid"
     assert preflight.message == "questions[1].options[1].id is reserved for UI controls."
+
 
 @pytest.mark.asyncio
 async def test_ask_user_question_executor_requires_callback_even_with_auto_approval():
@@ -195,6 +201,7 @@ async def test_ask_user_question_executor_requires_callback_even_with_auto_appro
     assert observation.result.data["answers"]["q1"]["selected"] == ["a"]
     assert "_answers" not in observation.arguments
 
+
 @pytest.mark.asyncio
 async def test_ask_user_question_tool_node_normalizes_compact_arguments_before_callback():
     seen_arguments = {}
@@ -232,6 +239,7 @@ async def test_ask_user_question_tool_node_normalizes_compact_arguments_before_c
     assert result.tool_observations[0].arguments == expected_arguments
     assert seen_arguments == expected_arguments
 
+
 @pytest.mark.asyncio
 async def test_ask_user_question_executor_fails_safe_without_callback():
     provider = _ask_user_question_provider()
@@ -254,6 +262,7 @@ async def test_ask_user_question_executor_fails_safe_without_callback():
     assert record.continue_batch is False
     assert record.continue_graph is False
 
+
 @pytest.mark.asyncio
 async def test_ask_user_question_direct_execute_events_include_policy_when_denied():
     outcome = await ToolExecutor(_ask_user_question_provider()).execute(
@@ -266,6 +275,7 @@ async def test_ask_user_question_direct_execute_events_include_policy_when_denie
     )
 
     assert [event.kind for event in outcome.events] == [ToolAuditKind.POLICY_DECIDED, ToolAuditKind.TOOL_DENIED]
+
 
 @pytest.mark.asyncio
 async def test_ask_user_question_direct_execute_events_include_policy_when_answered():

@@ -26,6 +26,7 @@ def test_default_tool_policy_requires_approval_for_risky_tools():
     assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
     assert decision.rule_name == "manual_approval_for_risky_tools"
 
+
 def test_open_tool_policy_for_tests_allows_risky_tools():
     policy = build_open_tool_policy_for_tests()
     invocation = ToolInvocation(

@@ -15,6 +15,7 @@ def test_m2_in_memory_artifact_store_preserves_insertion_order():
     assert store.ref(first.id) == first.to_ref()
     assert store.list() == [first, second]
 
+
 def test_m2_artifact_ref_keeps_large_content_out_of_memory_items():
     artifact = Artifact(name="large.txt", content="x" * 10_000)
     ref = artifact.to_ref()

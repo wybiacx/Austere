@@ -11,10 +11,12 @@ from tests.helpers.web_fetch import _install_fake_web_fetch_client, _web_respons
 
 web_fetch_module = importlib.import_module("austere.core.tools.implementations.web.web_fetch")
 
+
 def _web_fetch_text(*args, **kwargs) -> str:
     result = web_fetch_module.web_fetch(*args, **kwargs)
     assert isinstance(result, ToolResult)
     return result.text
+
 
 class _SteppingClock:
     """Fake time.monotonic advancing by a fixed step on every call."""
@@ -26,6 +28,7 @@ class _SteppingClock:
     def __call__(self) -> float:
         self.now += self.step
         return self.now
+
 
 class _DrippingResponse:
     """Response whose body arrives in many chunks, each under the read timeout."""
@@ -40,6 +43,7 @@ class _DrippingResponse:
 
     def iter_bytes(self):
         yield from self._chunks
+
 
 def test_web_fetch_rejects_invalid_and_private_urls():
     assert _web_fetch_text("") == "Error: url is required"
@@ -67,6 +71,7 @@ def test_web_fetch_rejects_invalid_and_private_urls():
     assert "local network hostnames are not allowed" in _web_fetch_text("https://service.local/docs")
     assert "url must not include credentials" in _web_fetch_text("https://u:p@example.com/docs")
 
+
 def test_web_fetch_allows_numeric_domain_labels(monkeypatch):
     _install_fake_web_fetch_client(
         monkeypatch,
@@ -82,6 +87,7 @@ def test_web_fetch_allows_numeric_domain_labels(monkeypatch):
 
     assert "[Content]\nok" in result
 
+
 def test_web_fetch_allows_global_ip_literal(monkeypatch):
     _install_fake_web_fetch_client(
         monkeypatch,
@@ -96,6 +102,7 @@ def test_web_fetch_allows_global_ip_literal(monkeypatch):
     result = _web_fetch_text("https://100.128.0.1/docs")
 
     assert "[Content]\nok" in result
+
 
 def test_web_fetch_filters_html_noise(monkeypatch):
     html = b"""
@@ -144,6 +151,7 @@ def test_web_fetch_filters_html_noise(monkeypatch):
     assert "Hidden paragraph" not in result
     assert "Hidden item" not in result
 
+
 def test_web_fetch_handles_hidden_parent_subtree(monkeypatch):
     html = b"""
     <html>
@@ -175,6 +183,7 @@ def test_web_fetch_handles_hidden_parent_subtree(monkeypatch):
     assert "Hidden panel text" not in result
     assert "web fetch failed" not in result
 
+
 def test_web_fetch_formats_json_and_plain_text(monkeypatch):
     def handler(method, url, follow_redirects):
         if url.endswith("/json"):
@@ -198,6 +207,7 @@ def test_web_fetch_formats_json_and_plain_text(monkeypatch):
     assert "Extractor: text" in text_result
     assert "[Content]\nhello\n\nworld" in text_result
 
+
 def test_web_fetch_truncates_only_extracted_content(monkeypatch):
     _install_fake_web_fetch_client(
         monkeypatch,
@@ -219,6 +229,7 @@ def test_web_fetch_truncates_only_extracted_content(monkeypatch):
     untruncated = _web_fetch_text("https://example.com/long", max_chars=100)
     assert "Content-Truncated: false" in untruncated
 
+
 def test_web_fetch_rejects_responses_over_internal_size_limit(monkeypatch):
     chunk = b"x" * (web_fetch_module._MAX_RESPONSE_BYTES + 1)
     _install_fake_web_fetch_client(
@@ -238,6 +249,7 @@ def test_web_fetch_rejects_responses_over_internal_size_limit(monkeypatch):
     )
     assert "[Content]" not in result
 
+
 def test_web_fetch_short_html_notice(monkeypatch):
     _install_fake_web_fetch_client(
         monkeypatch,
@@ -253,6 +265,7 @@ def test_web_fetch_short_html_notice(monkeypatch):
 
     assert "Notice: Only a small amount of Markdown was extracted" in result
 
+
 def test_web_fetch_revalidates_redirect_targets(monkeypatch):
     def handler(method, url, follow_redirects):
         return _web_response(method, url, status=302, headers={"location": "http://127.0.0.1/internal"})
@@ -262,6 +275,7 @@ def test_web_fetch_revalidates_redirect_targets(monkeypatch):
     result = _web_fetch_text("https://example.com/redirect")
 
     assert "Error: host IP address is not allowed" in result
+
 
 def test_web_fetch_redirect_policy_and_http_upgrade(monkeypatch):
     calls: list[str] = []
@@ -283,6 +297,7 @@ def test_web_fetch_redirect_policy_and_http_upgrade(monkeypatch):
     assert "Final URL: https://example.com/final" in result
     assert "[Content]\ndone" in result
 
+
 def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch):
     calls: list[str] = []
 
@@ -297,6 +312,7 @@ def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch):
     assert calls == ["https://example.com/start"]
     assert result.startswith("Error: cross-host redirect requires explicit fetch")
     assert "Redirect-To: https://other.example/final" in result
+
 
 def test_web_fetch_slow_drip_body_hits_total_deadline(monkeypatch):
     # timeout=10 -> total deadline 30s. Each monotonic() call advances 12s:
@@ -314,6 +330,7 @@ def test_web_fetch_slow_drip_body_hits_total_deadline(monkeypatch):
     assert result.status == "timeout"
     assert "total time limit" in result.text
 
+
 def test_web_fetch_redirect_chain_hits_total_deadline(monkeypatch):
     monkeypatch.setattr(web_fetch_module.time, "monotonic", _SteppingClock(step=12.0))
 
@@ -326,6 +343,7 @@ def test_web_fetch_redirect_chain_hits_total_deadline(monkeypatch):
 
     assert result.status == "timeout"
     assert "total time limit" in result.text
+
 
 def test_web_fetch_caps_html_parse_input(monkeypatch):
     monkeypatch.setattr(web_fetch_module, "_MAX_HTML_PARSE_CHARS", 100)
@@ -345,6 +363,7 @@ def test_web_fetch_caps_html_parse_input(monkeypatch):
     assert result.status == "ok"
     assert "Source HTML truncated to 100 characters before extraction." in result.text
     assert "keep" in result.text
+
 
 def test_web_fetch_reports_http_network_and_binary_errors(monkeypatch):
     _install_fake_web_fetch_client(
@@ -372,6 +391,7 @@ def test_web_fetch_reports_http_network_and_binary_errors(monkeypatch):
     monkeypatch.setattr(web_fetch_module.httpx, "Client", failing_client)
     assert _web_fetch_text("https://example.com/fail").startswith("Error: web fetch failed: boom")
 
+
 def test_web_fetch_large_error_response_preserves_http_status(monkeypatch):
     content = b"x" * (web_fetch_module._MAX_RESPONSE_BYTES + 1)
     _install_fake_web_fetch_client(
@@ -389,6 +409,7 @@ def test_web_fetch_large_error_response_preserves_http_status(monkeypatch):
 
     assert result.startswith("Error: web fetch returned HTTP 500")
     assert "response exceeds web_fetch maximum response size" not in result
+
 
 def test_web_fetch_large_unfollowed_redirect_response_preserves_redirect_status(monkeypatch):
     content = b"x" * (web_fetch_module._MAX_RESPONSE_BYTES + 1)

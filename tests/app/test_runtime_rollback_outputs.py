@@ -19,6 +19,7 @@ def _record_finished_tool_output(runtime: AgentRuntimeV2, invocation_id: str, st
         full_output_uri=stored.uri,
     )
 
+
 def _record_finished_tool_output_path(
     runtime: AgentRuntimeV2,
     invocation_id: str,
@@ -60,6 +61,7 @@ def _record_finished_tool_output_path(
         continue_batch=True,
         continue_graph=True,
     )
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restore_workspace", [False, True])

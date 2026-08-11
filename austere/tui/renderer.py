@@ -481,8 +481,7 @@ def print_wake_notice(view: WakeNoticeView) -> None:
         marker_style = _wake_style(task.exit_code)
     else:
         rows = [
-            branch_ruled(_WakeLine(task, prefix="task"), glyph_style=_wake_style(task.exit_code))
-            for task in view.tasks
+            branch_ruled(_WakeLine(task, prefix="task"), glyph_style=_wake_style(task.exit_code)) for task in view.tasks
         ]
         head = Text(f"{len(view.tasks)} background tasks finished", style="muted", no_wrap=True, overflow="ellipsis")
         body = Group(head, *rows)

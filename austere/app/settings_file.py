@@ -204,9 +204,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         providers=providers,
         active_provider=active_provider,
         active_model=active_model,
-        llm_user_agent=_opt_str(
-            raw.get("llm_user_agent"), "llm_user_agent", settings_path
-        ),
+        llm_user_agent=_opt_str(raw.get("llm_user_agent"), "llm_user_agent", settings_path),
         safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
         subagent=_parse_subagent(raw.get("subagent"), providers, settings_path),
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
@@ -240,21 +238,18 @@ def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntr
             ptype = raw_type.lower()
         else:
             raise SettingsError(
-                f"Provider '{alias}' has invalid 'type' {raw_type!r}; "
-                f"expected one of {sorted(_KNOWN_TYPES)}"
+                f"Provider '{alias}' has invalid 'type' {raw_type!r}; expected one of {sorted(_KNOWN_TYPES)}"
             )
 
         if preset is not None and ptype != BUILTIN_PRESET_TYPES[preset]:
             raise SettingsError(
-                f"Provider '{alias}' preset '{preset}' requires type "
-                f"'{BUILTIN_PRESET_TYPES[preset]}', got '{ptype}'"
+                f"Provider '{alias}' preset '{preset}' requires type '{BUILTIN_PRESET_TYPES[preset]}', got '{ptype}'"
             )
 
         base_url = _opt_str(value.get("base_url"), f"providers.{alias}.base_url", settings_path)
         if ptype == "chat_completions" and preset is None and not base_url:
             raise SettingsError(
-                f"Provider '{alias}' of type 'chat_completions' requires a 'base_url' "
-                f"in {settings_path}"
+                f"Provider '{alias}' of type 'chat_completions' requires a 'base_url' in {settings_path}"
             )
 
         providers[alias] = ProviderEntry(
@@ -262,14 +257,10 @@ def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntr
             type=ptype,
             preset=preset,
             base_url=base_url,
-            api_key_env=_opt_str(
-                value.get("api_key_env"), f"providers.{alias}.api_key_env", settings_path
-            ),
+            api_key_env=_opt_str(value.get("api_key_env"), f"providers.{alias}.api_key_env", settings_path),
             api_key=_opt_str(value.get("api_key"), f"providers.{alias}.api_key", settings_path),
             enabled=_as_bool(value.get("enabled", True), f"providers.{alias}.enabled", settings_path),
-            defaults=_as_dict(
-                value.get("defaults", {}), f"providers.{alias}.defaults", settings_path
-            ),
+            defaults=_as_dict(value.get("defaults", {}), f"providers.{alias}.defaults", settings_path),
             preset_options=_as_dict(
                 value.get("preset_options", {}), f"providers.{alias}.preset_options", settings_path
             ),
@@ -282,30 +273,22 @@ def _parse_models(raw: object, provider_alias: str, settings_path: Path) -> dict
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise SettingsError(
-            f"'models' for provider '{provider_alias}' in {settings_path} must be an object"
-        )
+        raise SettingsError(f"'models' for provider '{provider_alias}' in {settings_path} must be an object")
 
     models: dict[str, ModelEntry] = {}
     for alias, value in raw.items():
         if not isinstance(value, dict):
-            raise SettingsError(
-                f"Model '{provider_alias}.{alias}' in {settings_path} must be an object"
-            )
+            raise SettingsError(f"Model '{provider_alias}.{alias}' in {settings_path} must be an object")
         model_name = value.get("model_name")
         if not isinstance(model_name, str) or not model_name:
-            raise SettingsError(
-                f"Model '{provider_alias}.{alias}' is missing a non-empty 'model_name'"
-            )
+            raise SettingsError(f"Model '{provider_alias}.{alias}' is missing a non-empty 'model_name'")
         where = f"models.{provider_alias}.{alias}"
         models[alias] = ModelEntry(
             alias=alias,
             model_name=model_name,
             enabled=_as_bool(value.get("enabled", True), f"{where}.enabled", settings_path),
             params=_as_dict(value.get("params", {}), f"{where}.params", settings_path),
-            capabilities=_as_capabilities(
-                value.get("capabilities", {}), f"{where}.capabilities", settings_path
-            ),
+            capabilities=_as_capabilities(value.get("capabilities", {}), f"{where}.capabilities", settings_path),
             token_budget=_opt_int(value.get("token_budget"), f"{where}.token_budget", settings_path),
             compact_threshold=_opt_threshold(
                 value.get("compact_threshold"), f"{where}.compact_threshold", settings_path
@@ -327,24 +310,16 @@ def _parse_active(
     provider = _opt_str(raw.get("provider"), "active.provider", settings_path)
     model = _opt_str(raw.get("model"), "active.model", settings_path)
 
-    if (
-        provider is not None
-        and provider not in providers
-        and provider.lower() not in BUILTIN_PROVIDER_PRESETS
-    ):
+    if provider is not None and provider not in providers and provider.lower() not in BUILTIN_PROVIDER_PRESETS:
         raise SettingsError(
             f"active.provider '{provider}' is not defined under 'providers' "
             f"and is not a built-in preset in {settings_path}"
         )
     if model is not None:
         if provider is None:
-            raise SettingsError(
-                f"active.model '{model}' set without active.provider in {settings_path}"
-            )
+            raise SettingsError(f"active.model '{model}' set without active.provider in {settings_path}")
         if provider in providers and model not in providers[provider].models:
-            raise SettingsError(
-                f"active.model '{model}' is not defined under provider '{provider}' in {settings_path}"
-            )
+            raise SettingsError(f"active.model '{model}' is not defined under provider '{provider}' in {settings_path}")
     return provider, model
 
 
@@ -358,9 +333,7 @@ def _parse_safety_review(
 
     provider = _opt_str(raw.get("provider"), "safety_review.provider", settings_path)
     if not provider:
-        raise SettingsError(
-            f"'safety_review' in {settings_path} requires a non-empty 'provider'"
-        )
+        raise SettingsError(f"'safety_review' in {settings_path} requires a non-empty 'provider'")
     if provider not in providers and provider.lower() not in BUILTIN_PROVIDER_PRESETS:
         raise SettingsError(
             f"safety_review.provider '{provider}' is not defined under 'providers' "
@@ -370,29 +343,22 @@ def _parse_safety_review(
     model = _opt_str(raw.get("model"), "safety_review.model", settings_path)
     if model is not None and provider in providers and model not in providers[provider].models:
         raise SettingsError(
-            f"safety_review.model '{model}' is not defined under provider '{provider}' "
-            f"in {settings_path}"
+            f"safety_review.model '{model}' is not defined under provider '{provider}' in {settings_path}"
         )
 
     timeout_raw = raw.get("timeout_seconds")
     timeout_seconds: float | None = None
     if timeout_raw is not None:
         if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, (int, float)):
-            raise SettingsError(
-                f"'safety_review.timeout_seconds' in {settings_path} must be a positive number"
-            )
+            raise SettingsError(f"'safety_review.timeout_seconds' in {settings_path} must be a positive number")
         if float(timeout_raw) <= 0:
-            raise SettingsError(
-                f"'safety_review.timeout_seconds' in {settings_path} must be a positive number"
-            )
+            raise SettingsError(f"'safety_review.timeout_seconds' in {settings_path} must be a positive number")
         timeout_seconds = float(timeout_raw)
 
     return SafetyReviewEntry(provider=provider, model=model, timeout_seconds=timeout_seconds)
 
 
-def _parse_subagent(
-    raw: object, providers: dict[str, ProviderEntry], settings_path: Path
-) -> SubagentEntry | None:
+def _parse_subagent(raw: object, providers: dict[str, ProviderEntry], settings_path: Path) -> SubagentEntry | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
@@ -411,13 +377,10 @@ def _parse_subagent(
     model = _opt_str(raw.get("model"), "subagent.model", settings_path)
     if model is not None:
         if provider is None:
-            raise SettingsError(
-                f"subagent.model '{model}' set without subagent.provider in {settings_path}"
-            )
+            raise SettingsError(f"subagent.model '{model}' set without subagent.provider in {settings_path}")
         if provider in providers and model not in providers[provider].models:
             raise SettingsError(
-                f"subagent.model '{model}' is not defined under provider '{provider}' "
-                f"in {settings_path}"
+                f"subagent.model '{model}' is not defined under provider '{provider}' in {settings_path}"
             )
 
     max_steps = _opt_int(raw.get("max_steps"), "subagent.max_steps", settings_path)
@@ -431,14 +394,8 @@ def _parse_subagent(
     timeout_raw = raw.get("timeout_seconds")
     timeout_seconds: float | None = None
     if timeout_raw is not None:
-        if (
-            isinstance(timeout_raw, bool)
-            or not isinstance(timeout_raw, (int, float))
-            or float(timeout_raw) <= 0
-        ):
-            raise SettingsError(
-                f"'subagent.timeout_seconds' in {settings_path} must be a positive number"
-            )
+        if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, (int, float)) or float(timeout_raw) <= 0:
+            raise SettingsError(f"'subagent.timeout_seconds' in {settings_path} must be a positive number")
         timeout_seconds = float(timeout_raw)
 
     return SubagentEntry(
@@ -462,9 +419,7 @@ def _parse_sandbox(raw: object, settings_path: Path) -> SandboxSettings | None:
     writable: list[str] = []
     for index, item in enumerate(writable_raw):
         if not isinstance(item, str) or not item.strip():
-            raise SettingsError(
-                f"'sandbox.writable[{index}]' in {settings_path} must be a non-empty string"
-            )
+            raise SettingsError(f"'sandbox.writable[{index}]' in {settings_path} must be a non-empty string")
         writable.append(item)
     return SandboxSettings(writable=tuple(writable))
 

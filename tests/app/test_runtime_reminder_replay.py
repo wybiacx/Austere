@@ -22,6 +22,7 @@ def test_history_replay_hides_reminders():
     assert all("secret-note" not in text for text in texts)
     assert all("<runtime-reminder>" not in text for text in texts)
 
+
 def test_run_replay_hides_reminders(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.register_runtime_reminder_provider(lambda: [RuntimeReminder(name="a", content="secret-note")])

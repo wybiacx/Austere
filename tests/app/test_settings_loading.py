@@ -65,9 +65,7 @@ def test_load_settings_parses_full_shape(tmp_path):
                     "base_url": "https://example.test/v1",
                     "api_key_env": "MY_DS_KEY",
                     "defaults": {"temperature": 0.5, "token_budget": 123},
-                    "models": {
-                        "pro": {"model_name": "deepseek-v4-pro", "params": {"temperature": 0.1}}
-                    },
+                    "models": {"pro": {"model_name": "deepseek-v4-pro", "params": {"temperature": 0.1}}},
                 }
             },
         },
@@ -109,9 +107,7 @@ def test_resolve_api_key_prefers_env_then_inline_then_missing(tmp_path, monkeypa
     assert resolve_api_key(bare) == (None, "unconfigured")
 
 
-def test_resolve_api_key_env_configured_but_unset_is_distinct_from_unconfigured(
-    tmp_path, monkeypatch
-):
+def test_resolve_api_key_env_configured_but_unset_is_distinct_from_unconfigured(tmp_path, monkeypatch):
     monkeypatch.delenv("MY_DS_KEY", raising=False)
     entry = load_settings(
         _write(

@@ -578,9 +578,7 @@ class TerminalAdapter:
         async with self._modal():
             return await app.run_async()
 
-    async def _run_question_wizard_fallback(
-        self, specs: list[dict[str, object]]
-    ) -> list[tuple[list[str], str]] | None:
+    async def _run_question_wizard_fallback(self, specs: list[dict[str, object]]) -> list[tuple[list[str], str]] | None:
         """Non-tty path: ask each question in order via line input."""
         results: list[tuple[list[str], str]] = []
         for index, spec in enumerate(specs, start=1):
@@ -1029,9 +1027,7 @@ class TerminalAdapter:
             return []
         margin = " " * OUTPUT_MARGIN_COLUMNS
         sep = f" {GLYPHS['label_sep']} "
-        rows: list[list[tuple[str, str]]] = [
-            [("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", "SubAgent")]
-        ]
+        rows: list[list[tuple[str, str]]] = [[("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", "SubAgent")]]
         for row in panel:
             rows.append(
                 [
@@ -1280,8 +1276,7 @@ _PULSE_BASE_RGB = tuple(round(channel * _PULSE_DIM) for channel in _PULSE_PEAK_R
 def _pulse_bullet_fragment(elapsed: float) -> tuple[str, str]:
     intensity = 0.5 * (1.0 - math.cos(2.0 * math.pi * elapsed / _PULSE_PERIOD))
     r, g, b = (
-        round(base + intensity * (peak - base))
-        for base, peak in zip(_PULSE_BASE_RGB, _PULSE_PEAK_RGB, strict=True)
+        round(base + intensity * (peak - base)) for base, peak in zip(_PULSE_BASE_RGB, _PULSE_PEAK_RGB, strict=True)
     )
     return (f"fg:#{r:02x}{g:02x}{b:02x}", GLYPHS["response_prefix"])
 

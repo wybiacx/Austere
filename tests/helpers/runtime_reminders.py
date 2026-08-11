@@ -15,11 +15,13 @@ from austere.core.tools.providers.local import LocalToolProvider
 def _reminder_metadata() -> HistoryMetadata:
     return HistoryMetadata(runtime_reminder=True)
 
+
 def _append_reminder(store: HistoryStore, content: str) -> None:
     store.append_message(
         runtime_reminder_message([RuntimeReminder(name="a", content=content)]),
         metadata=_reminder_metadata(),
     )
+
 
 def _runtime(tmp_path) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(

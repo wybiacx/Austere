@@ -103,9 +103,7 @@ def _prepare_replace(
     """
     arg_error = _validate_replace_args(old_string, new_string)
     if arg_error is not None:
-        preview = ToolPreview(
-            tool="update_file", path=file_path, kind="error", error=arg_error.removeprefix("Error: ")
-        )
+        preview = ToolPreview(tool="update_file", path=file_path, kind="error", error=arg_error.removeprefix("Error: "))
         return _PreparedReplace(preview=preview, message=arg_error)
 
     try:

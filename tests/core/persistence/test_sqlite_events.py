@@ -177,9 +177,7 @@ def test_sqlite_run_store_round_trips_mid_stream_retry_boundary(tmp_path):
     sqlite_restored = restore_run(store.load(run.id))
 
     for restored in (snapshot_restored, sqlite_restored):
-        step_retrying = [
-            event for event in restored.state.steps[0].events if event.kind is EventKind.LLM_RETRYING
-        ]
+        step_retrying = [event for event in restored.state.steps[0].events if event.kind is EventKind.LLM_RETRYING]
         run_retrying = [event for event in restored.events if event.kind is EventKind.LLM_RETRYING]
         assert len(step_retrying) == 1
         assert len(run_retrying) == 1
@@ -220,11 +218,7 @@ def test_sqlite_run_store_does_not_restore_tool_output_delta_events(tmp_path):
     restored = restore_run(store.load("run_live_delta"))
 
     assert all(event.kind != EventKind.TOOL_OUTPUT_DELTA for event in restored.events)
-    assert all(
-        event.kind != EventKind.TOOL_OUTPUT_DELTA
-        for step in restored.state.steps
-        for event in step.events
-    )
+    assert all(event.kind != EventKind.TOOL_OUTPUT_DELTA for step in restored.state.steps for event in step.events)
     assert EventKind.RUN_PAUSED in {event.kind for event in restored.events}
 
 

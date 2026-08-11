@@ -260,11 +260,7 @@ def test_phase4_openai_responses_parser_maps_non_stream_refusal_to_text_content(
         "role": "assistant",
         "content": [{"type": "refusal", "refusal": "I can't help with that."}],
     }
-    result = parse_openai_responses_response(
-        {
-            "output": [refusal_item]
-        }
-    )
+    result = parse_openai_responses_response({"output": [refusal_item]})
 
     assert result.message is not None
     assert result.message.role == "assistant"

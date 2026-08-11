@@ -176,10 +176,7 @@ def test_load_skill_body_strips_frontmatter_and_lists_resources(tmp_path):
     assert rels == ["reference.md", "scripts/run.py"]
     # absolute paths are real and SKILL.md is excluded.
     # Normalize to posix so the suffix check is cross-platform.
-    assert all(
-        Path(r.absolute_path).as_posix().endswith(r.relative_path)
-        for r in loaded.resources
-    )
+    assert all(Path(r.absolute_path).as_posix().endswith(r.relative_path) for r in loaded.resources)
     assert not any(r.relative_path == "SKILL.md" for r in loaded.resources)
 
 

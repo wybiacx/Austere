@@ -129,9 +129,7 @@ def test_openrouter_preset_merges_nested_extra_body(tmp_path, clean_env, monkeyp
     }
 
 
-def test_openrouter_model_params_can_override_nested_reasoning_effort(
-    tmp_path, clean_env, monkeypatch
-):
+def test_openrouter_model_params_can_override_nested_reasoning_effort(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
     settings = load_settings(
         _write(

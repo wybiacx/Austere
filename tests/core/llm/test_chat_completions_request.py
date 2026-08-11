@@ -77,9 +77,7 @@ def test_phase0_chat_completion_stream_kwargs_add_only_current_stream_options():
         (DeepSeekLLM(model_name="deepseek-test", api_key="not-needed"), "deepseek-test"),
         (OpenRouterLLM(model_name="openrouter-test", api_key="not-needed"), "openrouter-test"),
         (
-            ChatCompletionsCompatibleLLM(
-                model_name="local-test", api_key="not-needed", base_url="http://127.0.0.1/v1"
-            ),
+            ChatCompletionsCompatibleLLM(model_name="local-test", api_key="not-needed", base_url="http://127.0.0.1/v1"),
             "local-test",
         ),
     ],

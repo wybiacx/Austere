@@ -48,9 +48,7 @@ def _react_graph(llm, *, llm_budget: int):
     return build_react_graph(
         SingleModelRouter(llm),
         executor,
-        llm_context=AdaptiveHistoryBuilder(
-            token_budget=llm_budget, token_counter=counter, compact_threshold=0.5
-        ),
+        llm_context=AdaptiveHistoryBuilder(token_budget=llm_budget, token_counter=counter, compact_threshold=0.5),
         compact_context=AdaptiveHistoryBuilder(
             token_budget=0,
             system_prompt=COMPACT_SYSTEM_PROMPT,

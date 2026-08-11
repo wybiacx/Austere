@@ -18,14 +18,17 @@ class _FakeBackgroundExits:
     def mark(self, task_ids):
         self.marked.extend(task_ids)
 
+
 def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
     fake = _FakeBackgroundExits(entries)
     monkeypatch.setattr(shell_background, "pending_exit_notifications", fake.pending)
     monkeypatch.setattr(shell_background, "mark_exit_notified", fake.mark)
     return fake
 
+
 def _task_exit(task_id: str = "abc123", command: str = "sleep 5") -> BackgroundTaskExit:
     return BackgroundTaskExit(task_id=task_id, command=command, pid=4242, exit_code=0)
+
 
 def _notified_events(run):
     return [event for event in run.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]

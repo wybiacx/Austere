@@ -85,9 +85,7 @@ def test_headless_runtime_threads_explicit_retry_delays(monkeypatch, tmp_path):
         HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
     )
     explicit_delays = build_headless_runtime(
-        HeadlessRuntimeConfig(
-            provider="deepseek", workspace=tmp_path, run_store="memory", retry_delays=[1, 2.5]
-        )
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", retry_delays=[1, 2.5])
     )
 
     assert default_delays.retry_delays is None

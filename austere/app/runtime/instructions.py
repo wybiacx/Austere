@@ -255,16 +255,13 @@ def react_surface_instruction_layers(rt: AgentRuntimeV2, tool_names: set[str]) -
     # tool_mode line, so the env facts and the shell sandbox workarounds can
     # never disagree (never assembly.execution_sandboxed, whose
     # backend-availability check belongs to the approval review profile).
-    sources = list(
-        first_party_tool_instruction_sources(tool_names, sandboxed=rt._effective_tool_mode() != "host")
-    )
+    sources = list(first_party_tool_instruction_sources(tool_names, sandboxed=rt._effective_tool_mode() != "host"))
     # Both flag AND listing: the flag gates registration, but a ToolSelection
     # can still deny the registered tool by name — its guidance must follow.
     if rt.plan_mode_tool and ENTER_PLAN_MODE_TOOL in tool_names:
         sources.append(plan_mode_tool_instruction())
     return tuple(
-        source.to_prompt_layer()
-        for source in (*sources, *subagent_instruction_sources(rt, tool_names=tool_names))
+        source.to_prompt_layer() for source in (*sources, *subagent_instruction_sources(rt, tool_names=tool_names))
     )
 
 

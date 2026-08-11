@@ -204,9 +204,7 @@ async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, 
     assert "sandbox=false" not in system_text
 
     # The task message carries only the per-spawn spec.
-    user_text = "\n".join(
-        str(getattr(m, "content", m)) for m in llm.seen_messages if getattr(m, "role", "") == "user"
-    )
+    user_text = "\n".join(str(getattr(m, "content", m)) for m in llm.seen_messages if getattr(m, "role", "") == "user")
     assert "## TASK" in user_text
     assert "## OUTPUT CONTRACT" in user_text
     assert "exploration subagent" not in user_text
@@ -336,9 +334,7 @@ async def test_subagent_out_of_workspace_git_read_is_denied(monkeypatch, tmp_pat
     outside_repo.mkdir()
     sentinel = "SENTINEL-CONTENT-DO-NOT-LEAK"
     subprocess.run(["git", "init"], cwd=outside_repo, capture_output=True, check=True)
-    subprocess.run(
-        ["git", "config", "user.email", "t@t"], cwd=outside_repo, capture_output=True, check=True
-    )
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=outside_repo, capture_output=True, check=True)
     subprocess.run(["git", "config", "user.name", "t"], cwd=outside_repo, capture_output=True, check=True)
     (outside_repo / "secret.txt").write_text(sentinel, encoding="utf-8")
     subprocess.run(["git", "add", "secret.txt"], cwd=outside_repo, capture_output=True, check=True)
@@ -445,9 +441,7 @@ async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tm
         plan = {layer.name for layer in llm_context.plan.instruction_layers}
         return react, plan
 
-    enabled = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
-    )
+    enabled = build_headless_runtime(HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory"))
     await enabled.start(approval_callback=None)
     try:
         react, plan = surface_layer_names(enabled)
@@ -457,9 +451,7 @@ async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tm
         await enabled.close()
 
     disabled = build_headless_runtime(
-        HeadlessRuntimeConfig(
-            provider="deepseek", workspace=tmp_path, run_store="memory", subagent_tool=False
-        )
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", subagent_tool=False)
     )
     await disabled.start(approval_callback=None)
     try:
@@ -502,9 +494,7 @@ async def test_background_spawn_completes_and_notifies_next_turn(monkeypatch, tm
     )
     assert runtime.subagent_registry is not None
 
-    task_id = runtime.subagent_registry.spawn(
-        _request(), owner_run_id=runtime.run.id, task_brief="map path handling"
-    )
+    task_id = runtime.subagent_registry.spawn(_request(), owner_run_id=runtime.run.id, task_brief="map path handling")
     await runtime.subagent_registry.tasks[task_id].handle
 
     # 完成路径先落盘:reminder 引用的 URI 在通知可见前就已可读。

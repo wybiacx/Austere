@@ -12,6 +12,7 @@ class FinalOnlyLLM:
         yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
+
 def _make_runtime() -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={

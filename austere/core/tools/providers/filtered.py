@@ -38,12 +38,7 @@ class ToolSelection:
     deny_risks: frozenset[RiskLevel] = frozenset()
 
     def is_empty(self) -> bool:
-        return (
-            self.allow_names is None
-            and not self.deny_names
-            and self.allow_risks is None
-            and not self.deny_risks
-        )
+        return self.allow_names is None and not self.deny_names and self.allow_risks is None and not self.deny_risks
 
     def allows_name_risk(self, name: str, risk: RiskLevel) -> bool:
         """Listing predicate on (name, static risk).

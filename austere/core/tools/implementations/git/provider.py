@@ -180,9 +180,7 @@ class GitToolset:
         return RiskLevel.DANGEROUS
 
 
-def build_git_provider(
-    *, workspace: list[str] | None = None, confine_to_workspace: bool = False
-) -> LocalToolProvider:
+def build_git_provider(*, workspace: list[str] | None = None, confine_to_workspace: bool = False) -> LocalToolProvider:
     toolset = GitToolset(workspace=workspace, confine_to_workspace=confine_to_workspace)
     provider = LocalToolProvider(provider_name="first_party")
 

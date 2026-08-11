@@ -74,7 +74,12 @@ def test_runners_module_does_not_import_tui():
 async def test_run_react_v2_runs_headless():
     """A turn must complete end-to-end with no UI attached."""
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         instructions=InstructionBundle(),
     )
     runtime.model_router = SingleModelRouter(_FinalOnlyLLM())

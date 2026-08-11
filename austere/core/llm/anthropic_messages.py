@@ -49,6 +49,8 @@ _ANTHROPIC_KWARGS = frozenset(
         "thinking",
     }
 )
+
+
 @dataclass
 class AnthropicRequest:
     payload: dict[str, Any]

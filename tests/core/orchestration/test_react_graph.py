@@ -200,13 +200,9 @@ def test_react_graph_threads_retry_delays_into_llm_and_compact_nodes():
     from austere.core.agents import build_manual_compact_graph
 
     executor = ToolExecutor(_provider())
-    graph = build_react_graph(
-        SingleModelRouter(FakeStreamingLLM()), executor, retry_delays=(2.0, 4.0)
-    )
+    graph = build_react_graph(SingleModelRouter(FakeStreamingLLM()), executor, retry_delays=(2.0, 4.0))
     assert graph.graph.nodes["llm"].retry_delays == (2.0, 4.0)
     assert graph.graph.nodes["compact"].retry_delays == (2.0, 4.0)
 
-    compact = build_manual_compact_graph(
-        SingleModelRouter(FakeStreamingLLM()), retry_delays=(2.0, 4.0)
-    )
+    compact = build_manual_compact_graph(SingleModelRouter(FakeStreamingLLM()), retry_delays=(2.0, 4.0))
     assert compact.graph.nodes["compact"].retry_delays == (2.0, 4.0)

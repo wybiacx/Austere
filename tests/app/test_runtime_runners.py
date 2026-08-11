@@ -27,6 +27,7 @@ class CalculatorLoopLLM:
         yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"expression": "1+1"}')
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
+
 @pytest.mark.asyncio
 async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
     runtime = AgentRuntimeV2(
@@ -59,6 +60,7 @@ async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
     assert second.state.current_node == "human"
     assert is_awaiting_human(second.state) is True
 
+
 @pytest.mark.asyncio
 async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
@@ -80,6 +82,7 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
     assert loaded.state["done"] is False
     assert loaded.state["current_node"] == "human"
     assert loaded.state["data"][HumanStateKey.AWAITING_HUMAN.value] is True
+
 
 @pytest.mark.asyncio
 async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
@@ -120,6 +123,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     assert is_awaiting_human(restored.run.state) is True
     assert [step.node_id for step in restored.run.state.steps] == ["llm", "human"]
 
+
 @pytest.mark.asyncio
 async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
     runtime = AgentRuntimeV2(
@@ -140,6 +144,7 @@ async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
     reason = runtime.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
     assert reason is not None
     assert "max_auto_steps limit (4)" in reason
+
 
 @pytest.mark.asyncio
 async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatch, tmp_path):

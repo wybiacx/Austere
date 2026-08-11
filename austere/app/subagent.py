@@ -61,6 +61,7 @@ def resolve_subagent_max_concurrent(settings: Settings | None) -> int:
         return entry.max_concurrent
     return DEFAULT_SUBAGENT_MAX_CONCURRENT
 
+
 # Listing-layer read-only surface. Beyond the write/execution cuts this also
 # drops ask_user_question (USER_INPUT would stall a headless run), web
 # (NETWORK), and bash_kill (MANAGES_PROCESS). bash_output must be denied by

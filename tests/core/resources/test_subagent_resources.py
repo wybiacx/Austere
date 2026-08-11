@@ -33,6 +33,7 @@ def test_subagent_resource_resolver_resolves_readonly_answers(tmp_path):
     bare = resolver.resolve("austere://subagent/aaaabbbbcccc", ResourceCapability.READ_TEXT)
     assert bare.path == answer
 
+
 @pytest.mark.parametrize(
     "uri, capability",
     [

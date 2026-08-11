@@ -15,6 +15,7 @@ class ReasoningOnlyLLM:
         )
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
+
 class DetailsOnlyReasoningLLM:
     def __init__(self, *, text: str, wire_format: str):
         self.text = text

@@ -397,9 +397,7 @@ async def test_subagent_kill_owner_scoping_and_messages(tmp_path):
     provider = build_subagent_provider(executor, registry=registry)
 
     def _ctx(run_id: str) -> ToolExecutionContext:
-        return ToolExecutionContext(
-            run_id=run_id, step_id="s", node_id="n", invocation_id="i", checkpoint_id="c"
-        )
+        return ToolExecutionContext(run_id=run_id, step_id="s", node_id="n", invocation_id="i", checkpoint_id="c")
 
     token = set_tool_execution_context(_ctx("run-a"))
     try:

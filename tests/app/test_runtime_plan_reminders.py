@@ -34,6 +34,7 @@ from tests.helpers.runtime_reminders import _runtime
 
 PLAN_SYSTEM_MARKER = "You are Austere in plan mode"
 
+
 class _PlanApproveLLM:
     """Plan turn: write_plan → exit_plan_mode(+trailing batched call) → react text."""
 
@@ -53,6 +54,7 @@ class _PlanApproveLLM:
             yield StreamChunk(delta_type="text", text="executing approved plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
+
 def _plan_runtime(tmp_path) -> AgentRuntimeV2:
     runtime = _runtime(tmp_path)
     runtime.model_router = SingleModelRouter(_PlanApproveLLM())
@@ -71,6 +73,7 @@ def _plan_runtime(tmp_path) -> AgentRuntimeV2:
     )
     return runtime
 
+
 async def _run_plan_graph(runtime: AgentRuntimeV2) -> None:
     llm_context, compact_context = runtime.build_context_builders()
     graph = build_react_graph(
@@ -80,6 +83,7 @@ async def _run_plan_graph(runtime: AgentRuntimeV2) -> None:
         compact_context=compact_context,
     )
     await GraphEngine(max_auto_steps=20, tool_reminder_provider=runtime.collect_tool_reminders).run(graph, runtime.run)
+
 
 def test_collect_tool_reminders_is_fail_safe():
     def broken(observation):
@@ -91,6 +95,7 @@ def test_collect_tool_reminders_is_fail_safe():
     collected = collect_tool_reminders([broken, ok], _observation())
 
     assert collected == (RuntimeReminder(name="n", content=EXIT_PLAN_MODE_TOOL),)
+
 
 def test_plan_approval_reminder_fires_only_for_ok_exit(tmp_path):
     runtime = _runtime(tmp_path)
@@ -107,6 +112,7 @@ def test_plan_approval_reminder_fires_only_for_ok_exit(tmp_path):
 
     assert runtime.collect_tool_reminders(_observation(status="error")) == ()
     assert runtime.collect_tool_reminders(_observation(name="read_file")) == ()
+
 
 @pytest.mark.asyncio
 async def test_approved_exit_appends_execution_reminder_after_whole_batch(tmp_path):
@@ -148,6 +154,7 @@ async def test_approved_exit_appends_execution_reminder_after_whole_batch(tmp_pa
     transcript = "\n".join(str(llm_text(item.content) or "") for item in items if item.kind == HistoryItemKind.MESSAGE)
     assert "executing approved plan" in transcript
 
+
 @pytest.mark.asyncio
 async def test_no_reminder_repeats_on_later_turns(tmp_path):
     # The nudge is same-turn only: nothing tracks execution afterwards, so
@@ -161,6 +168,7 @@ async def test_no_reminder_repeats_on_later_turns(tmp_path):
     runtime.begin_turn("and something else")
 
     assert sum(1 for item in runtime.history.items() if item.metadata.runtime_reminder) == reminders_after_run
+
 
 def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
     # Crash window: same-batch write_plan + exit_plan_mode finished ok in the

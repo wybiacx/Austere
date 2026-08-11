@@ -21,9 +21,7 @@ def test_wake_turn_display_pairs_turn_boundary_and_clears_stale_esc(recording_co
     frontend = TerminalAdapter(PolicySet())
     stop_event = asyncio.Event()
     stop_event.set()  # stale Esc pressed while idle
-    frontend._controller = SimpleNamespace(
-        running=True, stop_event=stop_event, invalidate=lambda: None
-    )
+    frontend._controller = SimpleNamespace(running=True, stop_event=stop_event, invalidate=lambda: None)
 
     frontend.begin_wake_turn_display()
 

@@ -104,10 +104,7 @@ def test_read_git_guidance_render_only_listed_family_members(monkeypatch):
 
     # Per-tool behavior bullets follow their tool: the search-preference and
     # default-exclude bullets return once rg/find_files are listed.
-    full = {
-        s.name: s.content
-        for s in first_party_tool_instruction_sources({"read_file", "find_files", "rg", "bash"})
-    }
+    full = {s.name: s.content for s in first_party_tool_instruction_sources({"read_file", "find_files", "rg", "bash"})}
     assert "prefer the `rg` tool" in full["filesystem_read"]
     assert "find_files skips common noisy directories" in full["filesystem_read"]
     assert "find_files skips" not in read_content
@@ -125,9 +122,7 @@ def test_read_git_guidance_drop_shell_wording_without_execution_tools():
         assert "sandbox" not in lowered
         assert "approval" not in lowered
     # With an execution tool listed, the shell-aware variants return.
-    with_exec = {
-        s.name: s.content for s in first_party_tool_instruction_sources({"read_file", "git_status", "bash"})
-    }
+    with_exec = {s.name: s.content for s in first_party_tool_instruction_sources({"read_file", "git_status", "bash"})}
     assert "bash/shell" in with_exec["git_tools"]
     assert "bash/shell" in with_exec["filesystem_read"]
 

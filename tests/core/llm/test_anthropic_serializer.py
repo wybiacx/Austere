@@ -90,9 +90,7 @@ def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
             },
             {
                 "role": "user",
-                "content": [
-                    {"type": "text", "text": "thanks", "cache_control": {"type": "ephemeral"}}
-                ],
+                "content": [{"type": "text", "text": "thanks", "cache_control": {"type": "ephemeral"}}],
             },
         ],
         "tools": [

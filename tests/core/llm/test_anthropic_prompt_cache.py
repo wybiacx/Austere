@@ -27,11 +27,7 @@ def test_phase4_anthropic_request_adds_prompt_cache_breakpoints_by_default():
     messages = request.payload["messages"]
     assert messages[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
     # 只有消息尾一个断点,历史消息不打标记。
-    assert all(
-        "cache_control" not in block
-        for message in messages[:-1]
-        for block in message["content"]
-    )
+    assert all("cache_control" not in block for message in messages[:-1] for block in message["content"])
     assert "cache_control" not in request.payload
     assert request.ignored_kwargs == {}
 
@@ -47,9 +43,7 @@ def test_phase4_anthropic_request_cache_control_false_disables_breakpoints():
     )
 
     assert request.payload["system"] == "You are helpful."
-    assert request.payload["messages"] == [
-        {"role": "user", "content": [{"type": "text", "text": "hello"}]}
-    ]
+    assert request.payload["messages"] == [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]
     assert "cache_control" not in request.payload
     assert request.ignored_kwargs == {}
 
@@ -65,9 +59,7 @@ def test_phase4_anthropic_request_cache_control_dict_overrides_ttl():
     )
 
     expected = {"type": "ephemeral", "ttl": "1h"}
-    assert request.payload["system"] == [
-        {"type": "text", "text": "You are helpful.", "cache_control": expected}
-    ]
+    assert request.payload["system"] == [{"type": "text", "text": "You are helpful.", "cache_control": expected}]
     assert request.payload["messages"][-1]["content"][-1]["cache_control"] == expected
 
 

@@ -61,6 +61,8 @@ _RESPONSES_KWARGS = frozenset(
         "user",
     }
 )
+
+
 @dataclass
 class OpenAIResponsesRequest:
     payload: dict[str, Any]
@@ -215,11 +217,7 @@ def serialize_assistant_message_to_openai_responses(
 ) -> list[dict[str, Any]]:
     raw_items = _responses_output_items_from_metadata(message)
     if raw_items:
-        return [
-            item
-            for item in raw_items
-            if include_reasoning or item.get("type") != "reasoning"
-        ]
+        return [item for item in raw_items if include_reasoning or item.get("type") != "reasoning"]
 
     input_items: list[dict[str, Any]] = []
     if include_reasoning:
@@ -819,14 +817,14 @@ def _llm_message_to_compat_raw(message: LLMMessage) -> dict[str, Any]:
     raw: dict[str, Any] = {"role": "assistant", "content": content}
     if message.tool_calls:
         raw["tool_calls"] = [
-                {
-                    "id": call.id,
-                    "type": "function",
-                    "function": {
-                        "name": call.name,
-                        "arguments": tool_call_wire_arguments(call),
-                    },
-                }
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": tool_call_wire_arguments(call),
+                },
+            }
             for call in message.tool_calls
         ]
     return raw

@@ -68,7 +68,12 @@ def _turn_finished_events(run):
 
 def _runtime(tmp_path) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
@@ -504,7 +509,5 @@ async def test_enable_background_wake_arms_subagent_completion_listener(tmp_path
 
     # The listener rings the shared doorbell (same loop, no thread hop).
     session._wake_event.clear()
-    listener(
-        SubagentTaskCompletion(task_id="aaaabbbbcccc", task_brief="recon", outcome=_sub_outcome())
-    )
+    listener(SubagentTaskCompletion(task_id="aaaabbbbcccc", task_brief="recon", outcome=_sub_outcome()))
     assert session._wake_event.is_set()

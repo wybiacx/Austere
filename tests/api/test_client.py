@@ -203,9 +203,7 @@ async def test_spawn_tool_registered_by_default_and_off_when_disabled(monkeypatc
         await runtime.close()
 
     disabled = build_headless_runtime(
-        HeadlessRuntimeConfig(
-            provider="deepseek", workspace=tmp_path, run_store="memory", subagent_tool=False
-        )
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", subagent_tool=False)
     )
     await disabled.start(approval_callback=None)
     try:
@@ -253,9 +251,7 @@ async def test_delegate_end_to_end(monkeypatch, tmp_path):
     llms = [_ParentLLM(), _ChildLLM()]
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llms.pop(0)))
 
-    result = await austere.ask(
-        "map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory"
-    )
+    result = await austere.ask("map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory")
 
     assert result.status == "completed"
     assert result.answer == "delegated result received"
@@ -363,9 +359,7 @@ async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path)
                     tool_id="call-explore",
                     tool_name="explore",
                     # 不带 run_in_background:模型按 schema 缺省调用。
-                    tool_args=json.dumps(
-                        {"task": "find the notes", "expected_output": "one anchor"}
-                    ),
+                    tool_args=json.dumps({"task": "find the notes", "expected_output": "one anchor"}),
                 )
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
                 return
@@ -380,9 +374,7 @@ async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path)
     llms = [_ParentLLM(), _ChildLLM()]
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llms.pop(0)))
 
-    result = await austere.ask(
-        "map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory"
-    )
+    result = await austere.ask("map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory")
 
     assert result.status == "completed"
     [explore_call] = [call for call in result.tool_calls if call.name == "explore"]

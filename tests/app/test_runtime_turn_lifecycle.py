@@ -55,6 +55,7 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     # current_node is reset so the graph re-plans from the entry node.
     assert runtime.run.state.current_node is None
 
+
 @pytest.mark.asyncio
 async def test_begin_turn_clears_recovered_stop_after_batch_marker_before_new_task():
     runtime = _make_runtime()
@@ -93,6 +94,7 @@ async def test_begin_turn_clears_recovered_stop_after_batch_marker_before_new_ta
         ("new_call", "ok")
     ]
 
+
 def test_begin_turn_marks_human_input_ready_when_awaiting_human():
     runtime = _make_runtime()
     runtime.run.state.current_node = "human"
@@ -107,6 +109,7 @@ def test_begin_turn_marks_human_input_ready_when_awaiting_human():
     assert runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] is True
     assert runtime.run.state.data[HumanStateKey.HUMAN_INPUT_READY.value] is True
     assert runtime.can_resume() is True
+
 
 def test_begin_turn_falls_back_to_default_reason_when_unrecorded():
     runtime = _make_runtime()
@@ -124,6 +127,7 @@ def test_begin_turn_falls_back_to_default_reason_when_unrecorded():
     # Invalid JSON arguments are preserved verbatim so the model still sees
     # what its previous plan tried to do.
     assert observation.arguments == {"_raw": "not-json"}
+
 
 def test_begin_turn_consumes_cancel_reason_even_without_pending_calls():
     runtime = _make_runtime()

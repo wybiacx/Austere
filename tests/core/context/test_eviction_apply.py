@@ -54,7 +54,9 @@ def test_apply_latest_marker_wins():
 
 
 def test_apply_fails_closed_when_floor_out_of_range():
-    _, items = _store_with(("tool", _observation(BIG_TEXT)),)
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT)),
+    )
     store = HistoryStore()
     for item in items:
         store.append(item)
@@ -65,7 +67,9 @@ def test_apply_fails_closed_when_floor_out_of_range():
 
 
 def test_apply_ignores_garbage_marker_content():
-    _, items = _store_with(("tool", _observation(BIG_TEXT)),)
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT)),
+    )
     store = HistoryStore()
     for item in items:
         store.append(item)
@@ -94,6 +98,8 @@ def test_apply_keeps_last_parseable_marker_when_newer_one_is_garbage():
 
 
 def test_apply_without_marker_returns_items_unchanged():
-    _, items = _store_with(("tool", _observation(BIG_TEXT)),)
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT)),
+    )
     applied = apply_evictions(items)
     assert applied == items

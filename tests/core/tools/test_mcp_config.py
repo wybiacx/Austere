@@ -24,6 +24,7 @@ def test_m2_mcp_server_config_from_mapping_ignores_unknown_fields():
     assert config.name == "bash"
     assert config.command == "python"
 
+
 @pytest.mark.parametrize(
     ("legacy_name", "replacement"),
     [
@@ -44,6 +45,7 @@ def test_m2_mcp_server_config_from_mapping_rejects_legacy_metadata_fields(
             }
         )
 
+
 def test_m2_mcp_server_config_from_mapping_allows_http_without_command():
     config = MCPServerConfig.from_mapping(
         {
@@ -56,6 +58,7 @@ def test_m2_mcp_server_config_from_mapping_allows_http_without_command():
     assert config.command == ""
     assert config.transport == "streamable-http"
     assert config.url == "http://127.0.0.1:8081/mcp"
+
 
 def test_m2_mcp_server_config_from_mapping_allows_sse_without_command():
     config = MCPServerConfig.from_mapping(
@@ -71,6 +74,7 @@ def test_m2_mcp_server_config_from_mapping_allows_sse_without_command():
     assert config.url == "http://127.0.0.1:9020/sse"
     assert config.trust_env is False
 
+
 def test_m2_mcp_server_config_from_mapping_rejects_non_bool_trust_env():
     with pytest.raises(ValueError, match="trust_env"):
         MCPServerConfig.from_mapping(
@@ -81,6 +85,7 @@ def test_m2_mcp_server_config_from_mapping_rejects_non_bool_trust_env():
                 "trust_env": "false",
             }
         )
+
 
 def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
     monkeypatch.setenv("MCP_FS_TOKEN", "fs-token")
@@ -120,6 +125,7 @@ def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth
     assert configs[0].default_risk == RiskLevel.WRITES_FS
     assert configs[1].default_risk == RiskLevel.RUNS_CODE
 
+
 def test_m2_load_mcp_server_configs_loads_sse_server_with_bearer_auth(monkeypatch, tmp_path):
     monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")
     config_path = tmp_path / "mcp.servers.json"
@@ -149,6 +155,7 @@ def test_m2_load_mcp_server_configs_loads_sse_server_with_bearer_auth(monkeypatc
     assert configs[0].headers == {"Authorization": "Bearer bash-token"}
     assert configs[0].default_risk == RiskLevel.RUNS_CODE
     assert configs[0].trust_env is True
+
 
 def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_path):
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
@@ -186,6 +193,7 @@ def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_
     assert configs[1].transport == "streamable-http"
     assert configs[1].default_risk == RiskLevel.DANGEROUS
 
+
 def test_m2_load_mcp_server_configs_expands_current_python_placeholder(tmp_path):
     config_path = tmp_path / "mcp.servers.json"
     config_path.write_text(
@@ -209,6 +217,7 @@ def test_m2_load_mcp_server_configs_expands_current_python_placeholder(tmp_path)
     assert configs[0].command
     assert configs[0].command.endswith("python") or "python" in configs[0].command
 
+
 def test_m2_load_mcp_server_configs_expands_scalar_env_placeholders(monkeypatch, tmp_path):
     monkeypatch.setenv("REMOTE_MCP_URL", "http://127.0.0.1:8081/mcp")
     config_path = tmp_path / "mcp.servers.json"
@@ -231,6 +240,7 @@ def test_m2_load_mcp_server_configs_expands_scalar_env_placeholders(monkeypatch,
 
     assert configs[0].url == "http://127.0.0.1:8081/mcp"
 
+
 def test_m2_load_mcp_server_configs_rejects_missing_scalar_env_placeholder(tmp_path):
     config_path = tmp_path / "mcp.servers.json"
     config_path.write_text(
@@ -251,12 +261,14 @@ def test_m2_load_mcp_server_configs_rejects_missing_scalar_env_placeholder(tmp_p
     with pytest.raises(ValueError, match="MISSING_REMOTE_MCP_URL"):
         load_mcp_server_configs(config_path)
 
+
 def test_m2_load_mcp_server_configs_requires_json_file(tmp_path):
     config_path = tmp_path / "mcp.servers.toml"
     config_path.write_text("", encoding="utf-8")
 
     with pytest.raises(ValueError, match="JSON"):
         load_mcp_server_configs(config_path)
+
 
 def test_m2_load_mcp_server_configs_rejects_missing_auth_env(monkeypatch, tmp_path):
     monkeypatch.delenv("MCP_FS_TOKEN", raising=False)
@@ -280,6 +292,7 @@ def test_m2_load_mcp_server_configs_rejects_missing_auth_env(monkeypatch, tmp_pa
     with pytest.raises(ValueError, match="MCP_FS_TOKEN"):
         load_mcp_server_configs(config_path)
 
+
 def test_m2_load_mcp_server_configs_rejects_duplicate_server_names(tmp_path):
     config_path = tmp_path / "mcp.servers.json"
     config_path.write_text(
@@ -297,6 +310,7 @@ def test_m2_load_mcp_server_configs_rejects_duplicate_server_names(tmp_path):
     with pytest.raises(ValueError, match="Duplicate MCP server name"):
         load_mcp_server_configs(config_path)
 
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -311,6 +325,7 @@ def test_m2_load_mcp_server_configs_requires_non_empty_servers_list(tmp_path, pa
 
     with pytest.raises(ValueError, match="servers"):
         load_mcp_server_configs(config_path)
+
 
 def test_m2_load_mcp_server_configs_rejects_unsupported_auth_type(tmp_path):
     config_path = tmp_path / "mcp.servers.json"
@@ -332,6 +347,7 @@ def test_m2_load_mcp_server_configs_rejects_unsupported_auth_type(tmp_path):
 
     with pytest.raises(ValueError, match="unsupported auth.type"):
         load_mcp_server_configs(config_path)
+
 
 @pytest.mark.parametrize(
     ("server", "error"),

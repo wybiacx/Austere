@@ -297,7 +297,12 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
     saved_workspace.mkdir()
     current_workspace.mkdir()
     other_runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=saved_workspace,
         instructions=InstructionBundle(),
@@ -308,7 +313,12 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
     other_runtime.save_run()
 
     current_runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=current_workspace,
         instructions=InstructionBundle(),
@@ -319,7 +329,12 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
     current = current_runtime.save_run()
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=current_workspace,
         instructions=InstructionBundle(),
@@ -351,7 +366,12 @@ async def test_resume_latest_reports_workspace_fallback(tmp_path):
     saved_workspace.mkdir()
     current_workspace.mkdir()
     saved_runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=saved_workspace,
         instructions=InstructionBundle(),
@@ -360,7 +380,12 @@ async def test_resume_latest_reports_workspace_fallback(tmp_path):
     saved = saved_runtime.save_run()
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=current_workspace,
         instructions=InstructionBundle(),

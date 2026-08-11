@@ -23,6 +23,7 @@ def test_begin_turn_appends_reminder_after_user_message(tmp_path):
     assert "<runtime-reminder>" in llm_text(items[-1].content)
     assert "note" in llm_text(items[-1].content)
 
+
 def test_begin_turn_without_reminders_appends_nothing(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.begin_turn("hello")
@@ -31,6 +32,7 @@ def test_begin_turn_without_reminders_appends_nothing(tmp_path):
     runtime.register_runtime_reminder_provider(lambda: [])
     runtime.begin_turn("again")
     assert all(not item.metadata.runtime_reminder for item in runtime.history.items())
+
 
 def test_begin_turn_survives_throwing_provider(tmp_path):
     runtime = _runtime(tmp_path)
@@ -44,6 +46,7 @@ def test_begin_turn_survives_throwing_provider(tmp_path):
     items = list(runtime.history.items())
     assert llm_text(items[-1].content) == "hello"
     assert all(not item.metadata.runtime_reminder for item in items)
+
 
 def test_begin_turn_splits_carry_and_no_carry_reminders(tmp_path):
     runtime = _runtime(tmp_path)
@@ -60,6 +63,7 @@ def test_begin_turn_splits_carry_and_no_carry_reminders(tmp_path):
     assert "directive" in llm_text(carry_message.content)
     assert no_carry_message.metadata.runtime_reminder_no_carry is True
     assert "snapshot" in llm_text(no_carry_message.content)
+
 
 def test_begin_plan_turn_injects_reminder_too(tmp_path):
     runtime = _runtime(tmp_path)

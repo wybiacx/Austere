@@ -40,6 +40,7 @@ async def test_composite_tool_provider_routes_invocations_and_closes():
     await provider.close()
     assert closed == ["second"]
 
+
 def test_composite_tool_provider_rejects_duplicate_tool_names():
     first = LocalToolProvider()
     second = LocalToolProvider()

@@ -49,9 +49,7 @@ def test_backend_symlink_protection_contract():
     assert BwrapBackend.protects_git_symlink is False
 
 
-def test_bash_refuses_sandbox_on_symlinked_git_without_backend_protection(
-    monkeypatch, tmp_path, create_symlink
-):
+def test_bash_refuses_sandbox_on_symlinked_git_without_backend_protection(monkeypatch, tmp_path, create_symlink):
     backend = _SymlinkBlindBackend()
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
     ws = _symlinked_git_workspace(tmp_path, create_symlink)
@@ -77,9 +75,7 @@ def test_bash_symlink_guard_also_covers_background(monkeypatch, tmp_path, create
     assert backend.calls == []
 
 
-def test_bash_symlink_guard_fails_closed_for_backend_without_capability(
-    monkeypatch, tmp_path, create_symlink
-):
+def test_bash_symlink_guard_fails_closed_for_backend_without_capability(monkeypatch, tmp_path, create_symlink):
     # A backend that never declared the attribute must be treated as unable to
     # protect the link (fail-closed default for future backends).
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _FakeBackend("mystery", available=True))

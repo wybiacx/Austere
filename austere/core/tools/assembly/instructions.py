@@ -56,9 +56,7 @@ def first_party_tool_instruction_sources(
     sources: list[InstructionSource] = []
     read_present = names & FILESYSTEM_READ_TOOLS
     if read_present:
-        sources.append(
-            filesystem_read_instruction(tool_names=read_present, execution_available=execution_available)
-        )
+        sources.append(filesystem_read_instruction(tool_names=read_present, execution_available=execution_available))
     git_present = names & GIT_TOOL_NAMES
     if git_present:
         sources.append(git_tools_instruction(tool_names=git_present, execution_available=execution_available))

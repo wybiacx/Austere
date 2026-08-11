@@ -247,9 +247,7 @@ async def test_phase4_llm_node_uses_done_message_tool_calls_without_stream_delta
     )
 
     assert result.llm_messages == [done_message]
-    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
-        ("call_1", "echo", '{"text":"hi"}')
-    ]
+    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [("call_1", "echo", '{"text":"hi"}')]
 
 
 @pytest.mark.asyncio
@@ -295,9 +293,7 @@ async def test_phase4_llm_node_uses_done_message_arguments_over_empty_stream_del
     )
 
     assert result.llm_messages == [done_message]
-    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
-        ("call_1", "echo", '{"text":"hi"}')
-    ]
+    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [("call_1", "echo", '{"text":"hi"}')]
 
 
 @pytest.mark.asyncio
@@ -341,9 +337,7 @@ async def test_phase4_llm_node_uses_done_message_wire_arguments_for_invalid_json
     )
 
     assert result.llm_messages == [done_message]
-    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
-        ("call_1", "echo", "{bad json")
-    ]
+    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [("call_1", "echo", "{bad json")]
 
 
 class _ToolCallDeltaLLM:

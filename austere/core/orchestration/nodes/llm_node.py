@@ -251,9 +251,7 @@ def _tool_calls_from_stream_deltas(
         if not isinstance(args, dict):
             args = {"value": args}
         pending_tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=tc["arguments"]))
-        llm_tool_calls.append(
-            LLMToolCall(id=tc["id"], name=tc["name"], arguments=args, wire_arguments=tc["arguments"])
-        )
+        llm_tool_calls.append(LLMToolCall(id=tc["id"], name=tc["name"], arguments=args, wire_arguments=tc["arguments"]))
     return pending_tool_calls, llm_tool_calls
 
 

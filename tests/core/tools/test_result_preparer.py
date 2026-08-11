@@ -16,6 +16,7 @@ def _foreground_invocation(command: str = "npm i") -> ToolInvocation:
         output_handling=ToolOutputHandling(OutputPersistenceKind.FOREGROUND),
     )
 
+
 def test_result_preparer_preserves_sandbox_denial_hint_across_truncation():
     # Real providers use preserve_full_output=True, so the runner does NOT
     # truncate — the >50k output with its trailing sandbox-denial hint reaches
@@ -40,6 +41,7 @@ def test_result_preparer_preserves_sandbox_denial_hint_across_truncation():
     # context projection drops data as usual — the LLM projection never reads it).
     assert journal_result.data == {SANDBOX_DENIAL_DATA_KEY: True}
     assert context_result.data is None
+
 
 def test_result_preparer_does_not_add_hint_without_denial_marker():
     from austere.core.tools.flow.result_preparer import ToolResultPreparer

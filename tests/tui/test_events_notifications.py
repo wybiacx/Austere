@@ -17,9 +17,7 @@ def _background_notified_event(payload) -> Event:
 
 
 def test_background_task_notified_renders_wake_bubble(recording_console):
-    on_event_v2(
-        _background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]})
-    )
+    on_event_v2(_background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]}))
     out = recording_console.export_text()
     assert out.startswith("●")
     assert "Background task 'abc'" in out
@@ -29,9 +27,7 @@ def test_background_task_notified_renders_wake_bubble(recording_console):
 
 def test_background_task_notified_supplies_leading_gap_after_text_tail(recording_console):
     v2_display.get_display().note_transcript_text()
-    on_event_v2(
-        _background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]})
-    )
+    on_event_v2(_background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]}))
     # One separating blank between the blank-less text tail and the bubble;
     # with an empty tail (previous test) the bubble starts at column one.
     lines = recording_console.export_text().splitlines()

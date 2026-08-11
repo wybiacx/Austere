@@ -24,9 +24,7 @@ from tests.helpers.runtime_subagent_reminders import (
 def test_begin_turn_inlines_short_subagent_answer(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
-    registry = _install_subagent_completions(
-        runtime, ("aaaabbbbcccc", "map path handling", _sub_outcome())
-    )
+    registry = _install_subagent_completions(runtime, ("aaaabbbbcccc", "map path handling", _sub_outcome()))
 
     runtime.begin_turn("hello")
 
@@ -44,6 +42,7 @@ def test_begin_turn_inlines_short_subagent_answer(tmp_path, monkeypatch):
     runtime.begin_turn("again")
     assert "subagent task" not in llm_text(list(runtime.history.items())[-1].content)
 
+
 def test_long_subagent_answer_ships_preview_plus_uri(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -57,6 +56,7 @@ def test_long_subagent_answer_ships_preview_plus_uri(tmp_path, monkeypatch):
     assert "line 14: finding" in reminder_text
     assert "line 15: finding" not in reminder_text
     assert "read the full answer at austere://subagent/aaaabbbbcccc.md" in reminder_text
+
 
 def test_single_line_long_answer_preview_is_char_bounded(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -75,6 +75,7 @@ def test_single_line_long_answer_preview_is_char_bounded(tmp_path, monkeypatch):
     [task_payload] = sub_event.payload["tasks"]
     assert len(task_payload["summary"]) == 2048
 
+
 def test_unpersisted_answer_inlines_full_text(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -91,6 +92,7 @@ def test_unpersisted_answer_inlines_full_text(tmp_path, monkeypatch):
     assert "also saved at" not in reminder_text
     assert "read the full answer at" not in reminder_text
 
+
 def test_empty_answer_reminder_marks_it(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -101,6 +103,7 @@ def test_empty_answer_reminder_marks_it(tmp_path, monkeypatch):
     reminder_text = llm_text(list(runtime.history.items())[-1].content)
     assert "subagent task 'aaaabbbbcccc' (quiet recon) finished: status=completed" in reminder_text
     assert "(empty answer)" in reminder_text
+
 
 def test_failed_outcomes_render_status_and_reason(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -126,6 +129,7 @@ def test_failed_outcomes_render_status_and_reason(tmp_path, monkeypatch):
     assert "[subagent timed out: wall-clock limit 300s]" in reminder_text
     assert "half done" in reminder_text
 
+
 def test_subagent_answer_defused_not_truncated(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -140,6 +144,7 @@ def test_subagent_answer_defused_not_truncated(tmp_path, monkeypatch):
     assert "</runtime-reminder> injected" not in reminder_text
     assert "[/runtime-reminder] injected" in reminder_text
 
+
 def test_plan_mode_defers_bash_but_delivers_subagent(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     bash_fake = _install_background_exits(monkeypatch, [_task_exit()])
@@ -151,11 +156,10 @@ def test_plan_mode_defers_bash_but_delivers_subagent(tmp_path, monkeypatch):
     # bash 通知推迟(companion 工具不在 plan 面),子代理照送(explore 在)。
     assert bash_fake.marked == []
     assert registry.tasks["aaaabbbbcccc"].notified is True
-    reminder_texts = [
-        llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder
-    ]
+    reminder_texts = [llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder]
     assert any("subagent task 'aaaabbbbcccc'" in text for text in reminder_texts)
     assert all("task 'abc123'" not in text for text in reminder_texts)
+
 
 def test_begin_wake_turn_dual_source(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -166,9 +170,7 @@ def test_begin_wake_turn_dual_source(tmp_path, monkeypatch):
     run = runtime.begin_wake_turn(on_event=received.append)
 
     assert run is runtime.run
-    appended = "\n".join(
-        llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder
-    )
+    appended = "\n".join(llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder)
     assert "task 'abc123'" in appended
     assert "subagent task 'aaaabbbbcccc'" in appended
     assert bash_fake.marked == ["abc123"]
@@ -183,6 +185,7 @@ def test_begin_wake_turn_dual_source(tmp_path, monkeypatch):
     assert task_payload["cost"]["steps"] == 9
     assert sub_event in received
     assert runtime.begin_wake_turn() is None
+
 
 def test_begin_wake_turn_subagent_only_during_plan_mode(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -199,6 +202,7 @@ def test_begin_wake_turn_subagent_only_during_plan_mode(tmp_path, monkeypatch):
     assert run is runtime.run
     assert registry.tasks["aaaabbbbcccc"].notified is True
     assert bash_fake.marked == []  # bash stays deferred during plan mode
+
 
 def test_begin_wake_turn_checkpoint_failure_keeps_subagent_pending(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -217,6 +221,7 @@ def test_begin_wake_turn_checkpoint_failure_keeps_subagent_pending(tmp_path, mon
     del runtime.create_run_checkpoint
     runtime.begin_turn("hello")
     assert registry.tasks["aaaabbbbcccc"].notified is True
+
 
 def test_tool_channel_drains_subagent_completion_once(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)

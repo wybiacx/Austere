@@ -219,9 +219,7 @@ async def test_paste_finishing_after_submit_is_discarded(monkeypatch):
     # insert its placeholder into the next message's buffer.
     notes: list[tuple[str, bool]] = []
     controller = _controller(notify=lambda message, error: notes.append((message, error)))
-    release = _gated_clipboard(
-        monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png")
-    )
+    release = _gated_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
     controller._buffer.text = "message A"
 
     task = asyncio.create_task(controller._paste_from_clipboard())
@@ -241,9 +239,7 @@ async def test_paste_finishing_after_submit_is_discarded(monkeypatch):
 @pytest.mark.asyncio
 async def test_paste_finishing_after_clear_input_is_discarded(monkeypatch):
     controller = _controller()
-    release = _gated_clipboard(
-        monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png")
-    )
+    release = _gated_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
     controller._buffer.text = "half typed"
 
     task = asyncio.create_task(controller._paste_from_clipboard())
@@ -262,9 +258,7 @@ async def test_paste_finishing_in_same_draft_still_attaches(monkeypatch):
     # Control case for the epoch guard: no submit/clear between start and
     # finish — the slow paste must still land in the current draft.
     controller = _controller()
-    release = _gated_clipboard(
-        monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png")
-    )
+    release = _gated_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
     controller._buffer.text = "describe "
     controller._buffer.cursor_position = len(controller._buffer.text)
 

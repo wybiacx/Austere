@@ -20,6 +20,7 @@ def test_runtime_v2_default_run_store_is_under_home_austere():
 
     assert runtime.run_store.root == Path.home() / ".austere"
 
+
 def test_runtime_bootstraps_memory_index_skeleton(tmp_path):
     workspace = tmp_path / "workspace"
     memory_root = tmp_path / "memory"
@@ -46,6 +47,7 @@ def test_runtime_bootstraps_memory_index_skeleton(tmp_path):
     assert "Index from austere://memory/global/index.md:" in rendered
     assert f"current project memory: austere://memory/projects/{project_id}/" in rendered
     assert f"Index from austere://memory/projects/{project_id}/index.md:" not in rendered
+
 
 def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
     workspace = tmp_path / "workspace"
@@ -84,6 +86,7 @@ def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
     assert (memory_root / "global" / "index.md").read_text(encoding="utf-8") == "custom global\n"
     assert project_index.read_text(encoding="utf-8") == "custom project\n"
 
+
 def test_runtime_project_memory_id_is_frozen_after_startup_cwd_changes(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     other = tmp_path / "other"
@@ -107,6 +110,7 @@ def test_runtime_project_memory_id_is_frozen_after_startup_cwd_changes(tmp_path,
     assert runtime._current_workspace_id() == project_id
     rendered = "\n".join(layer.content for layer in runtime._resolve_runtime_instructions().layers)
     assert f"current project memory: austere://memory/projects/{project_id}/" in rendered
+
 
 def test_runtime_project_memory_id_uses_git_root_for_subdirectories(tmp_path):
     repo = tmp_path / "repo"
@@ -138,6 +142,7 @@ def test_runtime_project_memory_id_uses_git_root_for_subdirectories(tmp_path):
     )
 
     assert subdir_runtime._current_workspace_id() == root_runtime._current_workspace_id()
+
 
 def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
     first = tmp_path / "first"
@@ -174,6 +179,7 @@ def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
 
     assert runtime._current_workspace_id() == expected._current_workspace_id()
 
+
 def test_runtime_memory_can_be_disabled(tmp_path):
     memory_root = tmp_path / "memory"
     runtime = AgentRuntimeV2(
@@ -195,6 +201,7 @@ def test_runtime_memory_can_be_disabled(tmp_path):
     assert "Memory:" not in rendered
     with pytest.raises(ResourceError, match="unsupported austere resource namespace: 'memory'"):
         runtime.resource_resolver.resolve("austere://memory/global/preferences.md", ResourceCapability.READ_TEXT)
+
 
 def test_runtime_memory_bootstrap_failure_is_reported_without_crashing(tmp_path, monkeypatch):
     original_mkdir = Path.mkdir

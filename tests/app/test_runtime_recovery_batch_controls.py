@@ -77,6 +77,7 @@ def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_
     assert skipped.result.termination.kind == ToolTerminationKind.SKIPPED_AFTER_DENIAL
     assert runtime.can_resume() is True
 
+
 def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(tmp_path):
     # Crash window: enter_plan_mode finished in the journal (continue_batch=False,
     # ToolResult.stop_batch) but the tools node boundary was never autosaved.
@@ -136,6 +137,7 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     assert get_plan_task(runtime.run.state) == "refactor"
     assert runtime.run.state.data[PLAN_ENTER_USED_KEY] is True
 
+
 def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_path):
     # Same crash window as above, but the journaled record is a FAILED error
     # result carrying continue_batch=False (enter_plan_mode with an empty
@@ -190,6 +192,7 @@ def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_p
     assert is_plan_active(runtime.run.state) is False
     assert PLAN_ENTER_USED_KEY not in runtime.run.state.data
 
+
 def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
     # Mirror crash window for the exit direction: exit_plan_mode finished ok
     # in the journal but the node-boundary autosave never ran, so the
@@ -237,6 +240,7 @@ def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
     assert is_plan_active(runtime.run.state) is False
     assert runtime.can_resume() is True
 
+
 def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     _save_pending_tool_run(store, "run_denied_graph")
@@ -275,6 +279,7 @@ def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_pat
     assert runtime.run.state.current_node is None
     assert runtime.run.state.done is True
     assert runtime.can_resume() is False
+
 
 def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
@@ -336,6 +341,7 @@ def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
     assert runtime.run.state.done is True
     assert runtime.can_resume() is False
 
+
 def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = Run(id="run_legacy_user_input_denied", history=HistoryStore())
@@ -367,6 +373,7 @@ def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):
     assert runtime.run.state.current_node is None
     assert runtime.run.state.done is True
     assert runtime.can_resume() is False
+
 
 @pytest.mark.asyncio
 async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_tools(tmp_path):
@@ -437,6 +444,7 @@ async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_t
         ("call_2", "ok")
     ]
 
+
 def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     history = HistoryStore()
@@ -491,6 +499,7 @@ def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [item.content.tool_call_id for item in tool_items] == ["old_call_1"]
 
+
 def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     history = HistoryStore()
@@ -543,6 +552,7 @@ def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
 
+
 def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_reused(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     history = HistoryStore()
@@ -590,6 +600,7 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
     assert tool_items[-1].metadata.invocation_id == invocation_id
     assert tool_items[-1].content.result.text == "new"
 
+
 def test_runtime_load_does_not_clear_current_pending_for_historical_missing_observation(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = Run(id="run_historical_missing", history=HistoryStore())
@@ -631,6 +642,7 @@ def test_runtime_load_does_not_clear_current_pending_for_historical_missing_obse
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [("call_1", "old_step")]
     assert tool_items[0].content.result.text == "old"
+
 
 def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pending(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
@@ -684,6 +696,7 @@ def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pend
     assert runtime.can_resume() is True
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [("call_1", "old_step")]
+
 
 def test_runtime_load_replays_batch_stop_for_canceled_invocation(tmp_path):
     # A user stop mid-batch journals the in-flight call as CANCELED; the live

@@ -1600,11 +1600,7 @@ def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = No
     # (a spawn that failed before producing an outcome).
     duration = meta.get("duration_ms")
     if not isinstance(duration, int) or duration <= 0:
-        duration = (
-            fallback_duration_ms
-            if isinstance(fallback_duration_ms, int) and fallback_duration_ms > 0
-            else None
-        )
+        duration = fallback_duration_ms if isinstance(fallback_duration_ms, int) and fallback_duration_ms > 0 else None
     if duration is not None:
         parts.append(format_elapsed(duration / 1000))
     return f" {GLYPHS['label_sep']} ".join(parts)

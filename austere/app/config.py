@@ -110,9 +110,7 @@ def resolve_provider_model_selection(
     return provider, model
 
 
-def _resolve_file_selection(
-    entry: ProviderEntry, model: str | None, settings: Settings
-) -> _Selection:
+def _resolve_file_selection(entry: ProviderEntry, model: str | None, settings: Settings) -> _Selection:
     if not entry.enabled:
         raise ValueError(f"Provider '{entry.alias}' is disabled (enabled=false) in setting.json")
 
@@ -131,23 +129,15 @@ def _resolve_file_selection(
     # Reject an explicitly selected (--model / active.model) disabled model.
     # default_model() only ever returns enabled entries, so this is a no-op there.
     if not model_entry.enabled:
-        raise ValueError(
-            f"Model '{entry.alias}.{model_entry.alias}' is disabled (enabled=false) in setting.json"
-        )
+        raise ValueError(f"Model '{entry.alias}.{model_entry.alias}' is disabled (enabled=false) in setting.json")
 
     api_key, source = resolve_api_key(entry)
 
     # Generation params (raw passthrough to the LLM request) merge provider
     # defaults under model params. Runtime keys and capabilities live in their
     # own fields and must not leak into the LLM kwargs.
-    gen_defaults = {
-        k: v for k, v in entry.defaults.items() if k not in _RUNTIME_KEYS and k != "capabilities"
-    }
-    model_params = {
-        k: v
-        for k, v in model_entry.params.items()
-        if k not in _RUNTIME_KEYS and k != "capabilities"
-    }
+    gen_defaults = {k: v for k, v in entry.defaults.items() if k not in _RUNTIME_KEYS and k != "capabilities"}
+    model_params = {k: v for k, v in model_entry.params.items() if k not in _RUNTIME_KEYS and k != "capabilities"}
     merged = _merge_generation_params(gen_defaults, model_params)
 
     # Runtime params: per-model override > provider defaults.
@@ -378,8 +368,7 @@ def resolve_config(
     if not api_key:
         if provider_type in _ADAPTER_KINDS:
             raise RuntimeError(
-                f"No API key configured for the '{provider_type}' provider; "
-                "set api_key_env or api_key in setting.json"
+                f"No API key configured for the '{provider_type}' provider; set api_key_env or api_key in setting.json"
             )
         raise RuntimeError(f"{provider_type.upper()}_API_KEY not found in environment")
 

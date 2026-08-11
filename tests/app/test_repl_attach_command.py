@@ -126,6 +126,4 @@ async def test_attach_command_rejects_oversized_image_without_pending_attachment
     await _handle_command(f"/attach {image_path}", runtime, frontend, pending_attachments=pending)
 
     assert pending == []
-    assert frontend.error_messages == [
-        f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes"
-    ]
+    assert frontend.error_messages == [f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes"]

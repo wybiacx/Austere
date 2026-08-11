@@ -34,6 +34,7 @@ def _install_subagent_completions(runtime, *entries):
     runtime.subagent_registry = registry
     return registry
 
+
 def _sub_outcome(answer: str = "paths.py:88 resolves", status: str = "completed", failure_reason: str = ""):
     from austere.core.tools.implementations.subagent import SubagentOutcome
 
@@ -46,13 +47,16 @@ def _sub_outcome(answer: str = "paths.py:88 resolves", status: str = "completed"
         tool_call_count=3,
     )
 
+
 def _subagent_notified_events(run):
     return [event for event in run.events if event.kind is EventKind.SUBAGENT_TASK_NOTIFIED]
+
 
 def _append_user_text(runtime, text: str) -> None:
     from austere.core.llm.messages import LLMMessage, TextBlock
 
     runtime.history.append_message(LLMMessage(role="user", content=[TextBlock(text)]))
+
 
 def _append_spawn_result(runtime, task_id: str) -> None:
     """生产形态的后台 spawn 结果:正文标记 + 结构化 data。扫描只认 data

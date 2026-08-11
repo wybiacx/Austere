@@ -23,6 +23,7 @@ def _observation(
         result=ToolResult(status=status, text="done", data=data),
     )
 
+
 def _tool_call_chunks(tool_id: str, name: str, arguments: dict, *, index: int = 0) -> list[StreamChunk]:
     return [
         StreamChunk(delta_type="tool_call", tool_index=index, tool_id=tool_id),
@@ -30,11 +31,13 @@ def _tool_call_chunks(tool_id: str, name: str, arguments: dict, *, index: int = 
         StreamChunk(delta_type="tool_call", tool_index=index, tool_args=json.dumps(arguments)),
     ]
 
+
 def _set_tasks(runtime: AgentRuntimeV2, tasks: list[dict]) -> None:
     runtime.run.state.data["tasks"] = {
         "seq": len(tasks),
         "items": {task["id"]: task for task in tasks},
     }
+
 
 def _task(
     task_id: str,

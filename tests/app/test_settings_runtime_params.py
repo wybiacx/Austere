@@ -88,9 +88,7 @@ def test_unknown_capability_field_is_rejected(tmp_path):
                     "providers": {
                         "my-ds": {
                             "type": "anthropic_messages",
-                            "models": {
-                                "pro": {"model_name": "x", "capabilities": {"nope": True}}
-                            },
+                            "models": {"pro": {"model_name": "x", "capabilities": {"nope": True}}},
                         }
                     }
                 },
@@ -107,9 +105,7 @@ def test_capability_wrong_type_is_rejected(tmp_path):
                     "providers": {
                         "my-ds": {
                             "type": "anthropic_messages",
-                            "models": {
-                                "pro": {"model_name": "x", "capabilities": {"vision": 1}}
-                            },
+                            "models": {"pro": {"model_name": "x", "capabilities": {"vision": 1}}},
                         }
                     }
                 },
@@ -238,9 +234,7 @@ def test_invalid_compact_threshold_in_file_is_rejected(tmp_path):
                     "providers": {
                         "my-ds": {
                             "type": "anthropic_messages",
-                            "models": {
-                                "pro": {"model_name": "x", "compact_threshold": 1.5}
-                            },
+                            "models": {"pro": {"model_name": "x", "compact_threshold": 1.5}},
                         }
                     }
                 },

@@ -17,9 +17,7 @@ from tests.helpers.context_eviction import (
 
 def test_propose_returns_none_without_candidates():
     _, items = _store_with(("user", "hi"), ("tool", _observation(SMALL_TEXT)))
-    record = propose_eviction(
-        items, saving_for=lambda _: 100, current_tokens=1000, target_tokens=500, reason="auto"
-    )
+    record = propose_eviction(items, saving_for=lambda _: 100, current_tokens=1000, target_tokens=500, reason="auto")
     assert record is None
 
 
@@ -29,13 +27,9 @@ def test_propose_stops_at_target_oldest_first():
         ("tool", _observation(BIG_TEXT, tool_call_id="c2")),
         ("tool", _observation(BIG_TEXT, tool_call_id="c3")),
     )
-    record = propose_eviction(
-        items, saving_for=lambda _: 300, current_tokens=1000, target_tokens=500, reason="auto"
-    )
+    record = propose_eviction(items, saving_for=lambda _: 300, current_tokens=1000, target_tokens=500, reason="auto")
     # 300*2 = 600 → 1000-600=400 <= 500,floor 落在第二条
-    assert record == EvictionRecord(
-        floor_item_id=items[1].id, reason="auto", evicted_count=2, tokens_saved=600
-    )
+    assert record == EvictionRecord(floor_item_id=items[1].id, reason="auto", evicted_count=2, tokens_saved=600)
 
 
 def test_propose_respects_exempt_boundary():
@@ -52,9 +46,7 @@ def test_propose_respects_exempt_boundary():
         exempt_from_index=1,  # 下标 1 起豁免(边界由调用方按尾部窗口计算)
         reason="auto",
     )
-    assert record == EvictionRecord(
-        floor_item_id=items[0].id, reason="auto", evicted_count=1, tokens_saved=10
-    )
+    assert record == EvictionRecord(floor_item_id=items[0].id, reason="auto", evicted_count=1, tokens_saved=10)
 
 
 def test_exempt_tail_boundary_includes_straddler():
@@ -97,12 +89,8 @@ def test_propose_unreachable_target_evicts_all_candidates():
         ("tool", _observation(BIG_TEXT, tool_call_id="c1")),
         ("tool", _observation(BIG_TEXT, tool_call_id="c2")),
     )
-    record = propose_eviction(
-        items, saving_for=lambda _: 10, current_tokens=10000, target_tokens=100, reason="manual"
-    )
-    assert record == EvictionRecord(
-        floor_item_id=items[1].id, reason="manual", evicted_count=2, tokens_saved=20
-    )
+    record = propose_eviction(items, saving_for=lambda _: 10, current_tokens=10000, target_tokens=100, reason="manual")
+    assert record == EvictionRecord(floor_item_id=items[1].id, reason="manual", evicted_count=2, tokens_saved=20)
 
 
 def test_propose_on_applied_view_moves_floor_monotonically():
@@ -118,8 +106,6 @@ def test_propose_on_applied_view_moves_floor_monotonically():
     first = EvictionRecord(floor_item_id=items[0].id, reason="auto", evicted_count=1, tokens_saved=10)
     store.append_eviction(first.to_content())
     applied = apply_evictions(list(store.items()))
-    second = propose_eviction(
-        applied, saving_for=lambda _: 10, current_tokens=1000, target_tokens=0, reason="auto"
-    )
+    second = propose_eviction(applied, saving_for=lambda _: 10, current_tokens=1000, target_tokens=0, reason="auto")
     assert second is not None
     assert second.floor_item_id == items[1].id

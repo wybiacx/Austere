@@ -132,9 +132,7 @@ class SubagentTaskRegistry:
         )
         # _run 的 CancelledError 分支只覆盖已开始执行的任务;还没轮到首次
         # 调度就被取消的任务(spawn 后立即 close/clear)由这个兜底对账。
-        record.handle.add_done_callback(
-            lambda _handle, record=record: self._mark_killed_if_unfinished(record)
-        )
+        record.handle.add_done_callback(lambda _handle, record=record: self._mark_killed_if_unfinished(record))
         self.tasks[record.task_id] = record
         self._emit_progress(record, "spawned", f"spawned: {task_brief}")
         return record.task_id
@@ -167,9 +165,7 @@ class SubagentTaskRegistry:
                 self._output_store.write_text(record.owner_run_id, record.task_id, outcome_to_text(outcome))
             except Exception:
                 # reminder builder 会因文件缺失退化为内联更多正文,通知照发。
-                logger.warning(
-                    "failed to persist subagent answer for task %s", record.task_id, exc_info=True
-                )
+                logger.warning("failed to persist subagent answer for task %s", record.task_id, exc_info=True)
         record.outcome = outcome
         record.status = "completed"
         if record.notified:
@@ -185,11 +181,13 @@ class SubagentTaskRegistry:
         listener = self._completion_listener
         if listener is not None:
             try:
-                listener(SubagentTaskCompletion(
-                    task_id=record.task_id,
-                    task_brief=record.task_brief,
-                    outcome=outcome,
-                ))
+                listener(
+                    SubagentTaskCompletion(
+                        task_id=record.task_id,
+                        task_brief=record.task_brief,
+                        outcome=outcome,
+                    )
+                )
             except Exception:
                 logger.debug("subagent completion listener failed", exc_info=True)
 
@@ -207,11 +205,13 @@ class SubagentTaskRegistry:
                 continue
             if record.owner_run_id and record.owner_run_id != run_id:
                 continue
-            pending.append(SubagentTaskCompletion(
-                task_id=record.task_id,
-                task_brief=record.task_brief,
-                outcome=record.outcome,
-            ))
+            pending.append(
+                SubagentTaskCompletion(
+                    task_id=record.task_id,
+                    task_brief=record.task_brief,
+                    outcome=record.outcome,
+                )
+            )
         return tuple(pending)
 
     def mark_notified(self, task_ids: Iterable[str]) -> None:
@@ -353,9 +353,7 @@ class SubagentTaskRegistry:
         if self._output_store.exists(record.owner_run_id, f"{record.task_id}.md"):
             return True
         try:
-            self._output_store.write_text(
-                record.owner_run_id, record.task_id, outcome_to_text(record.outcome)
-            )
+            self._output_store.write_text(record.owner_run_id, record.task_id, outcome_to_text(record.outcome))
         except Exception:
             logger.warning(
                 "failed to persist subagent answer for task %s at run switch",
@@ -424,11 +422,7 @@ class SubagentTaskRegistry:
     # -- internals -----------------------------------------------------------
 
     def _prune_terminal_records(self) -> None:
-        terminal = [
-            task_id
-            for task_id, record in self.tasks.items()
-            if record.status != "running" and record.notified
-        ]
+        terminal = [task_id for task_id, record in self.tasks.items() if record.status != "running" and record.notified]
         for task_id in terminal[: max(0, len(terminal) - _MAX_TERMINAL_RECORDS)]:
             del self.tasks[task_id]
 
@@ -467,5 +461,3 @@ class SubagentTaskRegistry:
         except Exception:
             # 前端缺陷绝不能打断子 run 的 on_event 链。
             logger.debug("subagent progress listener failed", exc_info=True)
-
-

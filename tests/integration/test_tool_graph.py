@@ -48,6 +48,7 @@ class ToolThenFinalLLM:
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
+
 class RawToolCallLLM:
     def __init__(self, tool_name: str, raw_args: str):
         self.calls = 0
@@ -64,6 +65,7 @@ class RawToolCallLLM:
         yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=self.tool_name)
         yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=self.raw_args)
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
 
 class TwoToolThenFinalLLM:
     def __init__(self):
@@ -85,6 +87,7 @@ class TwoToolThenFinalLLM:
             assert any(message.role == "tool" and "skipped" in llm_text(message) for message in messages)
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
 
 class PreflightErrorBatchLLM:
     def __init__(self):
@@ -108,6 +111,7 @@ class PreflightErrorBatchLLM:
             assert any(message.role == "tool" and llm_text(message) == "after" for message in messages)
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
 
 @pytest.mark.asyncio
 async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
@@ -148,6 +152,7 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
     assert EventKind.POLICY_DECIDED in {event.kind for event in events}
     assert EventKind.TOOL_DENIED in {event.kind for event in events}
 
+
 @pytest.mark.asyncio
 async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     history = HistoryStore()
@@ -169,6 +174,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     )
 
     assert seen_before_callback == {"approval_required": True}
+
 
 @pytest.mark.asyncio
 async def test_m2_preflight_invalid_returns_error_observation_without_stopping_batch():
@@ -238,6 +244,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
     assert approvals == []
     assert run.state.current_node == "human"
 
+
 @pytest.mark.asyncio
 async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node():
     history = HistoryStore()
@@ -256,6 +263,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
     observation = run.state.steps[-1].output.tool_observations[0]
     assert observation.result.status == "denied"
     assert observation.result.text == "User denied execution of tool 'bash'."
+
 
 @pytest.mark.asyncio
 async def test_m2_approval_feedback_does_not_force_graph_to_continue():
@@ -281,6 +289,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
     observation = run.state.steps[-1].output.tool_observations[0]
     assert "Explain this to the user" in observation.result.text
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -332,6 +341,7 @@ async def test_m2_tool_approval_cancel_routes_directly_to_human(tool_name, polic
     assert observation.result.status == "denied"
     assert BASH_APPROVAL_CANCEL_REASON in observation.result.text
 
+
 @pytest.mark.asyncio
 async def test_m2_policy_deny_does_not_request_approval_and_replans():
     history = HistoryStore()
@@ -362,6 +372,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
     observation = run.state.steps[2].output.tool_observations[0]
     assert observation.result.status == "denied"
 
+
 @pytest.mark.asyncio
 async def test_m2_policy_deny_can_stop_graph():
     history = HistoryStore()
@@ -386,6 +397,7 @@ async def test_m2_policy_deny_can_stop_graph():
 
     assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
 
+
 @pytest.mark.asyncio
 async def test_m2_invalid_json_tool_call_emits_failure_event():
     history = HistoryStore()
@@ -405,6 +417,7 @@ async def test_m2_invalid_json_tool_call_emits_failure_event():
     observation = run.state.steps[2].output.tool_observations[0]
     assert observation.result.status == "error"
     assert "Invalid JSON" in observation.result.text
+
 
 @pytest.mark.asyncio
 async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():

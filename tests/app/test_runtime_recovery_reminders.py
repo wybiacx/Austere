@@ -42,6 +42,7 @@ def test_interrupt_reminder_explains_canceled_tool_calls(tmp_path):
     runtime.begin_turn("again")
     assert not list(runtime.history.items())[-1].metadata.runtime_reminder
 
+
 def test_interrupt_reminder_fires_for_mid_text_stop_without_pending_calls(tmp_path):
     from austere.core.runtime.interrupts import InterruptStateKey
 
@@ -55,6 +56,7 @@ def test_interrupt_reminder_fires_for_mid_text_stop_without_pending_calls(tmp_pa
     text = llm_text(last.content)
     assert "user requested stop" in text
     assert "canceled" not in text
+
 
 def _crash_runtime(tmp_path, run_id: str, setup_journal, *, pending=None, current_node=None) -> AgentRuntimeV2:
     from austere.core.persistence import SQLiteRunStore, SQLiteToolInvocationJournal, snapshot_run
@@ -82,6 +84,7 @@ def _crash_runtime(tmp_path, run_id: str, setup_journal, *, pending=None, curren
     runtime.load_run(run_id)
     return runtime
 
+
 def _journal_record(run_id: str, tool_name: str, arguments: dict):
     from austere.core.tools.contracts.provider import RiskLevel
     from austere.core.tools.flow.journal import ToolInvocationRecord
@@ -98,6 +101,7 @@ def _journal_record(run_id: str, tool_name: str, arguments: dict):
         risk=RiskLevel.SAFE,
         provider="local",
     )
+
 
 def test_recovery_reminder_lands_in_history_at_load_when_batch_closed(tmp_path):
     # No pending calls survive the reconcile, so the reminder is appended at
@@ -119,6 +123,7 @@ def test_recovery_reminder_lands_in_history_at_load_when_batch_closed(tmp_path):
     # Nothing left stashed: the next turn adds no second copy.
     runtime.begin_turn("continue")
     assert not list(runtime.history.items())[-1].metadata.runtime_reminder
+
 
 def test_recovery_reminder_survives_repeat_load_of_stale_snapshot(tmp_path):
     def setup(journal):
@@ -158,6 +163,7 @@ def test_recovery_reminder_survives_repeat_load_of_stale_snapshot(tmp_path):
     # restored results.
     assert "restored from the invocation journal" not in text
 
+
 def test_recovery_reminder_mentions_restored_results(tmp_path):
     def setup(journal):
         journal.record_planned(_journal_record("run_restored", "read_file", {"file_path": "a.py"}))
@@ -173,6 +179,7 @@ def test_recovery_reminder_mentions_restored_results(tmp_path):
     text = llm_text(list(runtime.history.items())[-1].content)
     assert "1 tool result was restored from the invocation journal" in text
     assert "unknown outcome" not in text
+
 
 @pytest.mark.asyncio
 async def test_recovery_reminder_rides_tool_channel_when_batch_still_open(tmp_path):
@@ -233,6 +240,7 @@ async def test_recovery_reminder_rides_tool_channel_when_batch_still_open(tmp_pa
     runtime.begin_turn("go on")
     assert not list(runtime.history.items())[-1].metadata.runtime_reminder
 
+
 def test_recovery_notice_does_not_leak_across_loads(tmp_path):
     from austere.core.persistence import snapshot_run
     from austere.core.runtime.run import Run
@@ -259,6 +267,7 @@ def test_recovery_notice_does_not_leak_across_loads(tmp_path):
     runtime.begin_turn("hello")
     assert all(not item.metadata.runtime_reminder for item in runtime.history.items())
 
+
 def test_rollback_resets_turn_notices(tmp_path):
     from austere.core.tools.contracts.call import ToolCall
 
@@ -277,6 +286,7 @@ def test_rollback_resets_turn_notices(tmp_path):
 
     runtime.begin_turn("after rollback")
     assert all(not item.metadata.runtime_reminder for item in runtime.history.items())
+
 
 def test_interrupt_notice_does_not_leak_across_loads(tmp_path):
     from austere.core.persistence import snapshot_run

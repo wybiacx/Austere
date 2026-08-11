@@ -45,15 +45,9 @@ from austere.core.tools.providers.composite import CompositeToolProvider  # noqa
 from austere.core.tools.providers.filtered import ToolSelection  # noqa: E402
 from austere.core.tools.providers.local import LocalToolProvider  # noqa: E402
 
-DEFAULT_TASK = (
-    "找出 Austere 仓库中所有做路径解析/校验/越界检查的位置，"
-    "回流 file:line + 一句话职责说明"
-)
+DEFAULT_TASK = "找出 Austere 仓库中所有做路径解析/校验/越界检查的位置，回流 file:line + 一句话职责说明"
 
-SHARED_RULES = (
-    "\n\n要求：只做只读探索，不修改任何文件。"
-    "最终答案给出 file:line 锚点清单，每项附一句话职责说明。"
-)
+SHARED_RULES = "\n\n要求：只做只读探索，不修改任何文件。最终答案给出 file:line 锚点清单，每项附一句话职责说明。"
 
 DELEGATE_RULES = (
     "\n\n执行方式（必须遵守）：不要自己调用 read_file/grep/rg/find_files/list_directory "
@@ -158,9 +152,7 @@ def make_spawn_explorer_provider(args, records: list[SubAgentRecord]) -> LocalTo
                 workspace=REPO_ROOT,
                 provider=sub_provider,
                 model=sub_model,
-                tool_selection=ToolSelection(
-                    allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})
-                ),
+                tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})),
                 run_store="memory",
                 approval="manual",
                 max_steps=args.sub_max_steps,
@@ -210,8 +202,7 @@ def make_spawn_explorer_provider(args, records: list[SubAgentRecord]) -> LocalTo
 def inject_spawn_explorer(runtime, provider: LocalToolProvider) -> None:
     composite = runtime.provider
     assert isinstance(composite, CompositeToolProvider), (
-        "expected bare CompositeToolProvider (tool_selection must be None); got "
-        + type(composite).__name__
+        "expected bare CompositeToolProvider (tool_selection must be None); got " + type(composite).__name__
     )
     assert "spawn_explorer" not in composite._tool_map
     composite.providers.append(provider)
@@ -240,9 +231,7 @@ async def run_once(label: str, prompt: str, args, *, inject: bool) -> RunReport:
     status, answer, tool_counts = "exception", "", {}
     t0 = time.perf_counter()
     try:
-        run = await run_react_v2(
-            runtime, prompt, on_event=make_event_printer(label), interactions=port
-        )
+        run = await run_react_v2(runtime, prompt, on_event=make_event_printer(label), interactions=port)
         sdk = result_from_run(run)
         status, answer = sdk.status, sdk.answer
         tool_counts = dict(Counter(call.name for call in sdk.tool_calls))
@@ -302,13 +291,8 @@ def print_report(reports: list[RunReport]) -> None:
                 f"main context (last_reported_prompt): {s_ctx} -> {d_ctx} "
                 f"(saved {s_ctx - d_ctx}, {(s_ctx - d_ctx) / s_ctx:.0%})"
             )
-        print(
-            f"main context est (next turn): "
-            f"{solo.stats.context_tokens} -> {delegate.stats.context_tokens}"
-        )
-        d_combined = delegate.stats.total_tokens + sum(
-            s.total_tokens for s in delegate.sub_records
-        )
+        print(f"main context est (next turn): {solo.stats.context_tokens} -> {delegate.stats.context_tokens}")
+        d_combined = delegate.stats.total_tokens + sum(s.total_tokens for s in delegate.sub_records)
         print(
             f"total tokens: solo={solo.stats.total_tokens} "
             f"delegate_combined={d_combined} "
@@ -317,10 +301,7 @@ def print_report(reports: list[RunReport]) -> None:
             else "total tokens: solo=0 (?)"
         )
         sub_wall = sum(s.wall_s for s in delegate.sub_records)
-        print(
-            f"wall: solo={solo.wall_s:.1f}s delegate={delegate.wall_s:.1f}s "
-            f"(sub share {sub_wall:.1f}s)"
-        )
+        print(f"wall: solo={solo.wall_s:.1f}s delegate={delegate.wall_s:.1f}s (sub share {sub_wall:.1f}s)")
         print(
             "note: 同进程连跑两轮时 provider prompt cache 可能压低第二轮成本，"
             "看 cache 列；需要干净成本数字用 --mode solo / --mode delegate 分进程跑。"

@@ -82,9 +82,7 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))
     if config.subagent_executor is not None:
-        providers.append(
-            build_subagent_provider(config.subagent_executor, registry=config.subagent_registry)
-        )
+        providers.append(build_subagent_provider(config.subagent_executor, registry=config.subagent_registry))
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:

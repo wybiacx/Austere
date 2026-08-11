@@ -22,6 +22,7 @@ from tests.helpers.tool_policies import _approval_policy
 def _journal_statuses(journal: InMemoryToolInvocationJournal, invocation_id: str) -> list[ToolInvocationStatus]:
     return [status for status, _payload in journal.events[invocation_id]]
 
+
 @pytest.mark.asyncio
 async def test_m2_tool_journal_records_successful_invocation_lifecycle():
     journal = InMemoryToolInvocationJournal()
@@ -42,6 +43,7 @@ async def test_m2_tool_journal_records_successful_invocation_lifecycle():
         ToolInvocationStatus.STARTED,
         ToolInvocationStatus.COMPLETED,
     ]
+
 
 @pytest.mark.asyncio
 async def test_m2_tool_journal_records_policy_deny_without_started():
@@ -72,6 +74,7 @@ async def test_m2_tool_journal_records_policy_deny_without_started():
         ToolInvocationStatus.POLICY_DECIDED,
         ToolInvocationStatus.DENIED,
     ]
+
 
 @pytest.mark.asyncio
 async def test_m2_tool_journal_records_approval_approve_and_deny_paths():
@@ -128,6 +131,7 @@ async def test_m2_tool_journal_records_approval_approve_and_deny_paths():
         ToolInvocationStatus.DENIED,
     ]
 
+
 @pytest.mark.asyncio
 async def test_m2_tool_journal_records_provider_exception_as_failed():
     provider = LocalToolProvider()
@@ -160,6 +164,7 @@ async def test_m2_tool_journal_records_provider_exception_as_failed():
         ToolInvocationStatus.FAILED,
     ]
     assert journal.get(invocation_id).policy.decision == PolicyDecision.ALLOW
+
 
 @pytest.mark.asyncio
 async def test_m2_tool_journal_does_not_start_invalid_json_arguments():

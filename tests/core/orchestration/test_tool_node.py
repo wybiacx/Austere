@@ -83,6 +83,7 @@ async def test_tool_node_user_stop_preserves_completed_and_cancels_pending_tools
     assert result.tool_observations[1].result.termination is not None
     assert result.tool_observations[1].result.termination.reason == InterruptReason.USER_STOP.value
 
+
 @pytest.mark.asyncio
 async def test_tool_node_started_event_includes_display_arguments(tmp_path):
     output_path = str(tmp_path / "output.txt")

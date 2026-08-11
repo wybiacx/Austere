@@ -32,6 +32,7 @@ def _append_tool_result_text(runtime, tool_name: str, text: str) -> None:
         )
     )
 
+
 def test_lost_subagent_notice_lists_orphans_and_survivors(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -43,9 +44,7 @@ def test_lost_subagent_notice_lists_orphans_and_survivors(tmp_path, monkeypatch)
     runtime._stash_lost_subagent_notice()
     runtime.begin_turn("hello")
 
-    notice = "\n".join(
-        llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder
-    )
+    notice = "\n".join(llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder)
     assert "did not survive the session restart" in notice
     assert "subagent task 'aaaabbbbcccc' was lost by a restart, but its completed" in notice
     assert "austere://subagent/aaaabbbbcccc.md" in notice
@@ -54,6 +53,7 @@ def test_lost_subagent_notice_lists_orphans_and_survivors(tmp_path, monkeypatch)
     # One-shot: drained.
     runtime.begin_turn("again")
     assert "did not survive" not in llm_text(list(runtime.history.items())[-1].content)
+
 
 def test_lost_subagent_scan_treats_all_markers_as_resolution(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -71,6 +71,7 @@ def test_lost_subagent_scan_treats_all_markers_as_resolution(tmp_path, monkeypat
 
     # finished / killed / prior lost-notice all count as resolved: no orphans.
     assert runtime._lost_subagent_notice is None
+
 
 def test_lost_subagent_scan_ignores_markers_from_foreign_sources(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -96,6 +97,7 @@ def test_lost_subagent_scan_ignores_markers_from_foreign_sources(tmp_path, monke
     runtime._stash_lost_subagent_notice()
 
     assert runtime._lost_subagent_notice is None
+
 
 def test_load_run_keeps_live_tasks_out_of_lost_notice(tmp_path, monkeypatch):
     from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry, _SubagentTask
@@ -129,6 +131,7 @@ def test_load_run_keeps_live_tasks_out_of_lost_notice(tmp_path, monkeypatch):
     assert runtime._lost_subagent_notice is None
     assert registry.tasks["aaaabbbbcccc"].status == "running"
     assert registry.pending_completion_notifications(runtime.run.id)
+
 
 @pytest.mark.asyncio
 async def test_load_run_finalizes_other_runs_tasks(tmp_path, monkeypatch):
@@ -172,6 +175,7 @@ async def test_load_run_finalizes_other_runs_tasks(tmp_path, monkeypatch):
         await registry.tasks[running].handle
     await asyncio.sleep(0)  # pre-start cancels settle via the done callback
     assert registry.tasks[running].status == "killed"
+
 
 def test_clear_history_sheds_undrained_completions(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)

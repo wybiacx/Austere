@@ -115,6 +115,7 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
     assert call_completed.payload["output"]["persisted"]["uri"] == full_uri
     assert call_completed.payload["output"]["persisted"]["path"] == full_path
 
+
 @pytest.mark.asyncio
 async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_path, monkeypatch):
     full_content = "\n".join(f"line {index:03d} {'z' * 20}" for index in range(1, 40))
@@ -206,6 +207,7 @@ async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_p
     expected_line = full_content.splitlines()[output.truncation.continue_read_offset - 1]
     assert expected_line in read_result.text
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
 async def test_executor_persists_long_background_output_chunk_without_status_header(tmp_path, tool_name):
@@ -274,6 +276,7 @@ async def test_executor_persists_long_background_output_chunk_without_status_hea
     assert record.result is not None
     assert record.result.data is None
     assert record.result.output.full_text is None
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])

@@ -28,6 +28,7 @@ def test_tool_output_resource_resolver_validates_and_resolves_current_run(tmp_pa
     assert resolver.display_uri_for_path(stored.path) == stored.uri
     assert resolver.resolve("austere://tool-output/a..b.txt", ResourceCapability.READ_TEXT).path == dotted
 
+
 @pytest.mark.parametrize(
     "uri",
     [
@@ -51,6 +52,7 @@ def test_tool_output_resource_resolver_rejects_invalid_file_reads(tmp_path, uri)
     with pytest.raises(ResourceError):
         resolver.resolve(uri, ResourceCapability.READ_TEXT)
 
+
 def test_plan_resource_resolver_resolves_readonly_named_plans(tmp_path):
     plan_store = PlanFileStore(tmp_path / "runs")
     current_run = {"id": "run_resources"}
@@ -72,6 +74,7 @@ def test_plan_resource_resolver_resolves_readonly_named_plans(tmp_path):
     assert root.path == plan_store.plan_dir(current_run["id"])
     assert root.readonly is True
     assert resolver.display_uri_for_path(first) == "austere://plans/plan-refactor.md"
+
 
 @pytest.mark.parametrize(
     "uri, capability",
@@ -99,6 +102,7 @@ def test_plan_resource_resolver_rejects_invalid_names_and_writes(tmp_path, uri, 
     with pytest.raises(ResourceError):
         resolver.resolve(uri, capability)
 
+
 def test_memory_resource_resolver_validates_and_resolves_markdown_resources(tmp_path):
     memory_root = tmp_path / "memory"
     resolver = AustereResourceResolver.for_runtime(
@@ -117,6 +121,7 @@ def test_memory_resource_resolver_validates_and_resolves_markdown_resources(tmp_
     assert project_file.readonly is False
     assert resolver.display_uri_for_path(project_file.path) == "austere://memory/projects/project123/facts.md"
 
+
 def test_memory_resource_resolver_rejects_other_project_ids(tmp_path):
     resolver = AustereResourceResolver.for_runtime(
         tool_output_store=ToolOutputStore(tmp_path / "runs"),
@@ -131,6 +136,7 @@ def test_memory_resource_resolver_rejects_other_project_ids(tmp_path):
     global_file = resolver.resolve("austere://memory/global/preferences.md", ResourceCapability.WRITE_TEXT)
     assert global_file.path == tmp_path / "memory" / "global" / "preferences.md"
 
+
 @pytest.mark.parametrize("uri", ["austere://memory/projects", "austere://memory/projects/"])
 def test_memory_resource_resolver_rejects_projects_root(tmp_path, uri):
     resolver = AustereResourceResolver.for_runtime(
@@ -142,6 +148,7 @@ def test_memory_resource_resolver_rejects_projects_root(tmp_path, uri):
 
     with pytest.raises(ResourceError, match="projects root is not accessible"):
         resolver.resolve(uri, ResourceCapability.LIST)
+
 
 def test_memory_resource_resolver_rejects_root_search_but_allows_scoped_search(tmp_path):
     resolver = AustereResourceResolver.for_runtime(
@@ -161,6 +168,7 @@ def test_memory_resource_resolver_rejects_root_search_but_allows_scoped_search(t
     assert project.path == tmp_path / "memory" / "projects" / "project123"
     assert global_dir.path == tmp_path / "memory" / "global"
 
+
 def test_project_index_path_for_memory_uri_path_uses_uri_not_parent_directory_names(tmp_path):
     memory_root = tmp_path / "projects" / "memory"
     facts = memory_root / "projects" / "project123" / "nested" / "facts.md"
@@ -172,10 +180,8 @@ def test_project_index_path_for_memory_uri_path_uses_uri_not_parent_directory_na
         )
         == memory_root / "projects" / "project123" / "index.md"
     )
-    assert (
-        project_index_path_for_memory_uri_path(facts, "austere://memory/global/preferences.md")
-        is None
-    )
+    assert project_index_path_for_memory_uri_path(facts, "austere://memory/global/preferences.md") is None
+
 
 @pytest.mark.parametrize(
     "uri",
@@ -198,6 +204,7 @@ def test_memory_resource_resolver_rejects_invalid_paths(tmp_path, uri):
 
     with pytest.raises(ResourceError):
         resolver.resolve(uri, ResourceCapability.READ_TEXT)
+
 
 def test_memory_resource_resolver_rejects_symlink_escape(tmp_path):
     memory_root = tmp_path / "memory"

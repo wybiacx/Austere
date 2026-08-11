@@ -132,9 +132,7 @@ async def test_other_keys_disarm_the_exit_confirmation(key):
     ctrl_c.handler(_ctrl_c_event())
     assert controller._exit_confirm_active is True
 
-    _bindings(controller)[key].handler(
-        SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None, is_running=False))
-    )
+    _bindings(controller)[key].handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None, is_running=False)))
 
     assert controller._exit_confirm_active is False
     exited: list[dict] = []
@@ -151,9 +149,7 @@ async def test_failed_paste_still_disarms_the_exit_confirmation(monkeypatch):
     _patch_clipboard(monkeypatch, ClipboardContent(kind="empty"))
     _bindings(controller)[("c-c",)].handler(_ctrl_c_event())
 
-    await _bindings(controller)[("c-v",)].handler(
-        SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
-    )
+    await _bindings(controller)[("c-v",)].handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
 
     assert controller._buffer.text == ""  # nothing pasted
     assert controller._exit_confirm_active is False

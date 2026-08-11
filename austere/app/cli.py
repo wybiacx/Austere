@@ -262,6 +262,7 @@ async def _run(
         model=model,
     )
     llm_config = resolve_config(provider, model, settings=settings)
+
     # Deferred: resolved inside the reviewer's lazy factory so a missing
     # reviewer API key never blocks startup — it degrades to "safety review
     # unavailable" when a command review actually runs.

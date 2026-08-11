@@ -101,6 +101,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "Absolute path" in list_directory_path
     assert "directory" in list_directory_path
 
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX bash schema test")
 def test_first_party_sandbox_provider_exposes_bash_escape_schema(monkeypatch, tmp_path):
     import austere.core.tools.implementations.shell.posix as bash_server
@@ -108,9 +109,7 @@ def test_first_party_sandbox_provider_exposes_bash_escape_schema(monkeypatch, tm
     # Provider construction only checks that a backend exists; this test inspects
     # the schema and never executes a command through the placeholder.
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", object())
-    provider = build_first_party_provider(
-        FirstPartyToolConfig(tool_mode="sandbox", workspace=[str(tmp_path)])
-    )
+    provider = build_first_party_provider(FirstPartyToolConfig(tool_mode="sandbox", workspace=[str(tmp_path)]))
     bash_definition = next(definition for definition in provider.list() if definition.name == "bash")
 
     sandbox = bash_definition.schema["properties"]["sandbox"]
@@ -122,6 +121,7 @@ def test_first_party_sandbox_provider_exposes_bash_escape_schema(monkeypatch, tm
     assert "sandbox-compatible alternative" in sandbox["description"]
     assert "user explicitly asked" not in sandbox["description"]
     assert "never set it on your own initiative" not in sandbox["description"]
+
 
 @pytest.mark.asyncio
 async def test_first_party_filesystem_providers_keep_independent_workspaces(tmp_path):

@@ -38,6 +38,7 @@ class SlowStreamingLLM:
         self.started.set()
         await asyncio.sleep(30)
 
+
 class SlowNoTextLLM:
     def __init__(self):
         self.started = asyncio.Event()
@@ -48,15 +49,18 @@ class SlowNoTextLLM:
         if False:
             yield StreamChunk(delta_type="done")
 
+
 class InterruptedStreamLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
         yield StreamChunk(delta_type="text", text="partial")
         raise LLMStreamInterrupted("peer closed connection without sending complete message body")
 
+
 class RawTransportInterruptedStreamLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
         yield StreamChunk(delta_type="text", text="partial")
         raise ssl.SSLError("record layer failure")
+
 
 class MidStreamFailThenSuccessLLM:
     def __init__(self, exc: Exception):
@@ -71,6 +75,7 @@ class MidStreamFailThenSuccessLLM:
         yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
+
 class MidStreamNonRetryableLLM:
     def __init__(self):
         self.calls = 0
@@ -80,11 +85,13 @@ class MidStreamNonRetryableLLM:
         yield StreamChunk(delta_type="text", text="partial")
         raise StatusCodeError(400)
 
+
 class ConnectFailingLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
         raise RuntimeError("connect failed")
         if False:
             yield StreamChunk(delta_type="done")
+
 
 class RetryThenSuccessLLM:
     def __init__(self, *failures: Exception):
@@ -98,6 +105,7 @@ class RetryThenSuccessLLM:
         yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
+
 class AlwaysFailingLLM:
     def __init__(self, exc: Exception):
         self.exc = exc
@@ -109,10 +117,12 @@ class AlwaysFailingLLM:
         if False:
             yield StreamChunk(delta_type="done")
 
+
 class StatusCodeError(RuntimeError):
     def __init__(self, status_code: int):
         self.status_code = status_code
         super().__init__(f"HTTP {status_code}")
+
 
 async def _llm_node_context(runtime: AgentRuntimeV2, events: list[tuple[EventKind, dict]] | None = None) -> NodeContext:
     def emit(kind: EventKind, payload: dict) -> None:
@@ -128,6 +138,7 @@ async def _llm_node_context(runtime: AgentRuntimeV2, events: list[tuple[EventKin
         node_id="llm",
         emit=emit,
     )
+
 
 @pytest.mark.asyncio
 async def test_llm_node_user_stop_suppresses_partial_message():
@@ -167,6 +178,7 @@ async def test_llm_node_user_stop_suppresses_partial_message():
     }
     assert result.output_text == "partial"
 
+
 @pytest.mark.asyncio
 async def test_llm_node_user_stop_without_text_records_interruption_message():
     runtime = _make_runtime()
@@ -203,6 +215,7 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
     }
     assert result.output_text == ""
 
+
 @pytest.mark.asyncio
 async def test_llm_node_reasoning_only_response_does_not_persist_empty_assistant_message():
     runtime = _make_runtime()
@@ -222,6 +235,7 @@ async def test_llm_node_reasoning_only_response_does_not_persist_empty_assistant
     assert result.llm_messages == []
     assert result.reasoning == "hidden plan"
     assert result.output_text == ""
+
 
 @pytest.mark.asyncio
 async def test_llm_node_preserves_done_chunk_reasoning_metadata_for_details_only_stream():
@@ -251,6 +265,7 @@ async def test_llm_node_preserves_done_chunk_reasoning_metadata_for_details_only
         "role": "assistant",
         "content": "answer",
     }
+
 
 @pytest.mark.asyncio
 async def test_llm_node_stream_interrupt_records_partial_message_instead_of_failing():
@@ -290,6 +305,7 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
         }
     ]
 
+
 @pytest.mark.asyncio
 async def test_llm_node_mid_stream_retryable_error_discards_partial_and_restreams(monkeypatch):
     async def no_sleep(_delay):
@@ -312,6 +328,7 @@ async def test_llm_node_mid_stream_retryable_error_discards_partial_and_restream
     assert [payload["phase"] for payload in retry_events] == ["mid_stream_after_delta"]
     assert [kind for kind, _payload in events].count(EventKind.LLM_STREAM_INTERRUPTED) == 0
 
+
 @pytest.mark.asyncio
 async def test_llm_node_mid_stream_retry_exhaustion_pauses_with_last_partial(monkeypatch):
     async def no_sleep(_delay):
@@ -333,6 +350,7 @@ async def test_llm_node_mid_stream_retry_exhaustion_pauses_with_last_partial(mon
     assert [payload["phase"] for payload in retry_events] == ["mid_stream_after_delta"] * 9
     assert [kind for kind, _payload in events].count(EventKind.LLM_STREAM_INTERRUPTED) == 1
 
+
 @pytest.mark.asyncio
 async def test_llm_node_mid_stream_non_retryable_error_pauses_without_retry():
     runtime = _make_runtime()
@@ -348,6 +366,7 @@ async def test_llm_node_mid_stream_non_retryable_error_pauses_without_retry():
     assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
     assert "HTTP 400" in result.message_metadata[0].reason
     assert [kind for kind, _payload in events if kind == EventKind.LLM_RETRYING] == []
+
 
 @pytest.mark.asyncio
 async def test_llm_node_retries_retryable_setup_failure_before_delta(monkeypatch):
@@ -377,6 +396,7 @@ async def test_llm_node_retries_retryable_setup_failure_before_delta(monkeypatch
         }
     ]
 
+
 @pytest.mark.asyncio
 async def test_llm_node_retries_pre_delta_transport_failure(monkeypatch):
     async def no_sleep(_delay):
@@ -394,6 +414,7 @@ async def test_llm_node_retries_pre_delta_transport_failure(monkeypatch):
     assert llm.calls == 2
     assert result.output_text == "ok"
     assert [kind for kind, _payload in events].count(EventKind.LLM_RETRYING) == 1
+
 
 @pytest.mark.asyncio
 async def test_llm_node_retry_exhausted_reports_attempts(monkeypatch):
@@ -413,6 +434,7 @@ async def test_llm_node_retry_exhausted_reports_attempts(monkeypatch):
     assert llm.calls == 10
     assert [payload["attempt"] for kind, payload in events if kind == EventKind.LLM_RETRYING] == list(range(1, 10))
 
+
 @pytest.mark.asyncio
 async def test_llm_node_retry_delays_override_sets_budget():
     runtime = _make_runtime()
@@ -424,6 +446,7 @@ async def test_llm_node_retry_delays_override_sets_budget():
         await node.run(ctx)
 
     assert llm.calls == 2
+
 
 @pytest.mark.asyncio
 async def test_llm_node_does_not_retry_non_retryable_status(monkeypatch):
@@ -443,6 +466,7 @@ async def test_llm_node_does_not_retry_non_retryable_status(monkeypatch):
     assert llm.calls == 1
     assert [kind for kind, _payload in events if kind == EventKind.LLM_RETRYING] == []
 
+
 @pytest.mark.asyncio
 async def test_llm_node_preserves_stream_setup_failures_as_node_errors():
     runtime = _make_runtime()
@@ -459,6 +483,7 @@ async def test_llm_node_preserves_stream_setup_failures_as_node_errors():
 
     with pytest.raises(RuntimeError, match="connect failed"):
         await node.run(ctx)
+
 
 @pytest.mark.asyncio
 async def test_interrupted_message_metadata_is_persisted():

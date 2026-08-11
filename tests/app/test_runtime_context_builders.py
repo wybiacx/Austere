@@ -49,11 +49,13 @@ def _guidance_probe_provider(*, skip: frozenset[str] = frozenset()) -> LocalTool
         provider.register(name, f"{name} probe", {"type": "object", "properties": {}}, _noop, **kwargs)
     return provider
 
+
 class CapabilityOnlyLLM:
     capabilities = ModelCapabilities(context_window=128)
 
     async def generate_stream(self, messages, tools=None, **kwargs):
         yield StreamChunk(delta_type="done")
+
 
 def test_runtime_v2_bundle_carries_no_tool_guidance(tmp_path):
     # Tool guidance follows each surface's actual tool listing (appended in
@@ -84,6 +86,7 @@ def test_runtime_v2_bundle_carries_no_tool_guidance(tmp_path):
         )
     )
     assert "instructions.environment" in layer_names
+
 
 def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
     runtime = AgentRuntimeV2(
@@ -122,6 +125,7 @@ def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
     assert "instructions.task_tools" not in plan_names
     assert "instructions.exit_plan_mode" in plan_names
 
+
 def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
     # Capability honesty for any tool_selection embedder: a filtered-out tool
     # takes its usage guidance with it.
@@ -147,6 +151,7 @@ def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
     assert "instructions.shell_execution" not in react_names
     assert "instructions.web_tools" not in react_names
     assert "instructions.ask_user_question" not in react_names
+
 
 def test_runtime_v2_plan_and_subagent_guidance_follow_listing(tmp_path):
     # The flag-gated guidance layers (enter_plan_mode, explore) must ALSO
@@ -183,6 +188,7 @@ def test_runtime_v2_plan_and_subagent_guidance_follow_listing(tmp_path):
     assert "instructions.plan_mode_tool" not in denied
     assert "instructions.subagent_tool" not in denied
 
+
 def test_runtime_v2_read_only_selection_drops_shell_environment_facts(tmp_path):
     # A selection without RUNS_CODE cannot list bash/shell, so the environment
     # layer must not describe a shell environment (capability honesty for any
@@ -205,6 +211,7 @@ def test_runtime_v2_read_only_selection_drops_shell_environment_facts(tmp_path):
     assert "workspace paths:" not in rendered
     assert "Commands start at the workspace root" not in rendered
 
+
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={
@@ -225,6 +232,7 @@ def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     assert "external MCP: disabled" in rendered
     assert "shell env: minimal" in rendered
     assert "shell env allowlist additions: PATH" in rendered
+
 
 @pytest.mark.asyncio
 async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch, tmp_path):
@@ -247,6 +255,7 @@ async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch,
     finally:
         await runtime.close()
 
+
 def test_runtime_exposes_skill_roots_as_readonly(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={
@@ -266,6 +275,7 @@ def test_runtime_exposes_skill_roots_as_readonly(tmp_path):
     # bundled files that live outside the workspace.
     assert str(builtin_skills_root()) in roots
     assert str(runtime._skills_root_path()) in roots
+
 
 @pytest.mark.asyncio
 async def test_context_builder_replays_historical_image_attachments(tmp_path):

@@ -36,16 +36,12 @@ SUBAGENT_TOOL_SCHEMA = {
         "task": {
             "type": "string",
             "description": (
-                "Complete, self-contained exploration task (paths, names, "
-                "constraints, what is out of scope)."
+                "Complete, self-contained exploration task (paths, names, constraints, what is out of scope)."
             ),
         },
         "expected_output": {
             "type": "string",
-            "description": (
-                "Output contract: the structure and granularity the subagent's "
-                "answer must follow."
-            ),
+            "description": ("Output contract: the structure and granularity the subagent's answer must follow."),
         },
     },
     "required": ["task", "expected_output"],
@@ -99,14 +95,12 @@ _SUBAGENT_DESCRIPTION_BASE = (
 
 # Sync-only runtimes (no background registry): the pre-background contract.
 SUBAGENT_TOOL_DESCRIPTION_SYNC = (
-    _SUBAGENT_DESCRIPTION_BASE
-    + " Progress streams while it runs; on failure or timeout you get partial "
+    _SUBAGENT_DESCRIPTION_BASE + " Progress streams while it runs; on failure or timeout you get partial "
     "findings with the failure reason."
 )
 
 SUBAGENT_TOOL_DESCRIPTION_BACKGROUND = (
-    _SUBAGENT_DESCRIPTION_BASE
-    + "\n"
+    _SUBAGENT_DESCRIPTION_BASE + "\n"
     "\n"
     "By default the subagent runs in the background: the call returns a task "
     "id immediately and you are notified automatically when it finishes — the "

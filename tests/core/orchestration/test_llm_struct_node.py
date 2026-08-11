@@ -37,8 +37,10 @@ class RecordingStructLLM:
         yield StreamChunk(delta_type="text", text='{"ok":true}')
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
+
 class PromptOnlyStructLLM(RecordingStructLLM):
     capabilities = ModelCapabilities(json_mode=False)
+
 
 class DoneMessageStructLLM:
     def __init__(
@@ -61,6 +63,7 @@ class DoneMessageStructLLM:
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path":"AGENTS.md"}')
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3}, message=self.message)
 
+
 class CancelingRouter:
     def __init__(self, state):
         self.state = state
@@ -69,6 +72,7 @@ class CancelingRouter:
         self.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
         self.state.data[InterruptStateKey.CANCEL_REASON.value] = InterruptReason.USER_STOP.value
         raise asyncio.CancelledError
+
 
 @pytest.mark.asyncio
 async def test_llm_struct_node_buffers_text_without_json_response_format():
@@ -93,6 +97,7 @@ async def test_llm_struct_node_buffers_text_without_json_response_format():
     assert result.output_text == '{"ok":true}'
     assert "response_format" not in llm.calls[0][2]
     assert [kind for kind, _payload in events if kind in {EventKind.TEXT_DELTA, EventKind.CONTENT}] == []
+
 
 @pytest.mark.asyncio
 async def test_llm_struct_node_prefers_stream_done_message_for_history_output_and_pending_tool_calls():
@@ -151,6 +156,7 @@ async def test_llm_struct_node_prefers_stream_done_message_for_history_output_an
         ("call_1", "read_file", '{"path":"FINAL.md"}')
     ]
 
+
 @pytest.mark.asyncio
 async def test_llm_struct_node_uses_done_message_tool_calls_without_stream_delta():
     runtime = _make_runtime()
@@ -204,6 +210,7 @@ async def test_llm_struct_node_uses_done_message_tool_calls_without_stream_delta
     assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
         ("call_1", "read_file", '{"path":"AGENTS.md"}')
     ]
+
 
 @pytest.mark.asyncio
 async def test_llm_struct_node_uses_done_message_arguments_over_empty_stream_delta():
@@ -259,6 +266,7 @@ async def test_llm_struct_node_uses_done_message_arguments_over_empty_stream_del
         ("call_1", "read_file", '{"path":"AGENTS.md"}')
     ]
 
+
 @pytest.mark.asyncio
 async def test_llm_struct_node_materializes_artifact_images_before_provider_call():
     runtime = _make_runtime()
@@ -291,6 +299,7 @@ async def test_llm_struct_node_materializes_artifact_images_before_provider_call
     assert image_block.source == "base64"
     assert image_block.artifact_id == artifact.id
 
+
 @pytest.mark.asyncio
 async def test_llm_struct_node_does_not_emit_structured_output_metadata_without_json_mode():
     runtime = _make_runtime()
@@ -313,6 +322,7 @@ async def test_llm_struct_node_does_not_emit_structured_output_metadata_without_
     assert result.output_text == '{"ok":true}'
     assert "response_format" not in llm.calls[0][2]
     assert result.message_metadata == {}
+
 
 @pytest.mark.asyncio
 async def test_llm_struct_node_user_stop_during_acquire_does_not_mask_cancel():
@@ -343,6 +353,7 @@ async def test_llm_struct_node_user_stop_during_acquire_does_not_mask_cancel():
         )
     }
 
+
 @pytest.mark.asyncio
 async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_assistant_message():
     runtime = _make_runtime()
@@ -365,6 +376,7 @@ async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_as
     assert result.llm_messages == []
     assert result.reasoning == "hidden plan"
     assert result.output_text == ""
+
 
 @pytest.mark.asyncio
 async def test_llm_struct_node_preserves_done_chunk_reasoning_metadata_for_details_only_stream():

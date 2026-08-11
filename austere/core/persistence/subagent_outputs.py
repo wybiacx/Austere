@@ -57,9 +57,7 @@ class SubagentOutputStore:
     """
 
     def __init__(self, runs_root: Path | str | None) -> None:
-        self._runs_root = (
-            Path(runs_root).expanduser().resolve(strict=False) if runs_root is not None else None
-        )
+        self._runs_root = Path(runs_root).expanduser().resolve(strict=False) if runs_root is not None else None
         self._fallback_root: Path | None = None
 
     def output_dir(self, run_id: str) -> Path:

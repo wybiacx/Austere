@@ -351,10 +351,7 @@ def build_tools_view(runtime: AgentRuntimeV2) -> ToolsView:
 
 def build_task_panel_view(runtime: AgentRuntimeV2) -> TaskPanelView:
     items = runtime.run.state.data.get("tasks", {}).get("items", {})
-    rows = tuple(
-        TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"])
-        for task in items.values()
-    )
+    rows = tuple(TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"]) for task in items.values())
     return TaskPanelView(rows=rows)
 
 
@@ -1033,9 +1030,7 @@ def _tool_result_payload(result) -> dict[str, Any]:
                 "column": output.truncation.column,
                 "continue_read_offset": output.truncation.continue_read_offset,
             }
-        payload["output"] = {
-            key: value for key, value in output_payload.items() if value is not None and value != ""
-        }
+        payload["output"] = {key: value for key, value in output_payload.items() if value is not None and value != ""}
     filesystem_effect = getattr(result, "filesystem_effect", None)
     if filesystem_effect is not None:
         payload["filesystem_effect"] = {

@@ -155,10 +155,7 @@ def test_m5_snapshot_drops_transient_user_stop_but_keeps_cancel_reason():
     # act on a stop it never saw. CANCEL_REASON is intentionally retained so the
     # next begin_turn() can explain unmatched pending tool calls.
     assert InterruptStateKey.USER_STOP_REQUESTED.value not in encoded["state"]["data"]
-    assert (
-        encoded["state"]["data"][InterruptStateKey.CANCEL_REASON.value]
-        == "user requested to stop the current turn"
-    )
+    assert encoded["state"]["data"][InterruptStateKey.CANCEL_REASON.value] == "user requested to stop the current turn"
     assert encoded["state"]["data"]["force_compact"] is True
 
     # Filtering happens only at the serialization boundary; the live RunState
@@ -167,10 +164,7 @@ def test_m5_snapshot_drops_transient_user_stop_but_keeps_cancel_reason():
 
     restored = restore_run(encoded)
     assert InterruptStateKey.USER_STOP_REQUESTED.value not in restored.state.data
-    assert (
-        restored.state.data[InterruptStateKey.CANCEL_REASON.value]
-        == "user requested to stop the current turn"
-    )
+    assert restored.state.data[InterruptStateKey.CANCEL_REASON.value] == "user requested to stop the current turn"
 
 
 def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():

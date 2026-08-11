@@ -59,6 +59,7 @@ async def test_executor_streams_tool_output_delta_with_invocation_identity():
     assert all(event.payload["tool_call_id"] == "call_1" for event in deltas)
     assert all(event.payload["invocation_id"] == "invocation_1" for event in deltas)
 
+
 @pytest.mark.asyncio
 async def test_executor_ignores_tool_output_delta_audit_failure():
     def streaming_tool() -> str:
@@ -89,6 +90,7 @@ async def test_executor_ignores_tool_output_delta_audit_failure():
     assert outcome.result.status == "ok"
     assert ToolAuditKind.TOOL_INVOCATION_COMPLETED in {event.kind for event in events}
     assert ToolAuditKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
+
 
 @pytest.mark.asyncio
 async def test_executor_dispatches_tool_output_delta_on_event_loop_thread():
@@ -122,6 +124,7 @@ async def test_executor_dispatches_tool_output_delta_on_event_loop_thread():
     assert outcome.result.text == "done"
     assert worker_thread_ids and worker_thread_ids[0] != loop_thread_id
     assert delta_thread_ids == [loop_thread_id]
+
 
 @pytest.mark.asyncio
 async def test_executor_drops_tool_output_delta_after_cancellation():
@@ -164,6 +167,7 @@ async def test_executor_drops_tool_output_delta_after_cancellation():
     deltas = [event for event in events if event.kind == ToolAuditKind.TOOL_OUTPUT_DELTA]
     assert [event.payload["text"] for event in deltas] == ["before\n"]
 
+
 @pytest.mark.asyncio
 async def test_executor_accepts_provider_without_optional_preview_or_preflight():
     class MinimalProvider:
@@ -188,6 +192,7 @@ async def test_executor_accepts_provider_without_optional_preview_or_preflight()
     assert outcome.result.status == "ok"
     assert outcome.result.text == "minimal:{}"
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("execution_sandboxed", "arguments", "expected"),
@@ -197,9 +202,7 @@ async def test_executor_accepts_provider_without_optional_preview_or_preflight()
         (False, {"command": "echo hi"}, False),
     ],
 )
-async def test_executor_attaches_actual_sandbox_state_to_shell_approval(
-    execution_sandboxed, arguments, expected
-):
+async def test_executor_attaches_actual_sandbox_state_to_shell_approval(execution_sandboxed, arguments, expected):
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "bash",
@@ -222,12 +225,11 @@ async def test_executor_attaches_actual_sandbox_state_to_shell_approval(
         execution_sandboxed=execution_sandboxed,
     )
 
-    await executor.execute(
-        ToolInvocation(tool_name="bash", arguments=arguments, run_id="run", node_id="tools")
-    )
+    await executor.execute(ToolInvocation(tool_name="bash", arguments=arguments, run_id="run", node_id="tools"))
 
     assert len(approvals) == 1
     assert approvals[0].execution_sandboxed is expected
+
 
 @pytest.mark.asyncio
 async def test_executor_leaves_non_first_party_sandbox_state_unknown():
@@ -250,6 +252,7 @@ async def test_executor_leaves_non_first_party_sandbox_state_unknown():
 
     assert len(approvals) == 1
     assert approvals[0].execution_sandboxed is None
+
 
 @pytest.mark.asyncio
 async def test_m2_auto_edits_approval_mode_auto_approves_filesystem_writes():
@@ -292,6 +295,7 @@ async def test_m2_auto_edits_approval_mode_auto_approves_filesystem_writes():
     policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
     assert policy_event.payload["auto_approved"] is True
     assert policy_event.payload["approval_mode"] == "auto_edits"
+
 
 @pytest.mark.asyncio
 async def test_m2_auto_edits_approval_mode_still_requires_code_execution_approval():

@@ -22,6 +22,7 @@ from tests.helpers.runtime_reminders import _append_reminder, _runtime
 def _noop_emit(kind, payload) -> None:
     return None
 
+
 @pytest.mark.asyncio
 async def test_compaction_carries_current_reminder_past_summary():
     from austere.core.agents import build_react_graph
@@ -64,6 +65,7 @@ async def test_compaction_carries_current_reminder_past_summary():
     projected = "\n".join(llm_text(message) for message in window.llm_messages)
     assert "carry-me" in projected
 
+
 def test_compaction_notice_follows_summary_and_never_duplicates():
     from austere.core.orchestration.node import NodeResult
     from austere.core.runtime.run import Run
@@ -87,6 +89,7 @@ def test_compaction_notice_follows_summary_and_never_duplicates():
     assert sum("keep-me" in text for text in texts) == 1
     assert "not a transcript" in texts[0]
 
+
 def test_summary_channel_coerces_carry_to_no_carry():
     from austere.core.orchestration.node import NodeResult
     from austere.core.runtime.run import Run
@@ -103,6 +106,7 @@ def test_summary_channel_coerces_carry_to_no_carry():
     # no-carry — a carried copy plus the next regeneration would duplicate —
     # so the carry attribute is deliberately overridden here.
     assert regen.metadata.runtime_reminder_no_carry is True
+
 
 def test_engine_splits_tool_batch_reminders_by_carry():
     from austere.core.orchestration.node import NodeResult
@@ -127,6 +131,7 @@ def test_engine_splits_tool_batch_reminders_by_carry():
     assert "directive" in llm_text(carry_message.content)
     assert no_carry_message.metadata.runtime_reminder_no_carry is True
     assert "snapshot" in llm_text(no_carry_message.content)
+
 
 def test_engine_display_event_emit_failure_does_not_fail_node():
     from austere.core.orchestration.node import NodeResult
@@ -153,9 +158,7 @@ def test_engine_display_event_emit_failure_does_not_fail_node():
 
     # The reminder is already injected when emission runs; a broken emit (or
     # a bad display kind) must never turn into a node failure.
-    engine._persist_result(
-        NodeResult(tool_observations=[_observation()]), run, "tools", "s1", emit=broken_emit
-    )
+    engine._persist_result(NodeResult(tool_observations=[_observation()]), run, "tools", "s1", emit=broken_emit)
 
     assert "notice" in llm_text(list(store.items())[-1].content)
 
@@ -173,6 +176,7 @@ def test_engine_display_event_emit_failure_does_not_fail_node():
         NodeResult(tool_observations=[_observation()]), run, "tools", "s2", emit=lambda kind, payload: None
     )
     assert "notice2" in llm_text(list(store.items())[-1].content)
+
 
 @pytest.mark.asyncio
 async def test_compaction_drops_stale_task_snapshot_and_regenerates(tmp_path):

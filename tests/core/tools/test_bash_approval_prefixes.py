@@ -86,8 +86,7 @@ def test_derive_bash_approval_pattern_rejects_spoofed_prefix():
 
 def test_derive_bash_approval_pattern_allows_compound_command_with_matching_prefix():
     assert (
-        derive_bash_approval_pattern({"command": "uv run pytest | tail -20", "prefix": "uv run pytest"})
-        == "uv run *"
+        derive_bash_approval_pattern({"command": "uv run pytest | tail -20", "prefix": "uv run pytest"}) == "uv run *"
     )
     assert derive_bash_approval_pattern({"command": "uv run pytest | tail -20"}) == "uv run *"
 

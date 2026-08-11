@@ -67,9 +67,7 @@ def test_allow_names_is_a_whitelist():
 
 def test_allow_risks_keeps_only_matching_risk():
     inner = _FakeProvider(_defs())
-    filtered = FilteredToolProvider(
-        inner, ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}))
-    )
+    filtered = FilteredToolProvider(inner, ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})))
     assert _names(filtered) == {"read_file", "calculator"}
 
 

@@ -42,6 +42,7 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
     assert window.llm_messages[1].role == "user"
     assert llm_text(window.llm_messages[1]) == "hello"
 
+
 @pytest.mark.asyncio
 async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     runtime = AgentRuntimeV2(
@@ -65,6 +66,7 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     assert "<summary>older conversation</summary>" in llm_text(window.llm_messages[1])
     assert window.llm_messages[2].role == "user"
     assert llm_text(window.llm_messages[2]) == "continue"
+
 
 @pytest.mark.asyncio
 async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path):
@@ -98,6 +100,7 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert window.llm_messages[1].role == "user"
     assert llm_text(window.llm_messages[1]) == "hello"
 
+
 def test_runtime_instructions_stay_stable_within_loaded_run(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
@@ -128,6 +131,7 @@ def test_runtime_instructions_stay_stable_within_loaded_run(monkeypatch, tmp_pat
     assert "2099-01-02" not in rendered
     assert "changed mid-run" not in rendered
 
+
 def test_clear_history_starts_new_run_with_refreshed_runtime_instructions(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
@@ -155,6 +159,7 @@ def test_clear_history_starts_new_run_with_refreshed_runtime_instructions(monkey
     assert "Project rule: after clear." in rendered
     assert "2099-01-01" not in rendered
     assert "Project rule: initial." not in rendered
+
 
 def test_load_run_reresolves_runtime_instructions_for_current_host(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
@@ -197,6 +202,7 @@ def test_load_run_reresolves_runtime_instructions_for_current_host(monkeypatch, 
     assert "2099-01-01" not in rendered
     assert "Project rule: initial." not in rendered
 
+
 def test_load_run_rerenders_tool_mode_for_current_process(tmp_path):
     # The motivating scenario: a run started under sandbox mode resumed by a
     # process whose effective tool mode is host must not keep claiming sandbox
@@ -234,6 +240,7 @@ def test_load_run_rerenders_tool_mode_for_current_process(tmp_path):
     assert "tool mode: sandbox" not in rendered
     assert "inside an OS sandbox" not in rendered
 
+
 def test_load_run_preserves_caller_owned_instruction_bundle(tmp_path):
     llm_config = {
         "provider": "chat_completions",
@@ -262,6 +269,7 @@ def test_load_run_preserves_caller_owned_instruction_bundle(tmp_path):
     restored.load_run(saved.run_id)
 
     assert restored.instructions is custom
+
 
 def test_rollback_reresolves_runtime_instructions_for_current_host(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
@@ -293,6 +301,7 @@ def test_rollback_reresolves_runtime_instructions_for_current_host(monkeypatch, 
     assert "Project rule: current at rollback time." in rendered
     assert "2099-01-01" not in rendered
     assert "Project rule: initial." not in rendered
+
 
 def test_rollback_after_cross_mode_resume_keeps_current_tool_mode(tmp_path):
     # The reviewer scenario: a checkpoint captured under sandbox mode, resumed
@@ -332,6 +341,7 @@ def test_rollback_after_cross_mode_resume_keeps_current_tool_mode(tmp_path):
     assert "tool mode: sandbox" not in rendered
     assert "inside an OS sandbox" not in rendered
 
+
 def test_load_legacy_run_keeps_current_runtime_instructions(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
@@ -359,6 +369,7 @@ def test_load_legacy_run_keeps_current_runtime_instructions(monkeypatch, tmp_pat
     assert "current date: 2099-01-02" in rendered
     assert "Project rule: current legacy fallback." in rendered
 
+
 @pytest.mark.asyncio
 async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
@@ -383,6 +394,7 @@ async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch
 
     messages = list(runtime.history.items(kind=HistoryItemKind.MESSAGE))
     assert llm_text(messages[-1].content) == "ok"
+
 
 @pytest.mark.asyncio
 async def test_resume_react_execution_uses_reresolved_runtime_instructions(monkeypatch, tmp_path):
@@ -431,6 +443,7 @@ async def test_resume_react_execution_uses_reresolved_runtime_instructions(monke
     assert "2099-01-01" not in rendered
     assert "Project rule: initial." not in rendered
 
+
 def test_explicit_refresh_runtime_instructions_picks_up_current_workspace_state(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
@@ -456,6 +469,7 @@ def test_explicit_refresh_runtime_instructions_picks_up_current_workspace_state(
     assert "Project rule: refreshed." in rendered
     assert "2099-01-01" not in rendered
     assert "Project rule: initial." not in rendered
+
 
 def test_reload_skills_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
@@ -494,6 +508,7 @@ def test_reload_skills_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path
     assert "2099-01-02" not in rendered
     assert "changed mid-run" not in rendered
 
+
 @pytest.mark.asyncio
 async def test_runtime_v2_skills_disabled_drops_manifest_and_tool_together(monkeypatch, tmp_path):
     # skills_enabled=False must remove BOTH the Available Skills manifest and
@@ -526,6 +541,7 @@ async def test_runtime_v2_skills_disabled_drops_manifest_and_tool_together(monke
 
     await runtime.start(approval_callback=None)
     assert "skill" not in {definition.name for definition in runtime.provider.list()}
+
 
 def test_reload_skills_after_resume_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
@@ -580,6 +596,7 @@ def test_reload_skills_after_resume_only_refreshes_skill_manifest_layer(monkeypa
     assert "2099-01-01" not in rendered
     assert "Project rule: initial." not in rendered
 
+
 def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
     # A caller-provided bundle is owned by the caller; explicit refresh must not
     # replace it with workspace-discovered environment/project/memory layers.
@@ -606,6 +623,7 @@ def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
     llm_context, _compact_context = runtime.build_context_builders()
     assert llm_context.react.instruction_layers == ()
     assert llm_context.plan.instruction_layers == ()
+
 
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
     runtime = AgentRuntimeV2(

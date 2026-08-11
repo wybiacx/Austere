@@ -24,9 +24,5 @@ class ModelCapabilities:
         """
         if other is None:
             return self
-        overrides = {
-            f.name: getattr(other, f.name)
-            for f in fields(self)
-            if getattr(other, f.name) is not None
-        }
+        overrides = {f.name: getattr(other, f.name) for f in fields(self) if getattr(other, f.name) is not None}
         return replace(self, **overrides)

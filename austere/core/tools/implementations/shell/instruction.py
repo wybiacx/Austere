@@ -90,15 +90,11 @@ and shell_kill are available for background tasks):
 
 # PowerShell 7+ (pwsh) and cmd both support && / || pipeline-chain operators.
 _AMPERSAND_SYNTAX_SUPPORTED = "The `&&`, `||`, and `|` operators work in PowerShell."
-_AMPERSAND_USAGE_SUPPORTED = (
-    "use `&&` only for dependent steps and use separate tool calls for "
-    "independent work."
-)
+_AMPERSAND_USAGE_SUPPORTED = "use `&&` only for dependent steps and use separate tool calls for independent work."
 
 # Windows PowerShell 5.1 does not support && / ||.
 _AMPERSAND_SYNTAX_UNSUPPORTED = (
-    "`|` works in PowerShell; `&&`/`||` are not supported in Windows "
-    "PowerShell 5.1 (use `;` or separate tool calls)."
+    "`|` works in PowerShell; `&&`/`||` are not supported in Windows PowerShell 5.1 (use `;` or separate tool calls)."
 )
 _AMPERSAND_USAGE_UNSUPPORTED = (
     "do not use `&&` (unsupported in Windows PowerShell 5.1); use separate "

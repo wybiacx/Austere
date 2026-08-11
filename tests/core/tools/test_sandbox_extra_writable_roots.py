@@ -146,9 +146,7 @@ def test_normalize_extra_writable_roots_rejects_ancestor_of_etc(tmp_path):
     etc_ancestor = os.path.dirname(os.path.realpath("/etc"))
 
     with pytest.raises(ValueError, match="refusing"):
-        normalize_extra_writable_roots(
-            [etc_ancestor], workspace=[str(tmp_path)], home="/nonexistent-home-for-etc-test"
-        )
+        normalize_extra_writable_roots([etc_ancestor], workspace=[str(tmp_path)], home="/nonexistent-home-for-etc-test")
 
 
 def test_normalize_extra_writable_roots_rejects_writable_scratch_parent(tmp_path):

@@ -177,17 +177,13 @@ def test_write_plan_and_update_plan_render_one_status_line(recording_console):
 
         out_err = _render_to_text(
             recording_console,
-            renderer.render_result(
-                ToolRenderContext(name=name, status="error", result_text="old_string not found")
-            ),
+            renderer.render_result(ToolRenderContext(name=name, status="error", result_text="old_string not found")),
         )
         assert "not found" in out_err
 
     named_call = _render_to_text(
         recording_console,
-        get_renderer("write_plan").render_call(
-            ToolRenderContext(name="write_plan", arguments={"name": "plan-fix.md"})
-        ),
+        get_renderer("write_plan").render_call(ToolRenderContext(name="write_plan", arguments={"name": "plan-fix.md"})),
     )
     assert "plan-fix.md" in named_call
 

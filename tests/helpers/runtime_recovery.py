@@ -24,6 +24,7 @@ def _runtime_for_sqlite_journal(tmp_path, store: SQLiteRunStore) -> AgentRuntime
         run_store=store,
     )
 
+
 def _save_pending_tool_run(store: SQLiteRunStore, run_id: str, *, call_id: str = "call_1") -> None:
     run = Run(id=run_id, history=HistoryStore())
     run.state.current_node = "tools"

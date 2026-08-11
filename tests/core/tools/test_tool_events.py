@@ -40,6 +40,7 @@ async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
     assert completed[-1].payload["arguments"] == {"command": "hello"}
     assert completed[-1].payload["display_arguments"] == {"command": "hello"}
 
+
 def test_executor_display_arguments_maps_paths_without_mutating(tmp_path):
     original = {"file_path": str(tmp_path / "out.txt"), "content": "body"}
     executor = ToolExecutor(
@@ -51,6 +52,7 @@ def test_executor_display_arguments_maps_paths_without_mutating(tmp_path):
 
     assert display == {"file_path": "austere://tool-output/out.txt", "content": "body"}
     assert original == {"file_path": str(tmp_path / "out.txt"), "content": "body"}
+
 
 @pytest.mark.asyncio
 async def test_tool_events_include_display_arguments_and_metadata(tmp_path):
@@ -98,6 +100,7 @@ async def test_tool_events_include_display_arguments_and_metadata(tmp_path):
     assert invocation_completed.payload["output"]["persisted"]["path"] == output_path
     assert call_completed.payload["output"]["persisted"]["path"] == output_path
 
+
 @pytest.mark.asyncio
 async def test_denied_tool_event_includes_display_arguments(tmp_path):
     output_path = str(tmp_path / "output.txt")
@@ -135,6 +138,7 @@ async def test_denied_tool_event_includes_display_arguments(tmp_path):
     assert denied.payload["arguments"] == {"file_path": output_path}
     assert denied.payload["display_arguments"] == {"file_path": "austere://tool-output/output.txt"}
     assert policy_decided.payload["rule"] == "deny_read_file"
+
 
 @pytest.mark.asyncio
 async def test_executor_carries_display_diff_on_completed_event():

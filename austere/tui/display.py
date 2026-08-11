@@ -276,10 +276,7 @@ class DisplayManager:
         if self._redraw_hook is None:
             return
         now = time.monotonic()
-        if (
-            self._last_tool_redraw is not None
-            and now - self._last_tool_redraw < _TOOL_OUTPUT_REDRAW_INTERVAL
-        ):
+        if self._last_tool_redraw is not None and now - self._last_tool_redraw < _TOOL_OUTPUT_REDRAW_INTERVAL:
             return
         self._last_tool_redraw = now
         self._redraw_hook()
