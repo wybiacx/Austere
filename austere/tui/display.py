@@ -92,6 +92,9 @@ class ToolTail:
     # The committed block's head already carries it, so without this the live
     # head would be the only place that cannot say WHY the tool is running.
     head_suffix: str = ""
+    # Tool calls counted so far in this tool's own output (the exploration
+    # subagent's `→ …` trail); 0 for every tool that has no countable stream.
+    tool_calls: int = 0
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,7 @@ class DisplayManager:
         self._tool_output_lines: list[tuple[str, str]] = []
         self._tool_output_command: str = ""
         self._tool_output_head_suffix: str = ""
+        self._tool_output_tool_calls: int = 0
         self._safety_review_started: float | None = None
         self._safety_review_name: str = "tool"
         # Read-only batch overlay: orthogonal to _mode, lives above the spinner
@@ -261,6 +265,7 @@ class DisplayManager:
         lines: list[tuple[str, str]],
         command: str = "",
         head_suffix: str = "",
+        tool_calls: int = 0,
     ) -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
@@ -271,6 +276,7 @@ class DisplayManager:
             self._tool_output_started = time.time()
             self._tool_output_command = ""
             self._tool_output_head_suffix = ""
+            self._tool_output_tool_calls = 0
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
@@ -280,6 +286,10 @@ class DisplayManager:
             self._tool_output_command = command
         if head_suffix:
             self._tool_output_head_suffix = head_suffix
+        # The counter is the opposite case and must NOT latch: every delta
+        # carries the current tally, and 0 is its legitimate value (the beat
+        # before the subagent's first tool call).
+        self._tool_output_tool_calls = tool_calls
         self._request_tool_redraw()
 
     def _request_tool_redraw(self) -> None:
@@ -312,6 +322,7 @@ class DisplayManager:
         self._tool_output_lines = []
         self._tool_output_command = ""
         self._tool_output_head_suffix = ""
+        self._tool_output_tool_calls = 0
         self._mode = "idle"
         if was_streaming:
             chunks = list(self._deferred_markdown_chunks)
@@ -389,6 +400,7 @@ class DisplayManager:
             tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]),
             command=self._tool_output_command,
             head_suffix=self._tool_output_head_suffix,
+            tool_calls=self._tool_output_tool_calls,
         )
 
     def transcript_gap_before_tool(self, compact: bool) -> bool:

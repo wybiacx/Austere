@@ -476,6 +476,20 @@ explored-trail; sync-path sub-run progress streams through
 is never registered there). Model/budget overrides live in the setting.json
 `subagent` section (default: inherit the parent's resolved provider/model,
 200 steps, 600s, `max_concurrent` 4).
+`task_summary` is a required display label in the user's language and never
+reaches the subagent (only `task` + `expected_output` do): it is the spawn's
+name on every human-facing surface — the live tail head, the pinned SubAgent
+panel, the spawn and completion blocks' heads, and the model-facing completion
+reminder's header (via the registry's `task_brief`, whose `TASK_BRIEF_LIMIT`
+is the single bound the TUI shares). The `task` text itself has no display
+slot; it stays in the tool journal and the approval panel. A blank or missing
+summary is an error result, not a fallback; the TUI keeps one only for
+replaying runs saved before the argument existed.
+Both live surfaces carry the same running `N tools`: the background panel
+pulls it from the registry, and the sync tail counts `SUBAGENT_TOOL_CALL_MARKER`
+lines off the tool's own output stream (its only channel to a frontend).
+Graph steps are a settlement-time number — they appear in the completion
+block's cost line, never live.
 
 Backgrounding is frontend-gated: `AgentRuntimeV2.subagent_background`
 (default False) builds the registry only where notifications are actually

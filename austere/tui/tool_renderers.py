@@ -23,6 +23,10 @@ from rich.text import Text
 
 from austere.app.views import SubagentNoticeTask
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
+from austere.core.tools.implementations.subagent import (
+    SUBAGENT_TOOL_CALL_MARKER,
+    TASK_BRIEF_LIMIT,
+)
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
     branch_ruled,
@@ -165,6 +169,11 @@ class ToolRenderer:
     # (the subagent's `→ tool(args)` trail) takes a shorter one so the box does
     # not dominate the space above the input.
     live_output_max_lines: int | None = None
+    # Prefix marking one tool call in this tool's live output, or None when its
+    # stream has nothing countable. The live box tallies matching lines into its
+    # head (`N tools`) — renderer-owned like the rest of the box's content, so
+    # another tool's stdout happening to contain the same glyph is never counted.
+    live_tool_call_marker: str | None = None
 
     def live_context_line(self, ctx: ToolRenderContext) -> str:
         """Identifier line for the live output box while the call runs.
@@ -1427,12 +1436,15 @@ def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:
 class ExploreRenderer(ToolRenderer):
     """派生只读探索子 agent —— 一次调用一个合并块,与 bash 同语法。
 
-    explore 本来就是「跑很久、流进度、产出一段文本」的工具:task 占 bash 的命令
-    位(运行期在 live 框里,完成时落进同一个块),结论挂 ⎿,子 run 成本
+    explore 本来就是「跑很久、流进度、产出一段文本」的工具:`task_summary` 占 bash
+    的 explanation 位(头行、紧跟工具名),结论挂 ⎿,子 run 成本
     (model/steps/tools/tokens/cache/时长,来自 display_metadata["subagent"])占头部的
     exit/耗时位——委托成本必须对用户可见(doc/subagent_design.md §9 结论 2 的计量
     失真教训),失败与超时的部分回流同样带价签。进度行只是运行期表面,结论由这个
     块承载。
+
+    `task` 原文不占展示位:它是写给子 agent 的规格文(路径、约束、什么不在范围
+    内),截成一行后只剩残片。它留在工具日志与审批面板里,人面上由摘要代表。
 
     结论正文按 markdown 渲染:它是子 agent 写给人看的散文(带 file:line 锚点、
     Open questions 小节),与正文流、exit_plan_mode 的计划书同族,而不是机器输出。
@@ -1441,13 +1453,12 @@ class ExploreRenderer(ToolRenderer):
     name = "explore"
     result_supersedes_call = True
     merged_execution = True
-    # One line + …: the task is a self-contained brief written for the subagent
-    # (paths, constraints, what is out of scope), so its tail is spec prose the
-    # reader does not need to scan. The full text stays in the tool journal.
-    live_context_max_lines = 1
     # Progress lines are long absolute paths inside JSON args; a deep tail just
     # pushes the prompt down without saying more than the last few calls do.
     live_output_max_lines = _EXPLORE_RESULT_PREVIEW_LINES
+    # The sync path's only progress signal is this trail; counting it gives the
+    # live head the same `N tools` the background panel pulls from the registry.
+    live_tool_call_marker = SUBAGENT_TOOL_CALL_MARKER
 
     def is_merged_execution(self, ctx: ToolRenderContext) -> bool:
         # Background spawn (the default) returns a task id immediately: a
@@ -1473,8 +1484,34 @@ class ExploreRenderer(ToolRenderer):
             return True
         return not bool(ctx.arguments.get("run_in_background", False))
 
-    def live_context_line(self, ctx):
-        return str(ctx.arguments_for_display.get("task", "") or "")
+    def _label(self, ctx: ToolRenderContext) -> str:
+        """The exploration's name on every human-facing surface.
+
+        `task_summary` is required, so the fallback exists for ONE case:
+        replaying a run saved before the argument existed. Those calls have no
+        summary and no longer render the task either, so without it a historical
+        block would not say a word about what it explored.
+
+        Capped at the registry's own bound for this label (`TASK_BRIEF_LIMIT`,
+        the single literal): a background block's head and a sync block's head
+        show the same kind of string and must not bound it differently. The head
+        is a wrapping Text in the transcript, so an uncapped fallback — the first
+        line of a task, which is often the whole spec — would wrap into a
+        paragraph.
+        """
+        args = ctx.arguments_for_display
+        summary = str(args.get("task_summary", "") or "")
+        if not summary.strip():
+            summary = str(args.get("task", "") or "").strip().split("\n")[0]
+        label = " ".join(summary.split())
+        if len(label) > TASK_BRIEF_LIMIT:
+            label = label[: TASK_BRIEF_LIMIT - 1] + "…"
+        return label
+
+    def live_head_suffix(self, ctx):
+        # Same string the committed heads carry, from the same builder — bash's
+        # explanation and this are the same slot on the same grammar.
+        return self._label(ctx)
 
     def execution_ok(self, ctx: ToolRenderContext) -> bool:
         """Whether the delegation reads as a success. Unlike the execution
@@ -1495,18 +1532,28 @@ class ExploreRenderer(ToolRenderer):
             return "tool"
         return "success"
 
+    def _head(self, ctx: ToolRenderContext) -> Text:
+        # `Explore · <summary>`, the same position and style bash gives its
+        # explanation (execution_call_head) — one grammar for both.
+        head = _tool_head(self.name)
+        label = self._label(ctx)
+        if label:
+            head.append(f" {GLYPHS['label_sep']} ", style="muted")
+            head.append(label, style="label.tool")
+        return head
+
     def render_call(self, ctx):
         # Degraded paths only (denial, crash flush): the merged completion block
         # supersedes this one, so it never doubles up on the normal path.
-        return Group(_tool_head(self.name), self._task_body(ctx))
+        return self._head(ctx)
 
     def render_result(self, ctx):
         spawn = ctx.display_metadata.get("subagent_background")
         if isinstance(spawn, dict) and (ctx.status == "ok" or ctx.status == ""):
-            # Background spawn confirmation: head + task line only. The
-            # promise prose in the result text is model-facing; the reader
-            # gets the conclusion later as the completion-notice block.
-            head = _tool_head(self.name)
+            # Background spawn confirmation: one head line. The promise prose in
+            # the result text is model-facing; the reader gets the conclusion
+            # later as the completion-notice block.
+            head = self._head(ctx)
             sep = f" {GLYPHS['label_sep']} "
             task_id = str(spawn.get("task_id", "") or "")
             head.append(sep, style="muted")
@@ -1514,7 +1561,7 @@ class ExploreRenderer(ToolRenderer):
             if task_id:
                 head.append(sep, style="muted")
                 head.append("background", style="muted")
-            return Group(head, self._task_body(ctx))
+            return head
         return self.render_merged_result(ctx)
 
     def render_merged_result(
@@ -1524,10 +1571,10 @@ class ExploreRenderer(ToolRenderer):
         note: Text | None = None,
         duration_ms: int | None = None,
     ) -> RenderableType:
-        """One block for the whole delegation: head (cost folded in) + task +
-        conclusion. The single completion path — live and replay alike."""
+        """One block for the whole delegation: head (summary + cost folded in)
+        and the conclusion. The single completion path — live and replay alike."""
         ok = self.execution_ok(ctx)
-        head = _tool_head(self.name)
+        head = self._head(ctx)
         sep = f" {GLYPHS['label_sep']} "
         if note is not None and note.plain:
             head.append(sep, style="muted")
@@ -1541,19 +1588,12 @@ class ExploreRenderer(ToolRenderer):
             head.append(sep, style="muted")
             head.append(cost, style="muted")
 
-        rows: list[RenderableType] = [head, self._task_body(ctx)]
+        rows: list[RenderableType] = [head]
         body = self._conclusion_body(ctx, ok=ok)
         if body is not None:
             glyph_style = "left_rule.tool" if ok else "left_rule.danger"
             rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
         return Group(*rows)
-
-    def _task_body(self, ctx: ToolRenderContext) -> RenderableType:
-        # Same primitive, budget and indent as bash's command body, so the live
-        # toolbar (adapter._clamped_command_lines) and the committed block agree
-        # line for line.
-        body = _ClampedCommand(self.live_context_line(ctx), max_lines=self.live_context_max_lines)
-        return Padding(body, (0, 0, 0, 2))
 
     @staticmethod
     def _conclusion_body(ctx: ToolRenderContext, *, ok: bool) -> RenderableType | None:
@@ -1574,11 +1614,16 @@ class ExploreRenderer(ToolRenderer):
 
 
 def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
-    """后台子代理完成通知块:与同步合并块同语法(头部成本条 + 任务行 +
+    """后台子代理完成通知块:与同步合并块同语法(头行摘要 + 成本条 +
     ⎿ 结论摘要),外加一行 austere://subagent/ URI 指向全文。"""
     ok = task.status == "completed"
     head = _tool_head("explore")
     sep = f" {GLYPHS['label_sep']} "
+    if task.task:
+        # 与同步块同位同样式:摘要紧跟工具名。`task` 字段装的一直是注册表
+        # spawn 时算好的 brief(现在即 task_summary),不是委托原文。
+        head.append(sep, style="muted")
+        head.append(task.task, style="label.tool")
     if task.task_id:
         head.append(sep, style="muted")
         head.append(f"task {task.task_id}", style="muted")
@@ -1590,8 +1635,6 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
         head.append(sep, style="muted")
         head.append(cost, style="muted")
     rows: list[RenderableType] = [head]
-    if task.task:
-        rows.append(Padding(_ClampedCommand(task.task, max_lines=1), (0, 0, 0, 2)))
     summary = task.summary.strip()
     if summary:
         glyph_style = "left_rule.tool" if ok else "left_rule.danger"

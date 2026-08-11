@@ -60,7 +60,7 @@ class _SubagentTask:
     # or become moot (killed). In-process only, like the registry itself.
     notified: bool = False
     latest_action: str = ""
-    completed_nodes: int = 0
+    tool_calls: int = 0
     started_monotonic: float = field(default_factory=time.monotonic)
 
 
@@ -82,6 +82,9 @@ class SubagentTaskRow:
     task_brief: str
     latest_action: str
     elapsed_seconds: float
+    # 到目前为止已经开始的工具调用数(TOOL_CALL_STARTED,含被拒的)。0 = 子
+    # agent 还在第一次 LLM 调用里,前端此时不显示这一段。
+    tool_calls: int = 0
 
 
 class SubagentTaskRegistry:
@@ -415,6 +418,7 @@ class SubagentTaskRegistry:
                 task_brief=record.task_brief,
                 latest_action=record.latest_action,
                 elapsed_seconds=max(0.0, now - record.started_monotonic),
+                tool_calls=record.tool_calls,
             )
             for record in self.tasks.values()
         )
@@ -435,9 +439,11 @@ class SubagentTaskRegistry:
 
     def _forward_progress(self, record: _SubagentTask) -> Callable[[Event], None]:
         def forward(event: Event) -> None:
-            if event.kind == EventKind.NODE_COMPLETED:
-                record.completed_nodes += 1
-            line = progress_action(event, record.completed_nodes)
+            # 直接判事件类型,不依赖 progress_action 是否为它产出了一行文案:
+            # 计数与展示文案是两件事,前者不该随后者的措辞分支漂移。
+            if event.kind == EventKind.TOOL_CALL_STARTED:
+                record.tool_calls += 1
+            line = progress_action(event)
             if line is not None:
                 self._emit_progress(record, line[0], line[1])
 

@@ -451,6 +451,14 @@ async def test_rows_for_display_snapshot(tmp_path):
     assert row.task_brief == "map the code"
     assert row.latest_action.startswith("spawned:")
     assert row.elapsed_seconds >= 0.0
+    # The sub-run has not been scheduled yet; the panel hides a 0 rather than
+    # printing it.
+    assert row.tool_calls == 0
+
+    # The count leaves the registry so the panel can show what the exploration
+    # has actually started doing; it is driven by the sub-run's real events.
+    await asyncio.sleep(0)  # let the task run up to its release gate
+    assert registry.rows_for_display()[0].tool_calls == 1
 
     executor.release.set()
     await registry.tasks[task_id].handle

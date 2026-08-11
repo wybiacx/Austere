@@ -18,7 +18,7 @@ import math
 import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
@@ -1089,26 +1089,32 @@ class TerminalAdapter:
         Each block self-labels, so there is no group header; the 12-hex task id
         is dropped too — nothing addresses a running subagent by id (the
         completion notice carries it alongside the austere:// URI), and it was
-        crowding out the brief, which is what tells two of them apart.
+        crowding out the label, which is what tells two of them apart.
+
+        The tool count is the calls the subagent has STARTED so far. The
+        completion block's cost line counts the calls its model emitted, so a
+        run cut off mid-batch (timeout, kill) can end above the number that
+        stops here — the two are the same measure of progress, not an identity.
         """
         panel = self._running_subagent_rows()
         if not panel:
             return []
-        sep = f" {GLYPHS['label_sep']} "
         name = display_tool_name("explore")
         width = get_console().width
+        avail = max(1, width - OUTPUT_MARGIN_COLUMNS)
         rows: list[list[tuple[str, str]]] = []
         for index, row in enumerate(panel):
             if index:
                 rows.append([])  # concurrent subagents read as separate blocks
-            head = sep.join(part for part in (name, format_elapsed(row.elapsed_seconds), row.task_brief) if part)
+            trailing = [*_tool_count_segments(row.tool_calls), format_elapsed(row.elapsed_seconds)]
+            head = _live_head(name, row.task_brief, trailing, avail)
             rows.append(
                 [
                     # Each subagent breathes on its own clock, so the pulse says
                     # how long THIS one has been running, like the tool tail's.
                     _pulse_bullet_fragment(row.elapsed_seconds),
                     ("", " "),
-                    ("class:toolbar.tool.line", _clip_to_width(head, max(1, width - OUTPUT_MARGIN_COLUMNS))),
+                    ("class:toolbar.tool.line", head),
                 ]
             )
             if row.latest_action:
@@ -1425,6 +1431,43 @@ def _clip_to_width(text: str, width: int) -> str:
     return "".join(kept) + "…"
 
 
+def _live_head(name: str, label: str, trailing: Sequence[str], avail: int) -> str:
+    """`<Name> · <label> · <trailing…>`, clipped to `avail` display cells.
+
+    The trailing segments — the clock, the tool count, the `output` filler — are
+    short and are the point of the head, so they are RESERVED: an over-long
+    `label` is what gives way. Clipping the joined string from the right instead
+    would drop the clock exactly when the head is crowded, and the label is
+    always model-authored prose of no bounded length (a bash explanation, a
+    subagent's task summary).
+
+    Shared by the live tool tail and the pinned SubAgent panel: they show the
+    same three fields and must show them the same way.
+    """
+    sep = f" {GLYPHS['label_sep']} "
+    head = sep.join([name, *trailing])
+    if label:
+        room = avail - get_cwidth(head) - get_cwidth(sep)
+        # Newlines collapse: one line.
+        clipped = _clip_to_width(" ".join(label.split()), room) if room > 0 else ""
+        if clipped:
+            head = sep.join([name, clipped, *trailing])
+    # Backstop for a terminal too narrow for even the name and the trailing bits.
+    return _clip_to_width(head, avail)
+
+
+def _tool_count_segments(count: int) -> list[str]:
+    """The running `N tools` head segment, or nothing at 0.
+
+    The live tail (sync explore, counted off its output stream) and the pinned
+    SubAgent panel (background explore, pulled from the registry) must word the
+    same running count identically — that sameness is the whole point of the two
+    surfaces sharing a shape. 0 is the beat before the subagent's first tool
+    call and says nothing worth a segment.
+    """
+    return [f"{count} tools"] if count > 0 else []
+
+
 def _clamped_command_lines(command: str, max_lines: int) -> list[str]:
     # Render the running identifier line through the SAME _ClampedCommand
     # primitive the committed transcript uses, at the SAME available width, with
@@ -1450,27 +1493,19 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
     # `elapsed` is THIS TOOL's clock, not the turn's: the question a running
     # command raises is how long IT has been going, and the spinner row below
     # already answers the other one.
-    sep = f" {GLYPHS['label_sep']} "
     branch = GLYPHS["sub_item"]
     width = get_console().width
-    avail = max(1, width - OUTPUT_MARGIN_COLUMNS)
-    name = display_tool_name(tail.name)
-    # No identifier line (non-merged streaming tool): keep the legacy
-    # `<tool> · output` head so the box still says what it is showing.
-    trailing = ([] if tail.command else ["output"]) + [format_elapsed(elapsed)]
-    head = sep.join([name, *trailing])
-    if tail.head_suffix:
-        # The clock is the point of this head, and the explanation is unbounded
-        # model prose — so clip the EXPLANATION against what the name and clock
-        # leave, rather than truncating the line from the right and dropping the
-        # clock exactly when the head is crowded. Newlines collapse: one line.
-        room = avail - get_cwidth(head) - get_cwidth(sep)
-        suffix = _clip_to_width(" ".join(tail.head_suffix.split()), room) if room > 0 else ""
-        if suffix:
-            head = sep.join([name, suffix, *trailing])
+    # Neither an identifier line nor a head suffix (non-merged streaming tool):
+    # keep the legacy `<tool> · output` head so a box whose head would otherwise
+    # be the bare tool name still says what it is showing.
+    said_what = bool(tail.command or tail.head_suffix)
+    head = _live_head(
+        display_tool_name(tail.name),
+        tail.head_suffix,
+        ([] if said_what else ["output"]) + _tool_count_segments(tail.tool_calls) + [format_elapsed(elapsed)],
+        max(1, width - OUTPUT_MARGIN_COLUMNS),
+    )
     head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
-    # Backstop for a terminal too narrow for even the name and clock.
-    head = _clip_to_width(head, avail)
 
     rows: list[list[tuple[str, str]]] = [[*head_gutter, ("class:toolbar.tool.line", head)]]
     if tail.command:

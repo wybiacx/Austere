@@ -60,7 +60,7 @@ def test_subagent_task_notified_renders_completion_blocks(recording_console):
                     "task_id": "ab12cd34ef56",
                     "status": "completed",
                     "uri": "austere://subagent/ab12cd34ef56.md",
-                    "task": "map every path-validation site",
+                    "task": "摸清路径处理",
                     "summary": "paths.py:88 _resolve() is the single funnel",
                     "cost": {"model": "mini", "steps": 9, "tool_calls": 3, "duration_ms": 41000},
                 },
@@ -70,10 +70,11 @@ def test_subagent_task_notified_renders_completion_blocks(recording_console):
 
     assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
-    assert "Explore" in out
-    assert "task ab12cd34ef56" in out
-    assert "mini · 9 steps · 3 tools · 41s" in out
-    assert "map every path-validation site" in out
+    lines = [line for line in out.splitlines() if line.strip()]
+    # The label rides the head, in the same slot and order as the sync merged
+    # block — `task` here is the registry's brief (the model's task_summary),
+    # never the delegated task text.
+    assert "Explore · 摸清路径处理 · task ab12cd34ef56 · mini · 9 steps · 3 tools · 41s" in lines[0]
     assert "⎿ paths.py:88" in out
     assert "austere://subagent/ab12cd34ef56.md" in out
 

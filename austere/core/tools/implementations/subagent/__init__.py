@@ -17,6 +17,8 @@ from austere.core.tools.implementations.subagent.instruction import (
 from austere.core.tools.implementations.subagent.prompts import render_subagent_prompt
 from austere.core.tools.implementations.subagent.tool import (
     SUBAGENT_KILL_TOOL_NAME,
+    SUBAGENT_TOOL_CALL_MARKER,
+    TASK_BRIEF_LIMIT,
     build_subagent_provider,
     outcome_cost_metadata,
     outcome_to_text,
@@ -24,8 +26,10 @@ from austere.core.tools.implementations.subagent.tool import (
 
 __all__ = [
     "SUBAGENT_KILL_TOOL_NAME",
+    "SUBAGENT_TOOL_CALL_MARKER",
     "SUBAGENT_TOOL_NAME",
     "SUBAGENT_TOOL_PRIORITY",
+    "TASK_BRIEF_LIMIT",
     "SubagentExecutor",
     "SubagentOutcome",
     "SubagentRequest",

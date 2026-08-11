@@ -134,6 +134,9 @@ class SubagentPanelRow:
     task_brief: str
     latest_action: str
     elapsed_seconds: float
+    # 已开始的工具调用数;0 表示子 agent 还在第一次 LLM 调用里,面板此时不
+    # 显示这一段。
+    tool_calls: int = 0
 
 
 @dataclass(frozen=True)

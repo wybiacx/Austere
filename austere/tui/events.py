@@ -91,6 +91,9 @@ class _ToolOutputWindow:
     command: str = ""
     # Head-line context from the same held block (bash: the explanation).
     head_suffix: str = ""
+    # Tool calls seen in this tool's own output, counted at append time and
+    # never decremented — the line buffer drops old lines, the tally must not.
+    tool_calls: int = 0
 
 
 def on_event_v2(event: Event) -> None:
@@ -492,6 +495,7 @@ def _on_tool_output_delta(event: Event) -> None:
         _tool_output_tail_lines(window),
         command=window.command,
         head_suffix=window.head_suffix,
+        tool_calls=window.tool_calls,
     )
 
 
@@ -1222,6 +1226,14 @@ def _append_tool_output(window: _ToolOutputWindow, stream: str, text: str) -> No
 
 
 def _append_tool_output_line(window: _ToolOutputWindow, stream: str, line: str) -> None:
+    # The one place complete lines converge, so the one place to tally them.
+    # The subagent's sync path has no channel to the frontend other than this
+    # stream, so its live head's `N tools` is counted here from the marker the
+    # renderer declares — never from a bare glyph, which another tool's stdout
+    # could carry.
+    marker = get_renderer(window.name).live_tool_call_marker
+    if marker and line.startswith(marker):
+        window.tool_calls += 1
     window.lines.append((stream, line))
     while len(window.lines) > _TOOL_OUTPUT_RAW_LINE_LIMIT:
         window.lines.pop(0)

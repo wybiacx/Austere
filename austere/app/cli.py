@@ -333,6 +333,7 @@ async def _run(
                 task_brief=row.task_brief,
                 latest_action=row.latest_action,
                 elapsed_seconds=row.elapsed_seconds,
+                tool_calls=row.tool_calls,
             )
             for row in subagent_registry.rows_for_display()
         )

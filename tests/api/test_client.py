@@ -234,6 +234,7 @@ async def test_delegate_end_to_end(monkeypatch, tmp_path):
                         {
                             "task": "find the notes",
                             "expected_output": "one anchor",
+                            "task_summary": "find the notes",
                             "run_in_background": False,
                         }
                     ),
@@ -359,7 +360,9 @@ async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path)
                     tool_id="call-explore",
                     tool_name="explore",
                     # 不带 run_in_background:模型按 schema 缺省调用。
-                    tool_args=json.dumps({"task": "find the notes", "expected_output": "one anchor"}),
+                    tool_args=json.dumps(
+                        {"task": "find the notes", "expected_output": "one anchor", "task_summary": "find the notes"}
+                    ),
                 )
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
                 return

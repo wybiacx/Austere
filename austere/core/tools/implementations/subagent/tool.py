@@ -43,8 +43,17 @@ SUBAGENT_TOOL_SCHEMA = {
             "type": "string",
             "description": ("Output contract: the structure and granularity the subagent's answer must follow."),
         },
+        "task_summary": {
+            "type": "string",
+            "description": (
+                "One short active-voice phrase naming what this exploration is about. Use the same "
+                "language as the user's latest request. It is not sent to the subagent — it is how "
+                "this exploration is labelled while it runs and after it reports back, so make it "
+                "distinguishable from any other exploration running alongside it."
+            ),
+        },
     },
-    "required": ["task", "expected_output"],
+    "required": ["task", "expected_output", "task_summary"],
 }
 
 SUBAGENT_TOOL_SCHEMA_BACKGROUND = copy.deepcopy(SUBAGENT_TOOL_SCHEMA)
@@ -85,7 +94,8 @@ _SUBAGENT_DESCRIPTION_BASE = (
     "list directories; it cannot write, run commands, access the network, ask "
     "the user, or spawn further subagents).\n"
     "\n"
-    "The subagent starts cold with only your two arguments, so make `task` "
+    "The subagent starts cold with only `task` and `expected_output` "
+    "(`task_summary` is a display label and never reaches it), so make `task` "
     "self-contained (paths, names, constraints, what is out of scope) and state "
     "a verifiable end state rather than an activity ('list all locations that "
     "…', not 'investigate …'). `expected_output` is the output contract: demand "
@@ -115,12 +125,26 @@ SUBAGENT_TOOL_DESCRIPTION_BACKGROUND = (
 )
 
 
-_TASK_BRIEF_LIMIT = 120
+TASK_BRIEF_LIMIT = 120
+
+# Prefix of one tool-call line in the sub-run's progress stream. Public because
+# the live box counts these lines into its head (`N tools`) and would silently
+# count zero if the wording drifted; there must be exactly one literal.
+SUBAGENT_TOOL_CALL_MARKER = "→ "
 
 
-def _task_brief(task: str) -> str:
-    brief = task.strip().splitlines()[0].strip()
-    return brief if len(brief) <= _TASK_BRIEF_LIMIT else brief[: _TASK_BRIEF_LIMIT - 1] + "…"
+def _task_brief(task_summary: str) -> str:
+    """The label every human-facing surface uses for one spawn.
+
+    Whitespace collapses to a single line and the result is capped: the panel,
+    the completion notice, and the model-facing completion reminder all assume
+    a bounded one-liner. The `task` argument is never a fallback here — it is
+    required prose written for the subagent, and the schema requires the
+    summary — but the TUI keeps one for replays of runs saved before this
+    argument existed.
+    """
+    brief = " ".join(task_summary.split())
+    return brief if len(brief) <= TASK_BRIEF_LIMIT else brief[: TASK_BRIEF_LIMIT - 1] + "…"
 
 
 def build_subagent_provider(
@@ -130,21 +154,31 @@ def build_subagent_provider(
 ) -> LocalToolProvider:
     provider = LocalToolProvider(provider_name="first_party")
 
-    async def explore(task: str, expected_output: str, run_in_background: bool = True) -> ToolResult:
-        if not task.strip() or not expected_output.strip():
+    async def explore(
+        task: str,
+        expected_output: str,
+        task_summary: str = "",
+        run_in_background: bool = True,
+    ) -> ToolResult:
+        # task_summary defaults instead of being positionally required so an
+        # omitted key becomes this readable, retryable error rather than a
+        # TypeError out of LocalToolProvider.invoke's func(**arguments).
+        if not task.strip() or not expected_output.strip() or not task_summary.strip():
             return ToolResult(
                 status="error",
                 text=(
-                    "both task and expected_output are required and must be "
-                    "non-empty; expected_output is the output contract (structure "
-                    "and granularity the subagent's answer must follow)."
+                    "task, expected_output and task_summary are all required and "
+                    "must be non-empty; expected_output is the output contract "
+                    "(structure and granularity the subagent's answer must "
+                    "follow) and task_summary is one short phrase, in the user's "
+                    "language, labelling this exploration in the UI."
                 ),
             )
         request = SubagentRequest(task=task, expected_output=expected_output)
         # registry 为 None(嵌入方未接线后台设施)时静默回退同步路径,而不是
         # 报错:后台只是执行拓扑,不是能力差异。
         if run_in_background and registry is not None:
-            return _spawn_background(request)
+            return _spawn_background(request, _task_brief(task_summary))
         try:
             # Awaited directly on the caller's task so a parent cancellation
             # reaches the sub-run; never wrap in create_task/shield/threads.
@@ -163,11 +197,10 @@ def build_subagent_provider(
             )
         return _outcome_to_result(outcome)
 
-    def _spawn_background(request: SubagentRequest) -> ToolResult:
+    def _spawn_background(request: SubagentRequest, brief: str) -> ToolResult:
         assert registry is not None
         context = get_tool_execution_context()
         owner_run_id = context.run_id if context is not None else ""
-        brief = _task_brief(request.task)
         task_id = registry.spawn(request, owner_run_id=owner_run_id, task_brief=brief)
         if task_id is None:
             return ToolResult(
@@ -320,39 +353,34 @@ def outcome_to_text(outcome: SubagentOutcome) -> str:
 
 _PROGRESS_ARGS_LIMIT = 120
 _PROGRESS_PAYLOAD_LIMIT = 200
-_PROGRESS_HEARTBEAT_EVERY = 10
 
 
-def progress_action(event: Event, completed_nodes: int) -> tuple[str, str] | None:
+def progress_action(event: Event) -> tuple[str, str] | None:
     """把子 run 的一个事件转成 (phase, 动作行),不值得展示时返回 None。
 
     同步路径(输出流进度行)与后台路径(SUBAGENT_PROGRESS 事件)共用这一
     份文案。刻意不处理 TEXT_DELTA/THINKING_DELTA:那会把子 agent 全文灌
-    进父上下文/前端。
+    进父上下文/前端。NODE_COMPLETED 同样不产行:前端的 live 头行自己按
+    SUBAGENT_TOOL_CALL_MARKER 累计工具调用数并每帧刷新,一条每 N 个节点
+    才产生一次的进度文本只会与它读成两个数。
     """
     if event.kind == EventKind.TOOL_CALL_STARTED:
         name = event.payload.get("name", "?")
         args = _compact_json(event.payload.get("arguments"), _PROGRESS_ARGS_LIMIT)
-        return ("tool_call", f"→ {name}({args})")
+        return ("tool_call", f"{SUBAGENT_TOOL_CALL_MARKER}{name}({args})")
     if event.kind == EventKind.TOOL_DENIED:
         return ("denied", f"✗ denied: {event.payload.get('name', '?')}")
     if event.kind == EventKind.NODE_FAILED:
         detail = _compact_json(event.payload, _PROGRESS_PAYLOAD_LIMIT)
         return ("node_failed", f"! node failed: {detail}")
-    if event.kind == EventKind.NODE_COMPLETED and completed_nodes % _PROGRESS_HEARTBEAT_EVERY == 0:
-        return ("heartbeat", f"… {completed_nodes} steps so far")
     return None
 
 
 def _build_progress_forwarder():
     """把子 run 的关键事件转成父工具输出流的进度行(同步路径)。"""
-    completed_nodes = 0
 
     def forward(event: Event) -> None:
-        nonlocal completed_nodes
-        if event.kind == EventKind.NODE_COMPLETED:
-            completed_nodes += 1
-        line = progress_action(event, completed_nodes)
+        line = progress_action(event)
         if line is not None:
             emit_tool_output_delta("stdout", f"{line[1]}\n")
 

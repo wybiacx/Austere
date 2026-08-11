@@ -104,6 +104,21 @@ def test_tool_tail_head_carries_the_explanation(recording_console):
     assert head == "● Bash · run the suite after the edit · 3s"
 
 
+def test_tool_tail_head_drops_the_output_filler_once_it_says_what_it_shows():
+    # `output` exists so a box whose head would otherwise be the bare tool name
+    # still says what it is showing. A command line or a head suffix already
+    # says it, and only a tool with neither keeps the filler.
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    def head(tail: ToolTail) -> str:
+        return "".join(text for _style, text in _tool_tail_rows(tail, elapsed=3.0)[0]).strip()
+
+    assert head(ToolTail("explore", (), head_suffix="摸清路径处理")) == "● Explore · 摸清路径处理 · 3s"
+    assert head(ToolTail("bash", (), command="uv run pytest")) == "● Bash · 3s"
+    assert head(ToolTail("web_search", ())) == "● WebSearch · output · 3s"
+
+
 def test_tool_tail_head_clips_the_explanation_but_keeps_the_clock(recording_console):
     from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
@@ -171,29 +186,29 @@ def test_live_and_committed_command_wrap_identically(recording_console):
     assert len(live) == 2  # the narrow width forces the two-line clamp in both
 
 
-def test_live_and_committed_explore_task_wrap_identically(recording_console):
-    # Same invariant for the exploration subagent, whose identifier line is the
-    # task and whose budget is one line — live and committed read that budget
-    # from the same renderer, so they cannot disagree.
-    from austere.tui.adapter import _clamped_command_lines
+def test_explore_has_no_identifier_line_live_or_committed(recording_console):
+    # The subagent satisfies the same invariant by having nothing to reflow: its
+    # summary rides the head and the task has no display slot, so the conclusion
+    # hangs straight off the head in both faces. A live-only identifier line
+    # would simply vanish on the handoff.
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
     from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
-    recording_console.width = 24
-    task = "map every path-validation site in the repo and say what gates it"
-
+    args = {"task": "map every path-validation site in the repo", "task_summary": "摸清路径处理"}
     renderer = get_renderer("explore")
-    live = [line.strip() for line in _clamped_command_lines(task, renderer.live_context_max_lines)]
+    live = [
+        "".join(text for _style, text in row)
+        for row in _tool_tail_rows(ToolTail("explore", (("stdout", "→ read_file"),), head_suffix="摸清路径处理"), 3.0)
+    ]
+    assert live[0].strip() == "● Explore · 摸清路径处理 · 3s"
+    assert live[1].strip() == "⎿ → read_file"
 
-    ctx = ToolRenderContext(name="explore", status="ok", result_text="paths.py:88", arguments={"task": task})
+    ctx = ToolRenderContext(name="explore", status="ok", result_text="paths.py:88", arguments=args)
     recording_console.print(renderer.render_merged_result(ctx))
-    rows = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    head_i = next(i for i, line in enumerate(rows) if "Explore" in line)
-    branch_i = next(i for i, line in enumerate(rows) if "⎿" in line)
-    committed = [line.strip() for line in rows[head_i + 1 : branch_i] if line.strip()]
-
-    assert live == committed
-    assert len(live) == 1
-    assert live[0].endswith("…")
+    rows = [line.rstrip() for line in recording_console.export_text().splitlines() if line.strip()]
+    assert "Explore · 摸清路径处理" in rows[0]
+    assert "⎿ paths.py:88" in rows[1]
 
 
 def _tail_command_text(rows) -> str:

@@ -17,12 +17,14 @@ from austere.core.tools.flow.execution_context import (
     set_tool_execution_context,
 )
 from austere.core.tools.implementations.subagent import (
+    SUBAGENT_TOOL_CALL_MARKER,
     SUBAGENT_TOOL_NAME,
     SubagentOutcome,
     SubagentRequest,
     build_subagent_provider,
     render_subagent_prompt,
 )
+from austere.core.tools.implementations.subagent.tool import progress_action
 
 
 def _outcome(**overrides) -> SubagentOutcome:
@@ -75,7 +77,12 @@ def test_spawn_tool_registration_contract():
     # Exploration is plan mode's main activity; the read-only subagent stays
     # inside the plan-mode tool surface.
     assert definition.planning.available is True
-    assert definition.schema["required"] == ["task", "expected_output"]
+    assert definition.schema["required"] == ["task", "expected_output", "task_summary"]
+    # The display label is required like bash's explanation, and must be written
+    # for the human: a label the model may skip is a label the panel never gets.
+    summary = definition.schema["properties"]["task_summary"]["description"]
+    assert "same language as the user's latest request" in summary
+    assert "not sent to the subagent" in summary
     assert "read-only" in definition.description
     assert "expected_output" in definition.description
     assert "spawn further subagents" in definition.description
@@ -106,7 +113,8 @@ async def test_spawn_success_maps_answer_and_metadata():
     provider = build_subagent_provider(_FakeExecutor(_outcome()))
 
     result = await provider.invoke(
-        SUBAGENT_TOOL_NAME, {"task": "find path checks", "expected_output": "file:line list"}
+        SUBAGENT_TOOL_NAME,
+        {"task": "find path checks", "expected_output": "file:line list", "task_summary": "path checks"},
     )
 
     assert result.status == "ok"
@@ -131,7 +139,7 @@ async def test_spawn_partial_maps_to_error_with_trail():
     )
     provider = build_subagent_provider(_FakeExecutor(outcome))
 
-    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
 
     assert result.status == "error"
     assert result.error == "graph exceeded max_auto_steps=6"
@@ -151,7 +159,7 @@ async def test_spawn_timeout_maps_to_timeout_status():
     )
     provider = build_subagent_provider(_FakeExecutor(outcome))
 
-    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
 
     assert result.status == "timeout"
     assert result.error is None
@@ -164,7 +172,7 @@ async def test_spawn_error_outcome_maps_to_hint():
     outcome = _outcome(status="error", answer="", failure_reason="API key not configured")
     provider = build_subagent_provider(_FakeExecutor(outcome))
 
-    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
 
     assert result.status == "error"
     assert "API key not configured" in result.text
@@ -176,10 +184,20 @@ async def test_spawn_rejects_blank_arguments():
     executor = _FakeExecutor(_outcome())
     provider = build_subagent_provider(executor)
 
-    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "  ", "expected_output": "o"})
+    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "  ", "expected_output": "o", "task_summary": "s"})
 
     assert result.status == "error"
     assert "expected_output is the output contract" in result.text
+    assert executor.requests == []
+
+    # The label is required the same way, and an OMITTED key lands on the same
+    # branch: the tool takes a default so it answers with this readable, retryable
+    # error instead of a TypeError out of invoke's func(**arguments).
+    blank = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": " "})
+    missing = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+    assert blank.status == missing.status == "error"
+    assert blank.text == missing.text
+    assert "task_summary is one short phrase" in blank.text
     assert executor.requests == []
 
 
@@ -187,7 +205,7 @@ async def test_spawn_rejects_blank_arguments():
 async def test_spawn_executor_exception_becomes_error_result():
     provider = build_subagent_provider(_FakeExecutor(exc=RuntimeError("provider exploded")))
 
-    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+    result = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
 
     assert result.status == "error"
     assert "RuntimeError: provider exploded" in result.text
@@ -231,14 +249,18 @@ async def test_spawn_forwards_progress_via_stream_sink():
     )
     try:
         provider = build_subagent_provider(_EmittingExecutor())
-        await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+        await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
     finally:
         reset_tool_execution_context(token)
 
     text = "".join(chunk["text"] for chunk in captured)
-    assert '→ read_file({"file_path": "a.py"})' in text
+    assert f'{SUBAGENT_TOOL_CALL_MARKER}read_file({{"file_path": "a.py"}})' in text
     assert "✗ denied: write_file" in text
-    assert "… 10 steps so far" in text
+    # Node completions produce no line: the live head counts the marker above
+    # and refreshes every frame, so a periodic "N steps so far" would only sit
+    # next to it reading a staler number.
+    assert progress_action(events_to_send[-1]) is None
+    assert "steps so far" not in text
     # streaming deltas must never leak into the parent's tool output
     assert "secret full text" not in text
 
@@ -248,7 +270,7 @@ async def test_spawn_cancellation_not_swallowed():
     provider = build_subagent_provider(_FakeExecutor(exc=asyncio.CancelledError()))
 
     with pytest.raises(asyncio.CancelledError):
-        await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+        await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
 
 
 # --- subagent prompt ------------------------------------------------------
@@ -306,7 +328,7 @@ def test_background_schema_and_kill_registration(tmp_path):
     assert background["type"] == "boolean"
     assert background["default"] is True
     # run_in_background stays optional: required is unchanged.
-    assert explore.schema["required"] == ["task", "expected_output"]
+    assert explore.schema["required"] == ["task", "expected_output", "task_summary"]
     assert "austere://subagent/" in explore.description
     # explore 描述 plan/react 两面共用,而 subagent_kill 是 planner-unlisted:
     # 静态文案不得指向一个 plan mode 下不存在的工具。
@@ -325,7 +347,12 @@ async def test_background_spawn_returns_stable_marker_and_uri(tmp_path):
     provider = build_subagent_provider(executor, registry=registry)
 
     result = await provider.invoke(
-        SUBAGENT_TOOL_NAME, {"task": "map the code\nsecond line ignored", "expected_output": "anchors"}
+        SUBAGENT_TOOL_NAME,
+        {
+            "task": "map the code\nsecond line ignored",
+            "expected_output": "anchors",
+            "task_summary": "  摸清\n  路径处理  ",
+        },
     )
     try:
         assert result.status == "ok"
@@ -335,8 +362,10 @@ async def test_background_spawn_returns_stable_marker_and_uri(tmp_path):
         assert first_line == f"[subagent task {task_id} started in background]"
         assert f"austere://subagent/{task_id}.md" in result.text
         assert "Do NOT poll" in result.text
-        # 简报取 task 首行。
-        assert result.display_metadata["subagent_background"]["task"] == "map the code"
+        # 简报取 task_summary(空白折叠成一行),不再是 task 首行——展示面拿到的
+        # 是模型写给人的标签,而不是写给子 agent 的规格文的残片。
+        assert result.display_metadata["subagent_background"]["task"] == "摸清 路径处理"
+        assert registry.tasks[task_id].task_brief == "摸清 路径处理"
         assert registry.tasks[task_id].status == "running"
     finally:
         await registry.aclose()
@@ -348,8 +377,10 @@ async def test_background_spawn_over_cap_returns_error(tmp_path):
     registry = _registry_for(tmp_path, executor, max_concurrent=1)
     provider = build_subagent_provider(executor, registry=registry)
 
-    first = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "one", "expected_output": "o"})
-    second = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "two", "expected_output": "o"})
+    first = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "one", "expected_output": "o", "task_summary": "first"})
+    second = await provider.invoke(
+        SUBAGENT_TOOL_NAME, {"task": "two", "expected_output": "o", "task_summary": "second"}
+    )
     try:
         assert first.status == "ok"
         assert second.status == "error"
@@ -369,7 +400,7 @@ async def test_explicit_sync_flag_bypasses_registry(tmp_path):
 
     result = await provider.invoke(
         SUBAGENT_TOOL_NAME,
-        {"task": "t", "expected_output": "o", "run_in_background": False},
+        {"task": "t", "expected_output": "o", "task_summary": "s", "run_in_background": False},
     )
 
     assert result.status == "ok"
@@ -383,7 +414,7 @@ async def test_registry_none_falls_back_to_sync():
 
     result = await provider.invoke(
         SUBAGENT_TOOL_NAME,
-        {"task": "t", "expected_output": "o", "run_in_background": True},
+        {"task": "t", "expected_output": "o", "task_summary": "s", "run_in_background": True},
     )
 
     assert result.status == "ok"
@@ -401,7 +432,7 @@ async def test_subagent_kill_owner_scoping_and_messages(tmp_path):
 
     token = set_tool_execution_context(_ctx("run-a"))
     try:
-        spawn = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+        spawn = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
     finally:
         reset_tool_execution_context(token)
     task_id = spawn.data["subagent_background"]["task_id"]

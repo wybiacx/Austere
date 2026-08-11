@@ -15,7 +15,11 @@ from tests.helpers.tui_tool_renderers import _render_to_text
 def _explore_ctx(**overrides) -> ToolRenderContext:
     payload = {
         "name": "explore",
-        "arguments": {"task": "map every path-validation site in the repo", "expected_output": "anchors"},
+        "arguments": {
+            "task": "map every path-validation site in the repo",
+            "expected_output": "anchors",
+            "task_summary": "摸清 filesystem 的路径处理",
+        },
         "status": "ok",
         "result_text": "core/paths.py:42 resolves workspace-relative paths",
         "display_metadata": {
@@ -40,19 +44,27 @@ def test_explore_is_a_merged_block_like_bash():
     assert renderer.result_supersedes_call
 
 
-def test_explore_result_is_one_head_with_task_and_branch(recording_console):
+def test_explore_result_is_one_head_carrying_the_summary(recording_console):
     ctx = _explore_ctx()
     out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
-    # bash grammar: one head, the task on its own line, the answer under a ⎿ —
-    # never the │ rail (that one belongs to args / code / diffs).
+    lines = out.splitlines()
+    # bash grammar: one head — tool name then the model's summary, the same slot
+    # bash gives its explanation — and the answer under a ⎿. Never the │ rail
+    # (that one belongs to args / code / diffs).
     assert out.count("Explore") == 1
-    assert "map every path-validation site" in out
+    assert "Explore · 摸清 filesystem 的路径处理" in lines[0]
     assert GLYPHS["sub_item"] in out
     assert GLYPHS["left_rule"] not in out
+    # The task is spec prose written for the subagent; it has no display slot.
+    assert "map every path-validation site" not in out
 
 
 def test_explore_result_surfaces_subagent_cost(recording_console):
-    out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx()))
+    # Short summary on purpose: the head is a wrapping Text in the transcript,
+    # and this test is about the cost segments, not about where a long label
+    # pushes them onto a second line.
+    ctx = _explore_ctx(arguments={"task": "map it", "task_summary": "paths"})
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
     # the delegation cost line: model, steps, tools, tokens, cache, duration
     assert "mini-model" in out
     assert "9 steps" in out
@@ -142,32 +154,45 @@ def test_explore_result_without_metadata_stays_plain(recording_console):
     assert "mini-model" not in out
 
 
-def test_explore_empty_answer_keeps_head_and_task(recording_console):
+def test_explore_empty_answer_keeps_the_head(recording_console):
     out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text="")))
-    assert "Explore" in out
-    assert "map every path-validation site" in out
+    assert "Explore · 摸清 filesystem 的路径处理" in out
     assert GLYPHS["sub_item"] not in out
 
 
-def test_explore_task_clamps_to_one_line(recording_console):
-    # The task is a self-contained brief; one line + … is the whole budget, and
-    # the live box shares it (adapter._tool_tail_rows reads the same knob) so
-    # the live→committed handoff cannot reflow.
-    ctx = _explore_ctx(arguments={"task": " ".join(f"constraint{i}" for i in range(80))})
+def test_explore_block_has_no_task_line_at_all(recording_console):
+    # The conclusion hangs directly off the head: there is no identifier line
+    # between them the way bash has its command, so nothing for the live box to
+    # reflow against on the live→committed handoff.
+    ctx = _explore_ctx(arguments={"task": " ".join(f"constraint{i}" for i in range(80)), "task_summary": "摸清"})
     out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
     lines = out.splitlines()
     branch = next(index for index, line in enumerate(lines) if GLYPHS["sub_item"] in line)
-    assert branch == 2  # head, one task line, then the conclusion branch
-    assert lines[1].rstrip().endswith("…")
-    assert get_renderer("explore").live_context_max_lines == 1
-    assert get_renderer("bash").live_context_max_lines == 2
+    assert branch == 1  # head, then the conclusion branch
+    assert "constraint0" not in out
 
 
-def test_explore_degraded_call_block_carries_the_task(recording_console):
+def test_explore_label_falls_back_to_the_task_for_pre_summary_runs(recording_console):
+    # Replaying a run saved before task_summary existed: its arguments carry no
+    # summary, and the task no longer renders either — without the fallback the
+    # historical block would not say a word about what it explored.
+    ctx = _explore_ctx(arguments={"task": "map every path-validation site\nignored second line"})
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    assert "Explore · map every path-validation site" in out.splitlines()[0]
+    assert "ignored second line" not in out
+
+    # A task's first line is often the whole spec, and the committed head is a
+    # wrapping Text — so the fallback takes the same cap the registry gives the
+    # label it hands the panel, instead of wrapping into a paragraph.
+    long_task = _explore_ctx(arguments={"task": " ".join(f"constraint{i}" for i in range(80))})
+    assert len(get_renderer("explore")._label(long_task)) == 120
+    assert get_renderer("explore")._label(long_task).endswith("…")
+
+
+def test_explore_degraded_call_block_carries_the_summary(recording_console):
     # Only reached on denial / crash flush; the merged completion supersedes it.
     out = _render_to_text(recording_console, get_renderer("explore").render_call(_explore_ctx()))
-    assert "Explore" in out
-    assert "map every path-validation site" in out
+    assert "Explore · 摸清 filesystem 的路径处理" in out
 
 
 def _spawn_ctx(**overrides) -> ToolRenderContext:
@@ -178,11 +203,10 @@ def _spawn_ctx(**overrides) -> ToolRenderContext:
     )
 
 
-def test_explore_background_spawn_is_a_head_plus_task_line(recording_console):
+def test_explore_background_spawn_is_a_single_head_line(recording_console):
     out = _render_to_text(recording_console, get_renderer("explore").render_result(_spawn_ctx()))
-    assert "Explore" in out
-    assert "task ab12cd34" in out
-    assert "background" in out
+    assert len([line for line in out.splitlines() if line.strip()]) == 1
+    assert "Explore · 摸清 filesystem 的路径处理 · task ab12cd34 · background" in out
     # The promise prose in the result text is model-facing; the reader gets the
     # conclusion later as the completion-notice block.
     assert "started in background" not in out
@@ -203,10 +227,15 @@ def test_explore_background_spawn_carries_a_bullet_in_the_tool_hue():
 
 def test_live_context_line_is_renderer_owned():
     # The live output box's identifier line: command for execution tools, task
-    # id for the background companions, task for the exploration subagent.
+    # id for the background companions.
     bash_ctx = ToolRenderContext(name="bash", arguments={"command": "uv run pytest"})
     assert get_renderer("bash").live_context_line(bash_ctx) == "uv run pytest"
     output_ctx = ToolRenderContext(name="bash_output", arguments={"task_id": "bg-3"})
     assert get_renderer("bash_output").live_context_line(output_ctx) == "bg-3"
-    assert get_renderer("explore").live_context_line(_explore_ctx()) == "map every path-validation site in the repo"
     assert get_renderer("read_file").live_context_line(ToolRenderContext(name="read_file")) == ""
+    # explore has none: its committed block has no identifier line either, so a
+    # live one would vanish at completion. Its head suffix carries the summary,
+    # the same slot bash fills with its explanation.
+    assert get_renderer("explore").live_context_line(_explore_ctx()) == ""
+    assert get_renderer("explore").live_head_suffix(_explore_ctx()) == "摸清 filesystem 的路径处理"
+    assert get_renderer("bash").live_head_suffix(bash_ctx) == ""

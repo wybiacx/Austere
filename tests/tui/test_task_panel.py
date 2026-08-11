@@ -340,6 +340,7 @@ def _subagent_row(**overrides):
         task_brief="map path handling",
         latest_action='→ read_file({"file_path": "paths.py"})',
         elapsed_seconds=12.0,
+        tool_calls=3,
     )
     defaults.update(overrides)
     return SubagentPanelRow(**defaults)
@@ -349,20 +350,26 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(),
-        _subagent_row(task_id="ddddeeeeffff", task_brief="find callers", latest_action="… 10 steps so far"),
+        _subagent_row(
+            task_id="ddddeeeeffff",
+            task_brief="find callers",
+            latest_action="✗ denied: write_file",
+            tool_calls=0,
+        ),
     )
 
     rows = frontend._subagent_panel_rows()
     text_rows = ["".join(fragment for _style, fragment in row) for row in rows]
 
-    # 每个子代理一个自带标签的块,与 live tool tail 同构:● 头(col 0)带耗时与
-    # brief,最新 action 挂 ⎿(col 4);块之间空一行。12 位 task_id 不再出现——
-    # 运行期靠 brief 区分,id 由完成通知块携带。
-    assert text_rows[0] == "● Explore · 12s · map path handling"
+    # 每个子代理一个自带标签的块,与 live tool tail 同构:● 头(col 0)带
+    # task_summary、已开始的工具调用数与耗时,最新 action 挂 ⎿(col 4);块之间
+    # 空一行。12 位 task_id 不再出现——运行期靠标签区分,id 由完成通知块携带。
+    # 一次调用都还没开始时(第二块)整段不出现。
+    assert text_rows[0] == "● Explore · map path handling · 3 tools · 12s"
     assert text_rows[1] == '    ⎿ → read_file({"file_path": "paths.py"})'
     assert text_rows[2] == ""
-    assert text_rows[3] == "● Explore · 12s · find callers"
-    assert text_rows[4] == "    ⎿ … 10 steps so far"
+    assert text_rows[3] == "● Explore · find callers · 12s"
+    assert text_rows[4] == "    ⎿ ✗ denied: write_file"
     assert not any("ab12cd34ef56" in row for row in text_rows)
     assert frontend._subagent_panel_active() is True
 
@@ -379,6 +386,28 @@ def test_subagent_panel_columns_match_the_live_tool_tail():
     # ● 在 col 0、⎿ 在 col 4 —— 两个表面同一套列位,live 区不再有两种缩进。
     assert panel[0].index("●") == tail[0].index("●") == 0
     assert panel[1].index("⎿") == tail[1].index("⎿") == 4
+
+
+def test_running_explore_reads_the_same_either_side_of_the_background_flag():
+    # 同一次探索,同步跑与后台跑必须逐字节同形:后台的数从 registry 拉,同步的
+    # 数由 TUI 从输出流点出来,两条路都过同一个 trailing 构造。
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (
+        _subagent_row(task_brief="摸清路径处理", latest_action="→ read_file(paths.py)", tool_calls=3),
+    )
+    panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
+
+    tail_rows = _tool_tail_rows(
+        ToolTail("explore", (("stdout", "→ read_file(paths.py)"),), head_suffix="摸清路径处理", tool_calls=3),
+        12.0,
+    )
+    tail = ["".join(text for _style, text in row) for row in tail_rows]
+
+    assert panel == tail
+    assert panel[0] == "● Explore · 摸清路径处理 · 3 tools · 12s"
 
 
 def _exec_region_lines(frontend) -> list[str]:
@@ -446,7 +475,9 @@ def test_subagent_panel_clips_overlong_brief_and_action(recording_console):
     rows = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
     # exec region 的 Window 不换行:超宽必须自己收成 …,否则被终端边缘硬切。
     assert all(len(row) <= 40 for row in rows)
-    assert rows[0].endswith("…")
+    # 头行让位的是标签,不是步数与时钟——它们才是这一行存在的理由,而标签是
+    # 模型写的、长度不设上限的散文(与 live tail 同一条纪律)。
+    assert rows[0].endswith("… · 3 tools · 12s")
     assert rows[1].endswith("…")
 
 
