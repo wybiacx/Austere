@@ -112,6 +112,27 @@ async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_repl_wake_turn_error_prints_and_keeps_repl_alive(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = WakeCapableReplUI()
+
+    async def _overloaded_wake():
+        raise RuntimeError("Our servers are currently overloaded. Please try again later.")
+
+    monkeypatch.setattr(session, "submit_background_wake", _overloaded_wake)
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # The wake turn failed, but the loop survived to read /exit: the error was
+    # printed instead of escaping repl_v2 and killing the process.
+    assert frontend.wake_begins == 1
+    assert frontend.wake_ends == 1
+    assert any("overloaded" in message for message in frontend.error_messages)
+
+
+@pytest.mark.asyncio
 async def test_repl_submission_outranks_pending_wake(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [_bg_task_exit()])

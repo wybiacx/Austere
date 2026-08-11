@@ -628,6 +628,11 @@ async def _run_wake_turn(session: AgentSession, repl_ui: ReplUI) -> None:
         result = await _run_with_stop(session, repl_ui, session.submit_background_wake)
         if result is not None:
             _print_command_result(result, repl_ui)
+    except Exception as exc:
+        # Same guard as the message path in repl_v2: a wake turn fires
+        # unattended, so a failed turn must surface as a printed error, never
+        # escape and kill the REPL (repl_v2 only catches EOF/KeyboardInterrupt).
+        repl_ui.print_error(_format_repl_error(exc))
     finally:
         end_display = getattr(repl_ui, "end_wake_turn_display", None)
         if end_display is not None:
