@@ -1278,7 +1278,8 @@ the default git root from the runtime workspace. The tools are composed into
 own TUI renderer (`GitStatusRenderer` … `GitRefsRenderer` in
 `tui/tool_renderers.py`), all `quiet_result_on_ok`: the call head carries the
 distinguishing argument (`git_log` a ref or `from..to` range plus a non-default
-`n=`, `git_diff` `--staged` or the range plus `--stat` when set, `git_show` the
+`n=` and `include_body` when set, `git_diff` `--staged` or the range plus
+`--stat` when set, `git_show` the
 ref plus `--stat` when set, `git_refs` a
 non-default `ref_type`) and only errors render a result block, so a read-only
 git batch stays a compact tree.
@@ -1295,13 +1296,15 @@ same summary form directly without generating the patch; `git_show`'s
 histogram) instead. Both are exempt from degradation (already summary-shaped). `git_log` never emits truncated JSON at
 the tool layer: with `include_body=true` an over-threshold result is
 re-serialized without commit bodies behind a plain-text notice pointing at
-`max_count`/`git_show`; the default bodyless output is returned whole even when
+`max_count` (runtime notices stay surface-neutral — recommending sibling tools
+is the instruction layer's job, since `tool_selection` may subset the family);
+the default bodyless output is returned whole even when
 over the threshold (nothing left to drop). As the backstop, all five tools are
 registered with `FOREGROUND` output handling, so anything still over the
 context limit is truncated by `ToolResultPreparer` with the full text persisted
-to a run output file and a `read_file` continue-read hint — the two documented
-residuals being a single-file over-limit diff and a pathological bodyless
-`git_log` past 50k.
+to a run output file and a `read_file` continue-read hint — the documented
+residuals being an over-limit diff returned raw (single file, or the summary
+command failed) and a pathological bodyless `git_log` past 50k.
 
 Revision arguments are constrained before invoking git. `git_log.ref`,
 `git_diff.from_ref`, `git_diff.to_ref`, and `git_show.ref` reject option-like

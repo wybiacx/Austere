@@ -335,8 +335,10 @@ class TestGitLog:
         result = git_log(include_body=True)
 
         assert result.startswith("Note: commit bodies omitted")
-        assert "git_show" in result
         assert "max_count" in result
+        # Surface-neutral notice: never recommends sibling tools the
+        # tool_selection layer may have removed from the surface.
+        assert "git_show" not in result
         entries = json.loads(result.partition("\n\n")[2])
         assert isinstance(entries, list)
         assert all("body" not in entry for entry in entries)
@@ -619,6 +621,8 @@ class TestGitShow:
         assert "big_a.txt" in result
         assert "big_b.txt" in result
         assert "Re-run git_show with the `path` parameter" in result
+        # Surface-neutral hint: no sibling-tool recommendation.
+        assert "git_diff" not in result
         assert len(result) < _DEGRADE_OUTPUT_CHARS
 
     def test_stat_mode_omits_patch(self, populated_repo: Path):

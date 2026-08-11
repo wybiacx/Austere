@@ -473,6 +473,8 @@ def git_log(
             (when from_ref is set), where the range defines the commit set.
         include_body: Include each commit's full body text. Default false —
             entries carry hash/short_hash/author/author_email/date/subject only.
+            When the bodied result would exceed the context threshold, bodies
+            are dropped and a plain-text notice precedes the bodyless JSON.
     """
     try:
         root = repo_root or _find_git_root()
@@ -533,11 +535,15 @@ def git_log(
         return serialized
     # Never return truncated/unparseable JSON: drop the bodies and say how to
     # get them back. FOREGROUND persistence remains the backstop for the
-    # pathological still-over-limit case.
+    # pathological still-over-limit case. Like every runtime requery hint, the
+    # notice stays surface-neutral (self-parameter advice only): tool_selection
+    # may subset the git family, and only the instruction layer knows which
+    # sibling tools are actually listed. Static schema descriptions keep their
+    # cross-tool mentions — they document the default surface.
     notice = (
         f"Note: commit bodies omitted — full git_log output too large for context "
         f"({len(serialized)} chars > {_DEGRADE_OUTPUT_CHARS} limit).\n"
-        "Re-query with a lower max_count, or use git_show <hash> to read a single commit's full message."
+        "Re-query with a lower max_count to read fewer commits with their full messages."
     )
     return f"{notice}\n\n{_json_result(_strip_bodies(entries))}"
 
@@ -661,9 +667,7 @@ def git_show(
         numstat_cmd,
         root,
         label="Commit diff",
-        requery_hint=(
-            "Re-run git_show with the `path` parameter, or git_diff with from_ref/to_ref, to view a specific file."
-        ),
+        requery_hint="Re-run git_show with the `path` parameter to view a specific file.",
     )
 
 

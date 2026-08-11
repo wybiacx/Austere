@@ -274,7 +274,9 @@ def build_git_provider(*, workspace: list[str] | None = None, confine_to_workspa
                     "description": (
                         "Include each commit's full message body in the output. Default false — "
                         "entries carry hash/author/date/subject only. Prefer git_show <hash> for "
-                        "one commit's full message over enabling this for a whole history."
+                        "one commit's full message over enabling this for a whole history. If the "
+                        "bodied result would be too large for context, bodies are dropped and a "
+                        "notice preceding the JSON explains how to re-query."
                     ),
                 },
             },
