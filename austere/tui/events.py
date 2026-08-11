@@ -89,6 +89,8 @@ class _ToolOutputWindow:
     # The running command, sourced from the held call block at first delta so
     # the live toolbar tail can show what is executing.
     command: str = ""
+    # Head-line context from the same held block (bash: the explanation).
+    head_suffix: str = ""
 
 
 def on_event_v2(event: Event) -> None:
@@ -205,7 +207,12 @@ def hold_execution_call(note: Text | None = None) -> bool:
         return False
     if note is not None and note.plain:
         hold_deferred_call_note(note)
-    get_display().show_tool_output_lines(ctx.name, [], command=renderer.live_context_line(ctx))
+    get_display().show_tool_output_lines(
+        ctx.name,
+        [],
+        command=renderer.live_context_line(ctx),
+        head_suffix=renderer.live_head_suffix(ctx),
+    )
     return True
 
 
@@ -474,11 +481,18 @@ def _on_tool_output_delta(event: Event) -> None:
             # for execution tools, the task id for the background companions,
             # the task for the exploration subagent — none of which the raw
             # stream carries, so the box would otherwise not say what is running.
-            window.command = get_renderer(name).live_context_line(held)
+            renderer = get_renderer(name)
+            window.command = renderer.live_context_line(held)
+            window.head_suffix = renderer.live_head_suffix(held)
         _tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
-    display.show_tool_output_lines(window.name, _tool_output_tail_lines(window), command=window.command)
+    display.show_tool_output_lines(
+        window.name,
+        _tool_output_tail_lines(window),
+        command=window.command,
+        head_suffix=window.head_suffix,
+    )
 
 
 def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:

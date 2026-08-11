@@ -212,10 +212,14 @@ class TerminalAdapter:
         on_event/RunEventSink): progress keeps flowing while the main run
         pauses at HumanNode, and the panel lives across turns. The panel
         content itself is pulled fresh from subagent_rows_provider at render
-        time, so this handler only invalidates.
+        time, so this handler only invalidates — and makes sure the repaint
+        loop is up, since between two progress events (a subagent generating
+        can be silent for tens of seconds) nothing else would repaint the
+        panel's clock and pulse while the prompt sits idle.
         """
         if self._controller is not None:
             self._controller.invalidate()
+            self._ensure_live_ticker()
 
     def _maybe_update_task_panel(self, event: Event) -> None:
         """Live task panel: refresh from a task tool's roster as it completes."""
@@ -898,6 +902,9 @@ class TerminalAdapter:
                 yield
             finally:
                 self._end_turn()
+                # _end_turn leaves the ticker alive for still-running subagents;
+                # the terminal is going away, so stop it unconditionally here.
+                self._stop_live_ticker()
                 await self._controller.stop()
                 get_display().set_redraw_hook(None)
                 self._controller = None
@@ -932,13 +939,23 @@ class TerminalAdapter:
         # AFTER the turn begins but before wait_for_stop_signal() starts is kept.
         if self._controller is not None:
             self._controller.stop_event.clear()
-        if self._turn_ticker is None or self._turn_ticker.done():
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                self._turn_ticker = None  # no loop (tests); spinner won't animate
-            else:
-                self._turn_ticker = loop.create_task(self._turn_tick())
+        self._ensure_live_ticker()
+
+    def _ensure_live_ticker(self) -> None:
+        """Start the live-region repaint loop unless it is already running."""
+        if self._turn_ticker is not None and not self._turn_ticker.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._turn_ticker = None  # no loop (tests); the region won't animate
+            return
+        self._turn_ticker = loop.create_task(self._turn_tick())
+
+    def _stop_live_ticker(self) -> None:
+        if self._turn_ticker is not None:
+            self._turn_ticker.cancel()
+            self._turn_ticker = None
 
     def _end_turn(self) -> None:
         # Only a real graph execution gets a done marker; REPL commands
@@ -963,15 +980,17 @@ class TerminalAdapter:
                 trailing_blank=not (self._status.get("task_panel") or self._subagent_panel_active()),
             )
         self._turn_active = False
-        if self._turn_ticker is not None:
-            self._turn_ticker.cancel()
-            self._turn_ticker = None
+        # Background subagents outlive the turn and their panel animates, so the
+        # repaint loop only stops when nothing is left to animate; it exits on
+        # its own once the last one finishes.
+        if not self._subagent_panel_active():
+            self._stop_live_ticker()
         if self._controller is not None:
             self._controller.invalidate()
 
     async def _turn_tick(self) -> None:
         try:
-            while self._turn_active:
+            while self._turn_active or self._subagent_panel_active():
                 flushed_transcript = get_display().flush_deferred_markdown()
                 if self._controller is not None and not flushed_transcript:
                     self._controller.invalidate()
@@ -996,7 +1015,13 @@ class TerminalAdapter:
             elapsed = time.monotonic() - self._turn_started
             tail = get_display().tool_tail()
             if tail is not None:
-                rows.extend(_tool_tail_rows(tail, elapsed))
+                # The tail runs on the TOOL's clock (DisplayManager times each
+                # entry into tool_output mode); the spinner below keeps the
+                # turn's. Two clocks answering two different questions — how
+                # long this command has run, and how long the turn has. A tail
+                # exists only in tool_output mode, which is exactly when
+                # status_line() reports that mode's elapsed.
+                rows.extend(_tool_tail_rows(tail, status.elapsed if status is not None else elapsed))
                 rows.append([])  # blank line between the tool output and the spinner row
             read_batch = get_display().read_batch_view()
             if read_batch is not None:
@@ -1023,9 +1048,14 @@ class TerminalAdapter:
                 rows.insert(0, [])
         subagent_rows = self._subagent_panel_rows()
         if subagent_rows:
+            if rows:
+                # The panel is its own block, like the overlays above the spinner.
+                rows.append([])
             rows.extend(subagent_rows)
         task_rows = self._task_panel_rows()
         if task_rows:
+            if subagent_rows:
+                rows.append([])
             rows.extend(task_rows)
         if not rows:
             return []
@@ -1049,37 +1079,41 @@ class TerminalAdapter:
         return bool(self._running_subagent_rows())
 
     def _subagent_panel_rows(self) -> list[list[tuple[str, str]]]:
-        """Pinned SubAgent panel: one ⎿ row per running background subagent,
-        its latest action on the line below. Lives across turns — the tasks
-        outlive the turn that spawned them — so it renders whether or not a
-        turn is active; rows leave when the registry snapshot no longer lists
-        them as running (finished/killed).
+        """Pinned SubAgent panel: one block per running background subagent,
+        shaped exactly like the live tool tail — a pulsing ● head carrying the
+        elapsed and the task brief (col 0), the latest action hung under a ⎿
+        (col 4). Lives across turns — the tasks outlive the turn that spawned
+        them — so it renders whether or not a turn is active; blocks leave when
+        the registry snapshot no longer lists them as running (finished/killed).
+
+        Each block self-labels, so there is no group header; the 12-hex task id
+        is dropped too — nothing addresses a running subagent by id (the
+        completion notice carries it alongside the austere:// URI), and it was
+        crowding out the brief, which is what tells two of them apart.
         """
         panel = self._running_subagent_rows()
         if not panel:
             return []
-        margin = " " * OUTPUT_MARGIN_COLUMNS
         sep = f" {GLYPHS['label_sep']} "
-        rows: list[list[tuple[str, str]]] = [[("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", "SubAgent")]]
-        for row in panel:
+        name = display_tool_name("explore")
+        width = get_console().width
+        rows: list[list[tuple[str, str]]] = []
+        for index, row in enumerate(panel):
+            if index:
+                rows.append([])  # concurrent subagents read as separate blocks
+            head = sep.join(part for part in (name, format_elapsed(row.elapsed_seconds), row.task_brief) if part)
             rows.append(
                 [
-                    ("", margin + _TASK_PANEL_INDENT),
-                    ("class:toolbar.status", f"{GLYPHS['sub_item']} "),
-                    ("class:toolbar.value", row.task_id),
-                    (
-                        "class:toolbar.status",
-                        f"{sep}running {format_elapsed(row.elapsed_seconds)}{sep}{row.task_brief}",
-                    ),
+                    # Each subagent breathes on its own clock, so the pulse says
+                    # how long THIS one has been running, like the tool tail's.
+                    _pulse_bullet_fragment(row.elapsed_seconds),
+                    ("", " "),
+                    ("class:toolbar.tool.line", _clip_to_width(head, max(1, width - OUTPUT_MARGIN_COLUMNS))),
                 ]
             )
             if row.latest_action:
-                rows.append(
-                    [
-                        ("", margin + _TASK_PANEL_INDENT + "    "),
-                        ("class:toolbar.status", row.latest_action),
-                    ]
-                )
+                action = f"{GLYPHS['sub_item']} {row.latest_action}"
+                rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(action, max(1, width - 4)))])
         return rows
 
     def _task_panel_rows(self) -> list[list[tuple[str, str]]]:
@@ -1108,6 +1142,11 @@ class TerminalAdapter:
                     continue
                 visible.append(row)
             visible = visible[:max_rows]
+        # margin + indent + "[x] " — where a subject starts, so it clips against
+        # what is actually left of the line (the subject is model-authored and
+        # uncapped, and this region does not wrap).
+        subject_indent = OUTPUT_MARGIN_COLUMNS + len(_TASK_PANEL_INDENT) + 4
+        subject_room = max(1, get_console().width - subject_indent)
         rows: list[list[tuple[str, str]]] = []
         for row in visible:
             style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "[ ]"))
@@ -1121,7 +1160,7 @@ class TerminalAdapter:
                 [
                     ("", margin + _TASK_PANEL_INDENT),
                     (style, f"{glyph} "),
-                    (subject_style, row.subject),
+                    (subject_style, _clip_to_width(row.subject, subject_room)),
                 ]
             )
         remaining = len(panel) - len(visible)
@@ -1360,6 +1399,32 @@ def _web_activity_rows(view: WebActivityView, elapsed: float) -> list[list[tuple
     return [[*head_gutter, *_shimmer_fragments(view.label, elapsed)]]
 
 
+def _clip_to_width(text: str, width: int) -> str:
+    """Truncate to `width` display cells, marking the cut with a trailing ….
+
+    The exec region's Window renders with wrap_lines=False (see input_app), so an
+    over-long row is CUT at the terminal edge leaving no sign anything was
+    dropped. Rows carrying model-authored text of unbounded length — a bash
+    explanation, a subagent's task brief and progress line — clip through here
+    so the reader can tell. Measured in cells, not characters, so CJK text
+    clips at the right place.
+    """
+    if width <= 0:
+        return ""
+    if get_cwidth(text) <= width:
+        return text
+    budget = width - 1  # room for the …
+    used = 0
+    kept: list[str] = []
+    for char in text:
+        cell = get_cwidth(char)
+        if used + cell > budget:
+            break
+        used += cell
+        kept.append(char)
+    return "".join(kept) + "…"
+
+
 def _clamped_command_lines(command: str, max_lines: int) -> list[str]:
     # Render the running identifier line through the SAME _ClampedCommand
     # primitive the committed transcript uses, at the SAME available width, with
@@ -1381,32 +1446,48 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
     # under a ⎿ at the SAME column (col 4). The transcript later replaces the
     # pulse ● with a solid green/red bullet in place. stdout and stderr render
     # identically — no "[stderr]" marker, no distinct color.
+    #
+    # `elapsed` is THIS TOOL's clock, not the turn's: the question a running
+    # command raises is how long IT has been going, and the spinner row below
+    # already answers the other one.
     sep = f" {GLYPHS['label_sep']} "
     branch = GLYPHS["sub_item"]
+    width = get_console().width
+    avail = max(1, width - OUTPUT_MARGIN_COLUMNS)
     name = display_tool_name(tail.name)
+    # No identifier line (non-merged streaming tool): keep the legacy
+    # `<tool> · output` head so the box still says what it is showing.
+    trailing = ([] if tail.command else ["output"]) + [format_elapsed(elapsed)]
+    head = sep.join([name, *trailing])
+    if tail.head_suffix:
+        # The clock is the point of this head, and the explanation is unbounded
+        # model prose — so clip the EXPLANATION against what the name and clock
+        # leave, rather than truncating the line from the right and dropping the
+        # clock exactly when the head is crowded. Newlines collapse: one line.
+        room = avail - get_cwidth(head) - get_cwidth(sep)
+        suffix = _clip_to_width(" ".join(tail.head_suffix.split()), room) if room > 0 else ""
+        if suffix:
+            head = sep.join([name, suffix, *trailing])
     head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
+    # Backstop for a terminal too narrow for even the name and clock.
+    head = _clip_to_width(head, avail)
 
-    rows: list[list[tuple[str, str]]] = []
+    rows: list[list[tuple[str, str]]] = [[*head_gutter, ("class:toolbar.tool.line", head)]]
     if tail.command:
-        # Head is just the tool name; the identifier lives on its own line(s) so
-        # the ⎿ below hangs under it like the committed block. The line budget
-        # comes from the renderer that owns the committed block, so the two
-        # cannot disagree.
-        rows.append([*head_gutter, ("class:toolbar.tool.line", name)])
+        # The identifier lives on its own line(s) so the ⎿ below hangs under it
+        # like the committed block. The line budget comes from the renderer that
+        # owns the committed block, so the two cannot disagree.
         for command_line in _clamped_command_lines(tail.command, get_renderer(tail.name).live_context_max_lines):
             rows.append([("", "    "), ("class:toolbar.tool.line", command_line)])
-    else:
-        # No command (non-merged streaming tool): keep the legacy `<tool> · output`
-        # head; the ⎿ output still hangs at col 4 to match the committed layout.
-        rows.append([*head_gutter, ("class:toolbar.tool.line", f"{name}{sep}output")])
 
     for index, (_stream, line) in enumerate(tail.lines):
         # First output line carries the ⎿ connector at col 4; continuation lines
-        # align two more cells in (col 6).
+        # align two more cells in (col 6). Raw stdout has no length bound, so it
+        # clips like the rest of the region rather than dying at the edge.
         if index == 0:
-            rows.append([("", "    "), ("class:toolbar.tool.line", f"{branch} {line}")])
+            rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(f"{branch} {line}", width - 4))])
         else:
-            rows.append([("", "      "), ("class:toolbar.tool.line", line)])
+            rows.append([("", "      "), ("class:toolbar.tool.line", _clip_to_width(line, width - 6))])
     return rows
 
 

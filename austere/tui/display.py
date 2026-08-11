@@ -88,6 +88,10 @@ class ToolTail:
     # The running command (merged-execution tools): shown in the tail head so
     # the transcript-side call block can wait for the merged completion.
     command: str = ""
+    # Head-line suffix owned by the renderer (bash: the model's explanation).
+    # The committed block's head already carries it, so without this the live
+    # head would be the only place that cannot say WHY the tool is running.
+    head_suffix: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,6 +132,7 @@ class DisplayManager:
         self._tool_output_name: str = "tool"
         self._tool_output_lines: list[tuple[str, str]] = []
         self._tool_output_command: str = ""
+        self._tool_output_head_suffix: str = ""
         self._safety_review_started: float | None = None
         self._safety_review_name: str = "tool"
         # Read-only batch overlay: orthogonal to _mode, lives above the spinner
@@ -250,7 +255,13 @@ class DisplayManager:
 
     # ── tool output stream ─────────────────────────────────────────────────
 
-    def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]], command: str = "") -> None:
+    def show_tool_output_lines(
+        self,
+        name: str,
+        lines: list[tuple[str, str]],
+        command: str = "",
+        head_suffix: str = "",
+    ) -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
             self._deferred_markdown_chunks = []
@@ -259,11 +270,16 @@ class DisplayManager:
             self._stream_last_structural = False
             self._tool_output_started = time.time()
             self._tool_output_command = ""
+            self._tool_output_head_suffix = ""
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
+        # Both identifiers latch: only the first call (the held call block) knows
+        # them, and the output deltas that follow must not blank them out.
         if command:
             self._tool_output_command = command
+        if head_suffix:
+            self._tool_output_head_suffix = head_suffix
         self._request_tool_redraw()
 
     def _request_tool_redraw(self) -> None:
@@ -295,6 +311,7 @@ class DisplayManager:
         self._md_buffer = ""
         self._tool_output_lines = []
         self._tool_output_command = ""
+        self._tool_output_head_suffix = ""
         self._mode = "idle"
         if was_streaming:
             chunks = list(self._deferred_markdown_chunks)
@@ -371,6 +388,7 @@ class DisplayManager:
             self._tool_output_name,
             tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]),
             command=self._tool_output_command,
+            head_suffix=self._tool_output_head_suffix,
         )
 
     def transcript_gap_before_tool(self, compact: bool) -> bool:

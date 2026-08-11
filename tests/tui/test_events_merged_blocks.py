@@ -92,6 +92,27 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
     assert "uv run pytest -q" in out
 
 
+def test_held_bash_hands_its_explanation_to_the_live_tail(recording_console):
+    # The live head's context is renderer-owned and sourced from the held call
+    # block, exactly like the command: the raw output stream carries neither.
+    args = {"command": "uv run pytest -q", "explanation": "run the suite after the edit"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="allow",
+            name="bash",
+            auto_approved=True,
+            approval_mode="auto",
+        )
+    )
+    tail = v2_display.get_display().tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest -q"
+    assert tail.head_suffix == "run the suite after the edit"
+
+
 def test_completion_without_policy_event_renders_one_merged_block(recording_console):
     # Replay/degenerate paths (no POLICY_DECIDED): the held call block is
     # superseded by the merged completion — command + output in one block,

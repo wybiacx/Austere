@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -83,6 +84,65 @@ def test_exec_region_tail_head_shows_running_command(recording_console):
         assert "Bash · uv run pytest -q" not in text
         assert "Bash · output" not in text
         assert "collecting tests" in text
+    finally:
+        display.hide()
+
+
+def test_tool_tail_head_carries_the_explanation(recording_console):
+    # The committed block's head already shows the model's explanation
+    # (approval_title_suffix); without it here the live face would be the only
+    # place that cannot say WHY the command is running.
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    rows = _tool_tail_rows(
+        ToolTail("bash", (), command="uv run pytest -q", head_suffix="run the suite\nafter the edit"),
+        elapsed=3.0,
+    )
+    head = "".join(text for _style, text in rows[0]).strip()
+    # Newlines collapse — the head is one line.
+    assert head == "● Bash · run the suite after the edit · 3s"
+
+
+def test_tool_tail_head_clips_the_explanation_but_keeps_the_clock(recording_console):
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    recording_console.width = 40
+    rows = _tool_tail_rows(ToolTail("bash", (), command="make", head_suffix="e" * 200), elapsed=73.0)
+    head = "".join(text for _style, text in rows[0])
+    # exec region 的 Window 不换行,头行必须自己收窄;但被裁的是无上限的
+    # explanation,不是尾巴上的耗时——那个数字正是这行存在的理由。
+    assert len(head) <= 40
+    assert head.startswith("● Bash · eee")
+    assert head.endswith("… · 1m 13s")
+
+
+def test_tool_tail_output_lines_clip_at_the_terminal_edge(recording_console):
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    recording_console.width = 40
+    lines = (("stdout", "o" * 200), ("stdout", "p" * 200))
+    rows = _tool_tail_rows(ToolTail("bash", lines, command="make"), elapsed=0.0)
+    texts = ["".join(text for _style, text in row) for row in rows]
+    # 裸 stdout 同样无上限:⎿ 行与续行都收成 …,不靠终端硬切。
+    assert texts[-2].endswith("…") and len(texts[-2]) <= 40
+    assert texts[-1].endswith("…") and len(texts[-1]) <= 40
+
+
+def test_tool_tail_clock_is_the_tools_not_the_turns(recording_console):
+    # A turn that has been running for minutes must not make a command that
+    # just started look like it has been hanging for minutes.
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = time.monotonic() - 300.0
+    display = v2_display.get_display()
+    display.show_tool_output_lines("bash", [("stdout", "…")], command="make")
+    try:
+        text = "".join(fragment for _style, fragment in frontend._exec_region())
+        assert "Bash · 0s" in text  # the tool's clock, on the tail head
+        assert "5m 0s" in text  # the turn's, still on the spinner row below
     finally:
         display.hide()
 
@@ -192,6 +252,61 @@ async def _run_one_tick(frontend: TerminalAdapter) -> None:
     await asyncio.sleep(0)
     frontend._turn_active = False
     await task
+
+
+@pytest.mark.asyncio
+async def test_ticker_keeps_repainting_for_background_subagents_after_the_turn():
+    # The SubAgent panel animates (pulsing ●) and counts elapsed, and it outlives
+    # the turn that spawned it. Progress events can be tens of seconds apart, so
+    # without the ticker the pulse would freeze mid-breath at an idle prompt —
+    # reading as hung.
+    from austere.app.views import SubagentPanelRow
+
+    frontend = TerminalAdapter(PolicySet())
+
+    class FakeController:
+        stop_event = asyncio.Event()
+
+        def invalidate(self):
+            pass
+
+    frontend._controller = FakeController()
+    frontend.subagent_rows_provider = lambda: (SubagentPanelRow("t1", "running", "map paths", "", 1.0),)
+    frontend._begin_turn()
+    ticker = frontend._turn_ticker
+    assert ticker is not None
+
+    frontend._end_turn()
+    await asyncio.sleep(0)
+    assert frontend._turn_ticker is ticker and not ticker.done()  # kept alive
+
+    # The last subagent finishing lets the loop exit on its own.
+    frontend.subagent_rows_provider = lambda: ()
+    await asyncio.wait_for(ticker, timeout=1)
+    # A fresh turn starts a new one rather than reusing the finished task.
+    frontend._begin_turn()
+    assert frontend._turn_ticker is not ticker
+    frontend._stop_live_ticker()
+
+
+@pytest.mark.asyncio
+async def test_ticker_stops_with_the_turn_when_no_subagents_run():
+    frontend = TerminalAdapter(PolicySet())
+
+    class FakeController:
+        stop_event = asyncio.Event()
+
+        def invalidate(self):
+            pass
+
+    frontend._controller = FakeController()
+    frontend._begin_turn()
+    ticker = frontend._turn_ticker
+    assert ticker is not None
+    frontend._end_turn()
+    assert frontend._turn_ticker is None
+    with pytest.raises(asyncio.CancelledError):
+        await ticker
 
 
 @pytest.mark.asyncio

@@ -299,10 +299,11 @@ def test_tool_tail_head_carries_pulsing_bullet(recording_console):
     rows = _tool_tail_rows(ToolTail("bash", (("stdout", "compiling"),), command="make"), elapsed=0.0)
     head = "".join(text for _style, text in rows[0])
     command_line = "".join(text for _style, text in rows[1])
-    # The head leads with the ● bullet + bare tool name; the command sits on its
-    # own line below (mirroring the committed block), so the ⎿ hangs under it.
+    # The head leads with the ● bullet + tool name and closes on the elapsed;
+    # the command sits on its own line below (mirroring the committed block),
+    # so the ⎿ hangs under it.
     assert head.startswith("● ")
-    assert head.strip() == "● Bash"
+    assert head.strip() == "● Bash · 0s"
     assert command_line.strip() == "make"
 
 
@@ -344,7 +345,7 @@ def _subagent_row(**overrides):
     return SubagentPanelRow(**defaults)
 
 
-def test_subagent_panel_renders_branch_row_and_latest_action():
+def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(),
@@ -354,15 +355,99 @@ def test_subagent_panel_renders_branch_row_and_latest_action():
     rows = frontend._subagent_panel_rows()
     text_rows = ["".join(fragment for _style, fragment in row) for row in rows]
 
-    assert text_rows[0].strip() == "SubAgent"
-    # 每个 ⎿ 一个子代理,下一行是它的最新 action。
-    assert text_rows[1].strip().startswith("⎿ ab12cd34ef56")
-    assert "running 12s" in text_rows[1]
-    assert "map path handling" in text_rows[1]
-    assert text_rows[2].strip() == '→ read_file({"file_path": "paths.py"})'
-    assert text_rows[3].strip().startswith("⎿ ddddeeeeffff")
-    assert text_rows[4].strip() == "… 10 steps so far"
+    # 每个子代理一个自带标签的块,与 live tool tail 同构:● 头(col 0)带耗时与
+    # brief,最新 action 挂 ⎿(col 4);块之间空一行。12 位 task_id 不再出现——
+    # 运行期靠 brief 区分,id 由完成通知块携带。
+    assert text_rows[0] == "● Explore · 12s · map path handling"
+    assert text_rows[1] == '    ⎿ → read_file({"file_path": "paths.py"})'
+    assert text_rows[2] == ""
+    assert text_rows[3] == "● Explore · 12s · find callers"
+    assert text_rows[4] == "    ⎿ … 10 steps so far"
+    assert not any("ab12cd34ef56" in row for row in text_rows)
     assert frontend._subagent_panel_active() is True
+
+
+def test_subagent_panel_columns_match_the_live_tool_tail():
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (_subagent_row(),)
+
+    panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
+    tail = ["".join(text for _style, text in row) for row in _tool_tail_rows(ToolTail("bash", (("stdout", "x"),)), 0.0)]
+    # ● 在 col 0、⎿ 在 col 4 —— 两个表面同一套列位,live 区不再有两种缩进。
+    assert panel[0].index("●") == tail[0].index("●") == 0
+    assert panel[1].index("⎿") == tail[1].index("⎿") == 4
+
+
+def _exec_region_lines(frontend) -> list[str]:
+    return "".join(fragment for _style, fragment in frontend._exec_region()).split("\n")
+
+
+def test_exec_region_separates_the_subagent_panel_from_spinner_and_tasks(recording_console):
+    from austere.tui import display as v2_display
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = 0.0
+    frontend.subagent_rows_provider = lambda: (_subagent_row(task_brief="map paths", latest_action=""),)
+    frontend.apply_status(_status(task_panel=(TaskPanelRow(id="1", status="pending", subject="Alpha"),)))
+    display = v2_display.get_display()
+    display.show_thinking()
+    try:
+        lines = _exec_region_lines(frontend)
+        spinner = next(i for i, line in enumerate(lines) if "Esc stop" in line)
+        panel = next(i for i, line in enumerate(lines) if "map paths" in line)
+        task = next(i for i, line in enumerate(lines) if "Alpha" in line)
+        # 三段各自成块:spinner ↔ SubAgent 面板 ↔ task 面板之间各空一行。
+        assert lines[panel - 1] == ""
+        assert lines[task - 1] == ""
+        assert panel == spinner + 2
+        assert task == panel + 2
+    finally:
+        display.hide()
+
+
+def test_exec_region_task_panel_still_hugs_the_spinner_without_subagents(recording_console):
+    from austere.tui import display as v2_display
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = 0.0
+    frontend.apply_status(_status(task_panel=(TaskPanelRow(id="1", status="pending", subject="Alpha"),)))
+    display = v2_display.get_display()
+    display.show_thinking()
+    try:
+        lines = _exec_region_lines(frontend)
+        spinner = next(i for i, line in enumerate(lines) if "Esc stop" in line)
+        # 无子代理时的既有排版不变:task 面板紧贴 spinner,不插空行。
+        assert "Alpha" in lines[spinner + 1]
+    finally:
+        display.hide()
+
+
+def test_task_panel_subject_clips_at_the_terminal_edge(recording_console):
+    recording_console.width = 40
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(_status(task_panel=(TaskPanelRow(id="1", status="pending", subject="s" * 200),)))
+    row = "".join(text for _style, text in frontend._task_panel_rows()[0])
+    # subject 同样是模型写的、无长度上限的文本。
+    assert len(row) <= 40
+    assert row.endswith("…")
+
+
+def test_subagent_panel_clips_overlong_brief_and_action(recording_console):
+    recording_console.width = 40
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (
+        _subagent_row(task_brief="b" * 200, latest_action="→ read_file(" + "a" * 200 + ")"),
+    )
+    rows = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
+    # exec region 的 Window 不换行:超宽必须自己收成 …,否则被终端边缘硬切。
+    assert all(len(row) <= 40 for row in rows)
+    assert rows[0].endswith("…")
+    assert rows[1].endswith("…")
 
 
 def test_subagent_panel_hides_finished_rows_and_survives_provider_bugs():

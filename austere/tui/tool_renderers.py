@@ -179,6 +179,17 @@ class ToolRenderer:
         args = ctx.arguments
         return str(args.get("command", "") or args.get("task_id", "") or "")
 
+    def live_head_suffix(self, ctx: ToolRenderContext) -> str:
+        """Extra context for the live box's HEAD line, or empty for a bare name.
+
+        Says WHY the call is running where the identifier line only says what:
+        bash surfaces the model's `explanation`. The committed block's head
+        already carries it, so this keeps the live face from being the only
+        place the reason is missing. Renderer-owned for the same reason
+        `live_context_line` is — the raw output stream does not carry it.
+        """
+        return ""
+
     def render_call(self, ctx: ToolRenderContext) -> RenderableType:
         head = Text()
         head.append(self.label(ctx), style="label.tool")
@@ -681,6 +692,12 @@ class RunBashRenderer(ToolRenderer):
             word_wrap=True,
             padding=(1, 0, 1, 1),
         )
+
+    def live_head_suffix(self, ctx):
+        # Same string the committed head appends, from the same builder: outside
+        # the approval path `execution_sandboxed` is never populated, so what
+        # reaches the live head is the explanation alone.
+        return self.approval_title_suffix(ctx)
 
     def approval_title_suffix(self, ctx):
         parts: list[str] = []
@@ -1464,6 +1481,19 @@ class ExploreRenderer(ToolRenderer):
         tools there is no exit code — a partial/timeout reflux is already
         encoded in the tool status."""
         return ctx.status == "ok" or ctx.status == ""
+
+    def result_bullet_style(self, ctx):
+        # Every other explore block carries a ● (the sync merged completion and
+        # the background completion notice both get one from the events layer);
+        # without this the background spawn confirmation — the DEFAULT path in
+        # the tty CLI — would be the one explore block sitting 2 columns left of
+        # its neighbors. A spawn has only STARTED, so it takes the machine-view
+        # tool hue: green would claim the exploration already finished well.
+        if not self.execution_ok(ctx):
+            return "danger"
+        if isinstance(ctx.display_metadata.get("subagent_background"), dict):
+            return "tool"
+        return "success"
 
     def render_call(self, ctx):
         # Degraded paths only (denial, crash flush): the merged completion block

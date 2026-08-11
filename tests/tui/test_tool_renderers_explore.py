@@ -170,6 +170,37 @@ def test_explore_degraded_call_block_carries_the_task(recording_console):
     assert "map every path-validation site" in out
 
 
+def _spawn_ctx(**overrides) -> ToolRenderContext:
+    return _explore_ctx(
+        result_text="[subagent task ab12cd34 started in background]",
+        display_metadata={"subagent_background": {"task_id": "ab12cd34", "task": "map path handling"}},
+        **overrides,
+    )
+
+
+def test_explore_background_spawn_is_a_head_plus_task_line(recording_console):
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(_spawn_ctx()))
+    assert "Explore" in out
+    assert "task ab12cd34" in out
+    assert "background" in out
+    # The promise prose in the result text is model-facing; the reader gets the
+    # conclusion later as the completion-notice block.
+    assert "started in background" not in out
+
+
+def test_explore_background_spawn_carries_a_bullet_in_the_tool_hue():
+    # The DEFAULT explore path in the tty CLI. Every other explore block gets a
+    # ● from the events layer; without one here this block alone would sit 2
+    # columns left of its neighbors. It is in flight, not finished — so the
+    # machine-view tool hue, never the success green.
+    renderer = get_renderer("explore")
+    assert renderer.result_bullet_style(_spawn_ctx()) == "tool"
+    assert renderer.result_bullet_style(_spawn_ctx(status="error")) == "danger"
+    # A completed delegation keeps the ordinary success/failure signal.
+    assert renderer.result_bullet_style(_explore_ctx()) == "success"
+    assert renderer.result_bullet_style(_explore_ctx(status="timeout")) == "danger"
+
+
 def test_live_context_line_is_renderer_owned():
     # The live output box's identifier line: command for execution tools, task
     # id for the background companions, task for the exploration subagent.
