@@ -84,7 +84,7 @@ async def repl_v2(
     pending_attachments: list[AttachmentInput] = []
     while True:
         try:
-            _refresh_context_status(session, repl_ui)
+            _refresh_session_status(session, repl_ui)
             if session.background_wake and getattr(repl_ui, "supports_background_wake", False):
                 submission = await _read_submission_or_run_wake(session, repl_ui)
                 if submission is None:
@@ -565,7 +565,14 @@ def _print_exit_resume_hint(session: AgentSession, repl_ui: ReplUI) -> None:
     repl_ui.print_info(command)
 
 
-def _refresh_context_status(session: AgentSession, repl_ui: ReplUI) -> None:
+def _refresh_session_status(session: AgentSession, repl_ui: ReplUI) -> None:
+    """Push the whole status snapshot (mode, model, reasoning, mcp, tasks, plan).
+
+    The TUI reads context usage live off the session instead of this snapshot,
+    so this no longer drives the ctx gauge. It stays because `ReplUI` is the
+    contract for non-TUI frontends, and because nothing else carries the
+    model / reasoning / task-panel fields.
+    """
     repl_ui.apply_status(session.status())
 
 

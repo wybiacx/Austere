@@ -28,6 +28,7 @@ from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit.utils import get_cwidth
 from rich import box
 from rich.color import Color
 from rich.console import Group, RenderableType
@@ -38,6 +39,7 @@ from austere.app.attachments import PromptSubmission
 from austere.app.session import AgentSession, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
+    ContextStatusView,
     MessagesView,
     ReplayView,
     RollbackScope,
@@ -120,14 +122,22 @@ _TASK_PANEL_INDENT = "  "
 _COMMITTED_COMMAND_INSET = 6
 # Keep these markers ASCII-only. PowerShell's legacy Win32 output can render
 # checkbox/block glyphs through a fallback font whose cell width disagrees with
-# prompt_toolkit, making the pinned panel drift or leave redraw artifacts.
+# prompt_toolkit, making the pinned panel drift or leave redraw artifacts. The
+# rule is about blast radius, not about the glyphs themselves: these feed
+# `_exec_region`, a MULTI-ROW live region where one mis-measured cell corrupts
+# the incremental diff across rows. The single fixed-height status row below is
+# redrawn wholesale every keystroke, so it can afford box-drawing glyphs.
 _TASK_PANEL_GLYPHS = {
     "completed": ("class:toolbar.done", "[x]"),
     "in_progress": ("class:toolbar.spinner", "[>]"),
     "pending": ("class:toolbar.status", "[ ]"),
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
-_CONTEXT_STATUS_RIGHT_PADDING = 4
+# Symmetric with the 2-column left inset the status row opens with.
+_CONTEXT_STATUS_RIGHT_PADDING = 2
+# Ten cells so one cell reads as one tenth without arithmetic.
+_CONTEXT_GAUGE_CELLS = 10
+_CONTEXT_STATUS_MIN_GAP = 2
 # Approval mode color, keyed by `approval_mode_label` output. Each mode is a
 # distinct hue: green (manual) → teal (auto edits) → red (full auto). See
 # PROMPT_STYLE `toolbar.mode.*`.
@@ -817,6 +827,29 @@ class TerminalAdapter:
                 return False
         return bool(self._status.get("plan_active"))
 
+    def _context_status(self) -> ContextStatusView:
+        """Context usage for the status row, read live from the session.
+
+        `apply_status` only fires at turn boundaries, so a snapshot would sit
+        frozen for the whole of a long turn — the numbers move at every node.
+        Same reasoning as `_plan_mode_active`: state that changes out-of-band
+        gets queried, not cached.
+
+        Safe on the render path because `_bottom_toolbar` runs synchronously on
+        the event loop and the projection behind `context_status()` never
+        awaits — it cannot observe a half-appended step list.
+        """
+        if self.session is not None:
+            try:
+                return self.session.context_status()
+            except Exception:
+                pass
+        return ContextStatusView(
+            context_tokens=_coerce_nonnegative_int(self._status.get("context_tokens")),
+            compact_at_tokens=_coerce_nonnegative_int(self._status.get("context_limit_tokens")),
+            context_overflow_tokens=_coerce_nonnegative_int(self._status.get("context_overflow_tokens")),
+        )
+
     # ── internals ──────────────────────────────────────────────────────────
 
     def _display_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -1116,21 +1149,28 @@ class TerminalAdapter:
         # turns, so the chip must track the session, not the last apply_status.
         if self._plan_mode_active():
             toolbar += [sep, ("class:toolbar.value", "plan")]
-        context = _context_status_fragments(
-            self._status.get("context_tokens"),
-            self._status.get("context_limit_tokens"),
-            self._status.get("context_overflow_tokens"),
-        )
-        if context:
-            width = shutil.get_terminal_size((80, 24)).columns
-            used = sum(len(fragment) for _style, fragment in toolbar) + sum(
-                len(fragment) for _style, fragment in context
+        status = self._context_status()
+        # No budget to measure against (headless, or before the first step):
+        # bail out before the terminal-size ioctl, there is nothing to place.
+        if status.compact_at_tokens <= 0:
+            return toolbar
+        target_width = max(0, shutil.get_terminal_size((80, 24)).columns - _CONTEXT_STATUS_RIGHT_PADDING)
+        used = sum(get_cwidth(fragment) for _style, fragment in toolbar)
+        # The status Window is height=1 with wrap_lines=False (see input_app),
+        # so an over-long row is CLIPPED, not wrapped: a gauge that does not fit
+        # would render with its percentage sheared off — a bar with no scale.
+        # Degrade instead: full gauge → percentage only → drop the indicator.
+        for with_gauge in (True, False):
+            context = _context_status_fragments(
+                status.context_tokens,
+                status.compact_at_tokens,
+                status.context_overflow_tokens,
+                gauge=with_gauge,
             )
-            target_width = max(0, width - _CONTEXT_STATUS_RIGHT_PADDING)
-            toolbar += [
-                ("", " " * max(2, target_width - used)),
-                *context,
-            ]
+            gap = target_width - used - sum(get_cwidth(fragment) for _style, fragment in context)
+            if gap >= _CONTEXT_STATUS_MIN_GAP:
+                toolbar += [("", " " * gap), *context]
+                break
         return toolbar
 
     def _read_prompt_keys(self, *, allow_rollback_shortcut: bool = False) -> KeyBindings:
@@ -1591,40 +1631,71 @@ def _context_status_fragments(
     context_tokens: object,
     context_limit_tokens: object,
     overflow_tokens: object = 0,
+    *,
+    gauge: bool = True,
 ) -> list[tuple[str, str]]:
+    """Render the context gauge: a continuous rule whose head is 'used'.
+
+    No standing label — the gauge plus its percentage is the whole indicator.
+    The percentage takes the level's own style rather than a fixed bright
+    white, so the brightest thing on the row is never a 1% reading.
+
+    `gauge=False` returns the percentage alone, for terminals too narrow to
+    fit the track (see the degradation ladder in `_bottom_toolbar`).
+    """
     used = _coerce_nonnegative_int(context_tokens)
     limit = _coerce_nonnegative_int(context_limit_tokens)
     overflow = _coerce_nonnegative_int(overflow_tokens)
     if limit <= 0:
         return []
     ratio = used / limit
-    segments = 8
-    filled = max(1, min(segments, int(ratio * segments + 0.999))) if used else 0
     level = _context_status_level(ratio, overflow)
-    pct = min(999, round(ratio * 100))
-    fragments = [("class:toolbar.key", "ctx ")]
-    # At 0% draw no bar — the row of empty ▱ reads as an unfinished placeholder.
-    if filled > 0:
-        fragments += [
-            (f"class:toolbar.ctx.{level}", "▰" * filled),
-            ("class:toolbar.ctx.empty", "▱" * (segments - filled)),
-            ("class:toolbar.value", f" {pct}%"),
-        ]
+    cells = _CONTEXT_GAUGE_CELLS
+    # The reading and the track are two views of one number and must never
+    # contradict each other, so both clamp on the same three branches. Rounding
+    # alone breaks it at BOTH ends: 500/180_000 lights a cell but rounds to 0%,
+    # and 995/1000 rounds to 100% while the track still holds a cell back.
+    # "100%" is also the only signal that compaction has actually fired — an
+    # amber 100% that has NOT compacted would make that unreadable.
+    if not used:
+        filled, pct = 0, 0
+    elif ratio >= 1:
+        filled, pct = cells, min(999, round(ratio * 100))
     else:
-        fragments.append(("class:toolbar.value", f"{pct}%"))
-    if overflow > 0 or ratio >= 1:
-        fragments.append(("class:toolbar.ctx.danger", "!"))
-    return fragments
+        # Ceil so any real usage lights the first cell; hold back the last cell
+        # and the last percent so "nearly there" never renders as "there".
+        filled = min(cells - 1, math.ceil(ratio * cells))
+        pct = min(99, max(1, round(ratio * 100)))
+    if not gauge:
+        return [(f"class:toolbar.ctx.{level}", f"{pct}%")]
+    # A full empty track at 0% is intentional — it keeps the block's width
+    # constant, so the right-aligned indicator never jumps sideways as usage
+    # crosses 1%. (The old code drew nothing at 0% because a row of hollow ▱
+    # read as unticked checkboxes; a plain rule does not have that problem.)
+    return [
+        (f"class:toolbar.ctx.{level}", GLYPHS["gauge_filled"] * filled),
+        ("class:toolbar.ctx.empty", GLYPHS["gauge_empty"] * (cells - filled)),
+        (f"class:toolbar.ctx.{level}", f" {pct}%"),
+    ]
 
 
 def _context_status_level(ratio: float, overflow_tokens: int) -> str:
+    # The denominator is the COMPACTION TRIGGER (token_budget *
+    # compact_threshold), not the model's hard limit — 100% means "compaction
+    # fires", not "context blown". So red is reserved for the point where
+    # content actually starts being dropped or summarized; anything lower would
+    # leave the row red through the back half of every long session and train
+    # the eye to ignore it.
+    #
+    # `overflow_tokens > 0` is subsumed by `ratio >= 1` today: both are measured
+    # against the same int(token_budget * compact_threshold), so overflow
+    # implies the ratio already crossed. It stays as insurance in case those two
+    # budgets ever diverge — do not "simplify" it away without re-checking that.
     if overflow_tokens > 0 or ratio >= 1:
         return "danger"
-    if ratio >= 0.8:
-        return "high"
-    if ratio >= 0.5:
-        return "mid"
-    return "low"
+    if ratio >= 0.75:
+        return "warn"
+    return "calm"
 
 
 def _coerce_nonnegative_int(value: object) -> int:

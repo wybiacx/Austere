@@ -113,6 +113,11 @@ def test_status_and_approval_mode_use_shared_policy(tmp_path):
     assert session.status().model == "model-x"
     assert session.status().context_tokens == 75
     assert session.status().context_overflow_tokens == 15
+    # status() derives these from context_status(), the same query the TUI
+    # status row polls live — pin them together so they cannot drift.
+    assert session.context_status().context_tokens == 75
+    assert session.context_status().context_overflow_tokens == 15
+    assert session.context_status().compact_at_tokens == session.status().context_limit_tokens
     assert session.cycle_approval_mode() == ApprovalMode.AUTO_EDITS
     assert runtime.policy.approval_mode == ApprovalMode.AUTO_EDITS
     session.set_approval_mode(ApprovalMode.AUTO)

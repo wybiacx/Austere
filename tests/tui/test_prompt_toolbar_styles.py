@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 from os import terminal_size
+from types import SimpleNamespace
+
+from prompt_toolkit.utils import get_cwidth
 
 from austere.app.session import SessionStatus
+from austere.app.views import ContextStatusView
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
 from austere.tui.adapter import TerminalAdapter, _context_status_fragments
 from austere.tui.prompt import (
@@ -133,6 +137,10 @@ def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():
         assert PALETTE["warning"] not in rule
 
 
+def _fragment_width(fragments) -> int:
+    return sum(get_cwidth(fragment) for _style, fragment in fragments)
+
+
 def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):
     monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
     frontend = TerminalAdapter(PolicySet())
@@ -148,31 +156,183 @@ def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):
     fragments = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in fragments)
 
-    assert "ctx ▰▱▱▱▱▱▱▱ 1%" in text
+    # A bare gauge — no standing "ctx" label, no raw token counts.
+    assert "━───────── 1%" in text
+    assert "ctx" not in text
     assert "8.2k" not in text
-    assert fragments[-4:] == [
-        ("class:toolbar.key", "ctx "),
-        ("class:toolbar.ctx.low", "▰"),
-        ("class:toolbar.ctx.empty", "▱▱▱▱▱▱▱"),
-        ("class:toolbar.value", " 1%"),
+    assert fragments[-3:] == [
+        ("class:toolbar.ctx.calm", "━"),
+        ("class:toolbar.ctx.empty", "─────────"),
+        ("class:toolbar.ctx.calm", " 1%"),
     ]
-    assert fragments[-5][1].startswith("  ")
-    assert len(text) == 96
+    assert fragments[-4][1].startswith("  ")
+    assert get_cwidth(text) == 98  # 100 columns less the 2-column right inset
 
 
-def test_context_status_fragments_omit_bar_at_zero_percent():
-    # 0% draws no bar (the row of empty ▱ read as an unfinished placeholder).
-    assert _context_status_fragments(0, 800000) == [
-        ("class:toolbar.key", "ctx "),
-        ("class:toolbar.value", "0%"),
-    ]
+def test_context_gauge_keeps_a_constant_width_across_zero_percent():
+    # The block is right-aligned, so a width change at 0%→1% would make the
+    # whole indicator jump sideways. Drawing the empty track at 0% prevents it.
+    assert _fragment_width(_context_status_fragments(0, 800000)) == _fragment_width(
+        _context_status_fragments(8177, 800000)
+    )
 
 
-def test_context_status_fragments_include_danger_marker_on_overflow():
-    assert _context_status_fragments(810000, 800000, 10000) == [
-        ("class:toolbar.key", "ctx "),
-        ("class:toolbar.ctx.danger", "▰▰▰▰▰▰▰▰"),
+def test_context_gauge_never_reads_full_below_one_hundred_percent():
+    # 99.4% must not render a full track — "nearly there" and "there" are
+    # different states, and the gauge is the only thing showing which.
+    fragments = _context_status_fragments(179_000, 180_000)
+    assert fragments[0] == ("class:toolbar.ctx.warn", "━" * 9)
+    assert fragments[1] == ("class:toolbar.ctx.empty", "─")
+    assert fragments[2] == ("class:toolbar.ctx.warn", " 99%")
+
+
+def test_context_gauge_percentage_never_contradicts_a_lit_cell():
+    # 500/180_000 rounds to 0% but lights a cell; the reading rounds away from
+    # zero so the bar and the number always agree.
+    fragments = _context_status_fragments(500, 180_000)
+    assert fragments[0] == ("class:toolbar.ctx.calm", "━")
+    assert fragments[2] == ("class:toolbar.ctx.calm", " 1%")
+
+
+def test_context_gauge_percentage_holds_below_one_hundred_until_the_track_fills():
+    # round() carries 99.5% up to 100% while the track still holds a cell back.
+    # Beyond the self-contradiction, "100%" is the only reading that says
+    # compaction has fired — an amber 100% that has not compacted would make
+    # the red one indistinguishable from it.
+    fragments = _context_status_fragments(995, 1000)
+    assert fragments[0] == ("class:toolbar.ctx.warn", "━" * 9)
+    assert fragments[1] == ("class:toolbar.ctx.empty", "─")
+    assert fragments[2] == ("class:toolbar.ctx.warn", " 99%")
+
+    # 100% appears only once the track is genuinely full, and it is red.
+    assert _context_status_fragments(1000, 1000) == [
+        ("class:toolbar.ctx.danger", "━" * 10),
         ("class:toolbar.ctx.empty", ""),
-        ("class:toolbar.value", " 101%"),
-        ("class:toolbar.ctx.danger", "!"),
+        ("class:toolbar.ctx.danger", " 100%"),
     ]
+
+
+def test_context_gauge_reading_and_track_agree_across_the_whole_range():
+    # The invariant behind both clamps: a full track iff a >=100% reading, and
+    # a lit cell iff a nonzero reading. Sweep rather than spot-check — the two
+    # ends were fixed a commit apart precisely because spot-checks miss mirrors.
+    for used in range(0, 1201):
+        filled, empty, reading = _context_status_fragments(used, 1000)
+        pct = int(reading[1].strip().rstrip("%"))
+        full_track = not empty[1]
+        assert full_track == (pct >= 100), f"{used}/1000 -> {len(filled[1])} cells but {pct}%"
+        assert bool(filled[1]) == (pct > 0), f"{used}/1000 -> {len(filled[1])} cells but {pct}%"
+
+
+def test_context_status_fragments_go_full_danger_on_overflow_without_a_bang():
+    # A full red track next to a red 101% needs no extra "!" shouting at it.
+    assert _context_status_fragments(810000, 800000, 10000) == [
+        ("class:toolbar.ctx.danger", "━━━━━━━━━━"),
+        ("class:toolbar.ctx.empty", ""),
+        ("class:toolbar.ctx.danger", " 101%"),
+    ]
+
+
+def test_context_status_levels_escalate_at_seventy_five_and_one_hundred():
+    def level(used: int) -> str:
+        return _context_status_fragments(used, 1000)[0][0].removeprefix("class:toolbar.ctx.")
+
+    assert level(0) == "calm"
+    assert level(740) == "calm"
+    assert level(750) == "warn"
+    assert level(999) == "warn"
+    assert level(1000) == "danger"
+    assert level(1200) == "danger"
+
+
+def test_context_status_levels_are_three_distinct_colors_and_avoid_the_mode_green():
+    rules = _style_rules()
+    levels = [rules[f"toolbar.ctx.{name}"] for name in ("calm", "warn", "danger")]
+
+    # They used to be four names over three colors (mid and high both amber).
+    assert len(set(levels)) == 3
+    # And `low` used to be the same green as the `manual` approval chip on the
+    # same row — two unrelated meanings sharing one hue. Keep the vocabularies
+    # apart: green/teal/red is the mode you toggle, gray/amber/red is the
+    # budget that drifts.
+    assert PALETTE["success"] not in rules["toolbar.ctx.calm"]
+    assert PALETTE["success"] in rules["toolbar.mode.manual"]
+
+
+def test_bottom_toolbar_reads_context_live_from_the_bound_session(monkeypatch):
+    # The snapshot only refreshes at turn boundaries; the gauge has to track
+    # the session mid-turn, so a live read must win over a stale apply_status.
+    monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(_status(context_tokens=0, context_limit_tokens=1000))
+    frontend.session = SimpleNamespace(
+        context_status=lambda: ContextStatusView(
+            context_tokens=800,
+            compact_at_tokens=1000,
+            context_overflow_tokens=0,
+        ),
+        plan_mode_active=lambda: False,
+        approval_mode_label=lambda: "manual",
+    )
+
+    text = "".join(fragment for _style, fragment in frontend._bottom_toolbar())
+
+    assert "━━━━━━━━── 80%" in text
+
+
+def test_bottom_toolbar_falls_back_to_the_snapshot_when_the_session_query_fails(monkeypatch):
+    monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+
+    def _boom():
+        raise RuntimeError("no run yet")
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(_status(context_tokens=500, context_limit_tokens=1000))
+    frontend.session = SimpleNamespace(
+        context_status=_boom,
+        plan_mode_active=lambda: False,
+        approval_mode_label=lambda: "manual",
+    )
+
+    text = "".join(fragment for _style, fragment in frontend._bottom_toolbar())
+
+    assert "━━━━━───── 50%" in text
+
+
+def test_bottom_toolbar_degrades_the_gauge_before_it_would_be_clipped(monkeypatch):
+    # The status row is a height=1 window with wrap_lines=False, so an overlong
+    # row is CLIPPED — a gauge that does not fit would lose its percentage and
+    # become a bar with no scale. Degrade gauge → percentage → nothing instead.
+    status = _status(
+        model="a-very-long-model-identifier-v4",
+        reasoning="max",
+        context_tokens=500,
+        context_limit_tokens=1000,
+    )
+
+    def row_at(columns: int):
+        monkeypatch.setattr(
+            "austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((columns, 24))
+        )
+        frontend = TerminalAdapter(PolicySet())
+        frontend.apply_status(status)
+        return frontend._bottom_toolbar()
+
+    wide = row_at(100)
+    assert "━" in "".join(fragment for _style, fragment in wide)
+    assert _fragment_width(wide) <= 100 - 2
+
+    # Tier 2: the track no longer fits, so it goes and the reading stays.
+    narrow = row_at(60)
+    narrow_text = "".join(fragment for _style, fragment in narrow)
+    assert "━" not in narrow_text and "50%" in narrow_text
+    assert _fragment_width(narrow) <= 60 - 2
+
+    # Tier 3: not even the reading fits, so the indicator drops out entirely.
+    # The row can still exceed the terminal here — the left block alone is
+    # wider than 48 columns. Truncating the model name is a separate concern;
+    # what this asserts is that the ctx indicator stops making it worse.
+    tiny = row_at(48)
+    tiny_text = "".join(fragment for _style, fragment in tiny)
+    assert "━" not in tiny_text and "50%" not in tiny_text
+    assert _fragment_width(tiny) == _fragment_width(tiny[:6])  # nothing appended

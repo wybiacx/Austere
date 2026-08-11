@@ -124,10 +124,13 @@ PROMPT_STYLE = Style.from_dict(
         "selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
         # Persistent status row: the approval mode leads, color-coded per mode;
         # the model is always a dim gray so the mode carries the eye. Separators
-        # + the ctx label recede to `subtle` (the rule color) as quiet structure.
+        # recede to `subtle` (the rule color) as quiet structure.
         # Colors: green (manual, human-gated) and red (auto, full autonomy)
         # anchor the ends; auto_edits takes a cool teal (a cousin of the safe
-        # green). No yellow/orange on this row.
+        # green). No yellow/orange on the MODE chip — the context gauge owns
+        # amber (see toolbar.ctx.* below), and the two vocabularies stay apart:
+        # green/teal/red = the autonomy you toggle, gray/amber/red = the budget
+        # that drifts on its own.
         "toolbar.mode.manual": f"{PALETTE['success']} bold",
         "toolbar.mode.auto_edits": f"{PALETTE['mode_auto_edits']} bold",
         "toolbar.mode.full_auto": f"{PALETTE['danger']} bold",
@@ -151,10 +154,14 @@ PROMPT_STYLE = Style.from_dict(
         # Queued type-ahead lines shown above the input box.
         "pending.marker": f"{PALETTE['accent']} noreverse noinherit",
         "pending": f"{PALETTE['muted']} noreverse noinherit",
+        # Context gauge. Three levels, each a distinct hue AND weight so the row
+        # escalates twice over: quiet gray while there is room, amber once the
+        # end is in sight, red once compaction is actually dropping content.
+        # `calm` is deliberately as dim as `toolbar.model` — at low usage the
+        # gauge should read as texture, not as a number demanding attention.
         "toolbar.ctx.empty": PALETTE["subtle"],
-        "toolbar.ctx.low": f"{PALETTE['success']} bold",
-        "toolbar.ctx.mid": f"{PALETTE['warning']} bold",
-        "toolbar.ctx.high": f"{PALETTE['warning']} bold",
+        "toolbar.ctx.calm": PALETTE["muted"],
+        "toolbar.ctx.warn": f"{PALETTE['warning']} bold",
         "toolbar.ctx.danger": f"{PALETTE['danger']} bold",
         # 关键：覆盖 prompt_toolkit 自带的默认背景反色。
         # bottom-toolbar 默认是 'reverse'，会在深色终端上变白底。

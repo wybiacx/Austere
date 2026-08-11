@@ -10,7 +10,7 @@ Layout (pinned at the bottom, output scrolls above it)::
     ──────────────────────────────────────   ← top rule
     › the user's input                        ← editable buffer
     ──────────────────────────────────────   ← bottom rule
-    manual   deepseek-v4-pro · max   ctx ▰▱▱ 12%   ← persistent status row
+    manual   deepseek-v4-pro · max      ━━──────── 18%   ← persistent status row
 
 Lifecycle
 =========

@@ -10,7 +10,7 @@ from austere.app.repl import (
     _print_exit_resume_hint as _session_print_exit_resume_hint,
 )
 from austere.app.repl import (
-    _refresh_context_status as _session_refresh_context_status,
+    _refresh_session_status as _session_refresh_session_status,
 )
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -29,8 +29,8 @@ def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend) -> None:
     _session_print_exit_resume_hint(_session(runtime), frontend)
 
 
-def _refresh_context_status(runtime: AgentRuntimeV2, frontend) -> None:
-    _session_refresh_context_status(_session(runtime), frontend)
+def _refresh_session_status(runtime: AgentRuntimeV2, frontend) -> None:
+    _session_refresh_session_status(_session(runtime), frontend)
 
 
 def test_format_repl_error_adds_resume_hint_for_llm_retry_exhaustion():
@@ -59,7 +59,9 @@ def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
     ]
 
 
-def test_refresh_context_status_uses_stats_view_values(tmp_path):
+def test_refresh_session_status_pushes_context_numbers_to_the_frontend(tmp_path):
+    # The TUI reads context usage live off the session, but the ReplUI protocol
+    # snapshot still carries it — non-TUI frontends have no live channel.
     runtime = _runtime(tmp_path)
     runtime.run.state.steps.append(
         Step(
@@ -75,7 +77,7 @@ def test_refresh_context_status_uses_stats_view_values(tmp_path):
     )
     frontend = RecordingReplUI()
 
-    _refresh_context_status(runtime, frontend)
+    _refresh_session_status(runtime, frontend)
 
     assert frontend.status == {
         "context_tokens": 75,

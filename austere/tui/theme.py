@@ -104,6 +104,11 @@ GLYPHS = {
     "left_rule": "│",
     "sub_item": "⎿",
     "section_rule": "─",
+    # Context gauge on the status row. Heavy/light box-drawing rather than
+    # blocks: the two weights join into ONE unbroken line, so the gauge reads
+    # as a miniature of the `section_rule` rules bracketing the input box.
+    "gauge_filled": "━",
+    "gauge_empty": "─",
     "prompt_prefix": "›",
     "menu_cursor": "›",
     "response_prefix": "●",

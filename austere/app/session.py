@@ -24,6 +24,7 @@ from austere.app.runners import (
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2, ManualCompactTier
 from austere.app.views import (
     CheckpointsView,
+    ContextStatusView,
     MessagesView,
     ReplayView,
     RollbackDraft,
@@ -33,6 +34,7 @@ from austere.app.views import (
     TaskPanelRow,
     ToolsView,
     build_checkpoints_view,
+    build_context_status_view,
     build_messages_view,
     build_replay_view,
     build_resumable_runs_view,
@@ -416,7 +418,10 @@ class AgentSession:
     # Queries
 
     def status(self) -> SessionStatus:
-        stats = self.stats_view()
+        # Deliberately NOT stats_view(): this runs on every idle prompt and on
+        # every Shift+Tab (approval-mode cycle), and the full StatsView build
+        # is far more work than the three numbers below need.
+        context = self.context_status()
         return SessionStatus(
             mode=self.mode,
             model=self.model,
@@ -424,9 +429,9 @@ class AgentSession:
             mcp_enabled=self.mcp_enabled,
             approval_mode=self.runtime.policy.approval_mode,
             plan_active=self.plan_mode_active(),
-            context_tokens=stats.context_tokens,
-            context_limit_tokens=stats.compact_at_tokens,
-            context_overflow_tokens=stats.context_overflow_tokens,
+            context_tokens=context.context_tokens,
+            context_limit_tokens=context.compact_at_tokens,
+            context_overflow_tokens=context.context_overflow_tokens,
             tasks=self.task_rows(),
         )
 
@@ -438,6 +443,14 @@ class AgentSession:
 
     def stats_view(self) -> StatsView:
         return build_stats_view(self.runtime)
+
+    def context_status(self) -> ContextStatusView:
+        """Context usage alone — the query the persistent status row polls.
+
+        Separate from `stats_view()` because the toolbar re-reads it on every
+        repaint; see `ContextStatusView`.
+        """
+        return build_context_status_view(self.runtime)
 
     def tools_view(self) -> ToolsView:
         return build_tools_view(self.runtime)

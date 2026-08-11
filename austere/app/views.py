@@ -188,6 +188,26 @@ class NodeTimingRow:
 
 
 @dataclass(frozen=True)
+class ContextStatusView:
+    """The three context-usage numbers the persistent status row needs.
+
+    Split out of `StatsView` because the toolbar re-reads this on every
+    repaint — a ticker runs at ~7Hz while a turn executes, and prompt_toolkit
+    also rebuilds the row on every keystroke. `build_stats_view` walks the step
+    list six times, scans history for summaries, copies the artifact index, and
+    sorts node timings; none of that reaches the 15-column gauge.
+
+    `compact_at_tokens` keeps `StatsView`'s name rather than `SessionStatus`'s
+    `context_limit_tokens`: the number is the compaction trigger, and a third
+    spelling would only widen the drift.
+    """
+
+    context_tokens: int
+    compact_at_tokens: int
+    context_overflow_tokens: int
+
+
+@dataclass(frozen=True)
 class StatsView:
     run_id: str
     steps: int
@@ -465,15 +485,28 @@ def _build_runs_view_from_records(records, *, newest_first: bool, limit: int | N
     return RunsView(runs=tuple(rows))
 
 
+def build_context_status_view(runtime: AgentRuntimeV2) -> ContextStatusView:
+    """Project just the context-usage numbers, cheaply enough for a render path.
+
+    `build_stats_view` composes this so the two can never report different
+    numbers for the same run.
+    """
+    context_step = _latest_context_step(runtime.run.state.steps)
+    report = context_step.inputs.truncation_report if context_step is not None else None
+    return ContextStatusView(
+        context_tokens=context_step.inputs.estimated_tokens if context_step is not None else 0,
+        compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
+        context_overflow_tokens=report.overflow_tokens if report is not None else 0,
+    )
+
+
 def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
     run = runtime.run
     steps = run.state.steps
     steps_by_node: dict[str, int] = {}
     for step in steps:
         steps_by_node[step.node_id] = steps_by_node.get(step.node_id, 0) + 1
-    context_step = _latest_context_step(steps)
-    context_tokens = context_step.inputs.estimated_tokens if context_step is not None else 0
-    report = context_step.inputs.truncation_report if context_step is not None else None
+    context = build_context_status_view(runtime)
     cache_hit_tokens = sum((step.usage.cache_hit_tokens if step.usage else 0) for step in steps)
     cache_miss_tokens = sum((step.usage.cache_miss_tokens if step.usage else 0) for step in steps)
     cache_measured_tokens = cache_hit_tokens + cache_miss_tokens
@@ -489,9 +522,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         cache_miss_tokens=cache_miss_tokens,
         cache_write_tokens=sum((step.usage.cache_write_tokens if step.usage else 0) for step in steps),
         cache_hit_rate=(cache_hit_tokens / cache_measured_tokens) if cache_measured_tokens else None,
-        context_tokens=context_tokens,
-        compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
-        context_overflow_tokens=report.overflow_tokens if report is not None else 0,
+        context_tokens=context.context_tokens,
+        compact_at_tokens=context.compact_at_tokens,
+        context_overflow_tokens=context.context_overflow_tokens,
         token_budget=runtime.token_budget,
         compact_threshold=runtime.compact_threshold,
         steps_by_node=steps_by_node,
@@ -521,6 +554,12 @@ def _aggregate_node_timings(steps) -> tuple[NodeTimingRow, ...]:
 
 
 def _latest_context_step(steps) -> Any | None:
+    # The first loop is effectively O(1) on the react graph: every cycle
+    # re-enters `gate`, so the hit is within a step or two of the tail. That
+    # matters because the status row calls this on every repaint. The second
+    # loop is the fallback for graphs with no gate/llm node at all (e.g. the
+    # manual-compact graph) — keep it, but a new gate-less graph would turn
+    # this into a full scan on the render path.
     for step in reversed(steps):
         if step.node_id in {"gate", "llm"}:
             return step

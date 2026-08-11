@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from austere.app.views import (
     ReplayEviction,
+    build_context_status_view,
     build_messages_view,
     build_replay_view,
     build_runs_view,
@@ -125,6 +126,58 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.compact_at_tokens == 180000
     assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
+
+
+def test_context_status_view_agrees_with_stats_view(tmp_path):
+    # The status row polls the narrow projection on every repaint while /stats
+    # renders the wide one. They must never report different numbers for the
+    # same run — that is why build_stats_view composes this one.
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step(
+            id="step_1",
+            node_id="gate",
+            inputs=ContextWindow(
+                estimated_tokens=1234,
+                truncation_report=TruncationReport(original_tokens=1300, final_tokens=1234, overflow_tokens=66),
+            ),
+            output=StepOutput(text="ok"),
+            usage=None,
+        )
+    )
+
+    context = build_context_status_view(runtime)
+    stats = build_stats_view(runtime)
+
+    assert context.context_tokens == stats.context_tokens == 1234
+    assert context.compact_at_tokens == stats.compact_at_tokens
+    assert context.context_overflow_tokens == stats.context_overflow_tokens == 66
+
+
+def test_context_status_view_falls_back_when_no_gate_or_llm_step_exists(tmp_path):
+    # Graphs without a gate/llm node (e.g. manual compaction) still have to
+    # report a usable estimate — that is what the second scan in
+    # _latest_context_step is for.
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step(
+            id="step_1",
+            node_id="compact",
+            inputs=ContextWindow(estimated_tokens=321),
+            output=StepOutput(text="ok"),
+            usage=None,
+        )
+    )
+
+    assert build_context_status_view(runtime).context_tokens == 321
+
+
+def test_context_status_view_is_empty_for_a_run_with_no_steps(tmp_path):
+    context = build_context_status_view(_runtime(tmp_path))
+
+    assert context.context_tokens == 0
+    assert context.context_overflow_tokens == 0
+    assert context.compact_at_tokens > 0
 
 
 def test_stats_node_timings_aggregate_and_sort(tmp_path):
