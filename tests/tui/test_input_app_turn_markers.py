@@ -100,6 +100,67 @@ def test_background_clause_rides_a_stopped_outcome(recording_console):
     assert "1 exploration in background" in out
 
 
+class _WakeSession:
+    """Stub with the one query the marker asks (AgentSession.has_pending_background_wake)."""
+
+    def __init__(self, pending: bool):
+        self._pending = pending
+
+    def has_pending_background_wake(self) -> bool:
+        return self._pending
+
+
+def test_pending_background_wake_suppresses_the_done_marker(recording_console):
+    # A completion is already queued, so the REPL opens a wake turn instead of
+    # idling: any marker here would announce a pause that never happens. The
+    # turn still tears down — only the print is skipped.
+    frontend = TerminalAdapter(PolicySet())
+    frontend.session = _WakeSession(True)
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._end_turn()
+    assert recording_console.export_text() == ""
+    assert frontend._exec_region() == []
+
+
+def test_pending_wake_still_prints_a_stopped_marker(recording_console):
+    # 后台还剩什么与这一轮怎么结束是两件事：吞掉 ✕ 就等于吞掉用户那次 Esc 的反馈。
+    frontend = TerminalAdapter(PolicySet())
+    frontend.session = _WakeSession(True)
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._turn_outcome = "stopped"
+    frontend._end_turn()
+    assert "✕ stopped" in recording_console.export_text()
+
+
+def test_wake_disabled_session_still_prints_the_marker(recording_console):
+    # --no-auto-wake / non-tty: nothing will wake the session, so it really does
+    # idle and the marker is the truth.
+    frontend = TerminalAdapter(PolicySet())
+    frontend.session = _WakeSession(False)
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._end_turn()
+    assert "✓" in recording_console.export_text()
+
+
+def test_raising_wake_query_degrades_to_printing_the_marker(recording_console):
+    # 抛出不能中断 teardown：turn 会卡在 active、live region 继续转，而在 wake
+    # 路径上异常还会从 _run_wake_turn 的 finally 逃出去掀翻 REPL 循环。
+    class _BrokenSession:
+        def has_pending_background_wake(self) -> bool:
+            raise RuntimeError("registry exploded")
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.session = _BrokenSession()
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._end_turn()
+    assert "✓" in recording_console.export_text()
+    assert frontend._turn_active is False
+
+
 def _turn_finished_event(payload):
     from austere.core.runtime.event import Event, EventKind
 

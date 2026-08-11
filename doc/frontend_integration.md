@@ -72,6 +72,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 - `reset_run_events()` 表示开始新的 turn stream。
 - `flush_run_events()` 表示当前 turn 已发出的事件已经交给 bridge。
 - 生命周期由 `AgentSession._run_turn` 驱动：`reset` → N × `on_event` → `flush`。turn 汇总事件 `TURN_FINISHED` 在正常结束（ok/stopped/canceled/error）的 turn 中是最后一个事件，但进程级中断（KeyboardInterrupt、外部取消）会跳过它——**关流信号必须用 `flush_run_events()`**，不要等 `TURN_FINISHED`。事件桥只需实现这三个方法，不需要自己判定 turn 边界。
+- `TURN_FINISHED` 也**不等于会话进入空闲**：后台完成（子代理 / bash 任务）已排队待通知时，下一个 wake turn 会紧接着开始。前端如果要渲染「本轮结束 / 轮到用户」这类标记，先问 `AgentSession.has_pending_background_wake()`——终端适配器就是这么做的（`TerminalAdapter._wake_turn_imminent`），否则标记会宣布一个不存在的停顿。这是**只有 live 能做的判断**：持久化的事件流里，「唤醒取代了停顿」与「空闲一段时间后才等到完成」同构（都是 `TURN_FINISHED` 紧跟一个 `*_TASK_NOTIFIED`），据此推断必然误删真实标记，所以回放一侧保守保留——`ReplayView` 与 live 在这一处不逐像素一致是有意的，同 `print_turn_finished` 的后台从句（回放同样不打）。
 
 事件桥可以 fan out 到多个 client，但必须为同一 session 保持每个 turn 内的事件顺序。
 

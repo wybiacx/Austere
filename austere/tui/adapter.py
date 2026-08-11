@@ -961,6 +961,39 @@ class TerminalAdapter:
             self._turn_ticker.cancel()
             self._turn_ticker = None
 
+    def _wake_turn_imminent(self) -> bool:
+        """A background completion is already queued, so the REPL opens a wake
+        turn instead of idling.
+
+        The same predicate the REPL's wake race uses, so display and control
+        flow cannot disagree: false when wake is disabled (--no-auto-wake /
+        non-tty, where the session really does idle), and in plan mode it
+        counts subagents only (bash notices defer there). The sub-millisecond
+        window between this check and the race's own stays open by design —
+        closing it would mean not pausing at HumanNode at all.
+
+        Live-only on purpose: replay keeps the marker. The persisted stream
+        cannot tell "the wake replaced the pause" from "the session idled and
+        the completion landed later" — both are a `TURN_FINISHED` followed by
+        a `*_TASK_NOTIFIED`, and the second one is the common case (spawn,
+        idle, wake minutes later) whose marker is real. Deleting on that
+        adjacency loses real markers; showing one extra in the narrow
+        suppressed case is the cheaper side of an undecidable call.
+
+        Guarded like the two background queries `_end_turn` already makes: a
+        raising query must not abort the teardown below it, which would strand
+        the turn in the active state with the live region still spinning —
+        and, on the wake path, escape `_run_wake_turn`'s finally past its own
+        `except Exception` and take the REPL loop down with it. False degrades
+        to printing the marker, the behavior before this check existed.
+        """
+        if self.session is None:
+            return False
+        try:
+            return self.session.has_pending_background_wake()
+        except Exception:
+            return False
+
     def _end_turn(self) -> None:
         # Only a real graph execution gets a done marker; REPL commands
         # (/help, /messages, …) begin a turn but never set _turn_executed.
@@ -971,24 +1004,30 @@ class TerminalAdapter:
             # 本地非 None 的 outcome 优先于事件 payload：审批菜单的 fallback
             # cancel（无 approval_canceled step outcome）只有 adapter 知道。
             outcome = self._turn_outcome or str(payload.get("outcome") or "ok")
-            duration_ms = payload.get("duration_ms")
-            if not isinstance(duration_ms, int) or duration_ms < 0:
-                # 无事件时（旧路径/异常兜底）退回本地 monotonic 计时。
-                duration_ms = int((time.monotonic() - self._turn_started) * 1000)
-            # Pinned task panel renders directly below in the live region: keep
-            # the marker hugging it (blank-less end) instead of pushing a blank
-            # between; the next turn still gets its leading gap via the mark.
-            # The SubAgent panel is blank-less too, but for the opposite reason:
-            # it wants a blank, and supplies its own (_exec_region) rather than
-            # committing one that a completion block would then double.
-            subagent_rows = self._running_subagent_rows()
-            print_turn_finished(
-                duration_ms,
-                outcome,
-                trailing_blank=not (self._status.get("task_panel") or subagent_rows),
-                background_explorations=len(subagent_rows),
-                background_commands=self._background_command_count(),
-            )
+            # 成功路径上，唤醒已排队就整条不打：下一件事是继续（wake turn，
+            # 或用户已排队的那条消息——它在竞争里胜出，通知改并入那一轮），
+            # 不是等用户，标记会宣布一个不存在的停顿。失败/停止路径照打——
+            # 「后台还剩什么」与「这一轮怎么结束」是两件事，吞掉 ✕ 就等于
+            # 吞掉用户那次 Esc 的反馈。
+            if outcome != "ok" or not self._wake_turn_imminent():
+                duration_ms = payload.get("duration_ms")
+                if not isinstance(duration_ms, int) or duration_ms < 0:
+                    # 无事件时（旧路径/异常兜底）退回本地 monotonic 计时。
+                    duration_ms = int((time.monotonic() - self._turn_started) * 1000)
+                # Pinned task panel renders directly below in the live region: keep
+                # the marker hugging it (blank-less end) instead of pushing a blank
+                # between; the next turn still gets its leading gap via the mark.
+                # The SubAgent panel is blank-less too, but for the opposite reason:
+                # it wants a blank, and supplies its own (_exec_region) rather than
+                # committing one that a completion block would then double.
+                subagent_rows = self._running_subagent_rows()
+                print_turn_finished(
+                    duration_ms,
+                    outcome,
+                    trailing_blank=not (self._status.get("task_panel") or subagent_rows),
+                    background_explorations=len(subagent_rows),
+                    background_commands=self._background_command_count(),
+                )
         self._turn_active = False
         # Background subagents outlive the turn and their panel animates, so the
         # repaint loop only stops when nothing is left to animate; it exits on
