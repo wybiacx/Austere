@@ -621,18 +621,19 @@ def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
 
 
 def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
-    """指导语诚实:后台 bullets 只随 registry 出现,同步面不描述不存在的
-    通知与 subagent_kill;plan 面变体去掉 kill 句(该工具 planner-unlisted,
-    指导不得指向当前面调不到的工具),其余后台 bullets 原样保留。"""
+    """指导语要求广度侦察主动委托、精确读取留在主 agent；后台面要求等待
+    仍有价值的结果，且只在 react 面给出克制的 kill 条件。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 
     sync_runtime = build_headless_runtime(
         HeadlessRuntimeConfig(provider="deepseek", workspace=str(tmp_path), run_store="memory")
     )
     [sync_source] = sync_runtime._subagent_instruction_sources()
+    assert "proactively delegate to explore" in sync_source.content
+    assert "files whose exact contents" in sync_source.content
     assert "subagent_kill" not in sync_source.content
+    assert "automatic completion notification" not in sync_source.content
     assert "austere://subagent/" not in sync_source.content
-    assert "Exploration delegation" in sync_source.content
 
     background_runtime = build_headless_runtime(
         HeadlessRuntimeConfig(
@@ -640,10 +641,14 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
         )
     )
     [background_source] = background_runtime._subagent_instruction_sources()
-    assert "subagent_kill" in background_source.content
+    assert "end the turn and let the automatic completion notification" in background_source.content
+    assert "Do not use subagent_kill merely" in background_source.content
+    assert "overall task objective is already satisfied" in background_source.content
+    assert "user explicitly requests" in background_source.content
     assert "austere://subagent/" in background_source.content
 
     [planner_source] = background_runtime._subagent_instruction_sources(planner=True)
+    assert "proactively delegate to explore" in planner_source.content
+    assert "end the turn and let the automatic completion notification" in planner_source.content
     assert "subagent_kill" not in planner_source.content
     assert "austere://subagent/" in planner_source.content
-    assert "completion is announced to you automatically" in planner_source.content
