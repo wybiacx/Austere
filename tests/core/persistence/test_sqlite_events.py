@@ -149,6 +149,59 @@ def test_snapshot_paths_keep_step_scoped_durable_events_and_replay_branch(tmp_pa
     assert build_replay_view(from_checkpoint).event_backed is True
 
 
+def test_sqlite_run_store_round_trips_mid_stream_retry_boundary(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("mid_stream_retry_sqlite")
+    retrying = Event(
+        run_id=run.id,
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.LLM_RETRYING,
+        payload={"phase": "mid_stream_after_delta", "attempt": 1, "delay_seconds": 0.0},
+        ts=305.0,
+    )
+    failed = Event(
+        run_id=run.id,
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.NODE_FAILED,
+        payload={"error": "LLMStreamInterrupted: partial"},
+        ts=310.0,
+    )
+    run.state.steps[0].events.extend([retrying, failed])
+    run.events.extend([retrying, failed])
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
+    snapshot_restored = restore_run(snapshot)
+
+    store.save(snapshot)
+    sqlite_restored = restore_run(store.load(run.id))
+
+    for restored in (snapshot_restored, sqlite_restored):
+        step_retrying = [
+            event for event in restored.state.steps[0].events if event.kind is EventKind.LLM_RETRYING
+        ]
+        run_retrying = [event for event in restored.events if event.kind is EventKind.LLM_RETRYING]
+        assert len(step_retrying) == 1
+        assert len(run_retrying) == 1
+        assert step_retrying[0].payload == retrying.payload
+        assert step_retrying[0].step_id == "step_1"
+
+    snapshot_view = build_replay_view(snapshot_restored)
+    sqlite_view = build_replay_view(sqlite_restored)
+    assert snapshot_view.event_backed is True
+    assert sqlite_view.event_backed is True
+    replay_boundary_kinds = {EventKind.LLM_RETRYING, EventKind.NODE_FAILED}
+    assert [
+        (entry.event.kind, entry.event.payload)
+        for entry in sqlite_view.entries
+        if type(entry).__name__ == "ReplayEvent" and entry.event.kind in replay_boundary_kinds
+    ] == [
+        (entry.event.kind, entry.event.payload)
+        for entry in snapshot_view.entries
+        if type(entry).__name__ == "ReplayEvent" and entry.event.kind in replay_boundary_kinds
+    ]
+
+
 def test_sqlite_run_store_does_not_restore_tool_output_delta_events(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("run_live_delta")

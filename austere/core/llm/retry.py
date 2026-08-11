@@ -120,7 +120,9 @@ async def generate_stream_with_retries(
                 if yielded_model_delta:
                     raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
                 raise retry_exhausted_error(exc, total_attempts=total_attempts) from exc
-            delay = retry_after_seconds(exc) or _retry_delay(attempt, schedule)
+            retry_after = retry_after_seconds(exc)
+            scheduled = _retry_delay(attempt, schedule)
+            delay = scheduled if retry_after is None else retry_after
             if yielded_model_delta:
                 yield StreamChunk(delta_type="retry_reset")
             if on_retry is not None:
@@ -181,7 +183,7 @@ def retry_after_seconds(exc: BaseException) -> float | None:
         if raw is None:
             continue
         value = _parse_retry_after(str(raw).strip())
-        if value is not None and value > 0:
+        if value is not None and value >= 0:
             return min(value, RETRY_AFTER_CAP_SECONDS)
     return None
 

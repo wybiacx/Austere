@@ -175,6 +175,7 @@ def _rate_limited(retry_after: str) -> RuntimeError:
 
 
 def test_retry_after_seconds_reads_header_and_caps():
+    assert retry_after_seconds(_rate_limited("0")) == 0.0
     assert retry_after_seconds(_rate_limited("20")) == 20.0
     assert retry_after_seconds(_rate_limited("300")) == 60.0
     # Garbage and negative values fall back to the schedule.
@@ -228,6 +229,39 @@ async def test_retry_after_header_overrides_schedule(monkeypatch):
     assert [c.delta_type for c in chunks] == ["text", "done"]
     assert sleeps == [20.0]
     assert events[0]["delay_seconds"] == 20.0
+
+
+@pytest.mark.asyncio
+async def test_zero_retry_after_header_overrides_schedule(monkeypatch):
+    sleeps: list[float] = []
+
+    async def record_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", record_sleep)
+    calls = 0
+
+    async def stream():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise _rate_limited("0")
+        yield StreamChunk(delta_type="text", text="ok")
+        yield StreamChunk(delta_type="done")
+
+    events: list[dict] = []
+    chunks = [
+        c
+        async for c in generate_stream_with_retries(
+            lambda: stream(),
+            delays=(7.0,),
+            on_retry=events.append,
+        )
+    ]
+
+    assert [c.delta_type for c in chunks] == ["text", "done"]
+    assert sleeps == [0.0]
+    assert events[0]["delay_seconds"] == 0.0
 
 
 @pytest.mark.asyncio
