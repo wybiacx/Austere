@@ -201,3 +201,5 @@ austere/tui/    # terminal adapter and renderers
 - `doc/test_suite_migration.md`: test layout decisions, ownership rules,
   shared-helper policy, conftest inheritance surfaces, and the migration
   ledger.
+- `doc/gitlab_ci.md`: pipeline stages, runner setup, the release flow, and the
+  build-job constraints that keep wheels manylinux-compatible.

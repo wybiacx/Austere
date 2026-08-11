@@ -317,10 +317,22 @@ platform extensions (`.so` / `.pyd`). Top-level `austere/__init__.py` and
 `austere/__main__.py` are naturally `.py` because they fall outside every
 `COMPILED_PATTERNS` glob — they never reach the compilation pipeline.
 
-Remote CI should build only wheels and should reuse
-`scripts/check_platform_wheel.py` as the artifact gate. The checked-in
-`.github/workflows/build-wheels.yml` is a GitHub Actions/cibuildwheel example;
-Gitea or another CI may need a different release-upload step.
+Remote CI builds only wheels and reuses `scripts/check_platform_wheel.py` as the
+artifact gate. `.gitlab-ci.yml` is the live pipeline: `verify` (ruff + full
+pytest + `uv lock --check`), `build` (Cython wheel inside the
+`manylinux_2_28_x86_64` image, `auditwheel repair`, artifact gate, then a
+clean-venv install smoke test), and a tag-only `release` stage that uploads the
+wheel as a generic package and attaches it to a GitLab Release. CI covers
+**Linux x86_64 only** — macOS and Windows wheels still come from a local
+`scripts/build_wheel.py` run.
+
+Two constraints the build job encodes: `UV_PYTHON` must pin the image's
+`/opt/python/cp312-cp312/bin/python` (with `--no-python-downloads`), otherwise
+uv fetches its own managed interpreter and the extensions lose manylinux
+compatibility; and `auditwheel repair` is required because `uv build` tags the
+wheel `linux_x86_64`, which pip refuses to install from an index.
+`scripts/check_version_tag.py` fails a tag pipeline whose tag does not match
+`[project].version` before any compilation starts.
 
 ## Persistence Details
 
