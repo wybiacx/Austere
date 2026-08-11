@@ -622,7 +622,8 @@ def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
 
 def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     """指导语要求广度侦察主动委托、精确读取留在主 agent；后台面要求等待
-    仍有价值的结果，且只在 react 面给出克制的 kill 条件。"""
+    仍有价值的结果、把结论依赖的任务当作回复的依赖且不与已委托范围赛跑，
+    且只在 react 面给出克制的 kill 条件。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 
     sync_runtime = build_headless_runtime(
@@ -634,6 +635,9 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert "subagent_kill" not in sync_source.content
     assert "automatic completion notification" not in sync_source.content
     assert "austere://subagent/" not in sync_source.content
+    # 依赖/反赛跑 bullet 只属于后台变体:同步面结果当轮即回,无此语境。
+    assert "dependency" not in sync_source.content
+    assert "delegated scope" not in sync_source.content
 
     background_runtime = build_headless_runtime(
         HeadlessRuntimeConfig(
@@ -642,6 +646,8 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     )
     [background_source] = background_runtime._subagent_instruction_sources()
     assert "end the turn and let the automatic completion notification" in background_source.content
+    assert "whose findings your reply needs is a dependency" in background_source.content
+    assert "The delegated scope belongs to the subagent" in background_source.content
     assert "Do not use subagent_kill merely" in background_source.content
     assert "overall task objective is already satisfied" in background_source.content
     assert "user explicitly requests" in background_source.content
@@ -650,5 +656,6 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     [planner_source] = background_runtime._subagent_instruction_sources(planner=True)
     assert "proactively delegate to explore" in planner_source.content
     assert "end the turn and let the automatic completion notification" in planner_source.content
+    assert "The delegated scope belongs to the subagent" in planner_source.content
     assert "subagent_kill" not in planner_source.content
     assert "austere://subagent/" in planner_source.content

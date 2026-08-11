@@ -153,6 +153,9 @@ def test_react_profile_renders_single_role_system_message():
 
     assert [(message.role, llm_text(message)) for message in messages] == [("system", ROLE_PROMPT)]
     assert APP_ROLE_PROMPT == ROLE_PROMPT
+    # Turn-ending carve-out: a pending result the conclusion depends on is a
+    # legitimate blocker (capability-neutral wording, governance-safe).
+    assert "is a real blocker when your" in ROLE_PROMPT
 
 
 @pytest.mark.parametrize(

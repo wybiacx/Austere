@@ -229,9 +229,12 @@ def build_background_completion_reminder(
         "Background task(s) finished:\n"
         + "\n".join(lines)
         + f"\nRead any remaining output with {output_tool}(task_id=...). "
-        "If work was waiting on this task, continue it; otherwise briefly "
-        "report the exit to the user and stop. If the user has sent a new "
-        "message, address that first."
+        "If work was waiting on this task, continue it. If other pending "
+        "tasks feed the same conclusion, collect them first (a single "
+        f"{output_tool} wait per task) and deliver one consolidated answer "
+        "when everything is in. Otherwise briefly report the exit to the "
+        "user and stop. If the user has sent a new message, address that "
+        "first."
     )
     return (
         RuntimeReminder(
@@ -333,9 +336,12 @@ def build_subagent_completion_reminder(
         + "\n".join(headers)
         + "\n\n"
         + "\n\n".join(sections)
-        + "\n\nIf work was waiting on these results, continue it now; "
-        "otherwise report the findings briefly to the user and stop. If "
-        "the user has sent a new message, address that first."
+        + "\n\nIf work was waiting on these results, continue it now. If "
+        "other pending tasks feed the same conclusion, hold the conclusion "
+        "until their results arrive: deliver one consolidated answer when "
+        "everything is in, not per-task supplements. Otherwise report the "
+        "findings briefly to the user and stop. If the user has sent a new "
+        "message, address that first."
     )
     return (
         RuntimeReminder(

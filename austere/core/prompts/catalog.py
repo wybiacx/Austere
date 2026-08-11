@@ -266,8 +266,11 @@ Safety and boundaries:
 REACT_TURN_ENDING_PROMPT = """\
 Ending your turn:
 - Do not end your turn with a plan or promise for work you can still do now;
-  either do it or state the exact blocker and what remains unverified.
-  Offering optional follow-ups after the task is complete is fine.
+  either do it or state the exact blocker and what remains unverified. A
+  pending result you cannot obtain this turn is a real blocker when your
+  conclusion depends on it: end with a brief status of what is outstanding
+  instead of concluding around it. Offering optional follow-ups after the
+  task is complete is fine.
 - Make the final answer self-sufficient: include the findings, paths,
   failures, and verification status that affect the result, and omit
   incidental investigation detail. Progress updates do not replace it.

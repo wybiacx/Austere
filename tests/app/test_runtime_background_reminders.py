@@ -55,6 +55,7 @@ def test_begin_wake_turn_opens_with_completion_reminder(tmp_path, monkeypatch):
     # crashed dev server) must resolve to "report and stop", not busywork.
     assert "If work was waiting on this task" in opener
     assert "report the exit to the user and stop" in opener
+    assert "one consolidated answer" in opener
     assert fake.marked == ["abc123"]
     # Drained: a second wake finds nothing.
     assert runtime.begin_wake_turn() is None

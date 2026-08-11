@@ -27,7 +27,14 @@ _SUBAGENT_BACKGROUND_GUIDANCE_HEAD = """
   issued together in one batch so they run in parallel. Continue useful work
   that does not depend on their results. When that work is done and the results
   are still needed, end the turn and let the automatic completion notification
-  bring them back; never poll or busy-wait."""
+  bring them back; never poll or busy-wait.
+- A running task whose findings your reply needs is a dependency of that
+  reply: never conclude while it runs. End the turn with a brief status of
+  what is still pending; the consolidated answer comes after the results
+  arrive.
+- The delegated scope belongs to the subagent. Do not re-investigate it
+  yourself in parallel, and do not let your own partial look substitute for
+  its results."""
 
 # React surface only: subagent_kill is planner-unlisted (MANAGES_PROCESS is
 # outside the plan-mode surface), so the plan-mode variant must omit this

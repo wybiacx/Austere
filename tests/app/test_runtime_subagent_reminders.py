@@ -35,6 +35,9 @@ def test_begin_turn_inlines_short_subagent_answer(tmp_path, monkeypatch):
     assert "subagent task 'aaaabbbbcccc' (map path handling) finished: status=completed" in reminder_text
     assert "paths.py:88 resolves" in reminder_text
     assert "also saved at austere://subagent/aaaabbbbcccc.md" in reminder_text
+    # 尾句:错峰到达时继续等,全部就绪后一次整合交付,不分批补发。
+    assert "feed the same conclusion" in reminder_text
+    assert "one consolidated answer" in reminder_text
     assert registry.tasks["aaaabbbbcccc"].notified is True
 
     # Drained exactly once.
