@@ -1640,14 +1640,17 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
     sep = f" {GLYPHS['label_sep']} "
     head = _tool_head("explore")
     head.append(sep, style="muted")
-    head.append(f"{len(contexts)} explorations", style="label.tool")
+    head.append(f"{len(contexts)} explorations", style="muted")
     head.append(sep, style="muted")
     head.append("background", style="muted")
     rows: list[RenderableType] = [head]
     for ctx in contexts:
         spawn = ctx.display_metadata.get("subagent_background")
         task_id = str(spawn.get("task_id", "") or "") if isinstance(spawn, dict) else ""
-        row = Text(renderer._label(ctx), style="label.tool")
+        # 摘要取正文色,只在这里:折叠行没有工具名打头(头行说过了),整行就是
+        # 内容本身,tool 蓝会把「标签」语气加到一行纯内容上。带工具名的头行
+        # (_head / 完成通知)仍是 `Explore · <摘要>` 一整段 label.tool。
+        row = Text(renderer._label(ctx), style="body")
         if task_id:
             row.append(sep, style="muted")
             row.append(f"task {task_id}", style="muted")
