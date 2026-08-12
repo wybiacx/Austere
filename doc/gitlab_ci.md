@@ -8,7 +8,7 @@
 
 真正的动机是**打包回归本地测不出来**：测试跑的是源码树，而发布物是 Cython 平台 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
 
-`scripts/check_platform_wheel.py` 是唯一能抓住这类回归的门禁，它检查四件事：wheel 不是 `py3-none-any`、编译源码没有泄露、内置 skill 数据文件没丢、METADATA 没有混入内部术语和 key 名。这条流水线的核心作用，就是让这个门禁在每个 MR 上自动执行，而不是依赖发版前记得手动跑一次 `build_wheel.py`。
+`scripts/check_platform_wheel.py` 是唯一能抓住这类回归的门禁：wheel 不是 `py3-none-any`、编译扩展确实存在、编译源码没有泄露、内置 skill 数据文件没丢、METADATA 恰好一份且不超过 6000 字节、METADATA 没有混入内部术语和 key 名。这条流水线的核心作用，就是让这个门禁在每个 MR 上自动执行，而不是依赖发版前记得手动跑一次 `build_wheel.py`。
 
 ## 覆盖范围
 
@@ -27,7 +27,7 @@ CI 只产出 **Linux x86_64** wheel。macOS 与 Windows wheel 仍由本地 `uv r
 | release | `release:upload` | 仅 tag | wheel 上传 generic package registry |
 | release | `release:create` | 仅 tag | 建 GitLab Release 并挂下载链接 |
 
-verify 阶段是秒级的，build 阶段编译 500+ 个模块，预计 3–8 分钟。两者分属不同 stage，所以 lint/测试的快速反馈不会被编译拖慢。
+verify 阶段是秒级的，build 阶段要编译约 200 个模块（`austere/` 下 237 个 `.py` 扣掉保持纯 Python 的 `__init__.py` 等），预计 3–8 分钟。两者分属不同 stage，所以 lint/测试的快速反馈不会被编译拖慢。
 
 MR 和 tag 走**完全相同**的构建路径，因此不会出现"MR 绿了但发版挂了"。
 
@@ -47,7 +47,7 @@ register 交互中需要注意的三项：
 - 默认镜像填 `python:3.12`
 - tag 可留空（`.gitlab-ci.yml` 不绑 runner tag）
 
-然后编辑 `/etc/gitlab-runner/config.toml` 提高并发，否则 verify 的三个 job 会排队串行：
+然后编辑 `/etc/gitlab-runner/config.toml` 提高并发，否则同一 stage 的 job 会排队串行（MR pipeline 的 verify 有 2 个 job，tag pipeline 有 3 个）：
 
 ```toml
 concurrent = 4
@@ -104,7 +104,7 @@ uv run python scripts/check_version_tag.py v0.6.0
 ## 有意不做的事
 
 - **不跑 `scripts/audit_sandbox_writable_set.py`** —— 它是诊断脚本，会真实写 `/tmp`、`/dev/shm` 等路径，不是测试。
-- **不跑 integration 测试** —— 需要真实 provider 计费。将来若引入，只能在 protected branch/tag + protected variable 上跑，绝不能在 fork MR 的 pipeline 里跑（变量会泄露给 fork 作者）。
+- **不跑 integration 测试** —— 需要真实 provider 计费。注意这条目前**没有机制保障**：`verify:test` 跑的是裸 `uv run pytest -q`，`integration` marker 只在 `pyproject.toml` 里声明、当前没有任何测试使用它，所以"不跑"只是空真。一旦真的引入 integration 测试，必须同时给 `verify:test` 加上 `-m "not integration"`，并把它们限制在 protected branch/tag + protected variable 上，绝不能在 fork MR 的 pipeline 里跑（变量会泄露给 fork 作者）。
 - **不用 cibuildwheel + docker-in-docker** —— 那需要 privileged runner。直接用 manylinux 镜像当 job image 效果相同，配置简单得多。
 
 以下是留待主链路稳定后再考虑的加分项：GitLab 内置 Secret Detection 模板、把 `scripts/prompt_inventory.py` 做成 prompt token 预算的 informational job（对应 `doc/prompt_governance.md` 的 prompt regression policy）、覆盖率接入 MR widget。

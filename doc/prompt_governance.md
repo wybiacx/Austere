@@ -17,7 +17,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 
 - 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。
 - 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 或模式裁掉的工具,其指导随之消失。
-- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py`(分 tool mode;四个 profile 面全测)现测,不引用冻结的数字。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它一次渲染四个 profile 面;`--tool-mode host|sandbox` 只影响 react/planner 两行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。
 
 ## 概念完整性规则
 
@@ -143,6 +143,6 @@ Prompt 改动落地前:
 
 - 渲染 ReAct、planner、compact 消息,用 `scripts/prompt_inventory.py` 记录近似 token 数。
 - 确认项目指令出现在 safety 与回合收尾层之前,且不能覆盖安全文案。
-- 运行 prompt 与 instruction 测试。
+- 运行 prompt 与 instruction 测试。注意 `tests/core/prompts/` 只有结构性测试(层序、按名渲染、priority 契约);上表的**行为**场景分散在其主责位置——子 agent 相关在 `tests/app/test_subagent_*.py` 与 `tests/core/tools/test_subagent_*.py`,planner 在 `tests/app/test_plan_mode_flows.py`,deny-continue 在 `tests/integration/test_tool_graph.py`。只跑 `tests/core/prompts/` 会漏掉它们。
 - 涉及 planner 措辞或策略边界的改动,运行 planner 模式测试。
 - 涉及跨运行时路径的 prompt 行为改动,运行完整测试套件。

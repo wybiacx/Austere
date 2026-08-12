@@ -76,6 +76,77 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 
 事件桥可以 fan out 到多个 client，但必须为同一 session 保持每个 turn 内的事件顺序。
 
+## 事件目录
+
+事件类型定义在 `austere/core/runtime/event.py` 的 `EventKind`，下表是全量清单。`Event` 本身是
+`{run_id, step_id, node_id, kind, payload, ts}`：`step_id` 非空即 step scope（由 `GraphEngine._run_node`
+的 emit 闭包构造），空串即 run scope。
+
+持久化分三档，前端据此决定「实时渲染」与「回放渲染」能拿到什么：
+
+- **live-only**——`text_delta`、`thinking_delta`、`tool_output_delta`、`subagent_progress`
+  绝不写入快照（`core/persistence/codec.py` 的 `_LIVE_ONLY_EVENT_KINDS`），回放侧要么从 history
+  合成（正文），要么就没有。
+- **durable**——`core/persistence/event_policy.py` 的 `_DURABLE_EVENT_KINDS` 白名单，默认 SQLite
+  run store 只落这一组，`--resume` 与回放能原样拿回。
+- **进程内**——其余事件进快照结构，但默认 store 保存时被白名单过滤，重载后不可见；只有当前进程的
+  `RunEventSink` 看得到。
+
+### 流式
+
+| 事件 | payload 关键字段 | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `text_delta` | `text` | live-only（回放从 history 合成） | 必需：正文增量 |
+| `thinking_delta` | `text` | live-only | 必需：推理增量 |
+| `llm_retrying` | `attempt`、`max_retries`、`next_attempt`、`delay_seconds`、`error_type`、`phase`（`stream_setup_or_pre_delta` \| `mid_stream_after_delta`） | durable | 必需：重试状态；**`phase=="mid_stream_after_delta"` 是回放去重边界**，作废的 delta 必须丢弃（见 `views._drop_discarded_stream_deltas`） |
+| `llm_stream_interrupted` | `partial`、`reason`、`message` | 进程内 | 可选：中断提示 |
+
+`summarize_node` 的合规重试也发 `llm_retrying`，但 payload 只有 `reason`——消费方按 `phase` 判断即可。
+
+### 工具生命周期
+
+`tool_call_*` 是 tool node 层（含参数与脱敏后的 `display_arguments`），`tool_invocation_*` 是 provider
+调用层（含 `invocation_id`，服务 journal 与崩溃恢复）。审批交互本身不走事件，走 `UserInteractionPort`。
+
+| 事件 | payload 关键字段 | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `tool_call_started` | `name`、`arguments`、`display_arguments` | 进程内（回放可从 history/journal 合成） | 必需：工具块开头 |
+| `tool_call_completed` | `name`、`tool_call_id`、`invocation_id`、`status`、`text`，可选 `output`、`filesystem_effect`、`termination`、`provider_metadata`、`display_diff`、`display_metadata` | 进程内（同上） | 必需：工具块结局；`display_*` 是 UI-only 通道 |
+| `tool_denied` | 同上（`status=="denied"`） | 进程内 | 必需 |
+| `tool_output_delta` | `name`、`invocation_id`、`stream`（stdout/stderr/combined）、`text`、`sequence` | live-only | 必需：长任务实时输出 |
+| `policy_decided` | `decision`、`reason`、`rule`、`auto_approved`、`approval_mode`、`pending_safety_review` | 进程内 | 建议：审批面板 |
+| `safety_reviewed` | `command`、`verdict`、`reason`、`categories`、`model`、`unavailable`、`truncated` | 进程内 | 建议：仅 `auto_edits` 模式产生 |
+| `approval_required` | `name`、`arguments`、`reason`、`rule` | 进程内 | 可忽略：审批走交互桥，TUI 不渲染它 |
+| `tool_invocation_started` / `_completed` / `_failed` | `tool_call_id`、`invocation_id`、`status`、`error`、`exit_code`、`duration_ms` | 进程内 | 可忽略：审计用，TUI 不消费 |
+| `tool_invocation_unknown` | `name`、`arguments`、`risk`、`reason` | durable | 必需：崩溃后 journal 中已 started 未完成的调用，必须让用户看见 |
+| `tool_result` | — | — | **无发射点**：保留的枚举占位，勿依赖 |
+
+### 节点与图
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `node_started` | `{}` | 进程内 | 可选：分段刷新 |
+| `node_completed` | `stop`、`duration_ms`、`context_build_ms` | 进程内 | 可选 |
+| `node_failed` | `error`、`duration_ms`、`context_build_ms` | durable | 必需：错误展示 |
+| `phase_transition` | `target`（llm/compact）、`reason`、`overflow_tokens`，有淘汰建议时另带 `eviction_count`、`eviction_tokens_saved` | durable | 可选：compact/淘汰可观测性 |
+| `run_paused` | `{}` | durable | 可选：等待用户输入 |
+| `run_completed` | `{}` | durable | 可选：图跑完 |
+
+### turn 与后台通知
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
+| `background_task_notified` | `tasks: [{task_id, command, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
+| `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md` |
+| `subagent_progress` | `task_id`、`phase`（spawned/tool_call/denied/node_failed/killing/finished/killed）、`action` | live-only，且**绝不进 `run.events`** | 可选：后台子代理实时面板；无 listener 时直接丢弃 |
+
+### 非流式回退
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `content` | `text` | 进程内 | 可忽略：非流式路径的完整输出；与 `text_delta` 重复渲染会出双份，TUI 有意不处理 |
+
 ## Interaction Bridge
 
 `UserInteractionPort` 是 runtime 请求用户决策的唯一平台无关入口。

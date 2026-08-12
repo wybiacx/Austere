@@ -191,7 +191,9 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 
 - 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
 - `compact_threshold` ∈ [0, 1];缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。
-- `token_budget` 缺省按 adapter kind 取 `DEFAULT_TOKEN_BUDGETS`;`max_steps` 缺省 `None`。
+- `token_budget` 缺省查 `DEFAULT_TOKEN_BUDGETS`,查找键是 `preset or type`——写了 `preset` 的
+  alias 按 **preset 名**取(`preset: "deepseek"` → 1M),只写 `type` 的按 **adapter kind** 取
+  (`chat_completions` → 200K);`max_steps` 缺省 `None`。
 - `retry_delays`:LLM 流式请求的重试退避梯度,**正有限数**数组(秒;`1e309` 溢出为
   +inf、`NaN` 字面量都会被拒绝),**数组长度即重试预算**
   (最大重试次数 = 长度,总尝试次数 = 长度 + 1)。缺省用内置梯度
@@ -405,3 +407,5 @@ SDK(`austere.ask` / `austere.Client` / `build_headless_runtime`)默认与 CLI �
 - `read_settings=False`:完全忽略文件,纯显式配置嵌入。
 - `settings_file=<路径>`:指向自定义文件(测试常用,保证 hermetic)。
 - 显式传入的 `provider` / `model` / `compact_threshold` 等优先于文件;不传(`None`)则跟随 `active` / 文件。
+- `tool_selection=ToolSelection(...)`:本文件没有对应键,它只走 SDK 参数——在 listing 层裁剪工具面
+  (被裁掉的工具不进 LLM 视野,也不注入对应指导),与 plan mode 的限制是**叠加**关系,不会放松它。

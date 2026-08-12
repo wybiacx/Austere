@@ -134,15 +134,22 @@ class ResolvedResource:
     path: Path | None = None
 ```
 
-建议 resolver：
+实际 resolver（`austere/core/resources/resolver.py`）——按 capability 参数化，而不是每种能力一个方法：
 
 ```python
 class AustereResourceResolver:
-    def display_uri_for_path(self, path: str) -> str | None: ...
-    def resolve_read_text(self, uri: str) -> Path: ...
-    def resolve_list(self, uri: str) -> Path: ...
-    def resolve_write_text(self, uri: str) -> Path: ...
+    @classmethod
+    def for_runtime(cls, *, tool_output_store, current_run_id,
+                    memory_root=None, current_workspace_id=None,
+                    plan_file_store=None, subagent_output_store=None): ...
+    def is_resource_uri(self, value: str) -> bool: ...
+    def parse(self, uri: str) -> ResourceRef: ...
+    def resolve(self, uri: str, capability: ResourceCapability) -> ResolvedResource: ...
+    def display_uri_for_path(self, path: str | Path) -> str | None: ...
 ```
+
+`for_runtime` 只在对应 store / 上下文可用时注册该 namespace 的 handler；filesystem 工具在
+`paths._resolve()` 里带着自己需要的 capability 调用 `resolve()`。
 
 namespace handler 负责：
 
@@ -176,8 +183,11 @@ namespace handler 负责：
 
 - `write_text`
 
-`memory` namespace 仅把 Markdown 文件声明为 file-like text resource。目录可 list/search/metadata；
-`.md` 文件可 read/search/metadata/write。自动记忆维护、冲突处理、清洗和遗忘不是资源层能力。
+`memory` namespace 仅把 Markdown 文件声明为 file-like text resource。子目录（`global/`、
+`projects/<workspace_id>/`）可 list/search/metadata；`.md` 文件可 read/search/metadata/write。
+两个例外由 `_validate_capability_scope` 强制：`austere://memory/` 根不支持 list 与 search（只做
+metadata 与其下的具名访问），`austere://memory/projects/` 这一层完全不可访问——项目记忆只能经
+当前 workspace 的 id 进入。自动记忆维护、冲突处理、清洗和遗忘不是资源层能力。
 
 ## Tool Output Namespace
 
@@ -411,6 +421,13 @@ TUI：
 - global/project scope
 - read/write Markdown file-like resource
 - memory 写入与 workspace rollback 隔离
+- `austere://plans/...`
+- current-run scope
+- 只读 file-like text resource，唯一写入口是 `write_plan` / `update_plan`
+- `austere://subagent/...`
+- current-run scope
+- 只读 file-like text resource（支持 search_text），唯一写入口是 `SubagentOutputStore`
+- `/rollback` 按 URI 前缀显式跳过 subagent 答案
 
 ## 核心原则
 
@@ -418,4 +435,4 @@ TUI：
 - 每个 namespace 必须显式声明 scope 和 capability。
 - 内部资源不污染 workspace 语义。
 - 可见文本优先短 URI，审计 metadata 保留真实路径。
-- 当前实现服务 tool output 和基础 Markdown memory；未来 namespace 仍需保持明确 scope 与 capability。
+- 当前实现服务 tool output、基础 Markdown memory、plan 文件与 subagent 答案；未来 namespace 仍需保持明确 scope 与 capability。

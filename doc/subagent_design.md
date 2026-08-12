@@ -157,6 +157,25 @@ memory 与 skills（manifest 与 skill 工具同门同灭），task 系工具按
 （`first_party_tool_instruction_sources`），被 `tool_selection` 裁掉的工具其指导
 随之消失——能力诚实从约定变成机制，受益方不限于子 agent。
 
+## 11. v1 之后的实现漂移（本文不再是当前行为的权威）
+
+§1–§8 是设计推导，§9/§10 是当日的落地记录；此后实现继续演进，本文没有同步。以下几块
+只存在于代码与权威文档中，读本文时请以它们为准（`AGENTS.md` 的 bullet 是索引，完整契约在
+`doc/agent_reference.md` § Tools / MCP Details，架构位置在 `doc/v2_architecture.md` § 子 Agent）：
+
+- **后台派生**：`explore` 在交互式 tty 下增加 `run_in_background`（默认 true）与配套的
+  `subagent_kill`，可并行；`SubagentTaskRegistry` 管理任务、并发上限默认 8，完成经
+  runtime reminder 通知（plan mode 期间也投递）。headless / SDK / 管道输入默认同步。
+- **生命周期**：用户 stop 不杀后台子代理，任务不跨 resume 存活（重载后由 lost-subagent
+  notice 兜底指向已落盘答案），run 切换与 rollback 会结算未完成任务。
+- **答案落盘**：结论写入只读的 `austere://subagent/<task-id>.md`（`SubagentOutputStore`），
+  同步与后台共用同一 store；`/rollback` 不清理这些答案。
+- **预算**：墙钟硬超时默认 1200s（setting.json `subagent` 段可配），另有两档 budget
+  wind-down 提醒；§9 关于"限步要么不设、要么设远大于直觉值"的结论最终落成**不设**
+  子 agent 专用步数预算，只继承通用 `max_steps` 旋钮。
+- **进度载体**：§10 写的 `emit_tool_output_delta` 只覆盖同步路径；后台路径改用 live-only 的
+  `subagent_progress` 事件驱动 TUI 面板（见 `doc/frontend_integration.md` 事件目录）。
+
 拒绝语义修正（2026-08，issues/013）：v1 最初沿用 DENY 端口的"拒绝即终结图"，
 一次真实 explore 因一笔越界读被静默拒绝而全损（686k token 无答案回流）。现改用
 deny-continue 端口（`DENY_CONTINUE_USER_INTERACTION_PORT`）：需审批的调用仍被

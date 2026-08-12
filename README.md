@@ -134,8 +134,8 @@ uv run --project path/to/Austere austere
 ### 常用 CLI flag
 
 ```bash
---tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
---workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用）
+--tool-mode host|sandbox          # 内建工具模式；默认 Windows host，Linux/macOS sandbox（无后端时降级 host）
+--workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用），默认当前目录
 --sandbox-writable ~/.gradle,/opt/cache # sandbox 模式额外可写目录（逗号分隔，仅 sandbox 生效）
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
@@ -161,7 +161,7 @@ host 模式默认启用：
 - **子 agent** — `explore` 派生只读探索子 agent：完整 headless runtime + 只读工具面（`SAFE`/`READS_FS`）+ 无人类信道，超时也带部分结果回流；答案落只读的 `austere://subagent/<task-id>.md`。交互式 tty 下默认后台派生（可并行，完成后主动通知，`subagent_kill` 终止），headless / 管道输入默认同步。模型与预算见 setting.json 的 `subagent` 段。
 - **plan** — `enter_plan_mode`（agent 自主进入，`--no-auto-plan` 可关）与 plan 模式专属的 `write_plan` / `update_plan` / `exit_plan_mode`：在 `austere://plans/<name>.md` 起草修订计划并经审批出口提交，普通 ReAct 上下文不会列出后三者。
 
-`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；额外可写目录经 setting.json `sandbox.writable` 或 `--sandbox-writable` 配置（按 workspace root 对待，启动时 fail-closed 校验）。HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内（npm/yarn 缓存经 `npm_config_cache`/`YARN_CACHE_FOLDER` 重定向到 runtime 目录，故装包可在沙箱内跑）；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
+`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；额外可写目录经 setting.json `sandbox.writable` 或 `--sandbox-writable` 配置（按 workspace root 对待，启动时 fail-closed 校验）。HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内（npm/yarn 缓存经 `npm_config_cache`/`YARN_CACHE_FOLDER` 重定向到 runtime 目录，故装包可在沙箱内跑）；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；显式 `--tool-mode sandbox` 在无可用后端的主机上直接退出（fail-closed，不静默降级），只有 Linux/macOS 的隐式默认才会打印提示后降级 host。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
 
 > 命令 blocklist **不是安全边界**。host 模式没有 OS 隔离，真正的防线是逐条人工审批。
 

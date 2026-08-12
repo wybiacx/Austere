@@ -16,17 +16,17 @@ austere/
 │   ├── agents/                 # ReAct / manual-compact graph builder（plan mode 是状态标志，不是子图）
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
-│   │   └── builders/           # ContextBuilder Protocol (base.py)、AdaptiveHistoryBuilder、FullHistoryBuilder
+│   │   └── builders/           # ContextBuilder Protocol (base.py)、AdaptiveHistoryBuilder、FullHistoryBuilder、PlanModeSwitchBuilder (switch.py)
 │   ├── instructions/           # instruction source、bundle、resolver
 │   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、LLMStruct
-│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec、PlanFileStore
+│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec、PlanFileStore、ToolOutputStore、SubagentOutputStore
 │   ├── prompts/                # prompt catalog、profile、assembler
-│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutput/Memory/Plan resource handlers
-│   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
+│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutput/Memory/Plan/Subagent resource handlers
+│   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback、interrupts（user stop / cancel reason）、human、tool_recovery
 │   ├── skills/                 # SkillRegistry、SKILL.md 解析、skill tool provider、manifest instruction
 │   │   ├── builtin/            # 随包发布的内置 skill（code-review、skill-creator、skill-installer）
 │   │   ├── model.py            # SkillDescriptor（name/description/path/source）
@@ -38,7 +38,7 @@ austere/
 │   └── tools/                  # tool contracts、flow、providers、first-party implementations
 │       ├── contracts/          # ToolCall/Invocation/Result/Preview、RiskLevel、ToolDefinition、ToolProvider、metadata keys
 │       ├── flow/               # ToolExecutor、policy (flow/policy/)、approval、journal、audit、result preparation、ToolExecutionContext
-│       ├── providers/          # LocalToolProvider、CompositeToolProvider、MCP provider/config
+│       ├── providers/          # LocalToolProvider、CompositeToolProvider、FilteredToolProvider (tool_selection)、MCP provider/config
 │       ├── implementations/    # first-party concrete toolsets
 │       │   ├── builtins/       # datetime、calculator、text count、regex、JSON parse、hash、date math
 │       │   ├── filesystem/     # toolset facade + provider；paths/reads/search/writes/replace/mutations/state/common split（支持 workspace-relative path 与 austere:// URI）
@@ -58,6 +58,7 @@ austere/
 │   ├── provider_presets.py     # 内置 provider preset 名（deepseek / openrouter）与对应 type 映射
 │   ├── attachments.py          # 图片附件 ingestion（AttachmentSpec 路径/bytes 双分支 → LLMMessage；PromptSubmission、大小与非空校验）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
+│   ├── subagent.py             # explore 派生执行器闭包（子 runtime 装配、只读表面、超时与预算提醒）
 │   ├── runtime/                # AgentRuntimeV2 包：facade + 职责子模块（薄 __init__ re-export 公共名）
 │   │   ├── core.py             # facade：dataclass 字段、__post_init__、回合生命周期、load_run/rollback 编排器与薄委托
 │   │   ├── assembly.py         # start/close 第二段装配（LLM、provider、executor；call-time provider 闭包）

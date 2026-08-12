@@ -13,7 +13,7 @@ austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event / rollback
 austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / codec
-austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutputResourceHandler / MemoryResourceHandler
+austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutput / Memory / Plan / Subagent handler
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         HistoryStore / ContextBuilder / ContextWindow
@@ -31,7 +31,7 @@ austere/core/skills          SkillRegistry / SKILL.md 解析 / skill tool / mani
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 history 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化；`PolicySet` / `ApprovalMode` 在 `tools/flow/policy/`，跨工具共享的纯实现（calculator / regex / text utils）在 `tools/implementations/shared/`。
-- `resources/` 负责 `austere://` 资源 URI 解析、tool output resource handler 和 memory resource handler。
+- `resources/` 负责 `austere://` 资源 URI 解析与四个 namespace handler：`tool-output`、`memory`、`plans`、`subagent`；每个 handler 只在对应 store/上下文可用时才由 `AustereResourceResolver.for_runtime` 注册。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
 - provider/model/参数解析集中在 `austere.app.config`；LLM 配置统一来自 `~/.austere/setting.json`（`austere.app.settings_file`），core LLM adapter 只透传已解析的调用参数。setting.json 提供命名 provider 别名：`type`(API 形状:`chat_completions`/`anthropic_messages`/`openai_responses`,`chat_completions` 必填 `base_url`)/`base_url`/`api_key_env`、provider `defaults`、per-model `params`(raw 透传)/`capabilities`(per-field merge over LLM 类默认)/runtime 覆盖(`token_budget`/`compact_threshold`/`max_steps`)。`LLMFactory` 同时分发内置预设名(CLI 路径)与这 3 个 adapter kind(文件路径)。选择优先级 `--provider`/`--model` > `active` > 内置默认；参数优先级 **CLI flag > 文件 > 内置默认**。**参数类环境变量已废除**(仅保留 `*_API_KEY` 鉴权与 `*_BASE_URL` 传输回退)；runtime 三参由 `resolve_runtime_settings` 解析，文件缺失时退回内置默认。
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
@@ -185,10 +185,11 @@ filesystem/shell/web 行为；需要跨层协作时通过 `ToolDefinition.metada
 
 MCP 是外部扩展边界，不再承载 Austere first-party 工具的本地 stdio adapter。`load_mcp_server_configs()` 可从本地 JSON 配置（例如 ignored 的 `config/mcp.local.json`）加载混合 stdio / streamable-http / SSE 配置；`config/mcp.server.json.example` 提供可复制模板。只有用户加入 server 条目时才追加外部 MCP 工具。
 
-默认 first-party 工具组合：
+默认 first-party 工具组合（`build_first_party_provider`，`core/tools/assembly/first_party.py`）：
 
-- `host`：POSIX 为内建 `safe`、`filesystem`、`git`（只读）、`bash`；Windows 为内建 `safe`、`filesystem`、`git`（只读）、`shell`
-- `sandbox`：内建 first-party provider 按 tool mode 配置 filesystem / execution
+- 无条件装配：`user_question`、web（`web_search` / `web_fetch`）、`filesystem`、执行（POSIX `bash` / Windows `shell`，按 `tool_mode` 决定 host 还是 OS 沙箱）、`git`（只读五件套）
+- 条件装配，缺对应依赖即整族不出现在工具清单里：`skill`（有 `skill_registry`）、`explore` + `subagent_kill`（有 `subagent_executor`；后者还要有 `subagent_registry`）、task 系（有 `task_state_provider`）、plan 系（有 `plan_state_provider`，且必须同时给 `plan_file_store` 与 `current_run_id`，否则装配期报错）
+- 子 agent runtime 就是靠**不注入** `subagent_executor` 把派生嵌套结构性封顶在一层
 
 用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。外部 MCP 工具名和第一方工具名共享 namespace，重复名称会启动失败。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
 
@@ -255,7 +256,7 @@ austere://memory/global/                   跨项目用户偏好和长期上下�
 austere://memory/projects/<workspace_id>/  按 workspace 区分的项目 memory
 ```
 
-`<workspace_id>` 为 `sha256(第一个 workspace 路径)[:16]`。
+`<workspace_id>` 为 `sha256(project identity path)[:16]`；identity path 由 `project_identity_path()` 取第一个 workspace 向上最近的含 `.git` 的祖先（即 git 根），不在仓库内才退回 workspace 自身——所以同一 checkout 的任意子目录共用同一份项目 memory。
 
 模型通过普通 filesystem 工具用 `austere://memory/...` URI 访问 memory（读走 `READS_FS`，写走 `write_file` / `update_file`）。`MemoryResourceHandler`（`austere.core.resources.memory`）把这些 URI 解析到 `memory_root` 下的真实文件，仅当 `memory_root` 和 `current_workspace_id` 都提供时才注册进 `AustereResourceResolver`。资源解析层是 memory 与 filesystem 工具的衔接点，工具本身不感知 memory 物理路径。
 
@@ -272,6 +273,18 @@ skill 是按需加载的指令手册（on-demand instruction manuals）。每个
 built-in/global skill root 位于 workspace 之外，所以 `AgentRuntimeV2._filesystem_readonly_roots()` 把它们暴露为只读 filesystem roots，让 `read_file` 能加载 skill 的 bundled files。project skill 已经在 workspace 内，不需要（也不应该）额外暴露——那会让它们变得不可写。
 
 当前随包发布的 built-in skill：`code-review`（审查代码改动，产出按严重性排序、带 file:line 证据的发现报告，report-only）、`skill-creator`（创建新 Austere skill）和 `skill-installer`（从本地路径/git/URL 安装外部 skill）。
+
+## 子 Agent（explore）
+
+`explore` 工具（`RiskLevel.READS_FS`，`core/tools/implementations/subagent/`）派生一个只读探索子 agent：完整 headless runtime，只读工具面（`SAFE` / `READS_FS`），没有人类信道。它的执行器由 app 层经 `FirstPartyToolConfig.subagent_executor` 注入（`austere/app/subagent.py`），core 不认识 app——**不注入就没有该工具**，这也是派生嵌套只有一层的结构性原因（子 runtime 以 `subagent_tool=False` 装配）。
+
+- **子 runtime 表面**：常驻 `explorer` prompt profile（`core/prompts/profiles.py`），指令带只有环境 + 项目 `AGENTS.md`，memory/skills/task 系工具关闭，git 根被 `git_confine_to_workspace` 限制在 workspace 内。审批请求由 `DENY_CONTINUE_USER_INTERACTION_PORT` 自动拒绝并以 observation 回流——一次拒绝不会终结子 run。
+- **失败与预算**：墙钟硬超时（默认 1200s）与预算收敛提醒由 app 层承担；超时/失败一律带部分结果回流，绝不向上抛。
+- **后台派生**：`subagent_background` 打开时（只有交互式 tty CLI 打开，headless/SDK/管道输入默认同步），`explore` 的 schema 增加 `run_in_background`（默认 true），并注册 `subagent_kill`。`SubagentTaskRegistry` 用全新的 `contextvars.Context` 起 asyncio 任务，因此用户 stop 不会取消它们；任务不跨 resume 存活。完成通知复用后台 bash 的 drain 纪律（单一 peek/mark 源），但与 bash 不同，**plan mode 期间照常投递**。
+- **答案落盘**：`SubagentOutputStore`（`core/persistence/subagent_outputs.py`）写入只读的 `austere://subagent/<task-id>.md`，同步与后台两条路径共用同一个 store；`/rollback` 按 URI 前缀显式跳过这些答案。
+- **事件**：`subagent_progress` 是 live-only 进度（绝不进 `run.events`），`subagent_task_notified` 是持久化的完成通知，见 `doc/frontend_integration.md` 的事件目录。
+
+完整契约（deny 名单、预算档位、通知 payload、TUI 面板）见 `doc/agent_reference.md` § Tools / MCP Details。
 
 ## Persistence
 

@@ -16,7 +16,9 @@ LLM parameters are resolved in `austere.app.config.resolve_config` from
 `~/.austere/setting.json`. **Parameter-class env vars have been abolished**; tune
 reasoning/thinking/max_tokens via the model's `params` (raw passthrough). Built-in
 defaults when unset: DeepSeek thinking `enabled` with reasoning effort `high`
-(thinking `disabled` sends no reasoning effort); OpenRouter reasoning effort
+(whether a reasoning option is sent at all is gated by
+`should_pass_reasoning_option` — `capabilities.reasoning=false` suppresses it,
+the `thinking` param does not); OpenRouter reasoning effort
 `medium` plus run-scoped `session_id`; Anthropic Messages prompt caching enabled
 (block-level `cache_control` breakpoints on the system tail and last cacheable
 message block — `params` key `cache_control: false` disables, a dict overrides
@@ -876,7 +878,8 @@ best-effort basis. The filesystem provider implements previews for
 `update_file`/`write_file` by reusing the tool's own validation and diff path,
 so preview cannot disagree with execution.
 
-User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env
+User MCP config JSON supports `stdio`, `streamable-http` and the legacy `sse`
+transport (both HTTP transports require `url`), bearer auth, env
 placeholders, server default risk, and per-tool risk overrides. External MCP
 tool names share the first-party namespace and duplicate names fail startup.
 TUI also has a `run_bash` renderer for compatibility with older/local tool
@@ -1449,7 +1452,11 @@ creates the layout and seeds `index.md` files if missing:
 - `austere://memory/index.md` — root index file
 - `austere://memory/global/` — cross-project user preferences and durable context
 - `austere://memory/projects/<workspace_id>/` — per-workspace memory, where
-  `<workspace_id>` is `sha256(first workspace path)[:16]`
+  `<workspace_id>` is `sha256(project identity path)[:16]`. The identity path
+  (`project_identity_path`) is the nearest ancestor of the first workspace root
+  that contains a `.git` — i.e. the git root — and falls back to the workspace
+  root itself only outside a repository, so any subdirectory of one checkout
+  resolves to the same project memory
 
 The model accesses memory through the ordinary filesystem tools using
 `austere://memory/...` URIs (read via `READS_FS` tools, write via

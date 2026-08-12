@@ -653,6 +653,9 @@ tests/                     2309 items / 232 个测试文件
 
 最大测试文件 736 行，全部低于 800 行审查阈值。
 
+> 以上是 2026-08-10 迁移收尾时的快照，不是当前状态。收尾之后的功能提交带来的变化记在
+> 「收尾后的偏移」一节。
+
 ### 隐式继承面（新增测试时必须知道）
 
 - `tests/conftest.py`：`isolate_home` autouse（改写 `HOME` / `USERPROFILE`，防止写进真实 `~/.austere`）与 `create_symlink` fixture，作用于**全部**测试。
@@ -686,6 +689,23 @@ tests/                     2309 items / 232 个测试文件
 ### 未覆盖的验证
 
 整个迁移在 macOS 上完成。全仓 3 个平台 skip 与各阶段记录的 `win32` / `os.name == "nt"` / `darwin` 条件分支、无 sandbox backend 主机与无 git 主机的 skip 路径，均未在对应平台复验。
+
+### 收尾后的偏移（2026-08-12 复核）
+
+迁移收尾（a96a5a38）之后的功能提交没有回写本台账，复核结果如下：
+
+- 测试文件数 232 → 236，新增 4 个全部落位正确，没有产生放错目录的文件：
+  `tests/app/test_interactions.py`、`tests/app/test_subagent_budget_reminders.py`、
+  `tests/core/llm/test_chat_completions_stream.py`、`tests/tui/test_tool_renderers_git.py`。
+  items 数随之增长，本节不再给具体数字——以 `uv run pytest --collect-only -q` 为准。
+- **落位规则第 3 条已被打破**：`tests/app/test_subagent_executor.py` 增长到 967 行，超过
+  800 行阈值，且台账中没有保持内聚的理由。这是待偿的拆分账，不是获批的例外；次大文件
+  `tests/app/test_runtime_recovery_batch_controls.py` 749 行仍在阈值内。
+- 其余规则复核通过：无测试模块互导，`tests/helpers/` 的 31 个模块仍全部 ≥2 个消费者，
+  无进程 cwd 泄漏。`conftest.py` 的**数量**仍是 3 个，但 `tests/tui/conftest.py` 的内容在
+  2b1d2053 中改过——autouse 的 `reset_v2_display` 现在在 `reset_event_stream_v2()` 之外
+  另做 `v2_display.reset_display()` 全量拆除（turn 边界保留 transcript tail，测试之间不能
+  保留），下一节「隐式继承面」列的 fixture 名单不受影响。
 
 ## 后续阶段记录模板
 

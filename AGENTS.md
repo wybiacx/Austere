@@ -76,8 +76,10 @@ austere/tui/    # terminal adapter and renderers
   approval — never reintroduce a separate review callback.
 - Tool-result eviction (microcompaction) markers
   (`HistoryItemKind.EVICTION`, explicit `floor_item_id`) are the durable
-  record and are applied only by `AdaptiveHistoryBuilder` projections;
-  history, journal, replay, and rollback keep the full data.
+  record. Two writers append them — the gate/engine node boundary and
+  `/compact`'s first tier — and they only ever take effect through
+  `apply_evictions` in a context projection; history, journal, replay, and
+  rollback keep the full data.
 - Historical image blocks stay in the context projection (stripping them
   would break prompt-prefix caching); growth is bounded by the capped
   per-image token estimate and the byte budget stripping oldest-first.
@@ -133,8 +135,9 @@ austere/tui/    # terminal adapter and renderers
   flow back as observations — the sub-run continues, never dies over one
   denial.
   Backgrounding is frontend-gated (`subagent_background`, ON only for the
-  interactive tty CLI; headless/SDK/piped-stdin default sync with an
-  opt-in) because it is
+  interactive tty CLI; headless/SDK/piped-stdin default sync, with
+  `HeadlessRuntimeConfig.subagent_background` as the only opt-in — the
+  public `Client` does not expose it) because it is
   honest only where notifications are consumed — the tool schema,
   description, and guidance must follow the registry's presence. When on,
   spawns default to `run_in_background`: `SubagentTaskRegistry` runs them as
@@ -184,7 +187,11 @@ austere/tui/    # terminal adapter and renderers
   dispatch.
 - `tests/` mirrors the source boundaries (`tests/core/<module>/`, `tests/app/`,
   `tests/api/`, `tests/tui/`; genuinely cross-package or end-to-end contracts
-  go in `tests/integration/`). A new test belongs with its primary behavior
+  go in `tests/integration/`). The mirror is per behavior, not per directory:
+  `core/agents/` and `core/runtime/` have no test directories of their own —
+  graph builders are covered in `tests/core/orchestration/`, and run/state/
+  interrupt behavior with whichever layer drives it. A new test belongs with
+  its primary behavior
   under test, not with everything it imports; scenario fakes stay in the test
   file and only move into `tests/helpers/` once two or more files consume
   them. No shared mutable state across tests (process cwd included), no test
