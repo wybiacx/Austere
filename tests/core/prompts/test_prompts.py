@@ -266,6 +266,17 @@ def test_react_profile_keeps_split_layer_order_available():
     ]
 
 
+def test_delivery_prompt_keeps_review_pushback_invariant():
+    # Challenged findings are re-verified against evidence; the severity and
+    # the observation retract independently, and tone never retracts either.
+    # The tokens are the contract, the surrounding wording is not; normalize
+    # whitespace so line wrapping cannot break a token.
+    normalized = " ".join(REACT_DELIVERY_PROMPT.split())
+    assert "re-verify against the evidence" in normalized
+    assert "withdraw the severity and the observation separately" in normalized
+    assert "never because of tone" in normalized
+
+
 def test_explorer_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(explorer_profile())
 

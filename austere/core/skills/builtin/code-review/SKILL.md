@@ -8,8 +8,8 @@ description: Review code changes for correctness bugs, contract drift, and simpl
 Produce a findings report about a set of code changes. This skill is
 **report-only**: gather evidence with the read-only capabilities available to
 you — git queries, file reading, code search — plus the narrowly bounded
-shell-execution uses described below, then report. Do not modify any files —
-fixes happen only if the user asks for them after reading the report.
+shell-execution uses in step 4, then report. Do not modify any files — fixes
+happen only if the user asks for them after reading the report.
 
 ## 1. Determine the review scope
 
@@ -41,7 +41,12 @@ A diff shows what changed, not whether the change is right.
 - Check whether tests and docs that describe the changed behavior were
   updated to match.
 
-## 3. Review dimensions
+Context reading serves one question: is this change right? A problem you
+notice in surrounding code that the change did not cause is not a finding —
+note it for the pre-existing observations section (step 6) and return to the
+diff.
+
+## 3. Evaluate the review dimensions
 
 Evaluate each change against:
 
@@ -55,36 +60,62 @@ Evaluate each change against:
 - **Security red flags** — injection, path traversal, leaked credentials or
   secrets in code or config.
 
-Verify every candidate finding against the real code before reporting it —
-re-read the file, trace the actual call path, or run an existing check (see
-below). If you cannot confirm a finding, either drop it or explicitly mark it
-as uncertain; never present speculation as fact.
+## 4. Verify each candidate finding
 
-## Bounded shell execution
+Every candidate goes through two checks before it may enter the report —
+failing the first excludes it outright; an unverified failure on the
+second reports only as uncertain (step 5):
 
-The read-only tools cannot execute anything and may not cover every git
-query. Shell execution fills exactly two gaps during a review:
+- **The introduced-by-change gate.** Did the change introduce the defect, or
+  newly expose it (make a previously latent problem reachable)? Check what
+  the code did before the change — the old side of the diff, history, blame.
+  A problem that exists identically with the change reverted is pre-existing:
+  it belongs in the pre-existing observations section, never in the findings
+  list.
+- **Verify the failure, not just the premise.** Confirming a background fact
+  (an API contract, a runtime behavior) does not confirm the finding. Trace
+  the concrete path from the changed code to the wrong outcome, and check
+  whether the change itself already mitigates it — a mitigation in the same
+  hunk defeats the finding.
 
-- **Read-only git queries** the dedicated git tools lack — e.g. blame,
-  merge-base, content-level history search.
-- **Confirming a candidate finding** when static reading cannot settle it —
-  run the project's existing tests, linter, or type checker (e.g. a focused
-  test around the suspected boundary case).
+Static reading settles most candidates: re-read the file, trace the actual
+call path. Shell execution fills exactly two gaps — read-only git queries the
+dedicated git capabilities lack (blame, merge-base, content-level history
+search), and running the project's existing tests, linter, or type checker to
+confirm a candidate that reading cannot settle. Such commands may require
+approval, and shell execution is unavailable in plan mode — there, report the
+unsettled candidate as uncertain instead of trying to run it. Never use shell
+execution to modify files, stage changes, or commit.
 
-Such commands may require approval, and shell execution is unavailable in
-plan mode — there, report the unsettled finding as uncertain instead of
-trying to run it. Never use shell execution to modify files, stage changes,
-or commit.
+## 5. Assign severity
 
-## 4. Report the findings
+- **critical** — verified defect introduced or newly exposed by the change
+  that loses or corrupts data, breaks the changed code's primary function,
+  or opens a security hole. A concrete failure scenario is mandatory.
+- **major** — verified defect introduced or newly exposed by the change that
+  produces wrong behavior in realistic use: a broken caller, contract, or
+  boundary case. A concrete failure scenario is mandatory.
+- **minor** — real but contained: an edge case with limited impact, a
+  misleading contract, a missing test for changed behavior. Reasoned
+  argument is acceptable.
+- **nit** — style, naming, clarity, or a small simplification opportunity.
+
+A concrete failure scenario names inputs or state and the wrong outcome that
+follows; a chain of plausible reasoning is not one. A finding whose failure
+you could not verify is uncertain: it caps at minor and must state what
+verification you attempted and why it did not settle the question.
+Pre-existing problems take no severity at all.
+
+## 6. Report the findings
 
 - Findings come first, ordered by severity: `critical` > `major` > `minor` >
   `nit`.
 - Each finding states the defect in one sentence, cites its location as
-  `file:line`, and gives a concrete failure scenario or reason.
-- Mark unverified items as uncertain.
+  `file:line`, and gives its failure scenario (critical/major) or rationale
+  (minor/nit). Mark uncertain findings as such.
+- Then a **Pre-existing observations** section, only if there are any:
+  problems the change did not introduce, unranked, one line each with a
+  `file:line` citation.
 - End with a short overall assessment (scope reviewed, general quality, any
   areas you could not check).
 - If the review is clean, say so plainly — do not invent findings.
-
-Do not edit files, stage changes, or commit as part of the review.

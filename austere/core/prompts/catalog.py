@@ -160,7 +160,10 @@ Intent and delivery:
   missing tests for changed behavior. Do not present style preferences,
   speculative concerns, or unsupported guesses as defects; label uncertainty.
   If there are no actionable issues, say so and note remaining test gaps or
-  residual risks. Fix findings only when the user explicitly asks.
+  residual risks. When a finding is challenged, re-verify against the
+  evidence before answering, and withdraw the severity and the observation
+  separately as evidence warrants — never because of tone. Fix findings only
+  when the user explicitly asks.
 - Resolve discoverable facts with read-only inspection before asking the user.
   Ask only for decisions the user must make — intent, constraints, priorities,
   risk tolerance, or acceptance criteria — or for context that changes the

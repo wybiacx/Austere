@@ -7,7 +7,7 @@ import pytest
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.history_store import HistoryStore
 from austere.core.instructions import resolve_instructions, static_instruction
-from austere.core.prompts.catalog import REACT_SAFETY_PROMPT
+from austere.core.prompts.catalog import REACT_DELIVERY_PROMPT, REACT_SAFETY_PROMPT
 from austere.core.prompts.profiles import react_profile
 from austere.core.skills import (
     SkillRegistry,
@@ -154,6 +154,51 @@ def test_builtin_skills_are_present_and_loadable():
         assert descriptor.description.strip()
         loaded = load_skill_body(descriptor)
         assert loaded.body.strip()
+
+
+def test_code_review_skill_keeps_severity_rubric_and_gates():
+    # The shipped code-review body is a governed instruction surface: these
+    # tokens are the regression contract (see doc/prompt_governance.md), the
+    # prose around them is not. Whitespace-normalized so ~76-char wrapping
+    # cannot split a token.
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    descriptor = registry.get("code-review")
+    assert descriptor is not None
+    normalized = " ".join(load_skill_body(descriptor).body.split())
+
+    # Severity ladder: all four levels defined (not merely named), and the
+    # report section orders by the same ladder.
+    for level in ("critical", "major", "minor", "nit"):
+        assert f"**{level}** —" in normalized, f"undefined severity level: {level}"
+    assert "`critical` > `major` > `minor` > `nit`" in normalized
+
+    # Rankable findings are gated on the change under review; pre-existing
+    # problems route to an unranked trailing section.
+    assert "introduced-by-change" in normalized
+    assert "newly exposed" in normalized
+    assert "Pre-existing observations" in normalized
+
+    # critical and major each mandate a concrete failure scenario — exactly
+    # twice, so extending or dropping the mandate is a deliberate act.
+    assert normalized.count("A concrete failure scenario is mandatory") == 2
+    # Unverified findings are capped below major.
+    assert "caps at minor" in normalized
+
+    # Verification targets the claimed failure, not only its premise.
+    assert "not just the premise" in normalized
+
+    # Report contract and report-only posture survive the rewrite.
+    assert "`file:line`" in normalized
+    assert "report-only" in normalized
+    # Plan-mode carve-out: shell execution is denied there.
+    assert "unavailable in plan mode" in normalized
+
+    # Single voice: the pushback protocol is resident in the react delivery
+    # prompt; the skill body must not restate it. Bind the token to the
+    # resident text first so rewording there cannot silently turn the
+    # negative guard into a tautology.
+    assert "never because of tone" in " ".join(REACT_DELIVERY_PROMPT.split())
+    assert "never because of tone" not in normalized
 
 
 # --- loader --------------------------------------------------------------
