@@ -95,7 +95,7 @@ Web/GUI 交互桥应当：
 
 Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 的 tool approval（前端应为该工具渲染专用审阅面板与 revise/feedback 选项），不要让 approval auto-mode 绕过 `RiskLevel.USER_INPUT` question。
 
-无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现。
+无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现；若无人值守的 run 有自己的预算兜底、且希望在一次拒绝后继续存活（如 explore 子 run），用 `DenyContinueUserInteractionPort`（拒绝以 observation 回流，图不终结）。
 
 ## Slash Commands
 

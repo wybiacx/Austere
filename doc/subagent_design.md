@@ -51,7 +51,7 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 2. **子 agent 零互联，嵌套一层封顶，且没有通向人类的信道**（不可 `ask_user_question`）。人类注意力是独占资源；子 agent 的疑问只能作为结果回流，由主 agent 分诊是否值得消耗一次人类查询。
 3. **三层资源，优先级严格**：人类注意力（最稀缺，一切组织围绕它）> 主 agent context（靠委托保卫）> 子 agent context（消耗品）。
 4. **角色不对称**（外科手术团队，非 N 个平等通用体）：角色 = 稳定的 spec 模板 + 收窄的工具面（listing 层过滤——模型不会调用它看不见的工具）。
-5. **v1 默认只读**，写权子 agent 留待真实用例（第二系统效应纪律：v1 = 一个派生工具 + 星形 + 只读 + 结构化回流，其余不做）。派生走 `ToolExecutor` 单一入口，策略/审批/journal 语义全部继承。
+5. **v1 默认只读**，写权子 agent 留待真实用例（第二系统效应纪律：v1 = 一个派生工具 + 星形 + 只读 + 结构化回流，其余不做）。派生走 `ToolExecutor` 单一入口，策略/审批/journal 语义全部继承——唯一的收窄是审批拒绝的后果：无人值守的子 run 用 deny-continue 端口，拒绝以 observation 回流、图继续，而不是交互 run 的"拒绝可终结图"（issues/013）。
 
 子 agent 只有三种存在理由：
 
@@ -156,3 +156,10 @@ memory 与 skills（manifest 与 skill 工具同门同灭），task 系工具按
 系统的工具指导层改为按各表面实际列出的工具名条件注入
 （`first_party_tool_instruction_sources`），被 `tool_selection` 裁掉的工具其指导
 随之消失——能力诚实从约定变成机制，受益方不限于子 agent。
+
+拒绝语义修正（2026-08，issues/013）：v1 最初沿用 DENY 端口的"拒绝即终结图"，
+一次真实 explore 因一笔越界读被静默拒绝而全损（686k token 无答案回流）。现改用
+deny-continue 端口（`DENY_CONTINUE_USER_INTERACTION_PORT`）：需审批的调用仍被
+自动拒绝、内容照旧不到达子 LLM，但拒绝以 observation 回流、同批调用与图继续——
+deny→stop 是"有人可回"的交互语义，被墙钟与预算提醒（issues/012）兜底的无人值守
+run 需要的是"被拒后继续"。explorer boundaries 层同步写明该行为。

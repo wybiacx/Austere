@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from austere.app.interactions import HEADLESS_AUTO_DENY_REASON
 from austere.app.settings_file import load_settings
 from austere.app.subagent import (
     DEFAULT_SUBAGENT_TIMEOUT_SECONDS,
@@ -496,7 +497,8 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
 @pytest.mark.asyncio
 async def test_subagent_out_of_workspace_git_read_is_denied(monkeypatch, tmp_path):
     """越界 git 读的泄漏回归锁:repo_path 指向 workspace 外仓库时,resolver
-    升级 DANGEROUS → 需审批 → DENY 端口拒绝,外部仓库内容绝不能到达子 LLM。"""
+    升级 DANGEROUS → 需审批 → deny-continue 端口拒绝,外部仓库内容绝不能到达
+    子 LLM;但拒绝以 observation 回流,run 继续并交出最终答案(issues/013)。"""
     import subprocess
 
     workspace = tmp_path / "workspace"
@@ -518,17 +520,23 @@ async def test_subagent_out_of_workspace_git_read_is_denied(monkeypatch, tmp_pat
 
     class _EscapingLLM:
         def __init__(self):
+            self.count = 0
             self.seen_messages: list = []
 
         async def generate_stream(self, messages, tools=None):
             self.seen_messages.extend(messages)
-            yield StreamChunk(
-                delta_type="tool_call",
-                tool_index=0,
-                tool_id="call-escape",
-                tool_name="git_show",
-                tool_args=json.dumps({"repo_path": str(outside_repo), "ref": "HEAD"}),
-            )
+            self.count += 1
+            if self.count == 1:
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_id="call-escape",
+                    tool_name="git_show",
+                    tool_args=json.dumps({"repo_path": str(outside_repo), "ref": "HEAD"}),
+                )
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+            yield StreamChunk(delta_type="text", text="conclusion: outside repo is out of scope")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
     llm = _EscapingLLM()
@@ -537,20 +545,23 @@ async def test_subagent_out_of_workspace_git_read_is_denied(monkeypatch, tmp_pat
     execute = _executor(workspaces=[str(workspace)])
     outcome = await execute(_request())
 
-    # The denied call ends the graph without an answer -> partial reflux, and
-    # the sentinel never reaches any message the sub-LLM saw.
-    assert outcome.status == "partial"
+    # The denial flows back as an observation and the run continues to a
+    # final answer; the sentinel never reaches any message the sub-LLM saw.
+    assert outcome.status == "completed"
+    assert outcome.answer
     assert sentinel not in outcome.answer
     seen_text = "\n".join(str(getattr(m, "content", m)) for m in llm.seen_messages)
     assert sentinel not in seen_text
-    assert any(entry.startswith("git_show(") for entry in outcome.explored)
+    assert HEADLESS_AUTO_DENY_REASON in seen_text
+    # trail 必须标出这次调用被拒,而不是读成一次成功的读取。
+    assert any(entry.startswith("git_show(") and entry.endswith("[denied]") for entry in outcome.explored)
 
 
 @pytest.mark.asyncio
 async def test_subagent_nested_workspace_git_walk_up_is_denied(monkeypatch, tmp_path):
     """严格 git scope 的回归锁:workspace 是更大仓库的子目录时,缺省(无
     repo_path)的 git 调用会上溯到外层 root——confine_to_workspace 必须把它
-    升级拦下,外层仓库内容(哨兵)绝不能到达子 LLM。"""
+    升级拦下,外层仓库内容(哨兵)绝不能到达子 LLM;拒绝回流后 run 继续。"""
     import subprocess
 
     outer = tmp_path / "outer"
@@ -571,17 +582,23 @@ async def test_subagent_nested_workspace_git_walk_up_is_denied(monkeypatch, tmp_
 
     class _WalkUpLLM:
         def __init__(self):
+            self.count = 0
             self.seen_messages: list = []
 
         async def generate_stream(self, messages, tools=None):
             self.seen_messages.extend(messages)
-            yield StreamChunk(
-                delta_type="tool_call",
-                tool_index=0,
-                tool_id="call-walkup",
-                tool_name="git_show",
-                tool_args=json.dumps({"ref": "HEAD"}),
-            )
+            self.count += 1
+            if self.count == 1:
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_id="call-walkup",
+                    tool_name="git_show",
+                    tool_args=json.dumps({"ref": "HEAD"}),
+                )
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+            yield StreamChunk(delta_type="text", text="conclusion: no git history within the workspace")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
     llm = _WalkUpLLM()
@@ -590,11 +607,71 @@ async def test_subagent_nested_workspace_git_walk_up_is_denied(monkeypatch, tmp_
     execute = _executor(workspaces=[str(workspace)])
     outcome = await execute(_request())
 
-    assert outcome.status == "partial"
+    assert outcome.status == "completed"
+    assert outcome.answer
     assert sentinel not in outcome.answer
     seen_text = "\n".join(str(getattr(m, "content", m)) for m in llm.seen_messages)
     assert sentinel not in seen_text
-    assert any(entry.startswith("git_show(") for entry in outcome.explored)
+    assert any(entry.startswith("git_show(") and entry.endswith("[denied]") for entry in outcome.explored)
+
+
+@pytest.mark.asyncio
+async def test_subagent_denied_call_does_not_cancel_batch_siblings(monkeypatch, tmp_path):
+    """deny-continue 的 continue_batch=True 端到端语义:同批里排在越界调用
+    之后的界内读必须照常执行,其内容到达子 LLM,run 继续并交出答案。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    marker = "IN-SCOPE-MARKER-CONTENT"
+    (workspace / "notes.txt").write_text(marker, encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = "OUTSIDE-SENTINEL-DO-NOT-LEAK"
+    (outside / "secret.txt").write_text(sentinel, encoding="utf-8")
+
+    class _MixedBatchLLM:
+        def __init__(self):
+            self.count = 0
+            self.seen_messages: list = []
+
+        async def generate_stream(self, messages, tools=None):
+            self.seen_messages.extend(messages)
+            self.count += 1
+            if self.count == 1:
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_id="call-escape",
+                    tool_name="read_file",
+                    tool_args=json.dumps({"file_path": str(outside / "secret.txt")}),
+                )
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=1,
+                    tool_id="call-inscope",
+                    tool_name="read_file",
+                    tool_args=json.dumps({"file_path": "notes.txt"}),
+                )
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+            yield StreamChunk(delta_type="text", text="anchors: notes.txt:1 marker note")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    llm = _MixedBatchLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(workspace)])
+    outcome = await execute(_request())
+
+    assert outcome.status == "completed"
+    assert outcome.answer
+    seen_text = "\n".join(str(getattr(m, "content", m)) for m in llm.seen_messages)
+    # 越界读被拒(observation 带自动拒绝说明、内容不泄漏),界内兄弟调用照常执行。
+    assert HEADLESS_AUTO_DENY_REASON in seen_text
+    assert sentinel not in seen_text
+    assert marker in seen_text
+    # trail 区分两笔调用的结局:被拒的带标记,执行成功的不带。
+    assert any(entry.endswith("[denied]") for entry in outcome.explored)
+    assert any(entry.startswith("read_file(") and not entry.endswith("[denied]") for entry in outcome.explored)
 
 
 @pytest.mark.asyncio

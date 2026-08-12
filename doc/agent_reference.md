@@ -450,8 +450,16 @@ core tool only knows the `SubagentExecutor` protocol; the app-layer
 implementation
 (`austere/app/subagent.py`, wired by `factory.py`/`cli.py` through
 `AgentRuntimeV2.subagent_executor` → `FirstPartyToolConfig.subagent_executor`)
-builds the sub-runtime per spawn, always host + manual + DENY interaction
-port, never inheriting `env_file`. The sub-runtime's prompt surface is the
+builds the sub-runtime per spawn, always host + manual + the deny-continue
+interaction port (`DENY_CONTINUE_USER_INTERACTION_PORT`), never inheriting
+`env_file`. The port auto-denies every approval-requiring call (so escalated
+out-of-workspace access never executes and its content never reaches the
+sub-LLM) but returns `continue_batch=True, continue_graph=True`: the denial
+flows back as an observation, batch siblings still run, and the sub-run
+keeps going instead of dying over one rejected detour
+(`issues/013-headless-subagent-denial-kills-run.md`) — deny→stop is
+interactive-run semantics, and an unattended run bounded by the wall clock
+must survive a denial it can adjust to. The sub-runtime's prompt surface is the
 resident `explorer` profile (`prompt_profile="explorer"`; layers in
 `core/prompts/catalog.py`/`profiles.py`): identity, read-only boundaries,
 method (real-read anchors, Open questions), reporting rules (lead with the
@@ -1300,7 +1308,8 @@ escalates to `DANGEROUS` via `GitToolset.resolve_out_of_scope_risk` (shared
 containment primitives in `implementations/shared/path_scope.py`, judged on the
 argument target so a workspace nested inside a larger repository can still walk
 up to its own root). That means manual approval in `manual`/`auto_edits`, an
-outright deny in plan mode and in read-only subagent runs, and auto-approval
+outright deny in plan mode and in read-only subagent runs (where the denial
+flows back as an observation and the sub-run continues), and auto-approval
 only under `auto` — the same semantics as out-of-scope filesystem reads.
 With `confine_to_workspace` (set by subagent runtimes via
 `git_confine_to_workspace`) the DISCOVERED git root is checked as well: a

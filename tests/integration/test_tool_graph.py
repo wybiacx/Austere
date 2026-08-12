@@ -291,6 +291,64 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     assert "Explain this to the user" in observation.result.text
 
 
+class DenyContinueBatchLLM:
+    def __init__(self):
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls == 1:
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="bash")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"command": "rm output.txt"}')
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="call_2")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
+        else:
+            assert any(message.role == "tool" and "no approval channel" in llm_text(message) for message in messages)
+            assert any(message.role == "tool" and llm_text(message) == "after" for message in messages)
+            yield StreamChunk(delta_type="text", text="replanned")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+@pytest.mark.asyncio
+async def test_m2_approval_denial_with_continue_batch_runs_siblings_and_graph():
+    # The headless deny-continue shape (approved=False, continue_batch=True,
+    # continue_graph=True): the denial lands as an observation, the batch
+    # siblings still execute, and the graph keeps running to the next llm
+    # round instead of stopping.
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "clean files"}))
+    approvals = []
+
+    async def deny_and_continue(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(
+            approved=False,
+            reason="no approval channel",
+            continue_batch=True,
+            continue_graph=True,
+        )
+
+    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny_and_continue)
+    run = Run(id="run_m2_deny_continue", history=history)
+
+    await GraphEngine(max_auto_steps=10).run(
+        build_react_graph(SingleModelRouter(DenyContinueBatchLLM()), executor),
+        run,
+    )
+
+    assert [approval.tool_name for approval in approvals] == ["bash"]
+    tool_observations = run.state.steps[2].output.tool_observations
+    assert [observation.result.status for observation in tool_observations] == ["denied", "ok"]
+    assert "no approval channel" in tool_observations[0].result.text
+    assert tool_observations[1].result.text == "after"
+    assert run.state.done is False
+    assert run.state.current_node == "human"
+    assert is_awaiting_human(run.state) is True
+    assert run.state.steps[-2].output.text == "replanned"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tool_name", "policy"),

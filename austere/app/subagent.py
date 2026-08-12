@@ -15,10 +15,14 @@ limits, accepted by design (doc/subagent_design.md §4/§9):
 - Concurrent spawns in one batch each own an isolated runtime; progress
   lines may interleave, which is harmless.
 - The sub-runtime deliberately does NOT inherit the parent's tool_mode or
-  approval mode: it is always host + manual + the DENY interaction port.
-  Even under a parent's approval="auto", an out-of-workspace read escalates
-  past the sub-run's zero-approval surface and is silently denied — the
-  spawn then flows back as a partial result, not a stall.
+  approval mode: it is always host + manual + the deny-continue interaction
+  port. Even under a parent's approval="auto", an out-of-workspace read
+  escalates past the sub-run's zero-approval surface and is denied before
+  the tool ever executes — outside content never reaches the sub-LLM. The
+  denial flows back to the sub-run as an observation and the run keeps
+  going (issues/013: deny→stop is interactive-run semantics; an unattended
+  run bounded by the wall clock must survive a rejected detour); only a run
+  that still ends without a final answer refluxes as a partial result.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from austere.app.interactions import DENY_USER_INTERACTION_PORT
+from austere.app.interactions import DENY_CONTINUE_USER_INTERACTION_PORT
 from austere.app.settings_file import Settings
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.context.runtime_reminders import (
@@ -184,7 +188,7 @@ def build_subagent_spawn_executor(
             )
         )
         try:
-            await runtime.start(approval_callback=DENY_USER_INTERACTION_PORT.request_tool_approval)
+            await runtime.start(approval_callback=DENY_CONTINUE_USER_INTERACTION_PORT.request_tool_approval)
             # The reminder's wall clock must share its anchor with the
             # enforcement clock (the asyncio.timeout below), so it starts
             # here — after runtime build/start — not at `started`, which
@@ -248,7 +252,7 @@ def build_subagent_spawn_executor(
             runtime,
             render_subagent_prompt(request),
             on_event=on_event,
-            interactions=DENY_USER_INTERACTION_PORT,
+            interactions=DENY_CONTINUE_USER_INTERACTION_PORT,
         )
 
     return execute
@@ -447,6 +451,12 @@ def _explored_trail(tool_calls) -> tuple[str, ...]:
         line = f"{call.name}({args})"
         if len(line) > _EXPLORED_LINE_LIMIT:
             line = line[: _EXPLORED_LINE_LIMIT - 1] + "…"
+        # A non-ok call must not read as an executed one: with deny-continue
+        # a denied call no longer implies a partial reflux, so the trail
+        # itself has to carry the outcome. Appended after truncation so the
+        # marker never gets clipped.
+        if call.status and call.status != "ok":
+            line += f" [{call.status}]"
         lines.append(line)
     if len(lines) > _EXPLORED_MAX_LINES:
         overflow = len(lines) - _EXPLORED_MAX_LINES

@@ -401,7 +401,10 @@ EXPLORER_BOUNDARIES_PROMPT = """\
 Boundaries:
 - You are read-only. You have no tools to write files, execute commands,
   access the network, ask a human, or spawn further subagents — do not try.
-- Work only inside the workspace given by your environment."""
+- Work only inside the workspace given by your environment. Access outside
+  it is denied automatically and retrying will never succeed; after a
+  denial, continue with in-workspace evidence and record the gap under
+  "Open questions"."""
 
 EXPLORER_METHOD_PROMPT = f"""\
 Method:

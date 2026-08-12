@@ -129,6 +129,9 @@ austere/tui/    # terminal adapter and renderers
   executor is injected app→core via `FirstPartyToolConfig.subagent_executor`,
   nesting is capped structurally (sub-runtimes get `subagent_tool=False`),
   and failure/timeout must flow back as partial results, never a bare raise.
+  Approval-requiring calls are auto-denied via the deny-continue port and
+  flow back as observations — the sub-run continues, never dies over one
+  denial.
   Backgrounding is frontend-gated (`subagent_background`, ON only for the
   interactive tty CLI; headless/SDK/piped-stdin default sync with an
   opt-in) because it is
