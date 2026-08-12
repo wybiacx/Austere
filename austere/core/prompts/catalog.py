@@ -42,6 +42,22 @@ _PARALLEL_READONLY_CALLS = """\
 - Run independent read-only calls in parallel; inspect results before taking
   dependent next steps."""
 
+# Context economy is a cross-surface tool-use invariant shared verbatim by
+# the react tool-use layer, the planner's explore phase, and the explorer
+# method layer: all three pay for tool results out of the same context
+# budget. Capability-honest by construction: it names only capabilities
+# every surface has (tool parameters, scoped re-queries) and must never
+# mention shells or pipelines — the planner and explorer surfaces have no
+# shell; the shell-specific shaping ladder lives in shell/instruction.py.
+_CONTEXT_ECONOMY = """\
+- Shape tool output before the call: scope it with the tool's own
+  parameters — paths, globs, result limits, summary or stat modes — to the
+  smallest evidence that settles the current step, instead of fetching
+  everything and relying on caps or truncation.
+- Diagnose progressively: when a summary answers the question, stop there;
+  when it shows a failure or leaves doubt, re-query only the failing or
+  uncertain part with a wider, targeted follow-up."""
+
 # A denied action being a hard constraint is a governing principle shared
 # verbatim between the react principles layer and the planner rules so the two
 # surfaces can never drift on what a denial means.
@@ -194,6 +210,7 @@ Tool use:
   shell commands, and non-interactive, narrowly scoped commands.
 - For relative or mutable facts (today, latest, current versions), verify with
   tools when available and prefer absolute dates in answers.
+{_CONTEXT_ECONOMY}
 {_PARALLEL_READONLY_CALLS}
 - Treat command, tool, or hook failures as diagnostic information; retry only
   when the failure is understood and fixable.
@@ -389,6 +406,7 @@ Method:
   in this run. Never fabricate or extrapolate anchors.
 - Anything you could not confirm goes verbatim into a final "Open questions"
   section. Guessing to fill gaps is worse than reporting the gap.
+{_CONTEXT_ECONOMY}
 {_PARALLEL_READONLY_CALLS}"""
 
 EXPLORER_REPORTING_PROMPT = """\
@@ -425,6 +443,7 @@ Phase 1 — Explore:
   asking: entry points, existing patterns and helpers, constraints, and the
   tests the plan should build on; use tools only to inspect or verify facts
   the plan needs.
+{_CONTEXT_ECONOMY}
 {_PARALLEL_READONLY_CALLS}
 - Never ask the user for anything exploration can answer.
 

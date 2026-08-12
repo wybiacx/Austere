@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -92,8 +93,11 @@ def test_read_git_guidance_render_only_listed_family_members(monkeypatch):
 
     read_content = contents["filesystem_read"]
     assert "read_file" in read_content
+    # Word-boundary matching: a bare substring check on short names ("rg")
+    # would fire on ordinary words (large, target) and ban them from the
+    # guidance wording.
     for absent in ("list_directory", "find_files", "rg", "file_info"):
-        assert absent not in read_content
+        assert not re.search(rf"\b{absent}\b", read_content)
 
     git_content = contents["git_tools"]
     assert "git_diff" in git_content
@@ -192,6 +196,47 @@ def test_filesystem_read_instruction_names_the_registered_search_tool(monkeypatc
     assert f"prefer the `{other}` tool" not in content
 
 
+def test_filesystem_read_guidance_scopes_searches_per_listed_tool(monkeypatch):
+    # The scoping bullet renders per listed tool (capability honesty): each
+    # parameter is claimed only alongside the tool that actually has it.
+    import austere.core.tools.implementations.filesystem.common as fs_common
+
+    monkeypatch.setattr(fs_common, "_RG_PATH", "/usr/bin/rg")
+
+    def read_content(names):
+        # Whitespace-normalized: the assertions target wording, and
+        # wrap_bullet may split any phrase across a line break.
+        content = {s.name: s.content for s in first_party_tool_instruction_sources(names)}["filesystem_read"]
+        return " ".join(content.split())
+
+    full = read_content({"read_file", "find_files", "rg", "bash"})
+    # The stem sentence anchors the params: without it the parenthesized
+    # lists could pass while attached to some unrelated bullet.
+    assert "Scope searches before running them" in full
+    assert "find_files (include, max_results)" in full
+    assert "rg (glob, max_matches)" in full
+    # The old half-sentence moved into the shell guidance's shaping ladder.
+    assert "narrow long-output commands" not in full
+
+    find_only = read_content({"read_file", "find_files"})
+    assert "find_files (include, max_results)" in find_only
+    assert "max_matches" not in find_only
+
+    search_only = read_content({"rg"})
+    assert "rg (glob, max_matches)" in search_only
+    assert "find_files" not in search_only
+
+    neither = read_content({"read_file"})
+    assert "max_results" not in neither
+    assert "max_matches" not in neither
+
+    # The pure-Python fallback filters with include, not glob.
+    monkeypatch.setattr(fs_common, "_RG_PATH", None)
+    grep_variant = read_content({"grep"})
+    assert "grep (include, max_matches)" in grep_variant
+    assert "glob" not in grep_variant
+
+
 def test_react_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(react_profile())
 
@@ -255,6 +300,25 @@ def test_explorer_profile_reuses_shared_fragments_verbatim():
     assert TRUTH_AND_CONTEXT_PROMPT in PLAN_SYSTEM_PROMPT
     # The language rule for the answer lives in the reporting layer.
     assert "main language of the TASK text" in EXPLORER_REPORTING_PROMPT
+
+
+def test_context_economy_fragment_is_shared_verbatim_across_surfaces():
+    # Context economy is one shared fragment (concept integrity): the three
+    # tool-using surfaces must carry it verbatim so the wording cannot drift,
+    # and it must stay capability-honest — no shell or pipeline wording on
+    # the planner/explorer surfaces, which have no shell.
+    from austere.core.prompts import catalog
+
+    fragment = catalog._CONTEXT_ECONOMY
+    assert fragment in REACT_TOOL_USE_PROMPT
+    assert fragment in EXPLORER_METHOD_PROMPT
+    assert fragment in PLAN_SYSTEM_PROMPT
+    # Word-start matching bans the word and its derivatives (pipe, piped,
+    # pipeline) without firing on words that merely contain it (detail,
+    # curtail).
+    lowered = fragment.lower()
+    for shell_word in ("shell", "bash", "pipe", "tail"):
+        assert not re.search(rf"\b{shell_word}", lowered)
 
 
 def test_prompt_assembler_orders_extra_layers_with_profile_layers():
@@ -379,6 +443,37 @@ def test_shell_execution_instruction_names_the_current_platform_tools():
     assert "backgrounding it and waiting" in content
     # Sandbox workarounds appear only when the caller marks the run sandboxed.
     assert "Sandbox notes" not in content
+
+
+def test_shell_guidance_shapes_output_and_diagnoses_progressively():
+    from austere.core.tools.implementations.shell import instruction as shell_instruction
+
+    content = shell_execution_instruction().content
+
+    # Graded ladder: native flags first, then structure-matched filtering.
+    assert "quiet/summary/filter flags first" in content
+    assert "matches the output's structure" in content
+    # Two-phase: stop at the summary on success, re-run narrowed on failure.
+    assert "Verify with a summary first" in content
+    assert "narrowed to the failing files, tests, or targets" in content
+    # Expensive/non-repeatable exception: the cap is a backstop, not a plan.
+    assert "expensive or non-repeatable commands" in content
+    assert "a backstop, not the" in content
+    # The old cap-reliant default is gone.
+    assert "run the command directly first" not in content
+    assert "inspect the capped" not in content
+    if os.name == "nt":
+        assert "Select-Object -Last" in content
+        assert "Select-String to extract the relevant lines" in content
+        assert "ConvertFrom-Json piped into property selection" in content
+    else:
+        assert "grep/awk/jq" in content
+        assert "Never blind-tail" in content
+    # Drift guard for the platform the suite is NOT running on: the shared
+    # block is baked into the POSIX template and rendered into the Windows
+    # one through its format placeholder, so neither copy can drift alone.
+    assert shell_instruction._SUMMARY_FIRST_DIAGNOSIS in shell_instruction._SHELL_EXECUTION_GUIDANCE_POSIX
+    assert "{summary_first_diagnosis}" in shell_instruction._SHELL_EXECUTION_GUIDANCE_WINDOWS
 
 
 @pytest.mark.skipif(os.name == "nt", reason="sandbox backends are POSIX-only")

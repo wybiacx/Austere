@@ -67,11 +67,7 @@ def filesystem_read_instruction(
             )
             if search_tool in present:
                 lines.append(
-                    wrap_bullet(
-                        f"- For text search, prefer the `{search_tool}` tool over slower "
-                        "broad shell commands, and narrow long-output commands before "
-                        "running them when possible."
-                    )
+                    wrap_bullet(f"- For text search, prefer the `{search_tool}` tool over slower broad shell commands.")
                 )
         else:
             lines.append(
@@ -80,6 +76,24 @@ def filesystem_read_instruction(
                     "listings, file searches, text searches, and metadata."
                 )
             )
+    # Scoping params follow their tools (context economy): include/max_results
+    # belong to find_files; the search tool caps with max_matches and filters
+    # with glob (rg) or include (grep).
+    scope_parts = []
+    if "find_files" in present:
+        scope_parts.append("find_files (include, max_results)")
+    if search_tool in present:
+        filter_param = "glob" if search_tool == "rg" else "include"
+        scope_parts.append(f"{search_tool} ({filter_param}, max_matches)")
+    if scope_parts:
+        lines.append(
+            wrap_bullet(
+                "- Scope searches before running them: point path at the "
+                "smallest relevant subtree and cap results — "
+                f"{oxford_join(scope_parts, 'and')} — widening only when a "
+                "scoped query comes back truncated or inconclusive."
+            )
+        )
     # The default-exclude behavior belongs to find_files (and the grep tool,
     # which shares it); the bullet follows whichever of them is listed.
     exclude_subjects = [name for name in ("find_files", "grep") if name in present]
