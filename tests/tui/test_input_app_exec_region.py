@@ -434,3 +434,19 @@ def test_user_echo_marks_blankless_transcript_end(recording_console):
     display.reset()
     print_user_message("检查一下")
     assert display.owes_transcript_gap() is True
+
+
+def test_explore_live_box_renders_read_only_calls_like_the_main_agent(recording_console):
+    # 前台探索的进度行是子 run 的工具调用,不是裸 stdout——只读调用因此取主
+    # agent 的只读文法,而不是把一串 JSON 摆给用户。开关按工具身份走:同样长相
+    # 的 bash 输出原样保留,与 live 头行数工具调用时的纪律一致。
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    action = '→ read_file({"file_path": "paths.py", "offset": 1, "limit": 100})'
+
+    def last_row(tail: ToolTail) -> str:
+        return "".join(text for _style, text in _tool_tail_rows(tail, elapsed=3.0)[-1]).strip()
+
+    assert last_row(ToolTail("explore", (("stdout", action),), head_suffix="摸清路径处理")) == "⎿ Reading · paths.py"
+    assert last_row(ToolTail("bash", (("stdout", action),), command="make")) == f"⎿ {action}"

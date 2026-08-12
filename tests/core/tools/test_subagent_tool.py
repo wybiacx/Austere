@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 import pytest
@@ -274,6 +275,37 @@ async def test_spawn_cancellation_not_swallowed():
 
     with pytest.raises(asyncio.CancelledError):
         await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o", "task_summary": "s"})
+
+
+def test_progress_tool_call_line_stays_parseable_when_arguments_are_long():
+    """进度行的参数 JSON 必须永远解析得动。
+
+    前端(TUI)把参数解回来,用自己的只读文法重画这次调用,而不是把 JSON 摊给
+    用户看。所以上界截的是**字符串值**:整串截断恰好会在最需要它的调用上
+    (深绝对路径)吐出非法 JSON。
+    """
+    deep_path = "/home/dev/workspace/" + "nested/" * 20 + "frontend_integration.md"
+    action = progress_action(
+        Event(
+            run_id="sub",
+            step_id="s1",
+            node_id="tools",
+            kind=EventKind.TOOL_CALL_STARTED,
+            payload={"name": "read_file", "arguments": {"file_path": deep_path, "offset": 1, "limit": 100}},
+        )
+    )
+
+    assert action is not None
+    phase, line = action
+    assert phase == "tool_call"
+    body = line[len(SUBAGENT_TOOL_CALL_MARKER) :]
+    name, _, rest = body.partition("(")
+    assert name == "read_file"
+    arguments = json.loads(rest[:-1])
+    assert arguments["offset"] == 1 and arguments["limit"] == 100
+    # 值被截短(尾部 …)但仍是一个字符串,整行有界。
+    assert arguments["file_path"].endswith("…")
+    assert len(arguments["file_path"]) < len(deep_path)
 
 
 # --- subagent prompt ------------------------------------------------------

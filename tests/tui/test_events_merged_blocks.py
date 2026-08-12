@@ -141,7 +141,9 @@ def test_completion_without_policy_event_renders_one_merged_block(recording_cons
 def test_held_execution_call_flushes_standalone_when_completion_never_arrives(recording_console):
     # Safety net: a crash/stop between authorization and completion must not
     # lose the command — the turn-end flush prints the held call block as the
-    # classic standalone head + command.
+    # classic standalone head + command, marked as what it is. Committing it
+    # bare would read as a call that simply happened, when in fact nobody knows
+    # whether it finished; the red ● and the word are the whole difference.
     args = {"command": "uv run pytest", "description": "run tests"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
     on_event_v2(
@@ -162,3 +164,35 @@ def test_held_execution_call_flushes_standalone_when_completion_never_arrives(re
     out = recording_console.export_text()
     assert "Bash" in out
     assert "uv run pytest" in out
+    head = next(line for line in out.splitlines() if "Bash" in line)
+    assert head.startswith("● ")
+    assert head.endswith("· interrupted")
+
+
+def test_canceled_sync_explore_commits_a_loud_block_not_a_bare_head(recording_console):
+    # 用户取消一次前台探索:工具节点补发的收口事件在这里收口那个被扣住的
+    # call block。少了它,轮次末尾落盘的就是一行光秃秃的 `Explore · <摘要>`
+    # ——读起来像这次委托正常发生过。
+    args = {"task": "map paths", "expected_output": "anchors", "task_summary": "摸清路径处理"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+    on_event_v2(
+        _event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore", approval_mode="manual")
+    )
+    assert recording_console.export_text() == ""
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=args,
+            status="error",
+            text="Tool execution was interrupted after it may have started: user stop.",
+        )
+    )
+
+    out = recording_console.export_text()
+    head = next(line for line in out.splitlines() if "Explore" in line)
+    assert head.startswith("● ")
+    assert "摸清路径处理" in head and "error" in head
+    assert "interrupted after it may have started" in out

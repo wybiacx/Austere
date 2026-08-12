@@ -129,7 +129,21 @@ class ToolNode:
                     reason = str(
                         ctx.state.data.get(InterruptStateKey.CANCEL_REASON.value) or InterruptReason.USER_STOP.value
                     )
-                    observations.append(self._cancel_current_tool_call(tool_call, arguments, invocation_id, reason))
+                    canceled = self._cancel_current_tool_call(tool_call, arguments, invocation_id, reason)
+                    # TOOL_CALL_STARTED already told the frontend this call is
+                    # running; without a completion it never hears how it ended
+                    # and leaves the call open forever (a long-running tool's
+                    # held block commits bare, with neither outcome nor reason).
+                    # Same factory as the executor's own path, so the payload —
+                    # and replay off it — is identical to any other ending.
+                    self._emit_event(
+                        ctx,
+                        self.executor.audit_events.completed(invocation, canceled.result, invocation_id=invocation_id),
+                    )
+                    observations.append(canceled)
+                    # The rest of the batch never STARTED, so they owe the
+                    # frontend nothing — they only reach the model as skipped
+                    # observations.
                     observations.extend(self._cancel_remaining(tool_calls[index + 1 :], reason))
                     return NodeResult(tool_observations=observations, stop=True)
                 result = outcome.result

@@ -511,3 +511,41 @@ def test_pre_background_run_replay_keeps_merged_block_and_bullet(recording_conso
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "⎿ paths.py:88" in out
+
+
+def test_interrupted_call_commits_below_the_spawns_that_preceded_it(recording_console):
+    """中断标记不能破坏提交顺序。
+
+    一批 [后台派发, 后台派发, 同步 explore] 里,第三次调用的 STARTED 因为同名
+    不封批(它是唯一不封批的事件),所以折叠中的派发与被扣住的块并存。若在轮末
+    先落中断块,两条更早完成的派发反而印在它下面——时间顺序倒置。
+    """
+    from austere.tui.events import flush_event_stream_v2
+
+    for index in (1, 2):
+        args = {"task": "t", "expected_output": "o", "task_summary": f"BG-{index}", "run_in_background": True}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="explore",
+                arguments=args,
+                status="ok",
+                text="[subagent task started in background]",
+                display_metadata={"subagent_background": {"task_id": f"id{index}", "task": f"BG-{index}"}},
+            )
+        )
+
+    sync_args = {"task": "t", "expected_output": "o", "task_summary": "SYNC"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=sync_args))
+    on_event_v2(
+        _event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore", approval_mode="manual")
+    )
+    # 这里被 Ctrl-C:同步探索一条进度行都还没吐出来(那才会封批)。
+    flush_event_stream_v2()
+
+    out = recording_console.export_text()
+    assert "interrupted" in out
+    assert out.index("BG-1") < out.index("SYNC")
+    assert out.index("BG-2") < out.index("SYNC")

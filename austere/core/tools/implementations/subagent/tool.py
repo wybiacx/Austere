@@ -135,6 +135,12 @@ TASK_BRIEF_LIMIT = 120
 # Prefix of one tool-call line in the sub-run's progress stream. Public because
 # the live box counts these lines into its head (`N tools`) and would silently
 # count zero if the wording drifted; there must be exactly one literal.
+#
+# The full line grammar is `→ <tool name>(<arguments as JSON>)`, and the JSON is
+# always parseable — a frontend reads the arguments back out to render the call
+# in its own grammar (the TUI draws a sub-run's read-only calls exactly like the
+# main agent's own reads instead of showing raw JSON). Keep both halves intact
+# when changing the wording.
 SUBAGENT_TOOL_CALL_MARKER = "→ "
 
 
@@ -391,7 +397,7 @@ def _persist_sync_answer(result: ToolResult, store: SubagentOutputStore) -> None
         meta["uri"] = uri
 
 
-_PROGRESS_ARGS_LIMIT = 120
+_PROGRESS_VALUE_LIMIT = 100
 _PROGRESS_PAYLOAD_LIMIT = 200
 
 
@@ -406,7 +412,7 @@ def progress_action(event: Event) -> tuple[str, str] | None:
     """
     if event.kind == EventKind.TOOL_CALL_STARTED:
         name = event.payload.get("name", "?")
-        args = _compact_json(event.payload.get("arguments"), _PROGRESS_ARGS_LIMIT)
+        args = _compact_arguments(event.payload.get("arguments"))
         return ("tool_call", f"{SUBAGENT_TOOL_CALL_MARKER}{name}({args})")
     if event.kind == EventKind.TOOL_DENIED:
         return ("denied", f"✗ denied: {event.payload.get('name', '?')}")
@@ -425,6 +431,34 @@ def _build_progress_forwarder():
             emit_tool_output_delta("stdout", f"{line[1]}\n")
 
     return forward
+
+
+def _compact_arguments(value: object) -> str:
+    """One tool call's arguments as bounded JSON that always parses.
+
+    The bound clips long string VALUES rather than the serialized string:
+    truncating the dump would produce invalid JSON exactly for the calls that
+    make it long (deep absolute paths), and the line's readers parse it back
+    (see SUBAGENT_TOOL_CALL_MARKER). Every argument on the sub-run's read-only
+    surface is a scalar, so clipping them bounds the line at roughly
+    keys × limit — looser than a whole-line cap, which is the trade for staying
+    parseable. Every consumer clips to its own width, and only one line per
+    running task is retained, so the slack costs bytes and nothing else.
+    """
+    if isinstance(value, dict):
+        value = {key: _clip_progress_value(item) for key, item in value.items()}
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        # Still JSON — a string the reader can parse and reject as "not a
+        # mapping", rather than a bare repr that breaks the grammar.
+        return json.dumps(repr(value), ensure_ascii=False)
+
+
+def _clip_progress_value(value: object) -> object:
+    if isinstance(value, str) and len(value) > _PROGRESS_VALUE_LIMIT:
+        return value[: _PROGRESS_VALUE_LIMIT - 1] + "…"
+    return value
 
 
 def _compact_json(value: object, limit: int) -> str:

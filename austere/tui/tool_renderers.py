@@ -1453,8 +1453,8 @@ class ExploreRenderer(ToolRenderer):
     name = "explore"
     result_supersedes_call = True
     merged_execution = True
-    # Progress lines are long absolute paths inside JSON args; a deep tail just
-    # pushes the prompt down without saying more than the last few calls do.
+    # The trail is one line per sub-run tool call; the last few say what it is
+    # doing now, and a deeper tail only pushes the prompt down.
     live_output_max_lines = _EXPLORE_RESULT_PREVIEW_LINES
     # The sync path's only progress signal is this trail; counting it gives the
     # live head the same `N tools` the background panel pulls from the registry.

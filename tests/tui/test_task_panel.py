@@ -366,7 +366,8 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
     # 空一行。12 位 task_id 不再出现——运行期靠标签区分,id 由完成通知块携带。
     # 一次调用都还没开始时(第二块)整段不出现。
     assert text_rows[0] == "● Explore · map path handling · 3 tools · 12s"
-    assert text_rows[1] == '    ⎿ → read_file({"file_path": "paths.py"})'
+    # 只读调用取主 agent 的文法,而不是子 run 进度流的原始 `→ name({json})`。
+    assert text_rows[1] == "    ⎿ Reading · paths.py"
     assert text_rows[2] == ""
     assert text_rows[3] == "● Explore · find callers · 12s"
     assert text_rows[4] == "    ⎿ ✗ denied: write_file"
@@ -390,24 +391,27 @@ def test_subagent_panel_columns_match_the_live_tool_tail():
 
 def test_running_explore_reads_the_same_either_side_of_the_background_flag():
     # 同一次探索,同步跑与后台跑必须逐字节同形:后台的数从 registry 拉,同步的
-    # 数由 TUI 从输出流点出来,两条路都过同一个 trailing 构造。
+    # 数由 TUI 从输出流点出来,两条路都过同一个 trailing 构造;动作行同理,两
+    # 条路过同一个 format_subagent_action。
     from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
 
+    action = '→ read_file({"file_path": "paths.py"})'
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
-        _subagent_row(task_brief="摸清路径处理", latest_action="→ read_file(paths.py)", tool_calls=3),
+        _subagent_row(task_brief="摸清路径处理", latest_action=action, tool_calls=3),
     )
     panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
 
     tail_rows = _tool_tail_rows(
-        ToolTail("explore", (("stdout", "→ read_file(paths.py)"),), head_suffix="摸清路径处理", tool_calls=3),
+        ToolTail("explore", (("stdout", action),), head_suffix="摸清路径处理", tool_calls=3),
         12.0,
     )
     tail = ["".join(text for _style, text in row) for row in tail_rows]
 
     assert panel == tail
     assert panel[0] == "● Explore · 摸清路径处理 · 3 tools · 12s"
+    assert panel[1] == "    ⎿ Reading · paths.py"
 
 
 def _exec_region_lines(frontend) -> list[str]:

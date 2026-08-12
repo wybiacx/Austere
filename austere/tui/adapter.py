@@ -61,6 +61,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
     derive_bash_approval_pattern,
 )
+from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_NAME
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.core.tools.implementations.user_question import (
     AskUserQuestionResult,
@@ -74,6 +75,7 @@ from austere.tui.events import (
     discard_deferred_tool_call,
     flush_deferred_tool_call,
     flush_event_stream_v2,
+    format_subagent_action,
     hold_deferred_call_note,
     hold_execution_call,
     on_event_v2,
@@ -1180,7 +1182,7 @@ class TerminalAdapter:
                 ]
             )
             if row.latest_action:
-                action = f"{GLYPHS['sub_item']} {row.latest_action}"
+                action = f"{GLYPHS['sub_item']} {format_subagent_action(row.latest_action)}"
                 rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(action, max(1, width - 4)))])
         return rows
 
@@ -1577,7 +1579,14 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
         for command_line in _clamped_command_lines(tail.command, get_renderer(tail.name).live_context_max_lines):
             rows.append([("", "    "), ("class:toolbar.tool.line", command_line)])
 
+    # An exploration streams its sub-run's TOOL CALLS, not raw output — the only
+    # live stream that does — so its lines take the same grammar the main agent
+    # gives its own reads. Gated on the tool, never on the line's shape: another
+    # tool's stdout may legitimately contain the same glyph.
+    subagent_trail = tail.name == SUBAGENT_TOOL_NAME
     for index, (_stream, line) in enumerate(tail.lines):
+        if subagent_trail:
+            line = format_subagent_action(line)
         # First output line carries the ⎿ connector at col 4; continuation lines
         # align two more cells in (col 6). Raw stdout has no length bound, so it
         # clips like the rest of the region rather than dying at the edge.

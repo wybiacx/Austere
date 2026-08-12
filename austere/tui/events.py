@@ -23,6 +23,7 @@ from rich.text import Text
 
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
+from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
 from austere.tui.console import (
     OUTPUT_MARGIN_COLUMNS,
     OutputMargin,
@@ -129,7 +130,7 @@ def reset_event_stream_v2() -> None:
     reset_display_for_turn()
 
 
-def commit_pending_tool_blocks() -> None:
+def commit_pending_tool_blocks(*, turn_over: bool = False) -> None:
     """Seal every block the stream is still holding: the held call block, the
     explore spawn fold, the read-only batch.
 
@@ -144,14 +145,23 @@ def commit_pending_tool_blocks() -> None:
     does not seal the fold), which is exactly what an unfinished batch leaves
     behind. The read batch cannot coexist with either — an explore STARTED
     flushes it, and any non-explore event seals the fold first.
+
+    `turn_over` marks the held block as interrupted instead of committing it
+    plainly (see _flush_interrupted_call_block). It rides this function, in the
+    held block's own slot, so that ordering still holds: the interrupted block
+    belongs BELOW the spawns that finished before its call started, and
+    flushing it ahead of them would invert the transcript.
     """
     _flush_explore_spawn_batch()
-    flush_deferred_tool_call()
+    if turn_over:
+        _flush_interrupted_call_block()
+    else:
+        flush_deferred_tool_call()
     _flush_read_only_batch()
 
 
 def flush_event_stream_v2() -> None:
-    commit_pending_tool_blocks()
+    commit_pending_tool_blocks(turn_over=True)
     # Commit the blank owed after a trailing tool line before reset() drops
     # the tail state — otherwise the turn-done marker glues onto it.
     get_display().flush_transcript_gap()
@@ -214,6 +224,33 @@ def flush_deferred_tool_call(note: Text | None = None, *, bullet_style: str | No
         renderable = _with_head_note(renderable, note)
     _print_tool_renderable(renderable, bullet_style=bullet_style)
     return True
+
+
+def _flush_interrupted_call_block() -> None:
+    """Commit a call block still held at turn end, marked as interrupted.
+
+    A held block means TOOL_CALL_STARTED arrived and no outcome ever did. Once
+    the turn is over that can only be an interruption: a process-level
+    interrupt (KeyboardInterrupt skips TURN_FINISHED, so this flush is the only
+    signal the turn ended), a crash, or a replayed run whose recorded call was
+    cut off the same way. Committing it bare would print a long-running tool's
+    head as if the call had simply happened — `Explore · <task>` with nothing
+    saying it never finished. The user-stop path does not reach here: the tool
+    node's cancel emits a real completion, which the frontend renders as the
+    tool's own ended block.
+
+    Called only from commit_pending_tool_blocks, which owns the commit order.
+    """
+    if _deferred_call_block is None:
+        return
+    note = Text()
+    if _deferred_call_note is not None and _deferred_call_note.plain:
+        # Keep the authorization decision that was already attached (a safety
+        # verdict); the interruption is an additional fact, not a replacement.
+        note.append_text(_deferred_call_note)
+        note.append(f" {GLYPHS['label_sep']} ", style="muted")
+    note.append("interrupted", style="danger")
+    flush_deferred_tool_call(note, bullet_style="danger")
 
 
 def discard_deferred_tool_call() -> bool:
@@ -1119,6 +1156,63 @@ def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:
     if item.detail:
         parts.append(item.detail)
     return sep.join(parts)
+
+
+def format_subagent_action(action: str) -> str:
+    """One sub-run progress line, in the grammar the main agent gives its own reads.
+
+    An exploration's trail is almost entirely read-only calls, and its raw form
+    is `→ read_file({"file_path": "/abs/…", "offset": 1, "limit": 100})` — the
+    very operation the main agent shows as `Reading · doc/ · frontend_int…`. Two
+    live surfaces render that trail (the foreground exploration's output box and
+    the pinned panel of a background one) and both come through here, so a
+    delegated read reads like a read wherever it happens.
+
+    Lives here, next to the batch it borrows from, rather than in the renderer
+    registry: the grammar and its path shortening are this module's, and
+    tool_renderers cannot import them back (events depends on it, not the
+    reverse).
+
+    Anything else passes through verbatim — a denial, a node failure, or a call
+    outside the read-only vocabulary has no such grammar to take.
+    """
+    parsed = _parse_subagent_tool_call(action)
+    if parsed is None:
+        return action
+    name, arguments = parsed
+    if not _is_read_only_batch_tool(name):
+        return action
+    try:
+        return _read_only_current_line(_ReadOnlyToolCall(name=name, arguments=arguments, display_arguments=arguments))
+    except Exception:
+        # Total by contract. These arguments are a sub-agent's raw model output
+        # — TOOL_CALL_STARTED fires before the schema binds them, so a value of
+        # the wrong type reaches here (`{"max_count": "many"}` → int()) — and
+        # unlike the main agent's own reads, which take this line in an event
+        # handler, both callers run inside a per-frame repaint. A bad value must
+        # cost this line its grammar, not the whole live region every frame.
+        # Nothing is swallowed silently: the fallback IS the raw line, so the
+        # odd argument stays on screen.
+        return action
+
+
+def _parse_subagent_tool_call(action: str) -> tuple[str, dict[str, Any]] | None:
+    """`→ name({json})` → `(name, arguments)`, or None when the line is not one.
+
+    The grammar and its guarantee that the arguments parse are core's
+    (SUBAGENT_TOOL_CALL_MARKER). A line that does not fit it is left to the
+    caller verbatim instead of being guessed at.
+    """
+    if not action.startswith(SUBAGENT_TOOL_CALL_MARKER):
+        return None
+    name, sep, rest = action[len(SUBAGENT_TOOL_CALL_MARKER) :].partition("(")
+    if not sep or not rest.endswith(")"):
+        return None
+    try:
+        arguments = json.loads(rest[:-1])
+    except ValueError:
+        return None
+    return (name, arguments) if isinstance(arguments, dict) else None
 
 
 _READ_BATCH_RECENT = 2
