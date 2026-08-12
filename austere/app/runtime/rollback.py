@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Literal
 
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import llm_message_text
-from austere.core.persistence import RunCheckpoint, subagent_uri
+from austere.core.persistence import SUBAGENT_URI_PREFIX, RunCheckpoint, subagent_uri
 from austere.core.tools.contracts.result import FilesystemEffectKind
 from austere.core.tools.flow.journal import ToolInvocationStatus
 from austere.core.tools.implementations.subagent import (
@@ -66,6 +66,12 @@ def prune_tool_outputs_after(rt: AgentRuntimeV2, run_id: str, *, created_after: 
         persisted = record.result.output.persisted
         full_output_path = persisted.path if persisted is not None else ""
         if not isinstance(full_output_path, str) or not full_output_path:
+            continue
+        # subagent 答案文件(同步 explore 落盘)刻意保留——与后台路径的
+        # rollback 结算一致(background.py: answer files already on disk
+        # are deliberately kept)。按 URI 命名空间显式跳过,而不是依赖
+        # persisted.path 为空之类的隐式形状。
+        if isinstance(persisted.uri, str) and persisted.uri.startswith(SUBAGENT_URI_PREFIX):
             continue
         try:
             rt.tool_output_store.delete_output_path(run_id, full_output_path)

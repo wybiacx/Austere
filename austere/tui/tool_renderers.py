@@ -1593,6 +1593,12 @@ class ExploreRenderer(ToolRenderer):
         if body is not None:
             glyph_style = "left_rule.tool" if ok else "left_rule.danger"
             rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+        # 同步落盘的答案 URI(austere://subagent/…)——与后台完成通知的 URI 行
+        # 同款式;replay 经持久化的 display_metadata 自动生效。
+        meta = ctx.display_metadata.get("subagent")
+        uri = str(meta.get("uri", "") or "") if isinstance(meta, dict) else ""
+        if uri:
+            rows.append(Padding(Text(uri, style="muted"), (0, 0, 0, 4)))
         return Group(*rows)
 
     @staticmethod

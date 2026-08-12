@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
@@ -135,3 +137,42 @@ async def test_runtime_rollback_prunes_tool_outputs_after_checkpoint(tmp_path, r
     assert stale.path.name not in list_result.text
     assert "kept output" in kept_read.text
     assert "file not found" in stale_read.text
+
+
+@pytest.mark.asyncio
+async def test_rollback_keeps_subagent_answers_out_of_tool_output_prune(tmp_path, caplog):
+    # 同步 explore 落盘的 journal 形状:persisted.path 是真实答案路径、URI
+    # 指向 subagent 命名空间。prune 按 URI 命名空间显式跳过——答案文件
+    # 刻意保留(与后台路径的 rollback 结算一致),也不产生
+    # delete_output_path 的路径归属 ValueError 噪声 warning。
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store_path=tmp_path / "runs",
+        autosave=True,
+        mcp_workspace=[str(tmp_path)],
+    )
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "baseline"}))
+    runtime.save_run()
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+
+    answer_path = runtime.subagent_output_store.write_text(runtime.run.id, "aaaabbbbcccc", "sync answer\n")
+    _record_finished_tool_output_path(
+        runtime,
+        "sync_explore_after_checkpoint",
+        str(answer_path),
+        created_at=checkpoint.created_at + 1,
+        full_output_uri="austere://subagent/aaaabbbbcccc.md",
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = runtime.rollback(checkpoint.checkpoint_id)
+
+    assert result.applied is True
+    assert answer_path.exists()
+    assert "Failed to prune tool output" not in caplog.text

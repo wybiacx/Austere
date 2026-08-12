@@ -46,14 +46,15 @@ def normalize_subagent_output_name(name: str) -> str:
 class SubagentOutputStore:
     """Per-run subagent answer storage backing ``austere://subagent/``.
 
-    Completed background subagent answers land as ``<task-id>.md`` under
+    Completed subagent answers land as ``<task-id>.md`` under
     ``<runs_root>/<run_id>/subagents/``. With a ``None`` root (in-memory run
     stores keep run data off disk) the store lazily materializes a temp
     directory on first write; like the plan-file store's fallback root it is
     not removed at close — the OS reclaims it with the rest of the temp dir.
-    Writes happen only on the registry's completion path; the resource
-    handler exposes the files read-only, so the URI a completion notification
-    hands to the model can never be rewritten by a tool call.
+    Writes happen only on the explore tool's completion paths — the
+    background registry's finish and the sync return; the resource handler
+    exposes the files read-only, so the URI a completion notification or an
+    eviction stub hands to the model can never be rewritten by a tool call.
     """
 
     def __init__(self, runs_root: Path | str | None) -> None:

@@ -11,13 +11,14 @@ from austere.core.resources.model import ResolvedResource, ResourceCapability, R
 class SubagentResourceHandler:
     """Read-only view of the current run's completed subagent answers.
 
-    Background subagent answers land as ``austere://subagent/<task-id>.md``
-    when a task completes; the root URI lists them. The namespace is
-    deliberately not writable through the resource layer: the registry's
-    completion path is the single writer, so the URI a completion
-    notification hands to the model always reflects what the subagent
-    actually returned. Answers are grep material as much as read material,
-    hence SEARCH_TEXT on both the root and the files.
+    Subagent answers land as ``austere://subagent/<task-id>.md`` when an
+    exploration completes — background and sync alike; the root URI lists
+    them. The namespace is deliberately not writable through the resource
+    layer: the explore tool's completion paths are the only writers, so the
+    URI a completion notification or an eviction stub hands to the model
+    always reflects what the subagent actually returned. Answers are grep
+    material as much as read material, hence SEARCH_TEXT on both the root
+    and the files.
     """
 
     namespace = "subagent"

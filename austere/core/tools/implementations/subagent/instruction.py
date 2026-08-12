@@ -45,13 +45,19 @@ _SUBAGENT_BACKGROUND_KILL_SENTENCE = """
   and the result is no longer relevant, or when the user explicitly requests
   cancellation."""
 
-_SUBAGENT_BACKGROUND_GUIDANCE_TAIL = """
+# Follows the output store, not the registry: sync completions persist their
+# answers to the same namespace, so this bullet is true on every surface that
+# has the store wired — and must stay absent (capability honesty) on core-level
+# embeddings without one.
+_SUBAGENT_PERSISTENCE_GUIDANCE = """
 - Completed answers persist read-only under austere://subagent/ — re-read one
-  with read_file instead of re-spawning when it later leaves your context."""
+  with read_file instead of re-spawning when it later leaves your context; if
+  you no longer know which file holds it, grep that namespace by content to
+  locate it."""
 
 
 def subagent_tool_instruction(
-    *, background: bool = False, planner: bool = False, priority: int = SUBAGENT_TOOL_PRIORITY
+    *, background: bool = False, planner: bool = False, persists: bool = False, priority: int = SUBAGENT_TOOL_PRIORITY
 ):
     from austere.core.instructions.model import InstructionSource
 
@@ -60,7 +66,8 @@ def subagent_tool_instruction(
         content += _SUBAGENT_BACKGROUND_GUIDANCE_HEAD
         if not planner:
             content += _SUBAGENT_BACKGROUND_KILL_SENTENCE
-        content += _SUBAGENT_BACKGROUND_GUIDANCE_TAIL
+    if persists:
+        content += _SUBAGENT_PERSISTENCE_GUIDANCE
     return InstructionSource(
         name="subagent_tool",
         content=content,

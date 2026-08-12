@@ -508,6 +508,71 @@ async def test_background_spawn_completes_and_notifies_next_turn(monkeypatch, tm
     assert runtime.subagent_registry.tasks[task_id].notified is True
 
 
+@pytest.mark.asyncio
+async def test_sync_explore_persists_through_runtime_wiring(monkeypatch, tmp_path):
+    """集成:sync-only surface(无 registry)的 explore 经真实
+    executor.execute 全链路落盘 —— assembly 把 subagent_output_store 接进
+    provider,ToolExecutionContext.run_id 决定落盘目录,resource resolver
+    能解析结果上的恢复 URI。"""
+    from austere.app.runtime import AgentRuntimeV2
+    from austere.core.instructions import InstructionBundle
+    from austere.core.resources.model import ResourceCapability
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.flow.policy import PolicyDecision
+
+    llm = _ReadThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store_path=tmp_path / "runs",
+        instructions=InstructionBundle(),
+        subagent_executor=_executor(workspaces=[str(tmp_path)]),
+    )
+    assert runtime.subagent_registry is None
+    await runtime.start(approval_callback=None)
+    try:
+        outcome = await runtime.executor.execute(
+            ToolInvocation(
+                tool_name=SUBAGENT_TOOL_NAME,
+                arguments={
+                    "task": "map path handling",
+                    "expected_output": "file:line anchors",
+                    "task_summary": "path handling",
+                },
+                run_id=runtime.run.id,
+                node_id="tools",
+                step_id="step_1",
+                tool_call_id="call_1",
+            ),
+            policy_result=PolicyDecision.ALLOW,
+            invocation_id=f"{runtime.run.id}:step_1:call_1:1",
+        )
+        result = outcome.result
+        assert result.status == "ok"
+        assert result.text == "anchors: pyproject.toml:1 project metadata"
+
+        persisted = result.output.persisted
+        assert persisted is not None
+        name = persisted.uri.removeprefix("austere://subagent/")
+        assert persisted.path == str(runtime.subagent_output_store.output_path(runtime.run.id, name))
+        assert runtime.subagent_output_store.read_text(runtime.run.id, name) == result.text
+        assert result.display_metadata["subagent"]["uri"] == persisted.uri
+
+        # 驱逐 stub 指向的恢复通道真实可用:URI 经 resolver 解析为只读文件。
+        resolved = runtime.resource_resolver.resolve(persisted.uri, ResourceCapability.READ_TEXT)
+        assert resolved.readonly is True
+        assert resolved.path.read_text(encoding="utf-8") == result.text
+    finally:
+        await runtime.close()
+
+
 def test_subagent_background_gate_and_passthrough(monkeypatch, tmp_path):
     """后台能力前端门控:runtime 默认不建 registry;HeadlessRuntimeConfig
     的 opt-in 传递生效。"""
@@ -624,7 +689,10 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert "files whose exact contents" in sync_source.content
     assert "subagent_kill" not in sync_source.content
     assert "automatic completion notification" not in sync_source.content
-    assert "austere://subagent/" not in sync_source.content
+    # persistence bullet 跟 store 走(app runtime 无条件构建),同步面也
+    # 落盘,re-read 指引在两种面都成立。
+    assert "austere://subagent/" in sync_source.content
+    assert sync_source.content.count("Completed answers persist") == 1
     # 依赖/反赛跑 bullet 只属于后台变体:同步面结果当轮即回,无此语境。
     assert "dependency" not in sync_source.content
     assert "delegated scope" not in sync_source.content
@@ -642,6 +710,7 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert "overall task objective is already satisfied" in background_source.content
     assert "user explicitly requests" in background_source.content
     assert "austere://subagent/" in background_source.content
+    assert background_source.content.count("Completed answers persist") == 1
 
     [planner_source] = background_runtime._subagent_instruction_sources(planner=True)
     assert "proactively delegate to explore" in planner_source.content

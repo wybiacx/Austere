@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
+from austere.core.persistence.subagent_outputs import SubagentOutputStore
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.step import Usage
 from austere.core.tools.assembly.first_party import (
@@ -23,6 +25,7 @@ from austere.core.tools.implementations.subagent import (
     SubagentRequest,
     build_subagent_provider,
     render_subagent_prompt,
+    subagent_tool_instruction,
 )
 from austere.core.tools.implementations.subagent.tool import progress_action
 
@@ -461,3 +464,221 @@ async def test_subagent_kill_owner_scoping_and_messages(tmp_path):
         assert killed.text == f"[killed subagent task '{task_id}']"
     finally:
         await registry.aclose()
+
+
+# --- sync persistence -----------------------------------------------------
+
+
+def _sync_ctx(run_id: str) -> ToolExecutionContext:
+    return ToolExecutionContext(run_id=run_id, step_id="s", node_id="n", invocation_id="i", checkpoint_id="c")
+
+
+async def _invoke_sync(provider, arguments=None):
+    return await provider.invoke(
+        SUBAGENT_TOOL_NAME,
+        arguments or {"task": "t", "expected_output": "o", "task_summary": "s"},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        _outcome(),
+        _outcome(
+            status="partial",
+            answer="draft: partial findings",
+            failure_reason="graph exceeded max_auto_steps=6",
+            explored=("read_file(a.py)",),
+        ),
+        _outcome(status="timeout", answer="", failure_reason="wall-clock limit 600s"),
+        _outcome(status="error", answer="", failure_reason="API key not configured"),
+    ],
+    ids=["completed", "partial", "timeout", "error"],
+)
+async def test_sync_persists_answer_for_all_outcomes(tmp_path, outcome):
+    # 与后台 _finish 同语义:所有结局无条件落盘,文件内容与内联正文同源。
+    store = SubagentOutputStore(tmp_path / "runs")
+    provider = build_subagent_provider(_FakeExecutor(outcome), output_store=store)
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        result = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+
+    [name] = store.list_names("run-sync")
+    assert store.read_text("run-sync", name) == result.text
+    persisted = result.output.persisted
+    assert persisted is not None
+    assert persisted.path == str(store.output_path("run-sync", name))
+    assert persisted.uri == f"austere://subagent/{name}"
+    assert persisted.chars == len(result.text)
+    assert persisted.sha256 == ""
+
+
+@pytest.mark.asyncio
+async def test_sync_persist_sets_display_uri(tmp_path):
+    store = SubagentOutputStore(tmp_path / "runs")
+    provider = build_subagent_provider(_FakeExecutor(_outcome()), output_store=store)
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        result = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+
+    meta = result.display_metadata["subagent"]
+    assert meta["uri"] == result.output.persisted.uri
+    # 成本键原样保留,uri 只是追加。
+    assert meta["run_id"] == "sub-run-1"
+    assert meta["usage"]["total_tokens"] == 120
+    # resume 的 lost-subagent 扫描按 data["subagent_background"] 结构化识别
+    # 后台 spawn,同步结果绝不携带该键。
+    assert "subagent_background" not in result.data
+
+
+@pytest.mark.asyncio
+async def test_sync_persist_skips_without_context_or_empty_run_id(tmp_path):
+    store = SubagentOutputStore(tmp_path / "runs")
+    provider = build_subagent_provider(_FakeExecutor(_outcome()), output_store=store)
+
+    # 无 tool execution context(直接嵌入/测试):对齐后台 empty-owner 跳过。
+    no_context = await _invoke_sync(provider)
+    assert no_context.output.persisted is None
+    assert "uri" not in no_context.display_metadata["subagent"]
+
+    token = set_tool_execution_context(_sync_ctx(""))
+    try:
+        empty_run = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+    assert empty_run.output.persisted is None
+    assert "uri" not in empty_run.display_metadata["subagent"]
+
+    assert (tmp_path / "runs").exists() is False
+
+
+@pytest.mark.asyncio
+async def test_sync_without_store_is_byte_identical(tmp_path):
+    provider = build_subagent_provider(_FakeExecutor(_outcome()))
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        result = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+
+    assert result.status == "ok"
+    assert result.text == "found it at core/paths.py:42"
+    assert result.output.persisted is None
+    assert "uri" not in result.display_metadata["subagent"]
+
+
+@pytest.mark.asyncio
+async def test_sync_persist_failure_degrades(tmp_path, caplog):
+    class _FailingStore(SubagentOutputStore):
+        def write_text(self, run_id, name, text):
+            raise OSError("disk full")
+
+    provider = build_subagent_provider(_FakeExecutor(_outcome()), output_store=_FailingStore(tmp_path / "runs"))
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        with caplog.at_level(logging.WARNING):
+            result = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+
+    # 落盘失败降级:结果照常内联返回,不挂 URI(stub 会引导重跑而不是指向
+    # 一个不存在的文件)。
+    assert result.status == "ok"
+    assert result.text == "found it at core/paths.py:42"
+    assert result.output.persisted is None
+    assert "uri" not in result.display_metadata["subagent"]
+    assert "failed to persist sync subagent answer" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_sync_executor_exception_folds_to_error_outcome_and_persists(tmp_path):
+    # 对齐后台 _run:执行器抛异常折叠成 error 结局,走同一条落盘路径,
+    # 文案与折叠前逐字节相同(_outcome_to_result 的 error 分支同源)。
+    store = SubagentOutputStore(tmp_path / "runs")
+    provider = build_subagent_provider(_FakeExecutor(exc=RuntimeError("provider exploded")), output_store=store)
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        result = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+
+    assert result.status == "error"
+    assert result.text.startswith("subagent failed before producing results: RuntimeError: provider exploded")
+    assert "setting.json" in result.text
+    assert result.error == "RuntimeError: provider exploded"
+    assert result.data["status"] == "error"
+    [name] = store.list_names("run-sync")
+    assert store.read_text("run-sync", name) == result.text
+    assert result.output.persisted.uri == f"austere://subagent/{name}"
+
+
+@pytest.mark.asyncio
+async def test_explicit_sync_flag_with_registry_persists_via_store(tmp_path):
+    registry = _registry_for(tmp_path, _FakeExecutor(_outcome()))
+    store = SubagentOutputStore(tmp_path / "runs")
+    provider = build_subagent_provider(_FakeExecutor(_outcome()), registry=registry, output_store=store)
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        result = await _invoke_sync(
+            provider, {"task": "t", "expected_output": "o", "task_summary": "s", "run_in_background": False}
+        )
+    finally:
+        reset_tool_execution_context(token)
+
+    assert registry.tasks == {}
+    [name] = store.list_names("run-sync")
+    assert result.output.persisted.uri == f"austere://subagent/{name}"
+
+
+@pytest.mark.asyncio
+async def test_background_spawn_result_carries_no_persisted(tmp_path):
+    # spawn 确认不是答案:不得进 eviction-URI / rollback-prune 语义。
+    executor = _gated_executor()
+    registry = _registry_for(tmp_path, executor)
+    store = SubagentOutputStore(tmp_path / "runs")
+    provider = build_subagent_provider(executor, registry=registry, output_store=store)
+
+    token = set_tool_execution_context(_sync_ctx("run-sync"))
+    try:
+        result = await _invoke_sync(provider)
+    finally:
+        reset_tool_execution_context(token)
+
+    try:
+        assert result.data["subagent_background"]["task_id"]
+        assert result.output.persisted is None
+    finally:
+        await registry.aclose()
+
+
+def test_instruction_persists_flag_three_states():
+    # persistence bullet 跟 store 走,不跟 registry 走(capability honesty:
+    # 无 store 的 core 级嵌入不许诺持久化)。
+    base = subagent_tool_instruction()
+    assert "austere://subagent/" not in base.content
+
+    sync_persisting = subagent_tool_instruction(persists=True)
+    assert "Completed answers persist" in sync_persisting.content
+    assert "run in the background" not in sync_persisting.content
+    assert "subagent_kill" not in sync_persisting.content
+
+    background_only = subagent_tool_instruction(background=True)
+    assert "austere://subagent/" not in background_only.content
+
+    both = subagent_tool_instruction(background=True, persists=True)
+    assert both.content.count("Completed answers persist") == 1
+    # 指引与实际能力对齐:文件名离开上下文后的定位手段(内容 grep)。
+    assert "grep that namespace by content" in sync_persisting.content
+    # bullet 顺序与拆分前一致:persistence 仍是最后一条。
+    assert both.content.rstrip().endswith("locate it.")

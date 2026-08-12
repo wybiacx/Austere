@@ -92,6 +92,21 @@ def test_stub_gives_degraded_guidance_without_uri():
     assert "re-run the tool" in stub.result.text
 
 
+def test_stub_points_at_subagent_uri():
+    # 同步 explore 落盘的形状:URI 指向 subagent 命名空间(sha256 留空)。
+    # stub 必须照样给出 read_file 恢复指引,而不是引导重跑一整个子 run。
+    persisted = PersistedToolOutput(
+        path="/runs/r1/subagents/aaaabbbbcccc.md",
+        uri="austere://subagent/aaaabbbbcccc.md",
+        chars=5000,
+        sha256="",
+    )
+    stub = stub_tool_observation(_observation(BIG_TEXT, tool_name="explore", persisted=persisted))
+    assert "austere://subagent/aaaabbbbcccc.md" in stub.result.text
+    assert "read_file" in stub.result.text
+    assert "re-run the tool" not in stub.result.text
+
+
 def test_stub_keeps_artifacts_for_projection():
     observation = _observation(BIG_TEXT)
     observation.result.artifacts.append(ArtifactRef(id="a1", name="report.txt", kind="file"))

@@ -525,7 +525,21 @@ completion path persists the canonical answer text (`outcome_to_text`,
 identical to the sync tool-result text) to the read-only
 `austere://subagent/<task-id>.md` namespace BEFORE the notification fires —
 `SubagentOutputStore` mirrors the plan-file store's dual mode (runs_root
-beside persisted run data, mkdtemp for memory stores). Reminders inline
+beside persisted run data, mkdtemp for memory stores). Sync completions
+(`run_in_background=false`, or any explore call on a registry-less surface)
+persist the same canonical text to the same namespace when the store is
+wired (`FirstPartyToolConfig.subagent_output_store`; all outcome statuses —
+executor exceptions fold into an error outcome exactly like the background
+`_run` — empty `run_id` skips, write failure degrades to a warning): the
+answer URI rides `result.output.persisted`, and `/rollback`'s tool-output
+pruning explicitly skips the `austere://subagent/` namespace (answer files
+are deliberately kept, matching the background settlement) — so the
+microcompaction eviction stub carries a `read_file` recovery URI instead of
+"re-run the tool", and the standing-guidance re-read bullet (`persists`
+flag on `subagent_tool_instruction`) follows the store, not the registry.
+The URI is metadata-only at completion time (the sync result text stays
+identical to `outcome_to_text`), so the guidance also points at grepping
+the namespace by content for answers whose file name has left context. Reminders inline
 answers at or under ~2KB and otherwise ship a head preview plus the URI
 (tag-defused via `defuse_reminder_tags`, never display-truncated). A user
 stop leaves background subagents running (the spawn task is outside the turn

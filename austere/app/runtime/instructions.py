@@ -206,8 +206,9 @@ def filesystem_readonly_roots(rt: AgentRuntimeV2) -> list[str]:
     # plan-mode tools — write_file/update_file at the bare path is refused
     # here, matching the read-only austere://plans/ resource handler.
     roots.append(str(rt.plan_file_store.plan_dir(rt.run.id)))
-    # Same deal for subagent answers: the registry's completion path is
-    # the single writer, matching the read-only austere://subagent/ handler.
+    # Same deal for subagent answers: the explore tool's completion paths
+    # (background registry finish + sync return) are the only writers,
+    # matching the read-only austere://subagent/ handler.
     roots.append(str(rt.subagent_output_store.output_dir(rt.run.id)))
     return roots
 
@@ -295,12 +296,19 @@ def subagent_instruction_sources(
         return ()
     if tool_names is not None and SUBAGENT_TOOL_NAME not in tool_names:
         return ()
-    # Background bullets (parallel fan-out / the austere://subagent/
-    # re-read) follow the registry, not the executor: a sync-only surface
-    # must not describe notifications it cannot send. The planner variant
-    # additionally omits the subagent_kill sentence — that tool is
-    # planner-unlisted, and guidance must not point at it there.
-    return (subagent_tool_instruction(background=rt.subagent_registry is not None, planner=planner),)
+    # Background bullets (parallel fan-out) follow the registry, not the
+    # executor: a sync-only surface must not describe notifications it
+    # cannot send. The austere://subagent/ re-read bullet follows the
+    # output store instead — sync completions persist there too. The
+    # planner variant additionally omits the subagent_kill sentence — that
+    # tool is planner-unlisted, and guidance must not point at it there.
+    return (
+        subagent_tool_instruction(
+            background=rt.subagent_registry is not None,
+            planner=planner,
+            persists=rt.subagent_output_store is not None,
+        ),
+    )
 
 
 # Resident profile factories for the main (non-plan) surface, selected by

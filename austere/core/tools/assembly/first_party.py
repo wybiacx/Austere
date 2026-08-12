@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from austere.core.persistence.plan_file import PlanFileStore
+from austere.core.persistence.subagent_outputs import SubagentOutputStore
 from austere.core.resources import AustereResourceResolver
 from austere.core.skills import SkillRegistry, build_skill_provider
 from austere.core.tools.contracts.provider import ToolProvider
@@ -51,6 +52,10 @@ class FirstPartyToolConfig:
     # Background spawn registry (run_in_background + subagent_kill). None =
     # every explore call runs synchronously on the caller's await chain.
     subagent_registry: SubagentTaskRegistry | None = None
+    # Sync-path answer persistence (austere://subagent/<task-id>.md). None =
+    # sync explore answers stay inline-only; the background registry carries
+    # its own store reference independently.
+    subagent_output_store: SubagentOutputStore | None = None
     # Strict git scope: also escalate when the DISCOVERED repository root
     # lies outside the workspace (subagent runtimes set this; interactive
     # runtimes keep the monorepo-subdirectory walk-up).
@@ -82,7 +87,13 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))
     if config.subagent_executor is not None:
-        providers.append(build_subagent_provider(config.subagent_executor, registry=config.subagent_registry))
+        providers.append(
+            build_subagent_provider(
+                config.subagent_executor,
+                registry=config.subagent_registry,
+                output_store=config.subagent_output_store,
+            )
+        )
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:

@@ -3,13 +3,15 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-from dataclasses import asdict
+import logging
+import uuid
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
 
 from austere.core.persistence.subagent_outputs import subagent_uri
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolPlanning
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult
 from austere.core.tools.flow.execution_context import (
     emit_tool_output_delta,
     get_tool_execution_context,
@@ -23,7 +25,10 @@ from austere.core.tools.implementations.subagent.contracts import (
 from austere.core.tools.providers.local import LocalToolProvider
 
 if TYPE_CHECKING:
+    from austere.core.persistence.subagent_outputs import SubagentOutputStore
     from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry
+
+logger = logging.getLogger(__name__)
 
 SUBAGENT_KILL_TOOL_NAME = "subagent_kill"
 
@@ -151,6 +156,7 @@ def build_subagent_provider(
     executor: SubagentExecutor,
     *,
     registry: SubagentTaskRegistry | None = None,
+    output_store: SubagentOutputStore | None = None,
 ) -> LocalToolProvider:
     provider = LocalToolProvider(provider_name="first_party")
 
@@ -186,16 +192,18 @@ def build_subagent_provider(
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
         except Exception as exc:
-            return ToolResult(
+            # 对齐后台 _run 的纪律:执行器缺陷折叠成 error 结局,与正常结局
+            # 走同一条 _outcome_to_result + 落盘路径。文案逐字节不变
+            # (_outcome_to_result 的 error 分支拼的就是这个 failure_reason)。
+            outcome = SubagentOutcome(
                 status="error",
-                text=(
-                    f"subagent failed before producing results: "
-                    f"{type(exc).__name__}: {exc}\n"
-                    "Hint: check the 'subagent' section of setting.json "
-                    "(provider/model/API key), or retry with a narrower task."
-                ),
+                answer="",
+                failure_reason=f"{type(exc).__name__}: {exc}",
             )
-        return _outcome_to_result(outcome)
+        result = _outcome_to_result(outcome)
+        if output_store is not None:
+            _persist_sync_answer(result, output_store)
+        return result
 
     def _spawn_background(request: SubagentRequest, brief: str) -> ToolResult:
         assert registry is not None
@@ -349,6 +357,38 @@ def outcome_to_text(outcome: SubagentOutcome) -> str:
     路径看到的都是同一份文本,零漂移。
     """
     return _outcome_to_result(outcome).text
+
+
+def _persist_sync_answer(result: ToolResult, store: SubagentOutputStore) -> None:
+    """同步结局落盘 austere://subagent/,语义对齐后台 _finish:所有 status
+    都写(执行器异常已折叠成 error 结局)、run_id 缺失(无 tool execution
+    context)跳过、写失败降级为 warning 且结果照常内联返回。落盘的
+    result.text 与后台的 outcome_to_text 同源,两条路径的文件内容零漂移。
+
+    URI 挂上 persisted 后,eviction stub 自动携带 read_file 恢复指引;
+    答案文件在 rollback 时刻意保留(与后台路径一致),由 rollback 的
+    prune 按 URI 命名空间显式跳过。
+    """
+    context = get_tool_execution_context()
+    run_id = context.run_id if context is not None else ""
+    if not run_id:
+        return
+    task_id = uuid.uuid4().hex[:12]
+    try:
+        path = store.write_text(run_id, task_id, result.text)
+    except Exception:
+        logger.warning("failed to persist sync subagent answer for task %s", task_id, exc_info=True)
+        return
+    uri = subagent_uri(task_id)
+    result.output = replace(
+        result.output,
+        persisted=PersistedToolOutput(path=str(path), uri=uri, chars=len(result.text), sha256=""),
+    )
+    # outcome_cost_metadata 每次返回新 dict,原地加键不会泄漏进后台完成
+    # 通知的 cost payload(那边在 reminder 时另行构建)。
+    meta = result.display_metadata.get("subagent")
+    if isinstance(meta, dict):
+        meta["uri"] = uri
 
 
 _PROGRESS_ARGS_LIMIT = 120

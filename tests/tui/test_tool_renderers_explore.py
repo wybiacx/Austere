@@ -105,6 +105,22 @@ def test_explore_ok_result_reads_as_success():
     assert get_renderer("explore").execution_ok(_explore_ctx())
 
 
+def test_explore_merged_result_appends_answer_uri(recording_console):
+    # 同步落盘的答案 URI 独占一行、缀在结论正文之后——与后台完成通知的
+    # URI 行同款式;无 uri 键(未落盘/旧回放)则整行缺席。
+    ctx = _explore_ctx()
+    ctx.display_metadata["subagent"]["uri"] = "austere://subagent/aaaabbbbcccc.md"
+    renderer = get_renderer("explore")
+    assert renderer.is_merged_execution(ctx)
+    out = _render_to_text(recording_console, renderer.render_result(ctx))
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    assert lines[-1] == "austere://subagent/aaaabbbbcccc.md"
+    assert "core/paths.py:42" in out
+
+    without = _render_to_text(recording_console, renderer.render_result(_explore_ctx()))
+    assert "austere://" not in without
+
+
 def test_explore_long_answer_is_capped_with_a_footer(recording_console):
     answer = "\n".join(f"- finding {i}" for i in range(30))
     out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text=answer)))
