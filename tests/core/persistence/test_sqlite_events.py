@@ -109,6 +109,52 @@ def test_sqlite_run_store_round_trips_background_notified_events(tmp_path):
     assert len(step_events) == 1
 
 
+def test_sqlite_run_store_round_trips_subagent_notified_events(tmp_path):
+    # 子代理完成通知与后台 bash 通知同为 durable：回放要渲染完成块，
+    # resume 后气泡不能凭空消失。
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("subagent_notified_sqlite")
+    payload = {
+        "tasks": [
+            {
+                "task_id": "cb65df0f",
+                "status": "completed",
+                "uri": "austere://subagent/cb65df0f.md",
+                "task": "map the resource layer",
+                "summary": "4 handlers",
+                "cost": {},
+            }
+        ]
+    }
+    step_scope = Event(
+        run_id=run.id,
+        step_id="step_1",
+        node_id="tools",
+        kind=EventKind.SUBAGENT_TASK_NOTIFIED,
+        payload=payload,
+        ts=305.0,
+    )
+    run.state.steps[0].events.append(step_scope)
+    run.events.append(step_scope)
+    run.events.append(
+        Event(
+            run_id=run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind.SUBAGENT_TASK_NOTIFIED,
+            payload=payload,
+            ts=310.0,
+        )
+    )
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
+
+    restored = restore_run(store.load(run.id))
+
+    notified = [event for event in restored.events if event.kind is EventKind.SUBAGENT_TASK_NOTIFIED]
+    assert {event.step_id for event in notified} == {"", "step_1"}
+    assert all(event.payload == payload for event in notified)
+
+
 def test_snapshot_paths_keep_step_scoped_durable_events_and_replay_branch(tmp_path):
     # save(snapshot) 与 save_run_checkpoint(快照路径,服务手动 /save 与
     # rollback)必须与 run-based autosave 路径持久化同一组 step-scope

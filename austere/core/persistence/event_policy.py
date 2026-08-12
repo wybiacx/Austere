@@ -11,6 +11,7 @@ _DURABLE_EVENT_KINDS = {
     EventKind.PHASE_TRANSITION.value,
     EventKind.RUN_PAUSED.value,
     EventKind.RUN_COMPLETED.value,
+    EventKind.SUBAGENT_TASK_NOTIFIED.value,
     EventKind.TOOL_INVOCATION_UNKNOWN.value,
     EventKind.TURN_FINISHED.value,
 }
