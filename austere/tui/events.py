@@ -32,6 +32,7 @@ from austere.tui.console import (
 )
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
+    READ_BATCH_RECENT_OPS,
     display_tool_name,
     format_elapsed,
     info_line,
@@ -1215,16 +1216,13 @@ def _parse_subagent_tool_call(action: str) -> tuple[str, dict[str, Any]] | None:
     return (name, arguments) if isinstance(arguments, dict) else None
 
 
-_READ_BATCH_RECENT = 2
-
-
 def _refresh_read_batch_overlay() -> None:
     """Push the running tally + latest ≤2 ops into the live overlay.
 
     ``recent`` is the last two calls in detail (oldest→newest); ``overflow`` is
     how many earlier calls are only counted in the tally, shown as "+N more".
     """
-    recent = tuple(_read_only_current_line(entry) for entry in _read_only_batch[-_READ_BATCH_RECENT:])
+    recent = tuple(_read_only_current_line(entry) for entry in _read_only_batch[-READ_BATCH_RECENT_OPS:])
     get_display().show_read_batch(
         ReadBatchView(
             summary=tuple(_read_only_tally(_read_only_batch)),

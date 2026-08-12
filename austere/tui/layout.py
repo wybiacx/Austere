@@ -159,6 +159,15 @@ def read_only_tally_verb(label: str, *, past: bool) -> str:
     return label
 
 
+# How many of a read burst's latest ops the live region shows in detail. Shared
+# so the two surfaces that show one cannot drift apart: the main agent's own
+# read overlay (tally + these, + "+N more") and an exploration's live box (head
+# + these), which renders a sub-run's reads in the very same grammar. Two is
+# what makes the region say "still reading, here" without turning a long burst
+# into a wall — the running total lives in the line above either way.
+READ_BATCH_RECENT_OPS = 2
+
+
 def format_elapsed(seconds: float) -> str:
     """turn 耗时展示：`59s` / `1m 27s`。spinner 行与 turn 完成标记共用。"""
     total = int(seconds)

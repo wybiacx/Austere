@@ -29,6 +29,7 @@ from austere.core.tools.implementations.subagent import (
 )
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
+    READ_BATCH_RECENT_OPS,
     branch_ruled,
     display_tool_name,
     format_elapsed,
@@ -1453,9 +1454,11 @@ class ExploreRenderer(ToolRenderer):
     name = "explore"
     result_supersedes_call = True
     merged_execution = True
-    # The trail is one line per sub-run tool call; the last few say what it is
-    # doing now, and a deeper tail only pushes the prompt down.
-    live_output_max_lines = _EXPLORE_RESULT_PREVIEW_LINES
+    # The trail is one line per sub-run tool call, rendered in the main agent's
+    # own read grammar — so it takes the main agent's own budget for the same
+    # thing. The head already carries the running total; more lines below it
+    # only repeat the prefix and push the prompt down.
+    live_output_max_lines = READ_BATCH_RECENT_OPS
     # The sync path's only progress signal is this trail; counting it gives the
     # live head the same `N tools` the background panel pulls from the registry.
     live_tool_call_marker = SUBAGENT_TOOL_CALL_MARKER

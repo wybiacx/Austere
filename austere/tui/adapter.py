@@ -1587,10 +1587,13 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
     for index, (_stream, line) in enumerate(tail.lines):
         if subagent_trail:
             line = format_subagent_action(line)
-        # First output line carries the ⎿ connector at col 4; continuation lines
-        # align two more cells in (col 6). Raw stdout has no length bound, so it
-        # clips like the rest of the region rather than dying at the edge.
-        if index == 0:
+        # Raw output is ONE block: the ⎿ connector at col 4 on its first line,
+        # continuations aligned two cells in (col 6). A sub-run's lines are not
+        # one block — each is a separate tool call — so each carries its own
+        # connector, the shape the read overlay and the pinned panel already
+        # give those very calls. Neither has a length bound, so both clip like
+        # the rest of the region rather than dying at the edge.
+        if subagent_trail or index == 0:
             rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(f"{branch} {line}", width - 4))])
         else:
             rows.append([("", "      "), ("class:toolbar.tool.line", _clip_to_width(line, width - 6))])

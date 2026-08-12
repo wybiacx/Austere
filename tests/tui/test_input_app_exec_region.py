@@ -450,3 +450,27 @@ def test_explore_live_box_renders_read_only_calls_like_the_main_agent(recording_
 
     assert last_row(ToolTail("explore", (("stdout", action),), head_suffix="摸清路径处理")) == "⎿ Reading · paths.py"
     assert last_row(ToolTail("bash", (("stdout", action),), command="make")) == f"⎿ {action}"
+
+
+def test_subagent_trail_hangs_every_line_on_its_own_branch(recording_console):
+    # 子 run 的行彼此独立(一行一次工具调用),不是一段 stdout 的换行——所以每
+    # 条各挂一个 ⎿,与只读 overlay、后台面板给同一批调用的形状一致。真正流输出
+    # 的工具仍是一整块:首行 ⎿,续行缩进对齐。
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    lines = (
+        ("stdout", '→ read_file({"file_path": "snapshot.py"})'),
+        ("stdout", '→ read_file({"file_path": "plan_file.py"})'),
+    )
+    explore = [
+        "".join(text for _style, text in row)
+        for row in _tool_tail_rows(ToolTail("explore", lines, head_suffix="盘点持久化层"), elapsed=8.0)
+    ]
+    assert explore[1:] == ["    ⎿ Reading · snapshot.py", "    ⎿ Reading · plan_file.py"]
+
+    bash = [
+        "".join(text for _style, text in row)
+        for row in _tool_tail_rows(ToolTail("bash", (("stdout", "one"), ("stdout", "two")), command="make"), 0.0)
+    ]
+    assert bash[-2:] == ["    ⎿ one", "      two"]
