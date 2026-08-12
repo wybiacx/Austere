@@ -47,12 +47,15 @@ from austere.core.tools.providers.filtered import ToolSelection
 
 _LOG = logging.getLogger(__name__)
 
-# Engine steps are graph nodes (gate/llm/tools each count one), so one tool
-# round is ~3 steps; 200 covers 60+ rounds — deliberately far above intuition
-# (doc/subagent_design.md §9).
-DEFAULT_SUBAGENT_MAX_STEPS = 200
-DEFAULT_SUBAGENT_TIMEOUT_SECONDS = 600.0
-DEFAULT_SUBAGENT_MAX_CONCURRENT = 4
+# The wall clock is the only spawn-specific bound: engine steps are graph
+# nodes (gate/llm/tools each count one), a unit nobody can pick correctly and
+# a poor cost proxy — one 200-step run measured 5M tokens in 3m15s, so the
+# step cap always fired first and the timeout never applied. Sub-runs now
+# inherit the generic max_steps runtime knob like any other runtime (unset by
+# default). Hitting either bound is still a hard kill with no wind-down; see
+# issues/012-subagent-budget-wind-down.md.
+DEFAULT_SUBAGENT_TIMEOUT_SECONDS = 1200.0
+DEFAULT_SUBAGENT_MAX_CONCURRENT = 8
 
 
 def resolve_subagent_max_concurrent(settings: Settings | None) -> int:
@@ -123,7 +126,6 @@ def build_subagent_spawn_executor(
             settings, parent_provider=parent_provider, parent_model=parent_model
         )
         entry = settings.subagent if settings is not None else None
-        max_steps = entry.max_steps if entry is not None and entry.max_steps is not None else DEFAULT_SUBAGENT_MAX_STEPS
         timeout_seconds = (
             entry.timeout_seconds
             if entry is not None and entry.timeout_seconds is not None
@@ -136,7 +138,6 @@ def build_subagent_spawn_executor(
                 provider=provider,
                 model=model,
                 workspace=workspace_list,
-                max_steps=max_steps,
                 tool_selection=SUBAGENT_TOOL_SELECTION,
                 run_store="memory",
                 # env_file stays unset: load_dotenv(override=True) would leak

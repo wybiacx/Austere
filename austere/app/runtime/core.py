@@ -210,7 +210,7 @@ class AgentRuntimeV2:
     # Concurrency cap for background spawns; a spawn over the cap returns an
     # error tool result (no queueing). Overridable via setting.json subagent
     # section (see app/subagent.py defaults).
-    subagent_max_concurrent: int = 4
+    subagent_max_concurrent: int = 8
     # Strict git scope for unattended runtimes: escalate when the discovered
     # repository root lies outside the workspace (see GitToolset).
     git_confine_to_workspace: bool = False

@@ -470,14 +470,18 @@ construction cannot bypass it): a tool_selection with allow_risks ⊆
 {SAFE, READS_FS} that also removes `bash_output` and the task tools, plus
 `plan_mode_tool=False` (the selection-exempt plan-drafting tools are a write
 path), `memory_enabled=False`, `skills_enabled=False`, and no subagent
-executor. Failures, `max_steps` overruns, and the
-wall-clock timeout flow back as partial results with the failure reason and an
+executor. Failures and the wall-clock timeout flow back as partial results
+with the failure reason and an
 explored-trail; sync-path sub-run progress streams through
 `emit_tool_output_delta`. Nesting is capped at one level structurally
 (`HeadlessRuntimeConfig(subagent_tool=False)` for sub-runtimes means the tool
 is never registered there). Model/budget overrides live in the setting.json
 `subagent` section (default: inherit the parent's resolved provider/model,
-200 steps, 600s, `max_concurrent` 4).
+1200s, `max_concurrent` 8). There is no spawn-specific step cap — the wall
+clock is the only spawn-level budget, and sub-runs inherit the generic
+`max_steps` runtime knob resolved for their own provider/model (unset by
+default). Both bounds are hard kills with no wind-down; see
+`issues/012-subagent-budget-wind-down.md`.
 `task_summary` is a required display label in the user's language and never
 reaches the subagent (only `task` + `expected_output` do): it is the spawn's
 name on every human-facing surface — the live tail head, the pinned SubAgent

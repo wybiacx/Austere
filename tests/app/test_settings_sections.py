@@ -84,7 +84,6 @@ def test_subagent_parses_full_shape(tmp_path):
                 "subagent": {
                     "provider": "my-ds",
                     "model": "mini",
-                    "max_steps": 120,
                     "timeout_seconds": 300,
                     "max_concurrent": 2,
                 },
@@ -93,7 +92,6 @@ def test_subagent_parses_full_shape(tmp_path):
     )
     assert settings.subagent.provider == "my-ds"
     assert settings.subagent.model == "mini"
-    assert settings.subagent.max_steps == 120
     assert settings.subagent.timeout_seconds == 300.0
     assert settings.subagent.max_concurrent == 2
 
@@ -101,10 +99,10 @@ def test_subagent_parses_full_shape(tmp_path):
 def test_subagent_allows_budget_only_section(tmp_path):
     # Unlike safety_review, provider is optional: budget knobs alone are valid
     # and the model selection falls back to inheritance.
-    settings = load_settings(_write(tmp_path, {"subagent": {"max_steps": 80}}))
+    settings = load_settings(_write(tmp_path, {"subagent": {"timeout_seconds": 300}}))
     assert settings.subagent.provider is None
     assert settings.subagent.model is None
-    assert settings.subagent.max_steps == 80
+    assert settings.subagent.timeout_seconds == 300.0
 
 
 @pytest.mark.parametrize(
@@ -115,9 +113,6 @@ def test_subagent_allows_budget_only_section(tmp_path):
         {"provider": "nope"},
         {"provider": "my-ds", "model": "missing-model"},
         {"model": "mini"},
-        {"max_steps": 0},
-        {"max_steps": -3},
-        {"max_steps": True},
         {"timeout_seconds": 0},
         {"timeout_seconds": -1},
         {"timeout_seconds": True},
@@ -143,7 +138,7 @@ def test_resolve_subagent_max_concurrent_defaults_and_override(tmp_path):
     from austere.app.subagent import DEFAULT_SUBAGENT_MAX_CONCURRENT, resolve_subagent_max_concurrent
 
     assert resolve_subagent_max_concurrent(None) == DEFAULT_SUBAGENT_MAX_CONCURRENT
-    without = load_settings(_write(tmp_path, {"subagent": {"max_steps": 80}}))
+    without = load_settings(_write(tmp_path, {"subagent": {"timeout_seconds": 300}}))
     assert resolve_subagent_max_concurrent(without) == DEFAULT_SUBAGENT_MAX_CONCURRENT
     with_cap = load_settings(_write(tmp_path, {"subagent": {"max_concurrent": 2}}))
     assert resolve_subagent_max_concurrent(with_cap) == 2

@@ -7,7 +7,6 @@ import pytest
 
 from austere.app.settings_file import load_settings
 from austere.app.subagent import (
-    DEFAULT_SUBAGENT_MAX_STEPS,
     DEFAULT_SUBAGENT_TIMEOUT_SECONDS,
     SUBAGENT_TOOL_SELECTION,
     build_subagent_spawn_executor,
@@ -84,7 +83,7 @@ class _ReadThenAnswerLLM:
 
 
 class _NeverFinishesLLM:
-    """Keeps calling the same read tool forever (drives max_steps overruns)."""
+    """Keeps calling the same read tool forever (a runaway exploration loop)."""
 
     async def generate_stream(self, messages, tools=None):
         yield StreamChunk(
@@ -211,10 +210,53 @@ async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_executor_max_steps_returns_partial(monkeypatch, tmp_path):
+async def test_executor_runaway_loop_is_bounded_by_timeout(monkeypatch, tmp_path):
+    # With no spawn-specific step cap, the wall clock is the ONLY thing that
+    # stops a sub-run stuck in a tool loop — and what it explored before the
+    # kill still flows back. The window is deliberately loose: on a loaded
+    # machine a tight one has been observed reporting "partial" instead
+    # (issues/012 § 墙钟取消的 status 语义). The step budget's own contract is
+    # covered deterministically by the sibling knob test, not here.
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _NeverFinishesLLM()))
     settings_path = tmp_path / "setting.json"
-    settings_path.write_text(json.dumps({"subagent": {"max_steps": 6}}), encoding="utf-8")
+    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 2}}), encoding="utf-8")
+    settings = load_settings(settings_path)
+
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    outcome = await execute(_request())
+
+    assert outcome.status == "timeout"
+    assert outcome.failure_reason == "wall-clock limit 2s"
+    assert outcome.explored
+    assert outcome.steps > 0
+
+
+@pytest.mark.asyncio
+async def test_executor_inherits_generic_max_steps_knob_and_refluxes_partial(monkeypatch, tmp_path):
+    # The subagent section has no step cap of its own; the documented escape
+    # hatch is the generic max_steps runtime knob under the subagent's OWN
+    # provider/model. Overrunning it must still reflux as a partial with the
+    # engine's reason — this is the only deterministic (non-wall-clock) path
+    # into the executor's RuntimeError arm.
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _NeverFinishesLLM()))
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "cheap": {
+                        "type": "chat_completions",
+                        "base_url": "https://example.invalid/v1",
+                        "api_key_env": "DEEPSEEK_API_KEY",
+                        "models": {"mini": {"model_name": "mini-model", "max_steps": 6}},
+                    }
+                },
+                "subagent": {"provider": "cheap", "model": "mini"},
+            }
+        ),
+        encoding="utf-8",
+    )
     settings = load_settings(settings_path)
 
     execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
@@ -286,7 +328,7 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
                         "models": {"mini": {"model_name": "mini-model"}},
                     }
                 },
-                "subagent": {"provider": "cheap", "model": "mini", "max_steps": 42},
+                "subagent": {"provider": "cheap", "model": "mini"},
             }
         ),
         encoding="utf-8",
@@ -307,7 +349,9 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
     # into the overriding provider.
     assert config.provider == "cheap"
     assert config.model == "mini"
-    assert config.max_steps == 42
+    # No spawn-specific step cap: the sub-run inherits the generic max_steps
+    # runtime knob (unset here) instead.
+    assert config.max_steps is None
     # hygiene: the negative list that keeps sub-runs isolated.
     assert config.env_file is None
     assert config.subagent_tool is False
@@ -462,11 +506,10 @@ async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tm
         await disabled.close()
 
 
-def test_defaults_are_far_above_intuition():
-    # Engine steps are graph-node grained; the design doc demands limits far
-    # above intuitive per-turn counts (doc/subagent_design.md §9).
-    assert DEFAULT_SUBAGENT_MAX_STEPS >= 100
-    assert DEFAULT_SUBAGENT_TIMEOUT_SECONDS >= 300
+def test_default_timeout_is_far_above_intuition():
+    # The wall clock is the only spawn-level budget, so it must be generous
+    # enough for a real exploration (doc/subagent_design.md §9).
+    assert DEFAULT_SUBAGENT_TIMEOUT_SECONDS >= 600
 
 
 @pytest.mark.asyncio

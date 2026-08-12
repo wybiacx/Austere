@@ -29,7 +29,7 @@ SubagentRunStatus = Literal["completed", "partial", "timeout", "error"]
 class SubagentOutcome:
     """一次派生的结局。业务失败以 status 编码,不用异常传递。
 
-    status 语义:completed=正常回流;partial=中途失败但有战果(含 max_steps);
+    status 语义:completed=正常回流;partial=中途失败但有战果;
     timeout=墙钟超时(同样带部分战果);error=零战果的彻底失败(如配置/key 缺失)。
     """
 

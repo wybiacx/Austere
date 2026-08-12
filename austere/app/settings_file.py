@@ -17,8 +17,7 @@ Structure::
       "subagent": {
         "provider": "<alias>",
         "model": "<alias>",
-        "max_steps": 200,
-        "timeout_seconds": 600
+        "timeout_seconds": 1200
       },
       "sandbox": {
         "writable": ["~/.gradle", "/opt/shared-cache"]
@@ -140,13 +139,12 @@ class SubagentEntry:
 
     Every field is optional: with the section absent (or a field unset) the
     subagent inherits the parent session's resolved provider/model and the
-    built-in step/timeout defaults. Unlike ``safety_review``, ``provider`` may
-    be omitted while other fields are set.
+    built-in timeout default. Unlike ``safety_review``, ``provider`` may be
+    omitted while other fields are set.
     """
 
     provider: str | None = None
     model: str | None = None
-    max_steps: int | None = None
     timeout_seconds: float | None = None
     # Cap on concurrently running background spawns; a spawn over the cap
     # returns an error tool result (no queueing).
@@ -383,10 +381,6 @@ def _parse_subagent(raw: object, providers: dict[str, ProviderEntry], settings_p
                 f"subagent.model '{model}' is not defined under provider '{provider}' in {settings_path}"
             )
 
-    max_steps = _opt_int(raw.get("max_steps"), "subagent.max_steps", settings_path)
-    if max_steps is not None and max_steps <= 0:
-        raise SettingsError(f"'subagent.max_steps' in {settings_path} must be a positive integer")
-
     max_concurrent = _opt_int(raw.get("max_concurrent"), "subagent.max_concurrent", settings_path)
     if max_concurrent is not None and max_concurrent <= 0:
         raise SettingsError(f"'subagent.max_concurrent' in {settings_path} must be a positive integer")
@@ -401,7 +395,6 @@ def _parse_subagent(raw: object, providers: dict[str, ProviderEntry], settings_p
     return SubagentEntry(
         provider=provider,
         model=model,
-        max_steps=max_steps,
         timeout_seconds=timeout_seconds,
         max_concurrent=max_concurrent,
     )
