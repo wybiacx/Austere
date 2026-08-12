@@ -30,7 +30,8 @@ uv run python -m austere
     "provider": "<别名>",
     "model": "<别名>",
     "max_steps": 200,
-    "timeout_seconds": 600
+    "timeout_seconds": 600,
+    "max_concurrent": 4
   },
   "providers": {
     "<别名>": {
@@ -315,7 +316,8 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
   "provider": "<别名>",     // 可选:providers 下的别名,或内置 preset;省略时继承主会话 provider/model
   "model": "<别名>",        // 可选:该 provider 下的 model 别名;设置时必须同时设置 provider
   "max_steps": 200,         // 可选:子 run 步数上限(图节点粒度,gate/llm/tools 各计一步),默认 200
-  "timeout_seconds": 600    // 可选:单次派生的墙钟硬超时,默认 600
+  "timeout_seconds": 600,   // 可选:单次派生的墙钟硬超时,默认 600
+  "max_concurrent": 4       // 可选:同时在跑的后台子 agent 上限,默认 4
 }
 ```
 
@@ -325,7 +327,12 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
   但对模型能力要求相对低,配置一个便宜模型可显著降低委托成本。
 - **key 缺失不阻断启动**:子 agent 的配置解析懒化到第一次派生时才发生;key 未设置时只有
   真正调用 `explore` 才报错(以工具错误回流给模型)。文件结构错误(别名不存在、
-  `max_steps`/`timeout_seconds` 非正数、model 无 provider)在启动时报错。
+  `max_steps`/`timeout_seconds`/`max_concurrent` 非正数、model 无 provider)在启动时报错。
+- `max_concurrent` 只对**后台派生**生效:它是后台任务 registry 的并发闸,而 registry
+  只在前端能消费完成通知时才建(交互式 tty CLI,或 SDK 显式开
+  `subagent_background`)。同时在跑的后台子 agent 达到上限时,新的 `explore` 调用返回错误
+  结果并提示模型等到完成通知后再派,不排队也不阻塞。同步派生(无 registry 的表面)串在调用链
+  上,不受本项约束。
 - 超时/超步的子 agent 不会整体作废:已完成的探索作为部分结果带失败原因回流。
 
 ## `sandbox` —— 沙箱工具模式的额外可写目录
@@ -360,7 +367,7 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
 - **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)或 SDK 显式参数(`retry_delays` 只有这一条显式通道,无 CLI flag)> 文件(model > provider `defaults`)> 内置默认。
 - **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
-- **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(200 步、600 秒)。
+- **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(200 步、600 秒、后台并发 4)。
 
 ## 环境变量
 

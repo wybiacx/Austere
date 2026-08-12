@@ -25,7 +25,6 @@ tests/
 │   ├── persistence/
 │   ├── prompts/
 │   ├── resources/
-│   ├── runtime/
 │   ├── skills/
 │   └── tools/
 ├── integration/
@@ -43,6 +42,7 @@ tests/
 - 真正跨包、端到端或无法合理归入单一主要模块的测试放入 `tests/integration/`。
 - `tests/helpers/` 只放被多个测试模块复用、没有跨测试共享可变状态的测试基建。
 - 根目录只保留全局 `conftest.py` 以及确有全局意义的测试基础文件；迁移结束后不保留按历史阶段命名的平铺测试文件。
+- `tests/core/runtime/` 最终没有建立：阶段 2 判定原 runtime 测试的主要被测行为全部落在 app runtime/runner 或 core orchestration，不为凑目录名强行迁入（理由见阶段 2 记录）。本树按实际落地结果列出。
 
 ## 迁移范围
 
@@ -613,7 +613,7 @@ tests/
 - `tests/integration/test_layer_boundaries.py` 顶部注释原文是「部分测试会 chdir 进临时目录且不恢复」，在本阶段后失真，改写为「收集顺序不该决定这个断言能否成立」。`REPO_ROOT` 由 `__file__` 推导的实现**保留不动**：它对将来任何收集顺序变化免疫，比依赖「没人再泄漏 cwd」更可靠。
 - `tests/tui/conftest.py` 删除失效 skip 条目 `test_ctrl_c_signals_interrupt_and_clears_line`（阶段 4B 记录的待处理项，对应测试早已改名）。删除后重新逐名验证：名单剩余 16 个名字全部命中真实测试函数。
 - 文档收尾：`doc/v2_current_structure.md` 的 `tests/` 树删掉阶段 11 已移走的 `llm_helpers.py` 一行，`helpers/` 行补注「含 `llm_messages.py`」，并新增 `playground/` 行；该文档其余部分复核后与源码一致，未改。对 `austere/`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`doc/*.md`（排除本台账与 `doc/reduce_approval/`、`doc/provider_adapters_multimodal/` 两份历史记录）做全量 `tests/...py` 引用可解析性扫描：11 条引用全部命中真实文件，2 条报警经核实是英文散文（`austere/tui/input_app.py` 的 "in tests/headless"、`doc/agent_reference.md` 的 "project tests/builds"），不是路径。
-- 最终结构自检：`tests/` 顶层只有 `__init__.py`、`conftest.py` 与 6 个目录；13 个测试子目录全部有 `__init__.py`；无 800 行以上测试文件；全仓 3 个 `conftest.py`；无 `m0`/`m1`/`_v2`/`phase` 等历史阶段命名文件；无临时脚本、manifest 或调试文件残留（等价性脚本与 cwd 探针全部写在 `/tmp` 下，跑完即删）。
+- 最终结构自检：`tests/` 顶层只有 `__init__.py`、`conftest.py` 与 7 个目录（`api`/`app`/`core`/`helpers`/`integration`/`playground`/`tui`）；连同 `core/` 下的 10 个模块目录在内，17 个子目录全部有 `__init__.py`；无 800 行以上测试文件；全仓 3 个 `conftest.py`；无 `m0`/`m1`/`_v2`/`phase` 等历史阶段命名文件；无临时脚本、manifest 或调试文件残留（等价性脚本与 cwd 探针全部写在 `/tmp` 下，跑完即删）。
 - 独立验证：9 个新 TUI 文件均单独收集和执行通过——9 / 5 / 12 / 21 / 3 / 5 / 6 / 11 / 12，合计 84 项；重命名后的 `test_filesystem_toolset.py` 单独执行 `2 passed`。
 - 联合验证：`tests/tui` `576 passed, 3 skipped`；`tests/core/tools` + `tests/integration` `733 passed`；阶段 10B 那条失败复现路径（git 文件排在 integration 之前的同一次会话）`64 passed`。
 - 全仓验证：`2306 passed, 3 skipped`，共收集 2309 项。

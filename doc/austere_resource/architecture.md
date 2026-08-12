@@ -27,6 +27,10 @@ v1 已实现并硬化的范围：
 - `austere://tool-output/<basename>` 和 `austere://tool-output/`。
 - `austere://memory/`、`austere://memory/global/...` 和
   `austere://memory/projects/<project_id>/...` 的 Markdown file-like 资源。
+- `austere://plans/<name>.md` 与 `austere://subagent/<task-id>.md` 两个 run-scoped
+  只读命名空间：前者是 plan mode 的命名计划文件（唯一写入口是
+  `write_plan`/`update_plan`），后者是探索子 agent 的答案文件（由
+  `SubagentOutputStore` 写入，同步与后台派生共用同一份规范文本）。
 - 新输出文件名使用短格式 `<tool>-output-<digest12>.txt`，例如 `bash-output-b49184e50d02.txt`。
 - first-party local filesystem 工具支持按 capability 读取、搜索、列出和查询 metadata。
 - 写类 filesystem 工具拒绝 `tool-output` URI。
@@ -57,6 +61,7 @@ austere://<namespace>/<resource-id>
 austere://tool-output/<filename>
 austere://memory/<path>
 austere://plans/<name>.md
+austere://subagent/<task-id>.md
 ```
 
 语义：
@@ -75,6 +80,7 @@ Namespace：
 | `tool-output` | current run | read-only | 当前 run 的工具输出产物 |
 | `memory` | global/user + project | read/write `.md` | 全局和项目 Markdown 记忆 |
 | `plans` | current run | read-only | plan mode 的命名计划文件（唯一写入口是 `write_plan`/`update_plan`，handler 只读） |
+| `subagent` | current run | read-only | 探索子 agent 的答案文件（唯一写入口是 `SubagentOutputStore`，handler 只读；`/rollback` 的工具输出清理刻意跳过本命名空间） |
 | `artifact` | current run | system-write/read | run 内 artifact |
 | `object` | content-addressed | read-only | content-addressed object store |
 

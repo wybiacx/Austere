@@ -75,7 +75,7 @@ plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子�
 `austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
 
 - `catalog.py` 保存 ROLE、compact、planner、repair 等 prompt 文本。
-- `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
+- `profiles.py` 定义 `react`、`compact`、`planner`、`explorer` 四类 profile，每个 profile 由有序 `PromptLayer` 组成。`explorer` 是探索子 agent runtime 的常驻 profile（由 `prompt_profile` 一次选定、会话内不切换），不是主会话的模式。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
 `ContextWindow` 仍然是 provider 调用边界，包含 `llm_messages`、`llm_tools`、`estimated_tokens` 和 `truncation_report`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
@@ -216,13 +216,14 @@ filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provi
 
 ## First-party Providers
 
-Austere 默认使用内建 first-party provider，不启动本地 MCP server。默认 safe provider 只注册：
+Austere 默认使用内建 first-party provider，不启动本地 MCP server。默认 web provider 注册：
 
 ```text
 web_search
+web_fetch
 ```
 
-`web_search` 用于显式联网搜索，标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
+`web_search` 用于显式联网搜索，`web_fetch` 抓取单个 HTTP(S) URL 并转成 Markdown，两者都标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
 
 大型工具输出由 provider 在 `ToolDefinition.output_handling.persistence`
 （`OutputPersistenceKind`，默认 `INLINE`）中声明：shell 前台输出与全部五个

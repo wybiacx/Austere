@@ -56,9 +56,11 @@ runs paused at normal nodes).
 ## Prompt And Instructions
 
 `austere.core.prompts` stores the static prompt catalog, profiles, and assembler
-that renders profile layers into provider-neutral `LLMMessage`s. Three profiles
-exist: `react`, `compact`, and `planner`, each composed of ordered
-`PromptLayer`s.
+that renders profile layers into provider-neutral `LLMMessage`s. Four profiles
+exist: `react`, `compact`, `planner`, and `explorer` — the resident profile of
+exploration subagent runtimes, selected once by `prompt_profile` and never
+switched within a session (see "Tools / MCP Details") — each composed of
+ordered `PromptLayer`s.
 
 `austere.core.instructions` normalizes runtime environment and project context
 into `PromptLayer`s via `InstructionSource` / `InstructionBundle`. Default
@@ -623,8 +625,8 @@ The tools package is split by responsibility:
 - `austere.core.tools.providers`: local/composite/MCP provider adapters, plus
   `FilteredToolProvider` + `ToolSelection` for listing-layer tool subsetting.
 - `austere.core.tools.implementations`: first-party concrete toolsets
-  (`filesystem`, `shell`, `git`, `web`, `user_question`, `tasks`, `builtins`,
-  `shared`).
+  (`filesystem`, `shell`, `git`, `web`, `user_question`, `tasks`, `plan_mode`,
+  `subagent`, `builtins`, `shared`).
 - `austere.core.tools.assembly`: first-party provider composition.
 
 The `ask_user_question` tool is also always available as a first-party user-input

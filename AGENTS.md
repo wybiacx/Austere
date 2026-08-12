@@ -123,8 +123,9 @@ austere/tui/    # terminal adapter and renderers
   projection; `provider_metadata` is provider protocol data and IS projected.
 - The `explore` tool spawns a read-only exploration subagent (full headless
   runtime, SAFE/READS_FS surface, no human channel, resident `explorer`
-  prompt profile with an environment+AGENTS.md-only instruction band — no
-  memory, skills, or task tools); its
+  prompt profile over an environment+AGENTS.md instruction bundle plus only
+  the read/git guidance its own listing implies — no memory, skills, or task
+  tools); its
   executor is injected app→core via `FirstPartyToolConfig.subagent_executor`,
   nesting is capped structurally (sub-runtimes get `subagent_tool=False`),
   and failure/timeout must flow back as partial results, never a bare raise.
