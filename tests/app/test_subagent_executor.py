@@ -109,6 +109,65 @@ class _SlowLLM:
         self.closed += 1
 
 
+class _AbsorbsCancelLLM:
+    """Swallows the deadline cancellation and finishes normally — the path
+    wait_for silently reported as 'completed' (then downgraded to partial)."""
+
+    def __init__(self):
+        self.closed = 0
+
+    async def generate_stream(self, messages, tools=None):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            pass
+        yield StreamChunk(delta_type="text", text="absorbed partial conclusions")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    async def close(self):
+        self.closed += 1
+
+
+class _RaisesOnCancelLLM:
+    """Replaces the deadline cancellation mid-unwind — the path where the
+    RuntimeError fell into wait_for's partial arm and misreported the status."""
+
+    def __init__(self):
+        self.closed = 0
+
+    async def generate_stream(self, messages, tools=None):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            raise RuntimeError("connection reset during unwind") from None
+        yield StreamChunk(delta_type="text", text="unreachable")
+
+    async def close(self):
+        self.closed += 1
+
+
+class _LoopsUntilReminderLLM:
+    """Keeps exploring until a budget reminder arrives, then wraps up."""
+
+    def __init__(self):
+        self.seen_text = ""
+
+    async def generate_stream(self, messages, tools=None):
+        self.seen_text = "\n".join(str(getattr(m, "content", m)) for m in messages)
+        if "<runtime-reminder>" in self.seen_text and "Budget notice" in self.seen_text:
+            yield StreamChunk(delta_type="text", text="wind-down: pyproject.toml:1 project metadata")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+            return
+        yield StreamChunk(
+            delta_type="tool_call",
+            tool_index=0,
+            tool_id="call-loop",
+            tool_name="read_file",
+            tool_args=json.dumps({"file_path": "pyproject.toml"}),
+        )
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
 @pytest.mark.asyncio
 async def test_executor_success_end_to_end(monkeypatch, tmp_path):
     llm = _ReadThenAnswerLLM()
@@ -214,9 +273,12 @@ async def test_executor_runaway_loop_is_bounded_by_timeout(monkeypatch, tmp_path
     # With no spawn-specific step cap, the wall clock is the ONLY thing that
     # stops a sub-run stuck in a tool loop — and what it explored before the
     # kill still flows back. The window is deliberately loose: on a loaded
-    # machine a tight one has been observed reporting "partial" instead
-    # (issues/012 § 墙钟取消的 status 语义). The step budget's own contract is
-    # covered deterministically by the sibling knob test, not here.
+    # machine the first cancellable point can be slow to reach. The old
+    # misclassification this file was bitten by (a cancellation absorbed
+    # mid-unwind reporting "partial", issues/012 § 墙钟取消的 status 语义) is
+    # now pinned by expired()-based classification and the dedicated
+    # _AbsorbsCancelLLM/_RaisesOnCancelLLM tests below. The step budget's own
+    # contract is covered deterministically by the sibling knob test.
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _NeverFinishesLLM()))
     settings_path = tmp_path / "setting.json"
     settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 2}}), encoding="utf-8")
@@ -267,10 +329,14 @@ async def test_executor_inherits_generic_max_steps_knob_and_refluxes_partial(mon
     assert "max_auto_steps" in outcome.failure_reason
     assert outcome.explored
     assert outcome.steps > 0
+    # The reflux carries only a delivered final message — deliberately no
+    # salvage of mid-run narration. A run that never wrote one comes back
+    # empty, and the reflux renders "(no draft answer was produced)".
+    assert outcome.answer == ""
 
 
 @pytest.mark.asyncio
-async def test_executor_timeout_returns_partial(monkeypatch, tmp_path):
+async def test_executor_timeout_returns_timeout(monkeypatch, tmp_path):
     llm = _SlowLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
     settings_path = tmp_path / "setting.json"
@@ -283,6 +349,67 @@ async def test_executor_timeout_returns_partial(monkeypatch, tmp_path):
     assert outcome.status == "timeout"
     assert outcome.failure_reason == "wall-clock limit 0.2s"
     assert llm.closed == 1  # finally closed the sub-runtime
+
+
+@pytest.mark.asyncio
+async def test_timeout_swallowed_cancellation_still_reports_timeout(monkeypatch, tmp_path):
+    # The deadline's expired() flag classifies the outcome even when the
+    # sub-run absorbs the cancellation and returns normally. Deliberate
+    # semantics, not a bug: an answer that overran the wall clock is STILL a
+    # timeout — the label stays honest and the answer still flows back.
+    llm = _AbsorbsCancelLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
+    settings = load_settings(settings_path)
+
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    outcome = await execute(_request())
+
+    assert outcome.status == "timeout"
+    assert outcome.failure_reason == "wall-clock limit 0.2s"
+    assert outcome.answer == "absorbed partial conclusions"
+    assert llm.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_timeout_exception_replacement_still_reports_timeout(monkeypatch, tmp_path):
+    # If unwinding replaces the deadline's CancelledError (here: an except
+    # arm raising RuntimeError), the exception reaches the executor's
+    # RuntimeError arm — expired() must classify it as a timeout, and the
+    # failure reason must be the wall clock's, not the impostor's.
+    llm = _RaisesOnCancelLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
+    settings = load_settings(settings_path)
+
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    outcome = await execute(_request())
+
+    assert outcome.status == "timeout"
+    assert outcome.failure_reason == "wall-clock limit 0.2s"
+    assert llm.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_budget_reminder_drives_wind_down_end_to_end(monkeypatch, tmp_path):
+    # Deterministic firing: the provider reads the tier-1 threshold through
+    # the module global AT CALL TIME (pinned by a comment in subagent.py), so
+    # zeroing it makes the very first tool batch trigger the wind-down
+    # reminder — no real waiting, no flaky wall-clock coupling.
+    monkeypatch.setattr("austere.app.subagent._BUDGET_TIER1_FRACTION", 0.0)
+    llm = _LoopsUntilReminderLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(tmp_path)])
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    outcome = await execute(_request())
+
+    assert "<runtime-reminder>" in llm.seen_text
+    assert "Budget notice" in llm.seen_text
+    assert outcome.status == "completed"
+    assert outcome.answer == "wind-down: pyproject.toml:1 project metadata"
 
 
 @pytest.mark.asyncio

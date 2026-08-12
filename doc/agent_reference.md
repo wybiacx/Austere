@@ -480,8 +480,19 @@ is never registered there). Model/budget overrides live in the setting.json
 1200s, `max_concurrent` 8). There is no spawn-specific step cap — the wall
 clock is the only spawn-level budget, and sub-runs inherit the generic
 `max_steps` runtime knob resolved for their own provider/model (unset by
-default). Both bounds are hard kills with no wind-down; see
-`issues/012-subagent-budget-wind-down.md`.
+default). Both bounds are still hard kills, but no longer blind ones
+(`issues/012-subagent-budget-wind-down.md`): a per-spawn budget reminder
+provider (`build_subagent_budget_reminder_provider`) injects two escalating
+one-shot runtime reminders — wind down at 75% of the wall clock, 75% of the
+context compaction line, or the first compaction/eviction; finalize at 90%
+wall clock or repeated (two or more) compaction/eviction events, the
+runaway-exploration signature. The reflux carries only the run's final
+message — deliberately no salvage of mid-run narration: a sub-run that never
+wrote a final message comes back with "(no draft answer was produced)", and
+the reminders exist to keep it from getting there. Timeout classification
+uses `asyncio.timeout()` + `expired()`, so a cancellation absorbed or
+replaced during unwinding still reports `timeout`, never a mislabeled
+`partial`.
 `task_summary` is a required display label in the user's language and never
 reaches the subagent (only `task` + `expected_output` do): it is the spawn's
 name on every human-facing surface — the live tail head, the pinned SubAgent

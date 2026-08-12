@@ -32,9 +32,16 @@ from pathlib import Path
 
 from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.settings_file import Settings
+from austere.core.context.history_store import HistoryItemKind
+from austere.core.context.runtime_reminders import (
+    RuntimeReminder,
+    ToolReminderProvider,
+    sanitize_reminder_value,
+)
 from austere.core.runtime.event import Event
 from austere.core.runtime.interrupts import InterruptStateKey
-from austere.core.runtime.step import Usage
+from austere.core.runtime.step import Step, Usage
+from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_NAME,
@@ -52,7 +59,11 @@ _LOG = logging.getLogger(__name__)
 # a poor cost proxy — one 200-step run measured 5M tokens in 3m15s, so the
 # step cap always fired first and the timeout never applied. Sub-runs now
 # inherit the generic max_steps runtime knob like any other runtime (unset by
-# default). Hitting either bound is still a hard kill with no wind-down; see
+# default). Hitting a bound is still a hard kill, but no longer a blind one:
+# budget reminders (build_subagent_budget_reminder_provider) tell the model
+# to wind down before the wall. The reflux carries only the run's final
+# message — deliberately no salvage of mid-run narration, which real runs
+# showed to be noise wearing a "findings" label; see
 # issues/012-subagent-budget-wind-down.md.
 DEFAULT_SUBAGENT_TIMEOUT_SECONDS = 1200.0
 DEFAULT_SUBAGENT_MAX_CONCURRENT = 8
@@ -92,6 +103,16 @@ SUBAGENT_TOOL_SELECTION = ToolSelection(
 
 _EXPLORED_LINE_LIMIT = 100
 _EXPLORED_MAX_LINES = 20
+
+# Soft budget wind-down thresholds (issues/012). Constants by design, not
+# settings: nobody can pick them better per-run than these defaults. The
+# provider reads them through the module globals at call time — tests
+# monkeypatch them for deterministic firing, so never capture them into a
+# closure or default argument at build time.
+_BUDGET_TIER1_FRACTION = 0.75
+_BUDGET_TIER2_WALL_FRACTION = 0.90
+_BUDGET_TIER1_NAME = "subagent_budget_wind_down"
+_BUDGET_TIER2_NAME = "subagent_budget_finalize"
 
 
 def build_subagent_spawn_executor(
@@ -164,27 +185,55 @@ def build_subagent_spawn_executor(
         )
         try:
             await runtime.start(approval_callback=DENY_USER_INTERACTION_PORT.request_tool_approval)
+            # The reminder's wall clock must share its anchor with the
+            # enforcement clock (the asyncio.timeout below), so it starts
+            # here — after runtime build/start — not at `started`, which
+            # anchors the spawn's total-cost duration instead.
+            runtime.register_tool_reminder_provider(
+                build_subagent_budget_reminder_provider(
+                    runtime, started=time.monotonic(), timeout_seconds=timeout_seconds
+                )
+            )
             status: str = "completed"
             failure = ""
+            timeout_failure = f"wall-clock limit {timeout_seconds:g}s"
+            timeout_cm: asyncio.Timeout | None = None
+
+            # expired() is the explicit "the deadline cancelled it" flag:
+            # classification must not depend on the CancelledError surviving
+            # the unwind (a finally that raises replaces it; a swallowed
+            # cancel returns normally — both misreported as "partial" under
+            # wait_for). Like wait_for, asyncio.timeout cancels only once, so
+            # this fixes the timeout's classification, not its enforcement
+            # against a sub-run that absorbs the cancel and keeps running.
+            def _expired() -> bool:
+                return timeout_cm is not None and timeout_cm.expired()
+
             try:
-                await asyncio.wait_for(
-                    run_react(runtime, request, on_event),
-                    timeout=timeout_seconds,
-                )
+                async with asyncio.timeout(timeout_seconds) as timeout_cm:
+                    await run_react(runtime, request, on_event)
+                if _expired():
+                    status, failure = "timeout", timeout_failure
             except TimeoutError:
-                # wait_for cancels the sub-run, whose runners record a
-                # misleading "canceled" CANCEL_REASON — override with ours.
-                status, failure = "timeout", f"wall-clock limit {timeout_seconds:g}s"
+                # The cancelled sub-run's runners record a misleading
+                # "canceled" CANCEL_REASON — override with ours.
+                status, failure = "timeout", timeout_failure
             except (KeyboardInterrupt, asyncio.CancelledError):
                 # Parent stop/shutdown: must propagate before the broad
                 # Exception arms; finally still closes the runtime.
                 raise
             except RuntimeError as exc:
-                status = "partial"
-                reason = runtime.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
-                failure = str(reason or exc)
+                if _expired():
+                    status, failure = "timeout", timeout_failure
+                else:
+                    status = "partial"
+                    reason = runtime.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
+                    failure = str(reason or exc)
             except Exception as exc:
-                status, failure = "partial", f"{type(exc).__name__}: {exc}"
+                if _expired():
+                    status, failure = "timeout", timeout_failure
+                else:
+                    status, failure = "partial", f"{type(exc).__name__}: {exc}"
             return _outcome_from_run(runtime, status=status, failure=failure, started=started)
         finally:
             try:
@@ -203,6 +252,155 @@ def build_subagent_spawn_executor(
         )
 
     return execute
+
+
+def build_subagent_budget_reminder_provider(
+    runtime,
+    *,
+    started: float,
+    timeout_seconds: float,
+) -> ToolReminderProvider:
+    """Budget wind-down reminders for one spawn (issues/012).
+
+    The sub-run's only spawn-level budget is the wall clock, and its working
+    context is bounded by the compaction line — but the model can see
+    neither, so it explores full-tilt until the kill. Two escalating
+    one-shot reminders supply the missing signal:
+
+    - tier 1 (wind down): either clock crossed ``_BUDGET_TIER1_FRACTION`` —
+      75% of the wall clock or of the context compaction line — or the
+      context hit the line once (first eviction/compaction). One pressure
+      event is routine, not terminal: eviction is the zero-LLM-cost first
+      response and drops the level back to its watermark, so the run can
+      keep working — it just needs to start consolidating. Water marks
+      above the compaction line are deliberately not used: enforcement
+      fires in the same gate step that crosses the line, so a post-batch
+      reading can never show the crossing, and a single large tool batch
+      can jump the whole band below it — the event covers both layouts.
+    - tier 2 (finalize): the wall clock crossed
+      ``_BUDGET_TIER2_WALL_FRACTION``, or the context hit its compaction
+      line REPEATEDLY (two or more hits, counted by cycle — see
+      ``_context_pressure_count``). Refilling the window faster than
+      concluding is the runaway-exploration signature, and every further
+      cycle loses more raw material; only then is "produce the final answer
+      now" the right instruction — context pressure alone never hard-kills
+      a run, the wall clock does.
+
+    The engine calls the provider once per observation of a batch (after the
+    WHOLE batch lands), so the fired-set doubles as batch dedup. Budget
+    attributes are read at call time on purpose: ``runtime.start()`` clamps
+    ``token_budget`` to the model's context window, and the threshold
+    globals are monkeypatched by tests — neither works if this closure
+    snapshots values at build time.
+    """
+    fired: set[str] = set()
+
+    def provider(observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+        if _BUDGET_TIER2_NAME in fired:
+            return ()
+        wall_fraction = 0.0
+        if timeout_seconds > 0:
+            wall_fraction = (time.monotonic() - started) / timeout_seconds
+        wall_cause = f"about {int(wall_fraction * 100)}% of the {timeout_seconds:g}s wall-clock limit is used"
+        pressure_events = _context_pressure_count(runtime.run)
+        if wall_fraction >= _BUDGET_TIER2_WALL_FRACTION or pressure_events >= 2:
+            # Tier 2 marks tier 1 as spent too: a "start converging" notice
+            # arriving after "produce the final answer now" is stale noise.
+            fired.update((_BUDGET_TIER1_NAME, _BUDGET_TIER2_NAME))
+            trigger = (
+                wall_cause
+                if wall_fraction >= _BUDGET_TIER2_WALL_FRACTION
+                else (
+                    "your working context has hit its compaction line repeatedly — "
+                    "raw material is being lost faster than you conclude"
+                )
+            )
+            return (_budget_finalize_reminder(sanitize_reminder_value(trigger)),)
+        if _BUDGET_TIER1_NAME in fired:
+            return ()
+        context_fraction = 0.0
+        compact_line = int(runtime.token_budget * runtime.compact_threshold)
+        if compact_line > 0:
+            estimated = _latest_context_tokens(runtime.run.state.steps)
+            if estimated > 0:
+                context_fraction = estimated / compact_line
+        causes = []
+        if wall_fraction >= _BUDGET_TIER1_FRACTION:
+            causes.append(wall_cause)
+        if context_fraction >= _BUDGET_TIER1_FRACTION:
+            causes.append(f"your working context is at about {int(context_fraction * 100)}% of its compaction line")
+        elif pressure_events > 0:
+            # Post-eviction the level reads back around its watermark, so the
+            # water-mark cause misses exactly the runs that already hit the
+            # line once; the event is the honest signal for those.
+            causes.append("your working context hit its compaction line once — older tool output is being dropped")
+        if not causes:
+            return ()
+        fired.add(_BUDGET_TIER1_NAME)
+        return (_budget_wind_down_reminder(sanitize_reminder_value(" and ".join(causes))),)
+
+    return provider
+
+
+def _latest_context_tokens(steps: Sequence[Step]) -> int:
+    # Parity with app.views._latest_context_step (deliberately not imported:
+    # that is the slash-command view layer). gate/llm steps carry the
+    # projected ContextWindow the model actually saw; a compact step's inputs
+    # are the flat transcript and must never be read as a water level.
+    for step in reversed(steps):
+        if step.node_id in ("gate", "llm"):
+            return step.inputs.estimated_tokens
+    return 0
+
+
+def _context_pressure_count(run) -> int:
+    # Counts compaction-line HITS, not durable items: a single hit whose
+    # eviction did not save enough lands BOTH an EVICTION (from the gate
+    # step) and a SUMMARY (from the compact step), and those two are
+    # strictly adjacent in history — the gate's _persist_result appends
+    # exactly the eviction marker, the compact step's first append is the
+    # summary, and no other writer runs in between. So: every EVICTION is a
+    # hit; a SUMMARY is a hit only when it does NOT immediately follow an
+    # EVICTION (full compaction with nothing evictable). A second EVICTION
+    # after a summary (the gate's compact_no_progress pass) is separated by
+    # the post-summary reminders and counts as a fresh hit — a context the
+    # summary itself could not shrink is the heaviest pressure there is.
+    # Caps at 2: the provider only distinguishes "once" from "repeatedly".
+    count = 0
+    previous_kind: HistoryItemKind | None = None
+    for item in run.history.items():
+        if item.kind == HistoryItemKind.EVICTION:
+            count += 1
+        elif item.kind == HistoryItemKind.SUMMARY and previous_kind != HistoryItemKind.EVICTION:
+            count += 1
+        if count >= 2:
+            return count
+        previous_kind = item.kind
+    return count
+
+
+def _budget_wind_down_reminder(trigger: str) -> RuntimeReminder:
+    return RuntimeReminder(
+        name=_BUDGET_TIER1_NAME,
+        content=(
+            f"Budget notice: {trigger}. Start converging now: consolidate "
+            "confirmed findings, stop opening new exploration threads, and "
+            "be ready to deliver your final answer before the budget runs "
+            "out — only a delivered final message flows back."
+        ),
+    )
+
+
+def _budget_finalize_reminder(trigger: str) -> RuntimeReminder:
+    return RuntimeReminder(
+        name=_BUDGET_TIER2_NAME,
+        content=(
+            f"Budget critical: {trigger}. Stop exploring. Your next message "
+            "must be the final answer in the exact shape the OUTPUT CONTRACT "
+            "demands, built only from what you already confirmed; list "
+            'anything unverified under "Open questions".'
+        ),
+    )
 
 
 def _outcome_from_run(runtime, *, status: str, failure: str, started: float) -> SubagentOutcome:

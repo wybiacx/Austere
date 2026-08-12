@@ -103,6 +103,13 @@ async def test_gate_insufficient_eviction_compacts_on_evicted_transcript():
     assert "[tool result evicted from context]" in transcript
     assert BIG_TEXT not in transcript
     assert len(list(run.history.items(kind=HistoryItemKind.SUMMARY))) == 1
+    # 相邻性是跨层承重契约:gate 步只落这条 EVICTION,compact 步的第一笔
+    # 就是 SUMMARY,中间没有其他写入方。app.subagent 的预算提醒 provider
+    # (_context_pressure_count)靠这个相邻把"淘汰不足→全量压缩"识别为
+    # 同一次撞线;在两者之间插入任何条目都会让首次撞线被误判成 repeated。
+    items = list(run.history.items())
+    eviction_index = next(i for i, item in enumerate(items) if item.kind == HistoryItemKind.EVICTION)
+    assert items[eviction_index + 1].kind == HistoryItemKind.SUMMARY
 
 
 @pytest.mark.asyncio
