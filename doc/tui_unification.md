@@ -369,7 +369,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 阶段 | 范围 | 类别 | 状态 | 完成条件摘要 |
 |---:|---|---|---|---|
 | 0 | 问题盘点、目标分层、设计不变量与本台账 | 设施 | 已完成 | 问题条目、目标结构、不变量和记录模板明确 |
-| 1 | 渲染快照基线设施：覆盖 transcript 块、slash 屏、审批面板、live region、markdown 的固定场景集 | 设施 | 待开始 | 场景集可复现生成快照，全套与 Ruff 通过 |
+| 1 | 渲染快照基线设施：覆盖 transcript 块、slash 屏、审批面板、live region、markdown 的固定场景集 | 设施 | 已完成 | 场景集可复现生成快照，全套与 Ruff 通过 |
 | 2 | 死代码与死样式清零（C12、T9 的零消费者部分） | 纯重构 | 待开始 | 快照零差异；清单内符号全仓零引用 |
 | 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 待开始 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
 | 3 | 文本原语收敛：截断、省略号、时长、分隔符（T1–T4），并为 locale 分支预留形参 | 外观变更 | 待开始 | 5 份截断→1 份、4 种时长→单一策略；格式化器签名可接 locale；差异逐条对应 |
@@ -487,6 +487,113 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：进入计划模式，制定阶段 1 的场景清单、快照存储形式（ANSI 原文还是归一化
   文本）、生成与比对方式，以及它与现有 `tests/tui/conftest.py` fixture 的关系。场景集
   需要额外覆盖计数短语的单数/复数分支与时态分支，否则阶段 9B 的差异无法逐条对应。
+
+### 阶段 1：渲染快照基线设施
+
+- 日期：2026-08-13。
+- 状态：已完成。
+- 类别：设施。
+- 范围：新增 `tests/helpers/tui_snapshot/` 包（场景注册表、钉扎 harness、生成
+  CLI、8 个场景族共 153 个场景）与 meta-test `tests/tui/test_snapshot_facility.py`。
+  明确不做：不改 `austere/` 任何源码（包括「顺手」把 `_format_time` 改成可注入、
+  把 `_last_done_word` 纳入 reset、修 `1 tools` 复数错——现状如实入快照）；不清
+  死代码（阶段 2）；不动 `tests/tui/conftest.py` 现有 fixture；不引入第三方快照
+  库（pytest 插件面保持 pytest + pytest-asyncio）；不提交任何快照产物。
+- 执行基线：提交 `a924c3f8`，分支 `feat/sub_agent`，开始时工作区干净。产品源文件
+  零修改（`austere/tui/` 仍为 15 文件 10790 行）。快照基线生成命令
+  `uv run python -m tests.helpers.tui_snapshot --out DIR`，153 场景 303 产物 +
+  manifest.json。pytest items：`tests/tui` 690 → 695，全仓 2562 → 2567（+5 条
+  meta-test）。
+- 依赖决策：不依赖 D1–D14 的任何待裁决条目。计划期裁决了四个设施内决策并已
+  实施：① 存储形式——console 场景同一次渲染双导出（`.txt` 纯文本供定位、
+  `.ansi` truecolor 保真，阶段 4–7 的颜色/字形回归靠后者），prompt_toolkit 面
+  序列化为带样式的归一化 fragment 文本（`.fragments` + `.txt`），选择菜单/向导
+  取写屏栅格；② 生成与比对——场景集是代码入库、快照是产物不入库，阶段工作流
+  为基线 commit 生成 → 改动后生成 → `diff -r`；`diff -r` 是验收命令本身，所以
+  manifest 只含与源码版本无关的运行数据（场景数、几何、库版本、平台），刻意
+  不含时间戳、临时路径与 git 状态——commit/dirty 跨阶段必变，写进产物会让
+  「快照零差异」永不成立，它们只随 CLI stdout 输出、由操作者记入台账；
+  ③ 与 conftest 并行不改动，harness 自带 `pinned_tui_environment()`
+  （unittest.mock，不依赖 pytest）；④ 8 项确定性钉扎清单（console 几何与
+  truecolor、随机词桩、冻结时钟、TZ=UTC、临时 cwd/HOME、payload 时长纪律、
+  InMemoryHistory、每场景全量 reset + 非 tty stdin 桩）。
+- 修改文件：新增 `tests/helpers/tui_snapshot/`（`registry.py` 67、`harness.py`
+  256、`__init__.py` 37、`__main__.py` 121；`scenarios/` 下 `transcript.py` 607、
+  `tools.py` 390、`live.py` 251、`approval.py` 237、`screens.py` 219、
+  `replay.py` 149、`sheets.py` 110、`markdown.py` 68、`_common.py` 29、
+  `__init__.py` 18）；新增 `tests/tui/test_snapshot_facility.py` 82；修改本台账。
+  无删除、无移动。行数为提交前评审修复（见「已处理问题」）之后的终值。
+- 消除的问题条目：无（设施阶段不消除盘点条目）。相反，多个条目的现状被显式固化
+  进基线以便后续阶段对照：T1 双省略号与 T2 截断差异（`sheets/ellipsis-and-clip`）、
+  T3 四种时长格式（`sheets/duration-formats`）、T10/T11 计数与时态矩阵
+  （`sheets/counting-tense-matrix` 等，含 `1 tools` 现状）、C11 markdown 压平现状
+  （`markdown/headings-h1-h6`、`emphasis-and-links`）、I6 轮换词（钉扎为确定序列
+  后仍可见轮换行为，`transcript/turn-marker-variants`）。
+- 建立的不变量：无新增设计不变量；建立的是后续全部阶段的验收手段。设施自身由
+  meta-test 守恒：场景 key 唯一；`events._HANDLERS` 的每个 EventKind 被覆盖
+  （新增 handler 即红）；`tool_renderers._REGISTRY` 与 fixtures 表严格相等
+  （新增 renderer 必须补 canonical fixture）；7 张原语对照表在位；同进程连跑
+  两遍逐字节一致。
+- 快照结果：设施类，基线自比对零差异——同一 commit 连续两次 CLI 生成（153 场景、
+  303 产物 + manifest）`diff -r` 零差异；meta-test 进程内双跑逐字节一致。场景
+  分布：tools 56（42 个注册表驱动 + 14 专项）、transcript 31、live 19、screens
+  17、approval 11、sheets 8、markdown 6、replay 5。
+- 文件规模：最大 `scenarios/transcript.py` 607 行；全部新文件低于 800 行阈值；
+  无已拆分文件回长。
+- 测试变更：新增 `tests/tui/test_snapshot_facility.py` 5 项（key 唯一、kind 覆盖、
+  renderer fixtures 相等、原语表在位、双跑一致），POSIX-only（Windows skip，
+  与基线的平台声明一致）。既有测试零修改。
+- 验证：`uv run pytest tests/tui` → 692 passed, 3 skipped（3 条 skip 为既有
+  Windows 剪贴板条目）；`uv run pytest` → 2564 passed, 3 skipped；
+  `uv run ruff check .` → All checks passed；`uv run ruff format --check .` →
+  554 files already formatted。CLI 双次生成 `diff -r` 零差异（见「快照结果」）。
+- 边界检查：`git status` 仅两个新增测试路径，`austere/` 零改动；快照产物只写入
+  `--out` 指定目录（验证用 /tmp，已删除），仓库内无产物、无临时脚本。
+- 已处理问题：
+  - `run_scenario` 收尾顺序缺陷：先还原 console 再重置流状态，会把 display 攥着
+    的延迟 markdown 打到真实 stdout——改为先重置流状态（残余落进即将丢弃的快照
+    console）。
+  - rich 超链接 OSC-8 id 来自 `rich.style._id_generator`（导入期随机播种、进程内
+    单调递增的计数器），跨进程随机、同进程两遍不等，两头都破坏逐字节比对——钉扎
+    环境每次进入替换为全新 `count(1)`。
+  - 阶段内评审（提交前）确认四项缺陷并已修复：① manifest 内嵌 git commit/dirty
+    会让跨 commit 的 `diff -r` 永不为零、与验收协议直接冲突——git 状态移出
+    manifest、只随 stdout 输出；② console 场景若把延迟流留过捕获点，内容会从
+    快照静默消失（实测 153 场景仅一个 fragments 场景命中、无实际丢失）——harness
+    在捕获后重放 reset，console 场景一旦有残余输出立即 AssertionError；③ CLI
+    复用非空 `--out` 目录会残留已删除/改名场景的陈旧产物、让 `diff -r` 失真
+    （已复现）——改为拒绝非空目录；④ 三组重复字面量（固定 ts、计划文档、
+    sha256）收敛为单一来源（`scenarios/_common.py` 与 `harness.FIXED_TIME`）。
+- 偏差：
+  - 计划写「patch `adapter.time` / `display.time` 与两处 `random`」，实现为模块名
+    绑定级替换（SimpleNamespace 桩），刻意不碰全局 `time`/`random` 模块：approval
+    场景经 `asyncio.run` 驱动，冻结全局 `monotonic` 会挂起事件循环。
+  - 计划估计 100–140 个场景，实际 153（tools 族由注册表驱动自动生成，比逐个手写
+    覆盖更全）。
+  - 计划的向导「fragments + 栅格双份」简化为仅栅格：向导的 `get_fragments` 经
+    `get_app()` 取宽度，无 app 上下文时的回退宽度是又一个隐式变量；栅格化
+    （SizedDummyOutput + 写屏）把宽度显式钉住，一份即够。
+- 遗留风险：
+  - 场景集的覆盖上限即后续阶段「零差异」的置信上限。已知未覆盖面：交互式
+    prompt_toolkit 事件循环（键位驱动的向导中间态、菜单翻页后状态）、审批面板的
+    tty 分支（panel-in-header 路径在非 tty 桩下不可达）、`bash_output` 的取消
+    路径。这些面的回归仍由既有 `tests/tui` 行为测试守。
+  - `.ansi` 快照对 rich/pygments 版本敏感（manifest 记录版本号）；升级依赖会产生
+    大面积 ansi diff，必须作为独立变更处理并重建基线，不得混入重构阶段。
+  - `rich.style._id_generator` 是对 rich 私有符号的补丁，rich 升级可能改动其实现
+    ——meta-test 的双跑比对会立即暴露，届时调整钉扎方式。
+  - 基线 POSIX-only（展示路径分隔符依赖 `os.sep`，`events._display_path_separators`）；
+    meta-test 在 Windows skip。
+  - 覆盖守恒的 `kind:*` 标签是场景自声明的：新增 handler 时理论上可以只补标签
+    不补真场景，靠评审把关（renderer 一侧因 fixtures 表与注册表严格相等而是
+    硬约束）。插桩分发计数的彻底修法成本高于当前收益，暂不做。
+  - 跨进程确定性没有自动守门：meta-test 只做进程内双跑，`diff -r` 是手工步骤。
+    本阶段实测 `PYTHONHASHSEED=0` 与 `424242` 两个独立进程全量生成零差异，但
+    这是一次性事实——依赖升级或新增场景后应重跑双进程比对。
+- 下一阶段：阶段 2（死代码与死样式清零）。开始前在其基线 commit 现场生成一份
+  快照；C12/T9 清单内符号删除后要求快照零差异。注意 `_stream_status_text` 目前
+  被 `sheets/duration-formats` 对照表引用——若阶段 2 按 T9 删除它，该对照表行
+  属于「设施随删除同步调整」，须在阶段 2 记录中显式登记而不是留下失效引用。
 
 ### 阶段记录模板
 
