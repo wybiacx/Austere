@@ -338,6 +338,103 @@ def test_running_task_rows_are_a_pure_peek(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_user_kill_terminates_and_snapshots_the_log(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash(
+        "echo user-kill-me; sleep 30",
+        "start a background process",
+        run_in_background=True,
+    )
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+    for _ in range(100):
+        if os.path.getsize(task.log_path) > 0:
+            break
+        time.sleep(0.1)
+
+    result = background.kill_task_for_user(task_id, caller_run_id="run-user")
+
+    assert result.status == "killed"
+    assert result.command == "echo user-kill-me; sleep 30"
+    # The snapshot is taken from offset 0 — with the task dir reclaimed it is
+    # the only surviving copy of the output.
+    assert "user-kill-me" in result.log_text
+    assert task_id not in bash_server._background_tasks
+    assert not os.path.exists(task.task_dir)
+    # A user-killed task never becomes a completion notification; the caller
+    # stashes a user-kill notice instead.
+    assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_user_kill_suppresses_the_exit_notification_before_the_signal(tmp_path, monkeypatch):
+    # The exit watcher thread rings the wake doorbell the instant the SIGKILL
+    # lands, and an idle REPL's wake peek can run in the window before the
+    # kill's pop. Suppression must therefore precede the signal — a task that
+    # dies unsuppressed-but-registered would deliver a "killed by signal 9"
+    # completion notification alongside the user-kill notice.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+
+    notified_at_signal_time: list[bool] = []
+    original_terminate = bash_server._background_registry._terminate
+
+    def spying_terminate(proc):
+        notified_at_signal_time.append(task.exit_notified)
+        original_terminate(proc)
+
+    monkeypatch.setattr(bash_server._background_registry, "_terminate", spying_terminate)
+
+    result = background.kill_task_for_user(task_id, caller_run_id="run-user")
+
+    assert result.status == "killed"
+    assert notified_at_signal_time == [True]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_user_kill_leaves_an_exited_task_untouched(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("echo already-done", "start a short background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+    for _ in range(100):
+        if task.proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    assert task.proc.poll() is not None
+
+    try:
+        result = background.kill_task_for_user(task_id, caller_run_id="run-user")
+        assert result.status == "already_exited"
+        assert result.exit_code == 0
+        # Untouched: the pending completion notification flows instead of a
+        # kill notice claiming an exit that was not the user's doing.
+        assert task_id in bash_server._background_tasks
+        assert task.exit_notified is False
+        assert task_id in [entry.task_id for entry in background.pending_exit_notifications("")]
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_user_kill_requires_provable_ownership(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+
+    try:
+        assert background.kill_task_for_user(task_id, caller_run_id="run-b").status == "not_owner"
+        # Fail closed: an empty caller cannot prove ownership of anything.
+        assert background.kill_task_for_user(task_id, caller_run_id="").status == "not_owner"
+        assert task_id in bash_server._background_tasks
+    finally:
+        result = background.kill_task_for_user(task_id, caller_run_id="run-a")
+    assert result.status == "killed"
+    assert background.kill_task_for_user("does-not-exist", caller_run_id="run-a").status == "not_found"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 def test_killed_task_leaves_no_pending_notification(tmp_path):
     bash_server.configure(mode="host", workspace=[str(tmp_path)])
     started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)

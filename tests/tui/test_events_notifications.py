@@ -48,6 +48,46 @@ def test_background_task_notified_tolerates_malformed_payload(recording_console)
     assert "exit 0" in recording_console.export_text()
 
 
+def test_background_task_killed_renders_a_line_per_task(recording_console):
+    from austere.tui.theme import PALETTE
+
+    on_event_v2(
+        _event(
+            EventKind.BACKGROUND_TASK_KILLED,
+            node_id="",
+            tasks=[
+                {
+                    "kind": "shell",
+                    "task_id": "abc123def456",
+                    "label": "npm run watch",
+                    "uri": "austere://tool-output/bash-killed-abc.txt",
+                    "exit_code": -9,
+                },
+                {"kind": "subagent", "task_id": "ddddeeeeffff", "label": "map the code", "uri": ""},
+            ],
+        )
+    )
+
+    # The bullet is the loud part: a kill is a red-flavored event.
+    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
+    out = recording_console.export_text()
+    assert "Killed by user · Bash · npm run watch" in out
+    # Scrollback content wraps rather than clipping, so the URI survives even
+    # when the line folds; assert the pieces independently of the fold point.
+    assert "output saved at" in out
+    assert "austere://tool-output/bash-killed-abc.txt" in out
+    assert "Killed by user · Explore · map the code" in out
+    # No URI on the subagent line — nothing was preserved to point at.
+    assert "Explore · map the code · output saved" not in out
+
+
+def test_background_task_killed_tolerates_malformed_payload(recording_console):
+    on_event_v2(_event(EventKind.BACKGROUND_TASK_KILLED, node_id="", tasks="nope"))
+    on_event_v2(Event(run_id="r", step_id="", node_id="", kind=EventKind.BACKGROUND_TASK_KILLED, payload={}))
+    out = recording_console.export_text()
+    assert out.count("background task killed by user") == 2
+
+
 def test_subagent_task_notified_renders_completion_blocks(recording_console):
     from austere.tui.theme import PALETTE
 

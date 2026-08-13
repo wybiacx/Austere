@@ -15,6 +15,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from austere.app.runtime.shared import _approved_file_from_result
+from austere.app.runtime.task_control import UserKillNotice
 from austere.core.context import (
     ReminderDisplayEvent,
     RuntimeReminder,
@@ -67,6 +68,7 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
     # tool batch that was running when the task finished.
     rt.register_tool_reminder_provider(partial(background_completion_tool_reminders, rt))
     rt.register_tool_reminder_provider(partial(subagent_completion_tool_reminders, rt))
+    rt.register_tool_reminder_provider(partial(user_kill_tool_reminders, rt))
     # Task snapshot refresh behind an approved plan exit (no-op via dedup
     # unless a plan-mode compaction dropped the previous snapshot).
     rt.register_tool_reminder_provider(partial(plan_exit_task_reminders, rt))
@@ -80,6 +82,7 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
     # "why the world changed" reads before "what remains to do".
     rt.register_runtime_reminder_provider(partial(background_completion_reminders, rt))
     rt.register_runtime_reminder_provider(partial(subagent_completion_reminders, rt))
+    rt.register_runtime_reminder_provider(partial(user_kill_reminders, rt))
     rt.register_runtime_reminder_provider(partial(task_reminders, rt))
     # The task snapshot is a regenerable projection (carry=False):
     # compaction drops the stale copy and this regenerates a fresh one
@@ -349,6 +352,100 @@ def build_subagent_completion_reminder(
             content=content,
             display_event=ReminderDisplayEvent(
                 kind=EventKind.SUBAGENT_TASK_NOTIFIED.value,
+                payload={"tasks": display_tasks},
+            ),
+        ),
+    )
+
+
+def user_kill_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
+    """One-shot notice for background tasks the USER killed.
+
+    The kill path already suppressed the normal completion notification
+    (the task can never notify), so this mailbox is the model's only
+    account of the exit. Deliberately not plan-gated: the notice only
+    references read_file (planner-available), and a planning session
+    waiting on a killed explore would otherwise idle forever.
+    """
+    notices = tuple(rt._user_kill_notices.values())
+    rt._user_kill_notices.clear()
+    if not notices:
+        return ()
+    return build_user_kill_reminder(notices)
+
+
+def user_kill_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+    """Tool-channel drain: first observation of a batch drains, the rest
+    see an empty mailbox."""
+    return user_kill_reminders(rt)
+
+
+def build_user_kill_reminder(notices: Sequence[UserKillNotice]) -> tuple[RuntimeReminder, ...]:
+    lines: list[str] = []
+    display_tasks: list[dict] = []
+    for notice in notices:
+        if notice.kind == "shell":
+            line = (
+                f"- background bash task '{notice.task_id}' (command: "
+                f"{sanitize_reminder_value(notice.label)}) was killed by the user."
+            )
+            if notice.uri:
+                line += (
+                    f" Its output up to termination is preserved at {notice.uri} — "
+                    "read it with read_file only if you need it."
+                )
+            elif notice.inline_tail:
+                line += f" Tail of its output:\n{defuse_reminder_tags(notice.inline_tail)}"
+            else:
+                line += " It produced no output."
+        else:
+            # `[killed subagent task '<id>']` is the resume-time lost-subagent
+            # scan's existing resolution marker (rollback._SUBAGENT_RESOLVED_RES);
+            # wording changes must keep it intact or a restart misreports the
+            # task as lost.
+            brief = f" ({sanitize_reminder_value(notice.label)})" if notice.label else ""
+            line = (
+                f"- [killed subagent task '{notice.task_id}']{brief}: killed by the "
+                "user before completion; no completion notification will arrive"
+            )
+            if notice.uri:
+                # Settling kill: the executor had not honored the cancel when
+                # the kill returned. If the run completes anyway its answer
+                # file still lands — an absolute "nothing was preserved"
+                # would then be false.
+                line += (
+                    f". Its teardown had not settled — if the run still completed, "
+                    f"its answer is saved at {notice.uri}; check with read_file "
+                    "before assuming nothing was preserved."
+                )
+            else:
+                line += " and partial findings were not preserved."
+        lines.append(line)
+        display_tasks.append(
+            {
+                "kind": notice.kind,
+                "task_id": notice.task_id,
+                "label": notice.label,
+                "uri": notice.uri,
+                "exit_code": notice.exit_code,
+            }
+        )
+    content = (
+        "The user manually killed background task(s):\n"
+        + "\n".join(lines)
+        + "\nThis was a deliberate user action, not a failure. Do not wait for "
+        "these tasks, do not treat the kills as errors, and do not restart or "
+        "re-spawn the work unless the user asks. If work was waiting on one "
+        "of these tasks, continue without it or conclude from what you "
+        "already have; otherwise briefly acknowledge the kill and stop. If "
+        "the user has sent a new message, address that first."
+    )
+    return (
+        RuntimeReminder(
+            name="background_task_user_killed",
+            content=content,
+            display_event=ReminderDisplayEvent(
+                kind=EventKind.BACKGROUND_TASK_KILLED.value,
                 payload={"tasks": display_tasks},
             ),
         ),

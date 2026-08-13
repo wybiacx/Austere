@@ -362,16 +362,17 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
     rows = frontend._subagent_panel_rows()
     text_rows = ["".join(fragment for _style, fragment in row) for row in rows]
 
-    # 每个子代理一个自带标签的块,与 live tool tail 同构:● 头(col 0)带
-    # task_summary、已开始的工具调用数与耗时,最新 action 挂 ⎿(col 4);块之间
-    # 空一行。12 位 task_id 不再出现——运行期靠标签区分,id 由完成通知块携带。
+    # 每个子代理一个自带标签的块,与 live tool tail 同构,外加 2 列选择槽
+    # (模态面板的行选择标记落在这里;直接调用不带选中行,槽位留空):● 头带
+    # task_summary、已开始的工具调用数与耗时,最新 action 挂 ⎿;块之间空一行。
+    # 12 位 task_id 不再出现——运行期靠标签与行选择区分,id 由完成通知块携带。
     # 一次调用都还没开始时(第二块)整段不出现。
-    assert text_rows[0] == "● Explore · map path handling · 3 tools · 12s"
+    assert text_rows[0] == "  ● Explore · map path handling · 3 tools · 12s"
     # 只读调用取主 agent 的文法,而不是子 run 进度流的原始 `→ name({json})`。
-    assert text_rows[1] == "    ⎿ Reading · paths.py"
+    assert text_rows[1] == "      ⎿ Reading · paths.py"
     assert text_rows[2] == ""
-    assert text_rows[3] == "● Explore · find callers · 12s"
-    assert text_rows[4] == "    ⎿ ✗ denied: write_file"
+    assert text_rows[3] == "  ● Explore · find callers · 12s"
+    assert text_rows[4] == "      ⎿ ✗ denied: write_file"
     assert not any("ab12cd34ef56" in row for row in text_rows)
     assert frontend._has_background_tasks() is True
 
@@ -385,9 +386,11 @@ def test_subagent_panel_columns_match_the_live_tool_tail():
 
     panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
     tail = ["".join(text for _style, text in row) for row in _tool_tail_rows(ToolTail("bash", (("stdout", "x"),)), 0.0)]
-    # ● 在 col 0、⎿ 在 col 4 —— 两个表面同一套列位,live 区不再有两种缩进。
-    assert panel[0].index("●") == tail[0].index("●") == 0
-    assert panel[1].index("⎿") == tail[1].index("⎿") == 4
+    # 同一套列位,面板整体右移 2 列的选择槽(› 标记落位):● 头与 ⎿ 的相对
+    # 缩进与 live tool tail 完全一致。
+    assert tail[0].index("●") == 0 and tail[1].index("⎿") == 4
+    assert panel[0].index("●") == 2
+    assert panel[1].index("⎿") == 6
 
 
 def test_running_explore_reads_the_same_either_side_of_the_background_flag():
@@ -410,9 +413,11 @@ def test_running_explore_reads_the_same_either_side_of_the_background_flag():
     )
     tail = ["".join(text for _style, text in row) for row in tail_rows]
 
-    assert panel == tail
-    assert panel[0] == "● Explore · 摸清路径处理 · 3 tools · 12s"
-    assert panel[1] == "    ⎿ Reading · paths.py"
+    # 面板行剥掉 2 列选择槽后与 live tail 逐字节同形——trailing 构造与动作
+    # 文法两条路仍是同一套;槽位本身是模态面板的行选择标记,tail 没有。
+    assert [row[2:] for row in panel] == tail
+    assert panel[0] == "  ● Explore · 摸清路径处理 · 3 tools · 12s"
+    assert panel[1] == "      ⎿ Reading · paths.py"
 
 
 def _exec_region_lines(frontend) -> list[str]:

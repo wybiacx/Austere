@@ -464,6 +464,96 @@ def _sub_outcome(answer: str = "paths.py:88 resolves"):
 
 
 @pytest.mark.asyncio
+async def test_kill_background_task_command_maps_outcomes(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    monkeypatch.setattr(
+        shell_background,
+        "kill_task_for_user",
+        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
+            status="killed", command="sleep 30", exit_code=-9
+        ),
+    )
+
+    result = await session.kill_background_task("shell", "abc123def456")
+    assert result.status == "ok"
+    assert "killed background task 'abc123def456'" in result.message
+    assert runtime._user_kill_notices
+
+    # No registry in this session: an unknown subagent id is a not_found.
+    result = await session.kill_background_task("subagent", "feedfeedfeed")
+    assert result.status == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_kill_background_task_command_wraps_failures(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+
+    async def boom(kind, task_id):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "kill_background_task", boom)
+
+    result = await session.kill_background_task("shell", "abc123def456")
+
+    assert result.status == "error"
+    assert "kill failed: boom" in result.message
+
+
+@pytest.mark.asyncio
+async def test_kill_rings_the_wake_doorbell(tmp_path, monkeypatch):
+    # The kill suppressed the task's completion notification forever; without
+    # its own doorbell an agent idle-waiting on the result would deadlock
+    # until the next user message.
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    session = AgentSession(runtime, background_wake=True)
+    monkeypatch.setattr(
+        shell_background,
+        "kill_task_for_user",
+        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
+            status="killed", command="sleep 30", exit_code=-9
+        ),
+    )
+    assert session.has_pending_background_wake() is False
+
+    session._wake_event.clear()
+    result = await session.kill_background_task("shell", "abc123def456")
+
+    assert result.status == "ok"
+    assert session._wake_event.is_set()
+    assert session.has_pending_background_wake() is True
+    wake = await session.submit_background_wake()
+    assert wake.status == "ok"
+    assert runtime._user_kill_notices == {}
+    assert session.has_pending_background_wake() is False
+
+
+@pytest.mark.asyncio
+async def test_kill_wakes_during_plan_mode(tmp_path, monkeypatch):
+    # Bash completions defer for all of plan mode, but the kill notice is not
+    # plan-gated — a planning session waiting on a killed task must not idle.
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    runtime.begin_plan_turn("plan something")
+    assert session.has_pending_background_wake() is False  # bash defers
+
+    monkeypatch.setattr(
+        shell_background,
+        "kill_task_for_user",
+        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
+            status="killed", command="sleep 30", exit_code=-9
+        ),
+    )
+    result = await session.kill_background_task("shell", "abc123def456")
+
+    assert result.status == "ok"
+    assert session.has_pending_background_wake() is True
+
+
+@pytest.mark.asyncio
 async def test_subagent_completion_counts_as_pending_wake(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])

@@ -12,7 +12,7 @@ from austere.app.session import SessionStatus
 from austere.app.views import ShellTaskRow, SubagentPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui.adapter import _IDLE_CHIP_TICK_SECONDS, _LIVE_TICK_SECONDS, TerminalAdapter
-from tests.helpers.tui_input_app import _bindings, _ChipNavController, _controller
+from tests.helpers.tui_input_app import _active, _bindings, _ChipNavController, _controller, _press
 
 
 def _status(**kwargs) -> SessionStatus:
@@ -55,13 +55,18 @@ def _event(key: str = "x"):
     )
 
 
-def _ChipNav(frontend, *, focused=None, expanded=()):
-    frontend._controller = _ChipNavController(focused, *expanded)
+def _ChipNav(frontend, *, focused=None, expanded=None, selected=0, confirm=None):
+    frontend._controller = _ChipNavController(focused, expanded, selected, confirm)
     return frontend._controller
 
 
 def _panel(frontend) -> list[str]:
     return ["".join(text for _style, text in row) for row in frontend._chip_panel_rows()]
+
+
+def _nav(controller) -> tuple[str | None, str | None]:
+    state = controller.panel_state()
+    return state.focused_chip, state.expanded_chip
 
 
 # ── chip rendering ───────────────────────────────────────────────────────────
@@ -102,6 +107,18 @@ def test_focused_chip_takes_the_highlight_style():
     assert styles["1 subagent"] == "class:toolbar.chip.focused"
 
 
+def test_open_panel_puts_the_key_legend_on_the_status_row():
+    # The modal panel replaced the input box, so the status row is the one
+    # place left to say how to drive it; a closed panel shows no legend.
+    frontend = _frontend(shells=1)
+    _ChipNav(frontend, focused="shell")
+    assert "x kill" not in _row_text(frontend)
+
+    _ChipNav(frontend, focused="shell", expanded="shell")
+    legend = _row_text(frontend)
+    assert "x kill" in legend and "esc close" in legend
+
+
 def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):
     # The status Window is height=1 and does not wrap, so an over-long row is
     # clipped. Chips report work the user started and can still act on, so they
@@ -126,39 +143,38 @@ def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):
 # ── expanded panel ───────────────────────────────────────────────────────────
 
 
-def test_only_open_groups_render(recording_console):
+def test_only_the_open_group_renders(recording_console):
     frontend = _frontend(shells=1, subagents=1)
 
     _ChipNav(frontend, focused="shell")  # focused but closed
     assert frontend._chip_panel_rows() == []
 
-    _ChipNav(frontend, expanded=("shell",))
+    # The selected row carries the › marker; the task id rides the trailing
+    # segments so the row can be matched against the model's own messages.
+    _ChipNav(frontend, focused="shell", expanded="shell")
+    assert _panel(frontend) == ["› ● Bash · npm run dev 0 · s0 · 30s"]
+
+    _ChipNav(frontend, focused="subagent", expanded="subagent")
+    assert _panel(frontend)[0].startswith("› ● Explore · brief 0")
+
+
+def test_unselected_rows_keep_a_blank_gutter(recording_console):
+    frontend = _frontend(shells=2)
+    _ChipNav(frontend, focused="shell", expanded="shell", selected=1)
+
     rows = _panel(frontend)
-    assert rows == ["● Bash · npm run dev 0 · 30s"]
-
-    _ChipNav(frontend, expanded=("subagent",))
-    assert _panel(frontend)[0].startswith("● Explore · brief 0")
+    assert rows[0].startswith("  ● Bash · npm run dev 0")
+    assert rows[1].startswith("› ● Bash · npm run dev 1")
 
 
-def test_both_groups_can_be_open_at_once(recording_console):
-    # Expansion is per group, so opening one never closes the other; they stack
-    # as separate blocks in chip order with a blank line between.
-    frontend = _frontend(shells=1, subagents=1)
-    _ChipNav(frontend, expanded=("shell", "subagent"))
+def test_armed_kill_grows_the_confirm_hint_on_the_selected_row(recording_console):
+    frontend = _frontend(shells=2)
+    _ChipNav(frontend, focused="shell", expanded="shell", selected=1, confirm="s1")
 
     rows = _panel(frontend)
-    assert rows[0].startswith("● Bash")
-    assert rows[1] == ""
-    assert rows[2].startswith("● Explore")
-
-
-def test_a_panel_survives_the_focus_that_opened_it(recording_console):
-    # The user opened `shell` then moved the highlight to `subagent`; only Enter
-    # closes a panel, so the shell rows must still be the ones on screen.
-    frontend = _frontend(shells=1, subagents=1)
-    _ChipNav(frontend, focused="subagent", expanded=("shell",))
-
-    assert _panel(frontend) == ["● Bash · npm run dev 0 · 30s"]
+    assert rows[1].endswith("press x again to kill")
+    # Only the armed row carries it; the confirmation is per task, not per panel.
+    assert "press x again" not in rows[0]
 
 
 def test_no_controller_means_no_panel(recording_console):
@@ -171,13 +187,15 @@ def test_shell_panel_clips_an_overlong_command(recording_console):
     recording_console.width = 40
     frontend = _frontend()
     frontend.shell_rows_provider = lambda: (ShellTaskRow("s1", "c" * 200, 30.0),)
-    _ChipNav(frontend, expanded=("shell",))
+    _ChipNav(frontend, focused="shell", expanded="shell")
 
     row = _panel(frontend)[0]
     # The exec region does not wrap: over-wide rows must clip themselves.
     assert len(row) <= 40
-    # The clock survives; the command is what yields, like the live tool tail.
-    assert row.endswith("… · 30s")
+    # The clock and the task id survive; the command is what yields, like the
+    # live tool tail.
+    assert row.endswith("· 30s")
+    assert " · s1 · " in row
 
 
 # ── liveness ─────────────────────────────────────────────────────────────────
@@ -192,15 +210,15 @@ def test_background_tasks_keep_the_repaint_loop_alive_not_the_panel():
 
 
 def test_repaint_slows_down_when_only_static_chips_are_on_screen():
-    # A dev server can stay up for hours. With every panel closed the live
+    # A dev server can stay up for hours. With the panel closed the live
     # region holds nothing that moves, so the fast rate would burn ~7 repaints a
     # second on a row that only changes when the task finally exits.
     frontend = _frontend(shells=1)
     _ChipNav(frontend)
     assert frontend._tick_interval() == _IDLE_CHIP_TICK_SECONDS
 
-    # Anything that animates puts it back: an open group's pulse and clock…
-    _ChipNav(frontend, expanded=("shell",))
+    # Anything that animates puts it back: the open panel's pulse and clock…
+    _ChipNav(frontend, focused="shell", expanded="shell")
     assert frontend._tick_interval() == _LIVE_TICK_SECONDS
 
     # …or a running turn's spinner and streaming tail.
@@ -240,11 +258,10 @@ def _nav_controller(chips=("shell", "subagent")):
 
 def test_down_takes_focus_only_when_prompt_toolkit_had_nowhere_to_go():
     controller = _nav_controller()
-    down = _bindings(controller)[("down",)]
 
     # An empty box at the newest history entry: ↓ has nothing to move to.
-    down.handler(_event())
-    assert controller.chip_nav_state() == ("shell", frozenset())
+    _press(controller, "down")
+    assert _nav(controller) == ("shell", None)
 
     # Ctrl+J makes the draft multi-line; from its first line ↓ is still a cursor
     # move, and the focus must stay in the box. This is the whole point of
@@ -253,8 +270,8 @@ def test_down_takes_focus_only_when_prompt_toolkit_had_nowhere_to_go():
     controller._blur_chip()
     controller._buffer.text = "first\nsecond"
     controller._buffer.cursor_position = 0
-    down.handler(_event())
-    assert controller.chip_nav_state() == (None, frozenset())
+    _press(controller, "down")
+    assert _nav(controller) == (None, None)
     assert controller._buffer.document.cursor_position_row == 1
 
 
@@ -266,11 +283,11 @@ def test_down_leaves_focus_in_the_box_while_a_draft_is_pending():
     controller._buffer.text = "继续"
     controller._buffer.cursor_position = len(controller._buffer.text)
 
-    _bindings(controller)[("down",)].handler(_event())
-    assert controller.chip_nav_state() == (None, frozenset())
+    _press(controller, "down")
+    assert _nav(controller) == (None, None)
 
-    _bindings(controller)[("c-m",)].handler(_event())
-    assert controller.pending() == []  # the enter binding is filtered out…
+    # Both enter layers (open panel / close panel) are filtered out here…
+    assert _active(controller, "c-m") == []
     controller._accept(controller._buffer)  # …so prompt_toolkit's accept runs
     assert controller.pending() == ["继续"]
 
@@ -283,14 +300,13 @@ async def test_taking_chip_focus_disarms_the_exit_confirmation():
     # ↓ onto a chip is a deliberate action with a visible effect, so it disarms
     # the confirmation the way Shift+Tab / Ctrl+L / paste already do.
     controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("c-c",)].handler(_event("c-c"))
+    _press(controller, "c-c", event=_event("c-c"))
     assert controller._exit_confirm_active
     assert "shell" not in "".join(text for _style, text in controller._status_fragments())
 
-    keys[("down",)].handler(_event())
+    _press(controller, "down")
     assert controller._exit_confirm_active is False
-    assert controller.chip_nav_state() == ("shell", frozenset())
+    assert _nav(controller) == ("shell", None)
     # The row is back to showing chips, so the highlight has something to land on.
     assert controller._status_fragments() is not None
 
@@ -300,10 +316,9 @@ async def test_plain_down_navigation_still_leaves_the_confirmation_armed():
     # Only the focus handoff disarms. Cursor motion alone stays "navigation
     # only", which is what the module's Ctrl+C rule says about the arrow keys.
     controller = _controller(nav_chips=lambda: ())
-    keys = _bindings(controller)
-    keys[("c-c",)].handler(_event("c-c"))
+    _press(controller, "c-c", event=_event("c-c"))
 
-    keys[("down",)].handler(_event())
+    _press(controller, "down")
     assert controller._exit_confirm_active is True
     controller._disarm_exit_confirm()
 
@@ -312,128 +327,101 @@ def test_down_is_spent_once_a_chip_is_focused():
     # ↓ is the way IN. Re-pressing it must not snap a ←/→ selection back to the
     # first chip, and must not disturb the buffer behind the status row either.
     controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
-    _press_arrow(keys, "right")
-    assert controller.chip_nav_state() == ("subagent", frozenset())
+    _press(controller, "down")
+    _press(controller, "right")
+    assert _nav(controller) == ("subagent", None)
 
-    keys[("down",)].handler(_event())
-    assert controller.chip_nav_state() == ("subagent", frozenset())
+    _press(controller, "down")
+    assert _nav(controller) == ("subagent", None)
 
 
 def test_down_does_nothing_when_no_background_tasks_run():
     controller = _controller(nav_chips=lambda: ())
-    _bindings(controller)[("down",)].handler(_event())
-    assert controller.chip_nav_state() == (None, frozenset())
-
-
-def _press_arrow(keys, key: str):
-    keys[("right",)].handler(
-        SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None), key_sequence=[SimpleNamespace(key=key)])
-    )
+    _press(controller, "down")
+    assert _nav(controller) == (None, None)
 
 
 def test_left_and_right_cycle_chips_with_wraparound():
     controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
+    _press(controller, "down")
 
-    _press_arrow(keys, "right")
-    assert controller.chip_nav_state()[0] == "subagent"
-    _press_arrow(keys, "right")  # wraps
-    assert controller.chip_nav_state()[0] == "shell"
-    _press_arrow(keys, "left")  # wraps the other way
-    assert controller.chip_nav_state()[0] == "subagent"
+    _press(controller, "right")
+    assert _nav(controller)[0] == "subagent"
+    _press(controller, "right")  # wraps
+    assert _nav(controller)[0] == "shell"
+    _press(controller, "left")  # wraps the other way
+    assert _nav(controller)[0] == "subagent"
 
 
-def test_enter_is_the_only_key_that_opens_or_closes_a_panel():
+def test_enter_opens_the_panel_and_enter_closes_it():
+    # The panel is modal: Enter on a focused chip opens its group; while it is
+    # open the enter key belongs to the panel layer and closes it again. Focus
+    # survives the close so the user can reopen or arrow away.
     controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
+    _press(controller, "down")
 
-    keys[("c-m",)].handler(_event())
-    assert controller.chip_nav_state() == ("shell", frozenset({"shell"}))
-    keys[("c-m",)].handler(_event())
-    assert controller.chip_nav_state() == ("shell", frozenset())
-
-
-def test_enter_toggles_one_group_at_a_time():
-    # The groups are independent, so opening `subagent` must leave `shell` open.
-    controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
-    keys[("c-m",)].handler(_event())
-    _press_arrow(keys, "right")
-    keys[("c-m",)].handler(_event())
-    assert controller.chip_nav_state() == ("subagent", frozenset({"shell", "subagent"}))
-
-    keys[("c-m",)].handler(_event())
-    assert controller.chip_nav_state() == ("subagent", frozenset({"shell"}))
+    _press(controller, "c-m")
+    assert _nav(controller) == ("shell", "shell")
+    _press(controller, "c-m")
+    assert _nav(controller) == ("shell", None)
 
 
-def test_moving_leaving_and_typing_never_close_a_panel():
-    # Everything except Enter is display-neutral: a view the user opened stays
-    # open until they close it, so they can browse the row or keep typing
-    # while reading it.
-    controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
-    keys[("c-m",)].handler(_event())
-    open_shell = frozenset({"shell"})
-
-    _press_arrow(keys, "right")
-    assert controller.chip_nav_state() == ("subagent", open_shell)
-    keys[("up",)].handler(_event())
-    assert controller.chip_nav_state() == (None, open_shell)
-
-    keys[("down",)].handler(_event())
-    controller._buffer.text = "x"  # any buffer edit; the on_text_changed hook
-    assert controller.chip_nav_state() == (None, open_shell)
-
-
-def test_escape_releases_focus_one_level_then_resumes_its_older_meanings():
+def test_escape_unwinds_one_layer_per_press():
     controller = _nav_controller()
     controller._submit("queued")
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
-    keys[("c-m",)].handler(_event())
-    escape = keys[("escape",)]
+    _press(controller, "down")
+    _press(controller, "c-m")
 
-    # One level only — the open panel is not Esc's to close.
-    escape.handler(_event())
-    assert controller.chip_nav_state() == (None, frozenset({"shell"}))
-    # Older meanings resume immediately, in their original order.
+    # Innermost first: the open panel closes (focus survives)…
+    _press(controller, "escape")
+    assert _nav(controller) == ("shell", None)
     assert controller.pending() == ["queued"]
-    escape.handler(_event())
+    # …then the chip focus releases, then the older meanings resume in their
+    # original order.
+    _press(controller, "escape")
+    assert _nav(controller) == (None, None)
+    assert controller.pending() == ["queued"]
+    _press(controller, "escape")
     assert controller.pending() == []
     assert not controller.stop_event.is_set()
-    escape.handler(_event())
+    _press(controller, "escape")
     assert controller.stop_event.is_set()
 
 
 def test_double_escape_leaves_the_chips_instead_of_opening_rollback():
     controller = _nav_controller()
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
+    _press(controller, "down")
 
-    keys[("escape", "escape")].handler(_event())
+    _bindings(controller)[("escape", "escape")].handler(_event())
     # First press releases focus, second is an ordinary idle Esc — and no
     # destructive screen was queued behind either.
-    assert controller.chip_nav_state() == (None, frozenset())
+    assert _nav(controller) == (None, None)
     assert controller.pending() == []
     assert controller.stop_event.is_set()
 
 
-def test_focus_and_open_panels_are_reconciled_when_a_group_finishes():
+def test_double_escape_in_the_panel_only_closes_it():
+    controller = _nav_controller()
+    _press(controller, "down")
+    _press(controller, "c-m")
+
+    _bindings(controller)[("escape", "escape")].handler(_event())
+    # Both presses were aimed at the panel: it closes, focus stays, and neither
+    # a stop nor /rollback rides along.
+    assert _nav(controller) == ("shell", None)
+    assert controller.pending() == []
+    assert not controller.stop_event.is_set()
+
+
+def test_focus_and_open_panel_are_reconciled_when_a_group_finishes():
     chips = ["shell", "subagent"]
     controller = _controller(nav_chips=lambda: tuple(chips))
-    keys = _bindings(controller)
-    keys[("down",)].handler(_event())
-    keys[("c-m",)].handler(_event())
-    assert controller.chip_nav_state() == ("shell", frozenset({"shell"}))
+    _press(controller, "down")
+    _press(controller, "c-m")
+    assert _nav(controller) == ("shell", "shell")
 
     chips.remove("shell")  # the last background command exited
-    assert controller.chip_nav_state() == (None, frozenset())
+    assert _nav(controller) == (None, None)
     # And neither comes back when a later task re-adds the chip.
     chips.insert(0, "shell")
-    assert controller.chip_nav_state() == (None, frozenset())
+    assert _nav(controller) == (None, None)

@@ -99,6 +99,27 @@ def test_lost_subagent_scan_ignores_markers_from_foreign_sources(tmp_path, monke
     assert runtime._lost_subagent_notice is None
 
 
+def test_user_kill_reminder_resolves_the_lost_scan(tmp_path, monkeypatch):
+    from austere.app.runtime.task_control import UserKillNotice
+
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    _append_spawn_result(runtime, "aaaabbbbcccc")
+    # Production shape: the user-kill notice is drained into a reminder
+    # MESSAGE at the next begin_turn; its `[killed subagent task '<id>']`
+    # marker must resolve the restart scan, or the killed task would be
+    # re-reported as lost.
+    runtime._user_kill_notices[("subagent", "aaaabbbbcccc")] = UserKillNotice(
+        kind="subagent", task_id="aaaabbbbcccc", label="recon"
+    )
+    runtime.begin_turn("hello")
+    runtime.subagent_registry = None  # simulate the post-restart registry
+
+    runtime._stash_lost_subagent_notice()
+
+    assert runtime._lost_subagent_notice is None
+
+
 def test_load_run_keeps_live_tasks_out_of_lost_notice(tmp_path, monkeypatch):
     from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry, _SubagentTask
 

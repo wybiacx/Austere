@@ -58,6 +58,13 @@ class EventKind(StrEnum):
     # payload 约定: {"tasks": [{"task_id": str, "status": str, "uri": str,
     # "task": str, "summary": str, "cost": {...}}]}；持久化、回放渲染完成块。
     SUBAGENT_TASK_NOTIFIED = "subagent_task_notified"
+    # 用户主动 kill 的后台任务(bash/subagent)通知注入模型历史时发射，
+    # 语义与 scope 约定同 BACKGROUND_TASK_NOTIFIED。payload 约定:
+    # {"tasks": [{"kind": "shell"|"subagent", "task_id": str, "label": str,
+    # "uri": str, "exit_code": int|None}]}；持久化、回放渲染 kill 气泡。
+    # exit_code 在 kill 的确认宽限内未观测到退出时为 None——消费方不得把
+    # 它当作真实退出码。
+    BACKGROUND_TASK_KILLED = "background_task_killed"
 
     # Non-streaming fallback
     CONTENT = "content"

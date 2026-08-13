@@ -752,6 +752,48 @@ def _on_subagent_task_notified(event: Event) -> None:
         )
 
 
+def _on_background_task_killed(event: Event) -> None:
+    """用户 kill 通知气泡:live 与回放共用(事件在 kill 通知注入模型历史后
+    发射),payload 防御性解析(同 _on_background_task_notified 的纪律:
+    畸形条目跳过、绝不抛)。这一行回答"模型何时得知";按键时刻的即时回显
+    由 adapter 在 kill 命令返回时另行打印。"""
+    get_display().hide()
+    _flush_read_only_batch()
+    get_display().flush_transcript_gap(include_text=True)
+    tasks = event.payload.get("tasks")
+    printed = False
+    if isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            kind = str(task.get("kind", "") or "")
+            label = str(task.get("label", "") or "")
+            uri = str(task.get("uri", "") or "")
+            source = "Explore" if kind == "subagent" else display_tool_name("bash")
+            # Scrollback content: wraps naturally, so the URI is never sheared
+            # off the way a live-region row would clip it.
+            line = Text()
+            line.append("Killed by user", style="warning")
+            line.append(" · ", style="muted")
+            line.append(source, style="tool")
+            if label:
+                line.append(" · ", style="muted")
+                line.append(label, style="muted")
+            if uri:
+                # A shell URI is a fact (the log was snapshotted before the
+                # kill); a subagent URI is a settling kill's "if it completed
+                # anyway" pointer — the bubble must not overclaim.
+                saved = " · output saved at " if kind != "subagent" else " · answer (if any) at "
+                line.append(saved, style="muted")
+                line.append(uri, style="muted")
+            _print_tool_renderable(line, bullet_style="danger")
+            printed = True
+    if not printed:
+        from austere.tui.renderer import print_info
+
+        print_info("background task killed by user")
+
+
 def _unknown_call_identifier(arguments: Any) -> str:
     """A short human-facing identifier for a crashed call: the target file for
     writes, the command for shells. Empty when nothing identifying is present."""
@@ -1651,4 +1693,5 @@ _HANDLERS = {
     EventKind.TURN_FINISHED: _on_turn_finished,
     EventKind.BACKGROUND_TASK_NOTIFIED: _on_background_task_notified,
     EventKind.SUBAGENT_TASK_NOTIFIED: _on_subagent_task_notified,
+    EventKind.BACKGROUND_TASK_KILLED: _on_background_task_killed,
 }

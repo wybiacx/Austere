@@ -74,6 +74,20 @@ class SubagentTaskCompletion:
 
 
 @dataclass(frozen=True)
+class SubagentKillResult:
+    """Outcome of a kill request, classified for callers that must act on it.
+
+    `message` is the model-facing text the subagent_kill tool returns
+    verbatim; the user-kill path branches on `status` (killed/settling stash
+    a notice, the rest do not) instead of parsing prose.
+    """
+
+    status: Literal["killed", "already_killed", "settling", "already_completed", "not_found", "not_owner"]
+    message: str
+    task_brief: str = ""
+
+
+@dataclass(frozen=True)
 class SubagentTaskRow:
     """Display snapshot of one task for the frontend's SubAgent panel."""
 
@@ -231,21 +245,33 @@ class SubagentTaskRegistry:
 
     # -- kill / shutdown -----------------------------------------------------
 
-    async def kill(self, task_id: str, *, caller_run_id: str) -> tuple[bool, str]:
+    async def kill(self, task_id: str, *, caller_run_id: str) -> SubagentKillResult:
         record = self.tasks.get(task_id)
         if record is None:
-            return False, f"no such subagent task: '{task_id}'"
+            return SubagentKillResult("not_found", f"no such subagent task: '{task_id}'")
         # Fail-closed like the bash registry's _check_task_owner: an owned
         # task requires the caller to PROVE ownership — an empty caller (no
         # tool execution context) cannot, and is refused. This is what makes
         # the tool's zero-approval registration honest.
         if record.owner_run_id and record.owner_run_id != caller_run_id:
-            return False, f"subagent task '{task_id}' belongs to another run; refusing to kill it"
+            return SubagentKillResult(
+                "not_owner",
+                f"subagent task '{task_id}' belongs to another run; refusing to kill it",
+                task_brief=record.task_brief,
+            )
         if record.status == "completed":
             suffix = "" if record.notified else "; its completion notification is on the way"
-            return False, f"subagent task '{task_id}' already completed{suffix}"
+            return SubagentKillResult(
+                "already_completed",
+                f"subagent task '{task_id}' already completed{suffix}",
+                task_brief=record.task_brief,
+            )
         if record.status == "killed" or record.handle is None:
-            return True, f"[killed subagent task '{task_id}'] (already terminated)"
+            return SubagentKillResult(
+                "already_killed",
+                f"[killed subagent task '{task_id}'] (already terminated)",
+                task_brief=record.task_brief,
+            )
         record.handle.cancel()
         # asyncio.wait 不取消、不冒泡任务结果,按 done 集合判定收尾——不能用
         # wait_for:它靠 CancelledError 冒泡转 TimeoutError,任何吞取消的等待
@@ -260,16 +286,24 @@ class SubagentTaskRegistry:
             # the SubAgent panel honest while the task hangs in teardown.
             record.notified = True
             self._emit_progress(record, "killing", "kill requested; still terminating")
-            return False, f"subagent task '{task_id}' is still terminating; retry subagent_kill shortly"
+            return SubagentKillResult(
+                "settling",
+                f"subagent task '{task_id}' is still terminating; retry subagent_kill shortly",
+                task_brief=record.task_brief,
+            )
         if record.status == "completed":
             # A contract-violating executor swallowed the cancel and finished
             # within the settle window: the sub-run genuinely completed, so
             # keep the completion (and its owed notification) instead of
             # rewriting it as a kill.
-            return False, f"subagent task '{task_id}' already completed; its completion notification is on the way"
+            return SubagentKillResult(
+                "already_completed",
+                f"subagent task '{task_id}' already completed; its completion notification is on the way",
+                task_brief=record.task_brief,
+            )
         record.status = "killed"
         record.notified = True
-        return True, f"[killed subagent task '{task_id}']"
+        return SubagentKillResult("killed", f"[killed subagent task '{task_id}']", task_brief=record.task_brief)
 
     def reconcile_for_run(self, active_run_id: str) -> None:
         """Synchronous run-switch settlement (clear_history / in-process load_run).

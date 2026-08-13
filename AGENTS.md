@@ -179,7 +179,18 @@ austere/tui/    # terminal adapter and renderers
   (`running_task_rows` and the subagent registry's `rows_for_display`, behind
   the status-row chips) is a PURE peek — it must never advance `read_offset`
   or set `exit_notified`, or glancing at a task would swallow the model's
-  notification. See `doc/agent_reference.md` § Background Chips.
+  notification; the ONLY frontend mutation is the explicit user kill below.
+  See `doc/agent_reference.md` § Background Chips.
+- User-initiated kills (the panel's `x`×2) go through
+  `AgentSession.kill_background_task` → `app/runtime/task_control` — the TUI
+  never touches a registry. Model-side kills suppress notification (the
+  model already knows); the user path instead persists the bash residual log
+  to `austere://tool-output/` then stashes a one-shot user-kill notice
+  drained by begin_turn, the tool channel, AND a wake turn (not plan-gated;
+  a successful kill rings the wake doorbell — the agent may be idle-waiting
+  on the suppressed completion). Already-exited/completed tasks refuse the kill and
+  keep their completion notification; the subagent line must keep the
+  `[killed subagent task '<id>']` lost-scan resolution marker.
 - MCP is enabled only when an explicit config is supplied.
 
 ## Verification Policy

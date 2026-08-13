@@ -141,12 +141,17 @@ async def test_kill_running_task_never_notifies(tmp_path):
     registry = _registry(tmp_path, executor)
     task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
 
-    ok, message = await registry.kill(task_id, caller_run_id=RUN_ID)
+    result = await registry.kill(task_id, caller_run_id=RUN_ID)
 
-    assert ok
-    assert message == f"[killed subagent task '{task_id}']"
+    assert result.status == "killed"
+    assert result.message == f"[killed subagent task '{task_id}']"
+    assert result.task_brief == "map"
     assert registry.tasks[task_id].status == "killed"
     assert registry.pending_completion_notifications(RUN_ID) == ()
+
+    again = await registry.kill(task_id, caller_run_id=RUN_ID)
+    assert again.status == "already_killed"
+    assert "(already terminated)" in again.message
 
 
 @pytest.mark.asyncio
@@ -155,16 +160,16 @@ async def test_kill_refuses_unknown_and_foreign_and_completed(tmp_path):
     registry = _registry(tmp_path, executor)
     task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
 
-    ok, message = await registry.kill("feedbeef0000", caller_run_id=RUN_ID)
-    assert not ok and "no such subagent task" in message
+    result = await registry.kill("feedbeef0000", caller_run_id=RUN_ID)
+    assert result.status == "not_found" and "no such subagent task" in result.message
 
-    ok, message = await registry.kill(task_id, caller_run_id="other-run")
-    assert not ok and "belongs to another run" in message
+    result = await registry.kill(task_id, caller_run_id="other-run")
+    assert result.status == "not_owner" and "belongs to another run" in result.message
 
     executor.release.set()
     await registry.tasks[task_id].handle
-    ok, message = await registry.kill(task_id, caller_run_id=RUN_ID)
-    assert not ok and "already completed" in message
+    result = await registry.kill(task_id, caller_run_id=RUN_ID)
+    assert result.status == "already_completed" and "already completed" in result.message
     # A refused kill of a completed task must not eat the notification.
     assert registry.pending_completion_notifications(RUN_ID)
 
@@ -487,8 +492,8 @@ async def test_kill_requires_provable_ownership(tmp_path):
 
     # Fail-closed(对齐 bash _check_task_owner):空 caller 无法证明归属,
     # owned 任务一律拒绝——这是 kill 零审批注册的前提。
-    ok, message = await registry.kill(task_id, caller_run_id="")
-    assert not ok and "belongs to another run" in message
+    result = await registry.kill(task_id, caller_run_id="")
+    assert result.status == "not_owner" and "belongs to another run" in result.message
     assert registry.tasks[task_id].status == "running"
     await registry.aclose()
 
@@ -515,12 +520,12 @@ async def test_kill_timeout_is_honest_and_suppresses_late_completion(tmp_path, m
     task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
     await asyncio.sleep(0)  # let the task reach its first await before the cancel
 
-    ok, message = await registry.kill(task_id, caller_run_id=RUN_ID)
+    result = await registry.kill(task_id, caller_run_id=RUN_ID)
 
     # 收尾等待绝不能把超时静默变成误报成功(wait_for + 吞取消内层的坑):
     # 未确认终止必须如实返回 retry,记录保留以便重试。
-    assert not ok
-    assert "still terminating" in message
+    assert result.status == "settling"
+    assert "still terminating" in result.message
     assert registry.tasks[task_id].status == "running"
     # 面板诚实:挂在收尾里的任务在 action 行标明 kill 已请求,不装普通 running。
     assert registry.tasks[task_id].latest_action == "kill requested; still terminating"
@@ -550,11 +555,11 @@ async def test_kill_keeps_completion_that_beat_the_settle_window(tmp_path):
     task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
     await asyncio.sleep(0)  # let the task reach its first await before the cancel
 
-    ok, message = await registry.kill(task_id, caller_run_id=RUN_ID)
+    result = await registry.kill(task_id, caller_run_id=RUN_ID)
 
     # 收尾窗口内真的完成了:保留 completed 与欠着的通知,不改写成 killed。
-    assert not ok
-    assert "already completed" in message
+    assert result.status == "already_completed"
+    assert "already completed" in result.message
     assert registry.tasks[task_id].status == "completed"
     [completion] = registry.pending_completion_notifications(RUN_ID)
     assert completion.outcome.answer == "finished anyway"
@@ -610,5 +615,5 @@ async def test_mark_notified_sheds_outcome_body(tmp_path):
     assert record.outcome is None
     assert record.status == "completed"
     assert registry.pending_completion_notifications(RUN_ID) == ()
-    ok, message = await registry.kill(task_id, caller_run_id=RUN_ID)
-    assert not ok and "already completed" in message
+    result = await registry.kill(task_id, caller_run_id=RUN_ID)
+    assert result.status == "already_completed" and "already completed" in result.message

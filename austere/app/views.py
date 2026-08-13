@@ -751,7 +751,11 @@ def _build_semantic_event_replay_view(
         if event.kind is EventKind.TURN_FINISHED and not event.step_id:
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
-        elif event.kind in (EventKind.BACKGROUND_TASK_NOTIFIED, EventKind.SUBAGENT_TASK_NOTIFIED):
+        elif event.kind in (
+            EventKind.BACKGROUND_TASK_NOTIFIED,
+            EventKind.SUBAGENT_TASK_NOTIFIED,
+            EventKind.BACKGROUND_TASK_KILLED,
+        ):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
             display_markers += 1

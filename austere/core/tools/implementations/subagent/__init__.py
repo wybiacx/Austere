@@ -1,4 +1,5 @@
 from austere.core.tools.implementations.subagent.background import (
+    SubagentKillResult,
     SubagentTaskCompletion,
     SubagentTaskRegistry,
     SubagentTaskRow,
@@ -31,6 +32,7 @@ __all__ = [
     "SUBAGENT_TOOL_PRIORITY",
     "TASK_BRIEF_LIMIT",
     "SubagentExecutor",
+    "SubagentKillResult",
     "SubagentOutcome",
     "SubagentRequest",
     "SubagentRunStatus",

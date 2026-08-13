@@ -85,7 +85,7 @@ from austere.tui.events import (
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
-from austere.tui.input_app import ReplInputController
+from austere.tui.input_app import PanelNavState, ReplInputController
 from austere.tui.layout import (
     display_tool_name,
     format_elapsed,
@@ -111,6 +111,12 @@ _SPINNER_PERIOD = 0.12
 # is running (see `_tick_interval`).
 _LIVE_TICK_SECONDS = 0.15
 _IDLE_CHIP_TICK_SECONDS = 1.0
+
+# Modal task panel affordances: the armed-kill hint rides the selected row,
+# the key legend takes the status row's tail while the panel replaces the
+# input box.
+_KILL_CONFIRM_HINT = " · press x again to kill"
+_PANEL_KEYS_HINT = "↑↓ select · x kill · ←→ switch · esc close"
 
 _DEFAULT_STATUS: dict[str, object] = {
     "mode": "react-v2",
@@ -198,6 +204,9 @@ class TerminalAdapter:
         self._turn_active = False
         self._turn_started = 0.0
         self._turn_ticker: asyncio.Task[None] | None = None
+        # In-flight fire-and-forget kill invocations; held so no task is ever
+        # only weakly referenced by the loop (asyncio's documented GC hazard).
+        self._kill_tasks: set[asyncio.Task[None]] = set()
         # None = completed normally; otherwise "canceled" / "stopped".
         self._turn_outcome: str | None = None
         # Whether the current turn actually ran a graph (vs a REPL command).
@@ -908,6 +917,8 @@ class TerminalAdapter:
             is_turn_active=lambda: self._turn_active,
             notify=self._notify_paste,
             nav_chips=self._nav_chips,
+            panel_task_ids=self._panel_task_ids,
+            request_kill=self._request_kill,
         )
         get_display().set_redraw_hook(self._controller.invalidate)
         # raw=True: Rich already emits its own ANSI (force_terminal). With
@@ -1079,7 +1090,7 @@ class TerminalAdapter:
         idle prompt next to a dev server that has been up for hours would repaint
         ~7 times a second forever, for a row that never changes.
         """
-        if self._turn_active or self._chip_nav_state()[1]:
+        if self._turn_active or self._panel_state().expanded_chip is not None:
             return _LIVE_TICK_SECONDS
         return _IDLE_CHIP_TICK_SECONDS
 
@@ -1191,10 +1202,50 @@ class TerminalAdapter:
     def _nav_chips(self) -> tuple[str, ...]:
         return tuple(key for key, _count in self._background_chips())
 
-    def _chip_nav_state(self) -> tuple[str | None, frozenset[str]]:
+    def _panel_state(self) -> PanelNavState:
         if self._controller is None:
-            return None, frozenset()
-        return self._controller.chip_nav_state()
+            return PanelNavState(focused_chip=None, expanded_chip=None, selected_index=0, kill_confirm_task_id=None)
+        return self._controller.panel_state()
+
+    def _panel_task_ids(self, key: str) -> tuple[str, ...]:
+        """Ordered task ids of one group, from the same snapshot the panel
+        renders — the controller's row selection and the rendered rows must
+        never disagree about which task is which."""
+        if key == "shell":
+            return tuple(row.task_id for row in self._running_shell_rows())
+        if key == "subagent":
+            return tuple(row.task_id for row in self._running_subagent_rows())
+        return ()
+
+    def _request_kill(self, key: str, task_id: str) -> None:
+        """Fire-and-forget kill of a panel row (the confirmed second `x`).
+
+        The key handler must not block on the kill (a subagent settle can
+        take seconds), so the outcome comes back as a transcript echo; the
+        row itself disappears on the frame after the registry drops it.
+        """
+        if self.session is None:
+            return
+        task = asyncio.create_task(self._invoke_kill(key, task_id))
+        self._kill_tasks.add(task)
+        task.add_done_callback(self._kill_tasks.discard)
+
+    async def _invoke_kill(self, key: str, task_id: str) -> None:
+        session = self.session
+        if session is None:
+            return
+        try:
+            result = await session.kill_background_task(key, task_id)
+        except Exception as exc:
+            self.print_error(f"kill failed: {exc}")
+            return
+        finally:
+            if self._controller is not None:
+                self._controller.invalidate()
+        if result.status in ("ok", "noop"):
+            self.print_info(result.message)
+        else:
+            self.print_error(result.message)
 
     def _has_background_tasks(self) -> bool:
         """Anything running in the background — the repaint loop's liveness test.
@@ -1206,39 +1257,37 @@ class TerminalAdapter:
         return bool(self._background_chips())
 
     def _chip_panel_rows(self) -> list[list[tuple[str, str]]]:
-        """Every open background group, in chip order; nothing when none are open.
+        """The one expanded background group; nothing when none is open.
 
-        The groups are independent — Enter opens and closes one at a time — so
-        both can be on screen at once, separated like the other blocks in this
-        region. The chips themselves are the always-on summary; expansion is
-        deliberately opt-in, since a session can hold background work for
-        minutes and pinning it unprompted is what made the old always-on
-        subagent panel crowd the prompt.
+        The panel is MODAL: at most one group is expanded, and while it is
+        the input box yields its rows to it (the layout filter in input_app
+        reads the same state). The chips themselves are the always-on
+        summary; expansion is deliberately opt-in, since a session can hold
+        background work for minutes and pinning it unprompted is what made
+        the old always-on subagent panel crowd the prompt.
         """
-        _focused, expanded = self._chip_nav_state()
-        if not expanded:
+        state = self._panel_state()
+        if state.expanded_chip is None:
             return []
         renderers = {"shell": self._shell_panel_rows, "subagent": self._subagent_panel_rows}
-        rows: list[list[tuple[str, str]]] = []
-        for key, _count in self._background_chips():
-            if key not in expanded:
-                continue
-            group = renderers[key]()
-            if not group:
-                continue
-            if rows:
-                rows.append([])
-            rows.extend(group)
-        return rows
+        renderer = renderers.get(state.expanded_chip)
+        if renderer is None:
+            return []
+        return renderer(state.selected_index, state.kill_confirm_task_id)
 
-    def _shell_panel_rows(self) -> list[list[tuple[str, str]]]:
+    def _shell_panel_rows(
+        self, selected_index: int = -1, confirm_task_id: str | None = None
+    ) -> list[list[tuple[str, str]]]:
         """Expanded `shell` group: one pulsing row per running background command.
 
         Deliberately one row (not the subagent panel's two): a background command
         has no action stream to hang under a ⎿ — the command line and how long it
         has been up is the whole of what the user can know without reading its
         output, and reading output is the model's channel (`bash_output`), not a
-        side effect of glancing at a status panel.
+        side effect of glancing at a status panel. The › marker carries the
+        panel's row selection; the selected row grows the kill-confirm hint
+        while one is armed. The task id rides the trailing segments so a row
+        can be matched against the model's own messages about the task.
         """
         panel = self._running_shell_rows()
         if not panel:
@@ -1246,33 +1295,43 @@ class TerminalAdapter:
         name = display_tool_name("bash")
         avail = max(1, get_console().width - OUTPUT_MARGIN_COLUMNS)
         rows: list[list[tuple[str, str]]] = []
-        for row in panel:
-            head = _live_head(name, row.command, [format_elapsed(row.elapsed_seconds)], avail)
-            rows.append(
-                [
-                    # Each command breathes on its own clock, like the subagent
-                    # blocks below and the live tool tail.
-                    _pulse_bullet_fragment(row.elapsed_seconds),
-                    ("", " "),
-                    ("class:toolbar.tool.line", head),
-                ]
-            )
+        for index, row in enumerate(panel):
+            selected = index == selected_index
+            hint = _KILL_CONFIRM_HINT if selected and confirm_task_id == row.task_id else ""
+            head_avail = max(1, avail - 2 - len(hint))
+            head = _live_head(name, row.command, [row.task_id, format_elapsed(row.elapsed_seconds)], head_avail)
+            fragments: list[tuple[str, str]] = [
+                ("class:menu.marker", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
+                # Each command breathes on its own clock, like the subagent
+                # blocks below and the live tool tail.
+                _pulse_bullet_fragment(row.elapsed_seconds),
+                ("", " "),
+                ("class:toolbar.tool.line", head),
+            ]
+            if hint:
+                fragments.append(("class:toolbar.hint", hint))
+            rows.append(fragments)
         return rows
 
-    def _subagent_panel_rows(self) -> list[list[tuple[str, str]]]:
+    def _subagent_panel_rows(
+        self, selected_index: int = -1, confirm_task_id: str | None = None
+    ) -> list[list[tuple[str, str]]]:
         """Expanded `subagent` group: one block per running background subagent,
         shaped exactly like the live tool tail — a pulsing ● head carrying the
-        elapsed and the task brief (col 0), the latest action hung under a ⎿
-        (col 4). Lives across turns — the tasks outlive the turn that spawned
-        them — so it renders whether or not a turn is active; blocks leave when
-        the registry snapshot no longer lists them as running (finished/killed).
-        Rendering is pure and unconditional; whether it is on screen at all is
-        the expanded-chip decision in `_chip_panel_rows`.
+        elapsed and the task brief, the latest action hung under a ⎿. Lives
+        across turns — the tasks outlive the turn that spawned them — so it
+        renders whether or not a turn is active; blocks leave when the registry
+        snapshot no longer lists them as running (finished/killed). Rendering
+        is pure and unconditional; whether it is on screen at all is the
+        expanded-chip decision in `_chip_panel_rows`.
 
         Each block self-labels, so there is no group header; the 12-hex task id
-        is dropped too — nothing addresses a running subagent by id (the
-        completion notice carries it alongside the austere:// URI), and it was
-        crowding out the label, which is what tells two of them apart.
+        stays off the row too — the panel's row selection (and the kill it
+        arms) addresses a task positionally, the completion notice carries the
+        id alongside the austere:// URI, and on the row it was crowding out
+        the label, which is what tells two of them apart. Selection marks the
+        ● head row; the ⎿ action line belongs to it visually and needs no
+        marker of its own.
 
         The tool count is the calls the subagent has STARTED so far. The
         completion block's cost line counts the calls its model emitted, so a
@@ -1289,20 +1348,24 @@ class TerminalAdapter:
         for index, row in enumerate(panel):
             if index:
                 rows.append([])  # concurrent subagents read as separate blocks
+            selected = index == selected_index
+            hint = _KILL_CONFIRM_HINT if selected and confirm_task_id == row.task_id else ""
             trailing = [*_tool_count_segments(row.tool_calls), format_elapsed(row.elapsed_seconds)]
-            head = _live_head(name, row.task_brief, trailing, avail)
-            rows.append(
-                [
-                    # Each subagent breathes on its own clock, so the pulse says
-                    # how long THIS one has been running, like the tool tail's.
-                    _pulse_bullet_fragment(row.elapsed_seconds),
-                    ("", " "),
-                    ("class:toolbar.tool.line", head),
-                ]
-            )
+            head = _live_head(name, row.task_brief, trailing, max(1, avail - 2 - len(hint)))
+            fragments: list[tuple[str, str]] = [
+                ("class:menu.marker", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
+                # Each subagent breathes on its own clock, so the pulse says
+                # how long THIS one has been running, like the tool tail's.
+                _pulse_bullet_fragment(row.elapsed_seconds),
+                ("", " "),
+                ("class:toolbar.tool.line", head),
+            ]
+            if hint:
+                fragments.append(("class:toolbar.hint", hint))
+            rows.append(fragments)
             if row.latest_action:
                 action = f"{GLYPHS['sub_item']} {format_subagent_action(row.latest_action)}"
-                rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(action, max(1, width - 4)))])
+                rows.append([("", "      "), ("class:toolbar.tool.line", _clip_to_width(action, max(1, width - 6)))])
         return rows
 
     def _task_panel_rows(self) -> list[list[tuple[str, str]]]:
@@ -1383,10 +1446,14 @@ class TerminalAdapter:
         # ~24 columns at its widest, and it reports work the user started and
         # can still act on, which outranks a budget indicator that already
         # knows how to shrink.
-        focused_chip, _expanded_chips = self._chip_nav_state()
+        panel_state = self._panel_state()
         for key, count in self._background_chips():
-            style = "class:toolbar.chip.focused" if key == focused_chip else "class:toolbar.chip"
+            style = "class:toolbar.chip.focused" if key == panel_state.focused_chip else "class:toolbar.chip"
             toolbar += [sep, (style, f"{count} {key}" if count == 1 else f"{count} {key}s")]
+        if panel_state.expanded_chip is not None:
+            # The modal panel replaced the input box, so the status row is the
+            # one place left to say how to drive it.
+            toolbar += [sep, ("class:toolbar.hint", _PANEL_KEYS_HINT)]
         status = self._context_status()
         # No budget to measure against (headless, or before the first step):
         # bail out before the terminal-size ioctl, there is nothing to place.

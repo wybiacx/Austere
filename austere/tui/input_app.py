@@ -12,6 +12,10 @@ Layout (pinned at the bottom, output scrolls above it)::
     ──────────────────────────────────────   ← bottom rule
     manual   deepseek-v4-pro · max      ━━──────── 18%   ← persistent status row
 
+While a background-task panel is expanded (Enter on a focused status-row
+chip) the rules and input box hide and the panel is modal: ↓/↑ select a task,
+←/→ switch groups, `x` twice kills, Esc/Enter closes — one function at a time.
+
 Lifecycle
 =========
 - The Application runs persistently; the Enter `accept_handler` pushes the line
@@ -28,6 +32,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -35,6 +40,7 @@ from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.filters import Condition, has_selection
 from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import ConditionalContainer, Float, FloatContainer, HSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
@@ -56,6 +62,21 @@ from austere.tui.theme import GLYPHS
 EXIT_CONFIRM_HINT = "press Ctrl+C again to exit"
 EXIT_CONFIRM_TIMEOUT = 2.0
 
+# Kill confirmation inside an open task panel: the first `x` arms it on the
+# selected task, the second executes. Anything else — moving the selection,
+# Esc, switching groups, or this timeout — takes it back.
+KILL_CONFIRM_TIMEOUT = 2.0
+
+
+@dataclass(frozen=True)
+class PanelNavState:
+    """Snapshot of the chip/panel navigation state, reconciled on read."""
+
+    focused_chip: str | None
+    expanded_chip: str | None
+    selected_index: int
+    kill_confirm_task_id: str | None
+
 
 class _PauseSignal(BaseException):
     """Raised via app.exit() to suspend the app while a modal Application runs."""
@@ -73,6 +94,8 @@ class ReplInputController:
         is_turn_active: Callable[[], bool] | None = None,
         notify: Callable[[str, bool], None] | None = None,
         nav_chips: Callable[[], tuple[str, ...]] | None = None,
+        panel_task_ids: Callable[[str], tuple[str, ...]] | None = None,
+        request_kill: Callable[[str, str], None] | None = None,
     ) -> None:
         # Pending type-ahead submissions awaiting the next turn. A plain list
         # (not a Queue) so the box can display them and Esc can retract the
@@ -109,15 +132,24 @@ class ReplInputController:
         # listing rather than an index, so a chip appearing or leaving while one
         # is focused shifts nothing under the user. No chips = no navigation.
         #
-        # Expansion is per group and independent of focus: Enter is the ONLY key
-        # that opens or closes a panel. Moving the highlight, leaving the chips,
-        # or typing must never take a panel off the screen — a view the user
-        # opened stays open until they close it, and two groups can be open at
-        # once. (A single "expanded" flag riding on the focused chip made ←/→
-        # swap the panel's contents out from under a glance.)
+        # The expanded panel is MODAL: while a group is open the input box is
+        # hidden (the layout filter reads _panel_open), the user drives the
+        # panel alone, and exactly one group can be open at a time. Enter
+        # opens/closes, ↓/↑ select a task row, ←/→ switch groups, `x` (pressed
+        # twice) kills the selected task. The kill confirmation is keyed by
+        # task_id, never by row index — tasks finish on their own clock and a
+        # drifted list must re-arm instead of killing whatever slid under the
+        # cursor. `panel_task_ids` maps a group key to its ordered task ids
+        # (same source the panel renders from); `request_kill` fires the actual
+        # kill (fire-and-forget — the panel never blocks on the outcome).
         self._nav_chips = nav_chips or (lambda: ())
+        self._panel_task_ids = panel_task_ids or (lambda key: ())
+        self._request_kill = request_kill or (lambda key, task_id: None)
         self._focused_chip: str | None = None
-        self._expanded_chips: set[str] = set()
+        self._expanded_chip: str | None = None
+        self._panel_selected = 0
+        self._kill_confirm: str | None = None
+        self._kill_confirm_timer: asyncio.TimerHandle | None = None
         self._buffer = Buffer(
             multiline=False,
             completer=V2CommandCompleter(),
@@ -268,36 +300,73 @@ class ReplInputController:
         # Editing the buffer is an explicit "I'm back at the input": it disarms
         # the exit confirmation and drops status-row chip focus, so a keystroke
         # typed while a chip is focused lands in the buffer AND puts the cursor
-        # back where the user is looking. Open panels stay open — only Enter
-        # closes one, so a user can read a background group while typing.
+        # back where the user is looking. A modal panel never sees this — its
+        # swallow binding keeps keystrokes out of the hidden buffer.
         self._disarm_exit_confirm()
         self._blur_chip()
 
-    # ── status-row chip navigation ───────────────────────────────────────────
+    # ── status-row chip / panel navigation ───────────────────────────────────
 
-    def chip_nav_state(self) -> tuple[str | None, frozenset[str]]:
-        """`(focused chip key, expanded chip keys)` reconciled against the live chips.
+    def panel_state(self) -> PanelNavState:
+        """The navigation snapshot, reconciled against the live chips and tasks.
 
-        Background tasks finish on their own clock, so a chip the user focused
-        or opened can vanish between two keystrokes. Reconciling on read (and
-        clearing the stale keys in place) keeps focus from hanging on a chip
-        that is no longer rendered and keeps a panel from outliving its group;
-        clearing in place also stops either from resurrecting if a later task
-        puts the same chip back. The clear is idempotent bookkeeping, not state
-        derived on the render path.
+        Background tasks finish on their own clock, so the chip the user
+        focused, the group they opened, the row they selected, and the kill
+        they armed can each go stale between two keystrokes. Reconciling on
+        read (and clearing stale state in place) keeps focus off a vanished
+        chip, closes the panel with its group (which also brings the input box
+        back — the layout filter reads this state), clamps the selection to
+        the shrunken list, and retracts a kill confirmation whose task is
+        gone. The clear is idempotent bookkeeping, not state derived on the
+        render path.
         """
         chips = set(self._nav_chips())
         if self._focused_chip is not None and self._focused_chip not in chips:
             self._focused_chip = None
-        self._expanded_chips &= chips
-        return self._focused_chip, frozenset(self._expanded_chips)
+        if self._expanded_chip is not None and self._expanded_chip not in chips:
+            self._close_panel()
+        if self._expanded_chip is not None:
+            ids = self._panel_task_ids(self._expanded_chip)
+            self._panel_selected = min(self._panel_selected, len(ids) - 1) if ids else 0
+            if self._kill_confirm is not None and self._kill_confirm not in ids:
+                self._disarm_kill_confirm()
+        return PanelNavState(
+            focused_chip=self._focused_chip,
+            expanded_chip=self._expanded_chip,
+            selected_index=self._panel_selected,
+            kill_confirm_task_id=self._kill_confirm,
+        )
 
     def _blur_chip(self) -> None:
-        """Leave chip navigation. Deliberately does NOT close open panels."""
+        """Leave chip navigation. Deliberately does NOT close an open panel."""
         self._focused_chip = None
 
     def _chip_focused(self) -> bool:
-        return self.chip_nav_state()[0] is not None
+        return self.panel_state().focused_chip is not None
+
+    def _panel_open(self) -> bool:
+        return self.panel_state().expanded_chip is not None
+
+    def _close_panel(self) -> None:
+        self._expanded_chip = None
+        self._panel_selected = 0
+        self._disarm_kill_confirm()
+
+    def _arm_kill_confirm(self, task_id: str) -> None:
+        self._disarm_kill_confirm()
+        self._kill_confirm = task_id
+        self._kill_confirm_timer = asyncio.get_running_loop().call_later(
+            KILL_CONFIRM_TIMEOUT, self._disarm_kill_confirm
+        )
+        self.invalidate()
+
+    def _disarm_kill_confirm(self) -> None:
+        if self._kill_confirm_timer is not None:
+            self._kill_confirm_timer.cancel()
+            self._kill_confirm_timer = None
+        if self._kill_confirm is not None:
+            self._kill_confirm = None
+            self.invalidate()
 
     # ── internals ────────────────────────────────────────────────────────────
 
@@ -444,6 +513,15 @@ class ReplInputController:
             filter=Condition(lambda: bool(self._pending)),
         )
         rule = Window(height=1, char=GLYPHS["section_rule"], style="class:rule")
+        # The expanded task panel is modal: one function at a time, so the
+        # whole input sandwich (rules included) yields its rows to the panel
+        # and comes back the moment the panel closes — the filter reads the
+        # same reconciled state the keys and renderers use, so a group
+        # finishing its last task restores the box without a keystroke.
+        input_section = ConditionalContainer(
+            HSplit([rule, input_window, rule]),
+            filter=Condition(lambda: not self._panel_open()),
+        )
         status_window = Window(
             FormattedTextControl(self._status_fragments),
             height=1,
@@ -456,9 +534,7 @@ class ReplInputController:
                 exec_window,
                 exec_spacer,
                 pending_window,
-                rule,
-                input_window,
-                rule,
+                input_section,
                 status_window,
                 bottom_spacer,
             ]
@@ -495,15 +571,32 @@ class ReplInputController:
         app.timeoutlen = 0.1
         return app
 
+    def _escape_leaves_panel(self, event) -> bool:
+        """Unwind one panel layer; True when Esc was spent doing it.
+
+        Strictly one level per press, innermost first: an armed kill
+        confirmation is only retracted, an open panel is only closed (focus
+        stays on the chip, so the next Esc walks the pre-existing chain).
+        """
+        if self._kill_confirm is not None:
+            self._disarm_kill_confirm()
+            event.app.invalidate()
+            return True
+        if self.panel_state().expanded_chip is not None:
+            self._close_panel()
+            event.app.invalidate()
+            return True
+        return False
+
     def _escape_leaves_chips(self, event) -> bool:
         """Release status-row chip focus; True when Esc was spent doing it.
 
-        Esc already means four things at this prompt, so the new one is
+        Esc already means several things at this prompt, so this layer is
         strictly additive and exactly one level deep: it fires only while a
         chip is focused — a state that did not exist before — and only returns
-        the focus to the input. Open panels are untouched; Enter is the only
-        key that closes one, so Esc can never cost the user more than the one
-        press it takes to get back to typing.
+        the focus to the input. Panel layers (armed kill, open panel) unwind
+        first via _escape_leaves_panel, one level per press, so Esc never
+        costs the user more than one press per layer to get back to typing.
         """
         if not self._chip_focused():
             return False
@@ -525,14 +618,17 @@ class ReplInputController:
     def _build_keys(self) -> KeyBindings:
         kb = KeyBindings()
         chip_focused = Condition(self._chip_focused)
+        panel_open = Condition(self._panel_open)
 
         # ── status-row chip navigation ───────────────────────────────────────
         # App-level bindings outrank prompt_toolkit's defaults (the merged
         # registry appends them after `_default_bindings` and the key processor
         # takes the last match), so each of these must either do the default's
-        # job or be filtered to a state the default never sees.
+        # job or be filtered to a state the default never sees. Panel-mode
+        # bindings are filtered on `panel_open`; their chip-mode counterparts
+        # carry `~panel_open` so exactly one layer owns each key at a time.
 
-        @kb.add("down", filter=~has_selection)
+        @kb.add("down", filter=~has_selection & ~panel_open)
         def _down(event):
             """↓ past the newest history entry hands focus to the status row.
 
@@ -576,11 +672,10 @@ class ReplInputController:
                 self._focused_chip = chips[0]
                 event.app.invalidate()
 
-        @kb.add("right", filter=chip_focused)
-        @kb.add("left", filter=chip_focused)
+        @kb.add("right", filter=chip_focused & ~panel_open)
+        @kb.add("left", filter=chip_focused & ~panel_open)
         def _cycle_chip(event):
-            # Moves the highlight only. Whatever panels are open stay open —
-            # ←/→ browsing the row must not swap a panel's contents.
+            # Moves the highlight only; opening is Enter's job.
             chips = self._nav_chips()
             if not chips or self._focused_chip not in chips:
                 return
@@ -588,20 +683,103 @@ class ReplInputController:
             self._focused_chip = chips[(chips.index(self._focused_chip) + step) % len(chips)]
             event.app.invalidate()
 
-        @kb.add("enter", filter=chip_focused)
-        def _toggle_chip_panel(event):
-            # The one key that opens and closes a panel, and it acts on the
-            # focused group alone — the groups are independent, so both can be
-            # open at once. Enter belongs to the chip here, not to the buffer:
-            # the input is not where the user is (and ↓ refuses the handoff
-            # while a draft exists, so there is never a message to lose).
-            self._expanded_chips ^= {self._focused_chip}
+        @kb.add("enter", filter=chip_focused & ~panel_open)
+        def _open_chip_panel(event):
+            # Enter opens the focused group's panel. The panel is modal (the
+            # input box hides for its lifetime), so exactly one group can be
+            # open at a time. Enter belongs to the chip here, not to the
+            # buffer: the input is not where the user is (and ↓ refuses the
+            # handoff while a draft exists, so there is never a message to
+            # lose).
+            self._expanded_chip = self._focused_chip
+            self._panel_selected = 0
+            self._disarm_kill_confirm()
             event.app.invalidate()
 
-        @kb.add("up", filter=chip_focused)
+        @kb.add("enter", filter=panel_open)
+        def _close_chip_panel(event):
+            self._close_panel()
+            event.app.invalidate()
+
+        @kb.add("up", filter=chip_focused & ~panel_open)
         def _leave_chips(event):
             self._blur_chip()
             event.app.invalidate()
+
+        # ── modal task panel ─────────────────────────────────────────────────
+
+        @kb.add("down", filter=panel_open)
+        @kb.add("up", filter=panel_open)
+        def _panel_move(event):
+            # Row selection, clamped (no wraparound: the list shifts on its
+            # own as tasks finish, and a wrap would make an edge press jump to
+            # the far end mid-shift). Any movement press retracts an armed
+            # kill — the confirmation is for the row the user was JUST on.
+            state = self.panel_state()
+            if state.expanded_chip is None:
+                return
+            self._disarm_kill_confirm()
+            ids = self._panel_task_ids(state.expanded_chip)
+            if ids:
+                step = 1 if event.key_sequence[-1].key == "down" else -1
+                self._panel_selected = max(0, min(len(ids) - 1, state.selected_index + step))
+            event.app.invalidate()
+
+        @kb.add("right", filter=panel_open)
+        @kb.add("left", filter=panel_open)
+        def _panel_switch_group(event):
+            # Under the one-open-panel model ←/→ switch which group the panel
+            # shows (focus moves with it); selection and any armed kill reset —
+            # they describe rows of the group being left.
+            chips = self._nav_chips()
+            state = self.panel_state()
+            if not chips or state.expanded_chip not in chips:
+                return
+            step = 1 if event.key_sequence[-1].key == "right" else -1
+            target = chips[(chips.index(state.expanded_chip) + step) % len(chips)]
+            if target != state.expanded_chip:
+                self._focused_chip = target
+                self._expanded_chip = target
+                self._panel_selected = 0
+                self._disarm_kill_confirm()
+            event.app.invalidate()
+
+        @kb.add("x", filter=panel_open)
+        def _kill_selected(event):
+            # Two presses to kill, keyed by task_id: if the list drifted (a
+            # task finished and the rows shifted) between the presses, the
+            # second press re-arms on whatever is selected NOW instead of
+            # killing it — an index-keyed confirm would.
+            state = self.panel_state()
+            if state.expanded_chip is None:
+                return
+            ids = self._panel_task_ids(state.expanded_chip)
+            if not ids:
+                return
+            task_id = ids[min(state.selected_index, len(ids) - 1)]
+            if state.kill_confirm_task_id == task_id:
+                self._disarm_kill_confirm()
+                self._request_kill(state.expanded_chip, task_id)
+            else:
+                self._arm_kill_confirm(task_id)
+            event.app.invalidate()
+
+        @kb.add(Keys.BracketedPaste, filter=panel_open)
+        @kb.add("c-y", filter=panel_open)
+        @kb.add("c-i", filter=panel_open)
+        @kb.add("<any>", filter=panel_open)
+        def _panel_swallow(event):
+            # The input box is hidden but still holds keyboard focus. The
+            # <any> layer only outranks the library's default self-insert
+            # (also <any>, and app bindings sort later); EXACT default
+            # bindings outrank any <any>, so every text-INSERTING exact
+            # default needs its own swallow here: bracketed paste (the
+            # terminal ⌘V path) and the emacs yank would otherwise type into
+            # the invisible buffer. Tab is swallowed so the completion
+            # machinery never wakes; the remaining exact editing defaults
+            # (c-a/c-k/backspace…) are no-ops on the guaranteed-empty hidden
+            # buffer and stay unbound.
+            pass
 
         @kb.add("s-tab")
         def _toggle(event):
@@ -609,7 +787,7 @@ class ReplInputController:
             self._cycle_approval_mode()
             event.app.invalidate()
 
-        @kb.add("c-l")
+        @kb.add("c-l", filter=~panel_open)
         def _clear_input(event):
             self._disarm_exit_confirm()
             self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
@@ -619,12 +797,12 @@ class ReplInputController:
             self._buffer.reset()
             event.app.invalidate()
 
-        @kb.add("c-j")
+        @kb.add("c-j", filter=~panel_open)
         def _insert_newline(event):
             self._buffer.insert_text("\n")
 
-        @kb.add("c-v")
-        @kb.add("escape", "v")
+        @kb.add("c-v", filter=~panel_open)
+        @kb.add("escape", "v", filter=~panel_open)
         async def _paste(event):
             # Async handler: the clipboard read shells out to an OS utility, so
             # it runs in a thread and never blocks the UI event loop. Alt+V is
@@ -646,6 +824,8 @@ class ReplInputController:
                 # the user meant as "never mind".
                 self._disarm_exit_confirm()
                 return
+            if self._escape_leaves_panel(event):
+                return
             if self._escape_leaves_chips(event):
                 return
             self._escape_once(event)
@@ -663,6 +843,13 @@ class ReplInputController:
                 # for exactly one press. Consuming both keeps "never mind" from
                 # also retracting a line or requesting a stop.
                 self._disarm_exit_confirm()
+                return
+            if self._panel_open():
+                # Both presses were aimed at the panel: cancel any armed kill
+                # and close it, nothing more. Focus stays on the chip, and
+                # /rollback never opens from keystrokes spent on the panel.
+                self._close_panel()
+                event.app.invalidate()
                 return
             if self._chip_focused():
                 # The first press returns focus to the input; the second is

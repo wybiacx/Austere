@@ -109,6 +109,40 @@ def test_sqlite_run_store_round_trips_background_notified_events(tmp_path):
     assert len(step_events) == 1
 
 
+def test_sqlite_run_store_round_trips_background_killed_events(tmp_path):
+    # 用户 kill 气泡与完成通知同为 durable:resume/replay 后"用户杀了它"
+    # 的痕迹不能凭空消失,否则回放里任务无声中断。
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("bg_killed_sqlite")
+    payload = {
+        "tasks": [
+            {
+                "kind": "shell",
+                "task_id": "abc123def456",
+                "label": "npm run watch",
+                "uri": "austere://tool-output/bash-killed-abc.txt",
+                "exit_code": -9,
+            }
+        ]
+    }
+    run.events.append(
+        Event(
+            run_id=run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_KILLED,
+            payload=payload,
+            ts=310.0,
+        )
+    )
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
+
+    restored = restore_run(store.load(run.id))
+
+    [killed] = [event for event in restored.events if event.kind is EventKind.BACKGROUND_TASK_KILLED]
+    assert killed.payload == payload
+
+
 def test_sqlite_run_store_round_trips_subagent_notified_events(tmp_path):
     # 子代理完成通知与后台 bash 通知同为 durable：回放要渲染完成块，
     # resume 后气泡不能凭空消失。

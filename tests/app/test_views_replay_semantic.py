@@ -155,6 +155,33 @@ def test_replay_view_with_only_background_notified_keeps_semantic_branch():
     assert kinds == ["ReplayUserPrompt", EventKind.BACKGROUND_TASK_NOTIFIED]
 
 
+def test_replay_view_carries_background_killed_events():
+    # 用户 kill 气泡与完成通知同属用户可见的 display marker:回放必须按 ts
+    # 落位渲染,且自身足以保住 event-backed 语义分支。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    history.get(user_id).ts = 1.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_KILLED,
+            payload={"tasks": [{"kind": "shell", "task_id": "abc", "label": "sleep 5", "uri": ""}]},
+            ts=2.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    kinds = [
+        entry.event.kind if type(entry).__name__ == "ReplayEvent" else type(entry).__name__ for entry in view.entries
+    ]
+    assert kinds == ["ReplayUserPrompt", EventKind.BACKGROUND_TASK_KILLED]
+
+
 def test_event_backed_replay_passes_turn_finished_through():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "hi"}))

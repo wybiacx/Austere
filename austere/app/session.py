@@ -215,6 +215,10 @@ class AgentSession:
     def has_pending_background_wake(self) -> bool:
         if not self.background_wake or self._turn_active():
             return False
+        # A stashed user-kill notice wakes unconditionally: the kill
+        # suppressed a completion notification the agent may be idle-waiting
+        # on, and the notice is not plan-gated.
+        user_kill_pending = bool(self.runtime._user_kill_notices)
         subagent_pending = self._subagent_completions_pending()
         if self.plan_mode_active():
             # Bash notifications defer during plan mode (their output/kill
@@ -222,8 +226,12 @@ class AgentSession:
             # the drain, so answering for them would busy-loop the wait/submit
             # pair). Subagent completions wake a planning session normally —
             # explore is planner-listable and its results feed the plan.
-            return subagent_pending
-        return subagent_pending or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+            return subagent_pending or user_kill_pending
+        return (
+            subagent_pending
+            or user_kill_pending
+            or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+        )
 
     def _subagent_completions_pending(self) -> bool:
         registry = self.runtime.subagent_registry
@@ -375,6 +383,24 @@ class AgentSession:
 
     def cycle_approval_mode(self) -> ApprovalMode:
         return self.runtime.policy.cycle_approval_mode()
+
+    async def kill_background_task(self, kind: str, task_id: str) -> SessionCommandResult:
+        """User-initiated kill of a background task (bash/shell or subagent).
+
+        Allowed while a turn is active: the kill notice reaches the model
+        through the tool-batch channel mid-turn, or begin_turn otherwise.
+        """
+        try:
+            outcome = await self.runtime.kill_background_task(kind, task_id)
+        except Exception as exc:
+            return SessionCommandResult("error", f"kill failed: {exc}")
+        if outcome.status == "ok":
+            # The kill suppressed the task's completion notification forever;
+            # an agent idle-waiting on it would deadlock until the next user
+            # message. Ring the doorbell so the stashed kill notice opens a
+            # wake turn immediately (harmless when wake is disabled).
+            self.notify_wake()
+        return SessionCommandResult(outcome.status, outcome.message, self.runtime.run)
 
     def request_stop(self, reason: str = "user requested to stop the current turn") -> bool:
         if self._active_task is None or self._active_task.done():

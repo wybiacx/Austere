@@ -28,6 +28,7 @@ from austere.app.runtime import compaction as compaction_mod
 from austere.app.runtime import instructions as instructions_mod
 from austere.app.runtime import persistence as persistence_mod
 from austere.app.runtime import rollback as rollback_mod
+from austere.app.runtime import task_control as task_control_mod
 from austere.app.runtime.compaction import ManualCompactTier
 from austere.app.runtime.recovery import build_tool_journal, reconcile_tool_journal_after_load
 from austere.app.runtime.reminders import (
@@ -261,6 +262,9 @@ class AgentRuntimeV2:
     _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
     _recovery_notice: str | None = field(init=False, default=None)
     _lost_subagent_notice: str | None = field(init=False, default=None)
+    # User-initiated background-task kills awaiting their reminder. Keyed by
+    # (kind, task_id) so a settling→killed retry stays one notice.
+    _user_kill_notices: dict[tuple[str, str], task_control_mod.UserKillNotice] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         self._validate_explorer_surface()
@@ -342,6 +346,10 @@ class AgentRuntimeV2:
         self.bash_approval_prefix_store.install_into_policy(self.policy)
         return saved
 
+    async def kill_background_task(self, kind: str, task_id: str) -> task_control_mod.UserKillCommandOutcome:
+        """User-initiated kill: terminate + stash the notice in one call."""
+        return await task_control_mod.kill_background_task(self, kind, task_id)
+
     async def close(self) -> None:
         await assembly_mod.close(self)
 
@@ -352,6 +360,7 @@ class AgentRuntimeV2:
         self._interrupt_notice = None
         self._recovery_notice = None
         self._lost_subagent_notice = None
+        self._user_kill_notices.clear()
 
     def clear_history(self) -> None:
         self.run = self._new_run()
@@ -407,12 +416,16 @@ class AgentRuntimeV2:
         The wake mechanism only creates an injection opportunity: notification
         content and the one-shot drain flag are shared with the begin_turn and
         tool-batch channels. Returns None — leaving run state untouched — when
-        nothing is pending (already drained elsewhere, or task killed), so a
-        stale doorbell never produces an empty turn whose history would end
-        without a user-role message. Plan mode defers the bash source only
+        nothing is pending (already drained elsewhere), so a stale doorbell
+        never produces an empty turn whose history would end without a
+        user-role message. Plan mode defers the bash source only
         (bash_output/bash_kill are planner-unavailable); subagent completions
         wake a planning session normally — see
-        reminders.subagent_completion_reminders.
+        reminders.subagent_completion_reminders. The user-kill mailbox is the
+        third wake source (the kill suppressed a completion the agent may be
+        idle-waiting on); it is drained by the trailing
+        append_runtime_reminders pass, which runs after the checkpoint — a
+        checkpoint failure raises first and keeps the notice stashed.
 
         Peek → checkpoint → append → mark, in that order: the checkpoint write
         can fail (real store I/O, no internal catch), and a failure must not
@@ -429,7 +442,7 @@ class AgentRuntimeV2:
             if self.subagent_registry is not None
             else ()
         )
-        if not bash_pending and not subagent_pending:
+        if not bash_pending and not subagent_pending and not self._user_kill_notices:
             return None
         self._cancel_pending_tool_calls_before_new_input()
         self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)

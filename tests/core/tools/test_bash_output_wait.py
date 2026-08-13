@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import shutil
 import sys
 import threading
 import time
@@ -236,6 +237,57 @@ def test_wait_ends_early_when_the_awaiting_caller_is_canceled(tmp_path):
         assert task.read_offset == 0
         assert task.exit_notified is False
         assert "before-cancel" in bash_server.bash_output(task_id)
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_wait_ends_honestly_when_the_user_kills_the_task(tmp_path):
+    # The pathological interleaving of a user kill: the task is popped and its
+    # dir reclaimed while a blocking read is still polling the log. The read
+    # must tolerate the missing file and end with the kill story, never an
+    # Errno 2 error, and must commit nothing.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a long background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+
+    results: list[str] = []
+    reader = threading.Thread(target=lambda: results.append(bash_server.bash_output(task_id, wait=600)))
+    reader.start()
+    time.sleep(0.3)
+    # Pop + reclaim strictly before the process dies, so the reader cannot
+    # observe the exit before the task is gone.
+    bash_server._background_tasks.pop(task_id, None)
+    shutil.rmtree(task.task_dir, ignore_errors=True)
+    time.sleep(0.3)
+    task.proc.kill()
+    reader.join(timeout=30)
+
+    assert not reader.is_alive()
+    assert results == [f"[background task '{task_id}' was terminated by the user]"]
+    assert task.read_offset == 0
+    assert task.exit_notified is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_missing_log_of_a_registered_task_still_errors(tmp_path):
+    # The FileNotFoundError tolerance exists ONLY for the user-kill race
+    # (pop strictly precedes the rmtree, so a vanished log implies a popped
+    # task). A log missing under a still-registered task is some external
+    # cause and must keep the original loud error, not read as "no new
+    # output, still running".
+    import os
+
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a long background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+
+    try:
+        os.remove(task.log_path)
+        result = bash_server.bash_output(task_id)
+        assert result.startswith("Error:")
     finally:
         bash_server.bash_kill(task_id)
 

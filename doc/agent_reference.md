@@ -530,21 +530,33 @@ ladder absorbs the pressure.
 
 The chips are the always-on summary; details are opt-in. `↓` past the newest
 history entry moves focus from the input box to the first chip, `←`/`→` cycle
-the highlight with wraparound, `Enter` opens or closes the focused group as a
-panel in the live region above the input box, and `↑`/`Esc` return to the
-input. Focus and expansion are reconciled against the live chip listing on
-read, so a task finishing never leaves focus — or a panel — on a group that is
+the highlight with wraparound, `Enter` opens the focused group as a MODAL
+panel, and `↑`/`Esc` return to the input. Focus, expansion, row selection, and
+an armed kill are all reconciled against the live chip/task listing on read,
+so a task finishing never leaves any of them pointing at something that is
 gone. All of it lives inside the one persistent `Application`; nothing opens a
 second one.
 
-`Enter` is the ONLY key that opens or closes a panel, and expansion is per
-group (both can be open at once, and a panel outlives the focus that opened
-it). Moving the highlight, leaving the chips, or typing must never take a panel
-off the screen: a single expanded-flag riding on the focused chip made `←`/`→`
-swap a panel's contents out from under a glance, and made every keystroke close
-a view the user was reading from. `Esc` therefore adds exactly one level ahead
-of its four older meanings — release focus — so it can never cost more than the
-one press it takes to get back to typing.
+The expanded panel is modal — one function at a time: while a group is open
+the input sandwich (rules included) hides behind a `ConditionalContainer`
+filter reading the same reconciled state, exactly one group can be open, and
+the status row shows the key legend. Inside the panel `↓`/`↑` move the row
+selection (clamped, no wraparound), `←`/`→` switch which group the panel
+shows (selection and any armed kill reset), `Enter`/`Esc` close it, and `x`
+pressed twice kills the selected task through
+`AgentSession.kill_background_task` (fire-and-forget; the outcome echoes to
+scrollback and the row leaves on the frame after the registry drops it). The
+kill confirmation is keyed by task_id, never row index — a list that drifted
+between the two presses re-arms on the row now selected instead of killing
+whatever slid under the cursor — and it retracts on movement, Esc, group
+switch, or a 2s timeout. A catch-all binding swallows self-insert away from
+the hidden buffer, and the text-inserting EXACT defaults — bracketed paste
+and the emacs yank, which outrank any catch-all in prompt_toolkit's match
+order — carry their own panel-mode swallow bindings; the remaining exact
+editing defaults are no-ops on the guaranteed-empty hidden buffer. `Esc`
+unwinds one layer per press — armed kill, open panel, chip focus — ahead of
+its older meanings, so it never costs more than one press per layer to get
+back to typing.
 
 Two states refuse the `↓` handoff: a chip is already focused (`↓` is the way
 in, so it is spent once inside), and the input holds a draft. The second is a
@@ -565,6 +577,36 @@ Both group snapshots are pure peeks —
 Expansion is deliberately opt-in: a session can hold background work for
 minutes, and pinning it unprompted is what made the earlier always-on subagent
 panel crowd the prompt.
+
+The one frontend mutation is the explicit user kill, and it never touches a
+registry from the TUI: the confirmed `x` goes through
+`AgentSession.kill_background_task` → `app/runtime/task_control`, which owns
+the whole "terminate → persist → stash" sequence. Model-side kills
+(`bash_kill`/`subagent_kill`) suppress the completion notification because the
+model already knows; the user path inverts that — the model does NOT know, so
+the kill (which equally suppresses the completion path) stashes a one-shot
+`UserKillNotice` in the runtime mailbox, drained into the
+`background_task_user_killed` reminder by begin_turn AND the tool-batch
+channel (mid-turn kills reach the model at the next batch boundary). The
+notice is not plan-gated — it only references `read_file` — and a successful
+kill rings the wake doorbell: the kill suppressed the completion
+notification the agent may be idle-waiting on, so the stashed notice opens a
+wake turn immediately instead of deadlocking until the next user message
+(the mailbox is the third wake source in `begin_wake_turn`, drained by the
+trailing reminder pass after the checkpoint — a checkpoint failure keeps it
+stashed). Bash
+residual output is snapshotted from offset 0 before the task dir is
+reclaimed and persisted to `austere://tool-output/bash-killed-<sha12>.txt`
+(no journal record, so rollback pruning never touches it; a missing store
+degrades to an inline tail). An already-exited bash task or an
+already-completed subagent refuses the kill and lets its completion
+notification flow — a kill notice must never claim an exit the user did not
+cause. The subagent reminder line keeps the `[killed subagent task '<id>']`
+marker verbatim: it is a lost-scan resolution marker, and without it a
+restart would re-report the killed task as lost. The
+`EventKind.BACKGROUND_TASK_KILLED` display event is durable and replayed;
+the transcript echo at keypress time answers "did it take", the bubble
+answers "when did the model learn".
 
 Backgrounding is frontend-gated: `AgentRuntimeV2.subagent_background`
 (default False) builds the registry only where notifications are actually
