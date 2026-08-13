@@ -14,6 +14,7 @@ from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.step import Step, StepOutput
 from austere.core.tools.contracts.approval import ToolApprovalResult
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
@@ -122,6 +123,75 @@ def test_status_and_approval_mode_use_shared_policy(tmp_path):
     assert runtime.policy.approval_mode == ApprovalMode.AUTO_EDITS
     session.set_approval_mode(ApprovalMode.AUTO)
     assert runtime.policy.approval_mode == ApprovalMode.AUTO
+
+
+def test_approval_queries_answer_from_the_policy_the_executor_consults(tmp_path):
+    """The approval panel asks the session, never the runtime's policy object.
+
+    Two readers of the mode would drift from the one `ToolExecutor` actually
+    uses, so these queries must stay a passthrough to the same `PolicySet`.
+    """
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    write = ToolInvocation(
+        tool_name="write_file",
+        arguments={"file_path": "x.py", "content": "print(1)"},
+        run_id=runtime.run.id,
+        node_id="tools",
+        risk=RiskLevel.WRITES_FS,
+    )
+    bash = ToolInvocation(
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        run_id=runtime.run.id,
+        node_id="tools",
+        risk=RiskLevel.RUNS_CODE,
+    )
+
+    session.set_approval_mode(ApprovalMode.MANUAL)
+    assert session.should_auto_approve(write) is False
+    assert session.auto_approve is False
+
+    session.set_approval_mode(ApprovalMode.AUTO_EDITS)
+    assert session.should_auto_approve(write) is True
+    # auto_edits stops at code execution; it is not full auto.
+    assert session.should_auto_approve(bash) is False
+    assert session.auto_approve is False
+
+    session.set_approval_mode(ApprovalMode.AUTO)
+    assert session.auto_approve is True
+    assert session.should_auto_approve(bash) is True
+
+
+@pytest.mark.asyncio
+async def test_history_length_tracks_whether_the_user_message_landed(tmp_path):
+    """Frontends bind pasted attachments to a message; this is how they know
+    the message entered history and the attachments were consumed."""
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    before = session.history_length
+
+    await session.submit_message("hello")
+
+    assert session.history_length > before
+    assert session.history_length == len(runtime.history)
+
+
+def test_run_and_resume_queries_do_not_hand_out_runtime_internals(tmp_path):
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+
+    assert session.current_run is runtime.run
+    assert session.can_resume() == runtime.can_resume()
+    # No checkpoints yet — the id query answers None rather than raising.
+    assert session.latest_turn_checkpoint_id() is None
+
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    # The id, not the RunCheckpointRecord — the frontend contract must not
+    # grow a persistence type just to reach one string.
+    assert session.latest_turn_checkpoint_id() == checkpoint.checkpoint_id
 
 
 @pytest.mark.asyncio

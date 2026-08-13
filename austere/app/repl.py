@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Protocol
 
 from austere.app.attachments import AttachmentInput, AttachmentSpec, PromptSubmission, validate_attachment_spec
-from austere.app.factory import InMemoryRunStore
 from austere.app.session import AgentSession, SessionCommandResult, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
@@ -122,7 +121,7 @@ async def repl_v2(
 
         repl_ui.print_blank()
         attachments = tuple(pending_attachments)
-        history_len = len(session.runtime.history)
+        history_len = session.history_length
         try:
             result = await _run_with_stop(
                 session,
@@ -137,7 +136,7 @@ async def repl_v2(
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:
-            if len(session.runtime.history) > history_len:
+            if session.history_length > history_len:
                 pending_attachments.clear()
             repl_ui.print_error(_format_repl_error(exc))
         # A failure before the user message entered history (e.g. ingest of a
@@ -211,7 +210,7 @@ async def _handle_command(
             return None
         repl_ui.print_blank()
         attachments = tuple(pending_attachments or ())
-        history_len = len(session.runtime.history)
+        history_len = session.history_length
         try:
             result = await _run_with_stop(
                 session,
@@ -223,7 +222,7 @@ async def _handle_command(
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:
-            if pending_attachments is not None and len(session.runtime.history) > history_len:
+            if pending_attachments is not None and session.history_length > history_len:
                 pending_attachments.clear()
             repl_ui.print_error(_format_repl_error(exc))
         return None
@@ -263,7 +262,7 @@ async def _handle_command(
         if len(parts) >= 2:
             await _load_and_maybe_resume(session, parts[1], repl_ui)
             return None
-        if session.runtime.can_resume():
+        if session.can_resume():
             repl_ui.print_blank()
             try:
                 result = await _run_with_stop(session, repl_ui, session.resume_current)
@@ -307,7 +306,7 @@ async def _handle_skill_command(
     task = user_input.split(maxsplit=2)[2] if len(parts) >= 3 else ""
     repl_ui.print_blank()
     attachments = tuple(pending_attachments or ())
-    history_len = len(session.runtime.history)
+    history_len = session.history_length
     try:
         result = await _run_with_stop(
             session,
@@ -320,12 +319,12 @@ async def _handle_skill_command(
         )
         if result is not None and result.status in {"ok", "stopped"} and pending_attachments is not None:
             pending_attachments.clear()
-        elif pending_attachments is not None and len(session.runtime.history) > history_len:
+        elif pending_attachments is not None and session.history_length > history_len:
             pending_attachments.clear()
         if result is not None:
             _print_command_result(result, repl_ui)
     except Exception as exc:
-        if pending_attachments is not None and len(session.runtime.history) > history_len:
+        if pending_attachments is not None and session.history_length > history_len:
             pending_attachments.clear()
         repl_ui.print_error(_format_repl_error(exc))
 
@@ -421,12 +420,11 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
         repl_ui.print_blank()
         return
     if args and args[0] == "--last-turn":
-        checkpoint = session.runtime.latest_turn_checkpoint()
-        if checkpoint is None:
+        checkpoint_id = session.latest_turn_checkpoint_id()
+        if checkpoint_id is None:
             repl_ui.print_info("no conversation checkpoints are available.")
             repl_ui.print_blank()
             return
-        checkpoint_id = checkpoint.checkpoint_id
     elif args:
         checkpoint_id = args[0]
     else:
@@ -544,7 +542,7 @@ async def _load_and_maybe_resume(session: AgentSession, run_id: str, repl_ui: Re
     result = await _load_for_resume(session, run_id, repl_ui)
     if result.status in {"not_found", "error"}:
         return
-    if not session.runtime.can_resume():
+    if not session.can_resume():
         return
     try:
         result = await _run_with_stop(session, repl_ui, session.resume_current)
@@ -555,11 +553,12 @@ async def _load_and_maybe_resume(session: AgentSession, run_id: str, repl_ui: Re
 
 
 def _print_exit_resume_hint(session: AgentSession, repl_ui: ReplUI) -> None:
-    runtime = session.runtime
-    if isinstance(runtime.run_store, InMemoryRunStore):
-        repl_ui.print_info(f"Goodbye. Run {runtime.run.id} is memory-only and cannot be resumed.")
+    hint = session.resume_hint()
+    if not hint.resumable:
+        repl_ui.print_info(f"Goodbye. Run {hint.run_id} is memory-only and cannot be resumed.")
         return
-    args = [*runtime.resume_command_base, "--resume", runtime.run.id]
+    # Quoting is the terminal's job; the view model hands out raw argv.
+    args = list(hint.command_argv)
     command = subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
     repl_ui.print_info("Goodbye. You can resume this run with:")
     repl_ui.print_info(command)
@@ -667,7 +666,7 @@ async def _run_with_stop(
             try:
                 return await command_task
             except asyncio.CancelledError:
-                return SessionCommandResult("stopped", "stopped current turn.", session.runtime.run)
+                return SessionCommandResult("stopped", "stopped current turn.", session.current_run)
         if command_task in done:
             return await command_task
         return None

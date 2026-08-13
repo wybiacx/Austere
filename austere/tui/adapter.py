@@ -838,13 +838,13 @@ class TerminalAdapter:
     def _cycle_approval_mode_for_invocation(self, invocation: ToolInvocation) -> bool:
         self.cycle_approval_mode()
         if self.session is not None:
-            return self.session.runtime.policy.should_auto_approve(invocation)
+            return self.session.should_auto_approve(invocation)
         return bool(self.policy and self.policy.should_auto_approve(invocation))
 
     def _cycle_approval_mode_for_menu(self) -> bool:
         self.cycle_approval_mode()
         if self.session is not None:
-            return self.session.runtime.policy.auto_approve
+            return self.session.auto_approve
         return bool(self.policy and self.policy.auto_approve)
 
     def _plan_mode_active(self) -> bool:

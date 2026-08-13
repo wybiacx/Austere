@@ -27,6 +27,7 @@ from austere.app.views import (
     ContextStatusView,
     MessagesView,
     ReplayView,
+    ResumeHintView,
     RollbackDraft,
     RunsView,
     StatsView,
@@ -39,6 +40,7 @@ from austere.app.views import (
     build_replay_view,
     build_resumable_runs_view,
     build_resume_candidates_view,
+    build_resume_hint,
     build_rollback_draft,
     build_runs_view,
     build_stats_view,
@@ -53,6 +55,7 @@ from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.rollback import RollbackPreview
 from austere.core.runtime.run import Run
 from austere.core.skills import SkillDescriptor, load_skill_body, render_skill_body
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode, approval_mode_label
 from austere.core.tools.implementations.shell import background as shell_background
 
@@ -429,6 +432,22 @@ class AgentSession:
     def cycle_approval_mode(self) -> ApprovalMode:
         return self.runtime.policy.cycle_approval_mode()
 
+    def should_auto_approve(self, invocation: ToolInvocation) -> bool:
+        """Whether the current mode already covers this call.
+
+        The approval panel asks after cycling the mode, to decide whether the
+        pending call can go through without another keypress. Frontends must
+        not read the policy object themselves — the mode is runtime state, not
+        UI state, and a second reader would drift from the one the executor
+        actually consults.
+        """
+        return self.runtime.policy.should_auto_approve(invocation)
+
+    @property
+    def auto_approve(self) -> bool:
+        """Whether the current mode approves everything (full auto)."""
+        return self.runtime.policy.auto_approve
+
     async def kill_background_task(self, kind: str, task_id: str) -> BackgroundKillResult:
         """User-initiated kill of a background task (bash/shell or subagent).
 
@@ -501,6 +520,39 @@ class AgentSession:
         return SessionCommandResult("ok", message, self.runtime.run)
 
     # Queries
+
+    @property
+    def current_run(self) -> Run:
+        """The live run object, replaced on load/resume — read it fresh."""
+        return self.runtime.run
+
+    @property
+    def history_length(self) -> int:
+        """Item count of the conversation history.
+
+        Frontends compare it across a command to answer one question: did the
+        user's message actually land? A turn that raised before the message
+        entered history must not consume the attachments bound to it.
+        """
+        return len(self.runtime.history)
+
+    def can_resume(self) -> bool:
+        """Whether the current run has a resumable paused graph state."""
+        return self.runtime.can_resume()
+
+    def latest_turn_checkpoint_id(self) -> str | None:
+        """Checkpoint id for ``/rollback --last-turn``; None if there is none.
+
+        Returns the id rather than the record: the id is all a rollback
+        target needs, and handing out the persistence record would put a
+        store type back into the frontend contract.
+        """
+        checkpoint = self.runtime.latest_turn_checkpoint()
+        return checkpoint.checkpoint_id if checkpoint is not None else None
+
+    def resume_hint(self) -> ResumeHintView:
+        """How (or whether) this run can be resumed in a later process."""
+        return build_resume_hint(self.runtime)
 
     def status(self) -> SessionStatus:
         # Deliberately NOT stats_view(): this runs on every idle prompt and on

@@ -166,6 +166,20 @@ class RunsView:
 
 
 @dataclass(frozen=True)
+class ResumeHintView:
+    """Whether this run survives the process, and the argv that brings it back.
+
+    `command_argv` is unquoted argv, not a command line: quoting is a platform
+    rendering decision (POSIX vs Windows) that belongs to the frontend. Empty
+    whenever `resumable` is False.
+    """
+
+    run_id: str
+    resumable: bool
+    command_argv: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class CheckpointRow:
     checkpoint_id: str
     created_at: float
@@ -403,6 +417,22 @@ def build_resume_candidates_view(runtime: AgentRuntimeV2) -> RunsView:
         runtime.list_loadable_run_records(),
         newest_first=True,
         limit=None,
+    )
+
+
+def build_resume_hint(runtime: AgentRuntimeV2) -> ResumeHintView:
+    # Imported here, not at module scope: `factory` pulls the whole runtime
+    # assembly (providers, MCP, settings) and views must stay cheap to import
+    # for frontends that only want the dataclasses.
+    from austere.app.factory import InMemoryRunStore
+
+    run_id = runtime.run.id
+    if isinstance(runtime.run_store, InMemoryRunStore):
+        return ResumeHintView(run_id=run_id, resumable=False)
+    return ResumeHintView(
+        run_id=run_id,
+        resumable=True,
+        command_argv=(*runtime.resume_command_base, "--resume", run_id),
     )
 
 

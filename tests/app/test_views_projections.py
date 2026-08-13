@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from austere.app.factory import InMemoryRunStore
 from austere.app.views import (
     ReplayEviction,
     build_context_status_view,
     build_messages_view,
     build_replay_view,
+    build_resume_hint,
     build_runs_view,
     build_stats_view,
     build_summary_view,
@@ -259,6 +261,38 @@ def test_build_task_panel_rows_projects_run_state_tasks(tmp_path):
         ("1", "completed", "A"),
         ("2", "in_progress", "B"),
     ]
+
+
+def test_build_resume_hint_projects_persisted_run_as_raw_argv(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.id = "run-hint"
+    runtime.resume_command_base = ("austere", "--run-store-path", str(tmp_path / "runs"))
+
+    hint = build_resume_hint(runtime)
+
+    assert hint.resumable is True
+    assert hint.run_id == "run-hint"
+    # Raw argv, not a quoted command line — quoting is the frontend's call.
+    assert hint.command_argv == (
+        "austere",
+        "--run-store-path",
+        str(tmp_path / "runs"),
+        "--resume",
+        "run-hint",
+    )
+
+
+def test_build_resume_hint_reports_memory_only_run_as_unresumable(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.id = "run-mem"
+    runtime.run_store = InMemoryRunStore()
+
+    hint = build_resume_hint(runtime)
+
+    assert hint.resumable is False
+    assert hint.run_id == "run-mem"
+    # No half-usable command for a run that cannot come back.
+    assert hint.command_argv == ()
 
 
 def test_stats_last_reported_prompt_tokens_skips_unreported_usage(tmp_path):
