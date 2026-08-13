@@ -39,10 +39,9 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
 from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
-from austere.app.views import ShellTaskRow, SubagentPanelRow
+from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
-from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.adapter import TerminalAdapter
@@ -321,36 +320,16 @@ async def _run(
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
-    # Read fresh at render time (the run object is replaced on resume), like the
-    # subagent snapshot below.
-    adapter.shell_rows_provider = lambda: tuple(
-        ShellTaskRow(
-            task_id=row.task_id,
-            command=row.command,
-            elapsed_seconds=row.elapsed_seconds,
-            explanation=row.explanation,
-        )
-        for row in shell_background.running_task_rows(runtime.run.id)
-    )
+    # Both providers project core registry snapshots into app/views row models
+    # (the TUI never consumes core registry types) and are called fresh at
+    # render time — the run object is replaced on resume.
+    adapter.shell_rows_provider = lambda: build_shell_task_rows(runtime)
     if runtime.subagent_registry is not None:
         # Live subagent chip / expanded group: progress bypasses the
         # RunEventSink on purpose — background tasks keep acting while the main
         # run pauses at HumanNode.
-        # The registry snapshot is mapped into app/views SubagentPanelRow here
-        # so the TUI consumes view models, never core registry types.
-        subagent_registry = runtime.subagent_registry
-        adapter.subagent_rows_provider = lambda: tuple(
-            SubagentPanelRow(
-                task_id=row.task_id,
-                status=row.status,
-                task_brief=row.task_brief,
-                latest_action=row.latest_action,
-                elapsed_seconds=row.elapsed_seconds,
-                tool_calls=row.tool_calls,
-            )
-            for row in subagent_registry.rows_for_display()
-        )
-        subagent_registry.set_progress_listener(adapter.on_subagent_progress)
+        adapter.subagent_rows_provider = lambda: build_subagent_panel_rows(runtime)
+        runtime.subagent_registry.set_progress_listener(adapter.on_subagent_progress)
     if runtime.bash_approval_prefix_store.last_error:
         adapter.print_error(runtime.bash_approval_prefix_store.last_error)
     session = AgentSession(

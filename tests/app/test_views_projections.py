@@ -3,12 +3,16 @@ from __future__ import annotations
 from austere.app.factory import InMemoryRunStore
 from austere.app.views import (
     ReplayEviction,
+    ShellTaskRow,
+    SubagentPanelRow,
     build_context_status_view,
     build_messages_view,
     build_replay_view,
     build_resume_hint,
     build_runs_view,
+    build_shell_task_rows,
     build_stats_view,
+    build_subagent_panel_rows,
     build_summary_view,
     build_task_panel_rows,
     build_tools_view,
@@ -18,6 +22,9 @@ from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.implementations.shell import background as shell_background
+from austere.core.tools.implementations.shell.background import BackgroundTaskRow
+from austere.core.tools.implementations.subagent.background import SubagentTaskRow
 from tests.helpers.app_views import (
     _runtime,
 )
@@ -261,6 +268,60 @@ def test_build_task_panel_rows_projects_run_state_tasks(tmp_path):
         ("1", "completed", "A"),
         ("2", "in_progress", "B"),
     ]
+
+
+def test_build_shell_task_rows_projects_the_pure_peek_snapshot(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    asked_for: list[str] = []
+
+    def fake_running_task_rows(run_id):
+        asked_for.append(run_id)
+        return (BackgroundTaskRow(task_id="s1", command="npm run dev", elapsed_seconds=12.5, explanation="dev server"),)
+
+    monkeypatch.setattr(shell_background, "running_task_rows", fake_running_task_rows)
+
+    rows = build_shell_task_rows(runtime)
+
+    # Scoped to the live run, read fresh (the run object is replaced on resume).
+    assert asked_for == [runtime.run.id]
+    assert rows == (ShellTaskRow(task_id="s1", command="npm run dev", elapsed_seconds=12.5, explanation="dev server"),)
+
+
+def test_build_subagent_panel_rows_projects_registry_rows(tmp_path):
+    runtime = _runtime(tmp_path)
+
+    class _Registry:
+        def rows_for_display(self):
+            return (
+                SubagentTaskRow(
+                    task_id="a1",
+                    status="running",
+                    task_brief="recon",
+                    latest_action="read austere/app/views.py",
+                    elapsed_seconds=3.0,
+                    tool_calls=2,
+                ),
+            )
+
+    runtime.subagent_registry = _Registry()
+
+    assert build_subagent_panel_rows(runtime) == (
+        SubagentPanelRow(
+            task_id="a1",
+            status="running",
+            task_brief="recon",
+            latest_action="read austere/app/views.py",
+            elapsed_seconds=3.0,
+            tool_calls=2,
+        ),
+    )
+
+
+def test_build_subagent_panel_rows_is_empty_without_a_registry(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.subagent_registry = None
+
+    assert build_subagent_panel_rows(runtime) == ()
 
 
 def test_build_resume_hint_projects_persisted_run_as_raw_argv(tmp_path):

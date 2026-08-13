@@ -400,6 +400,45 @@ def build_task_panel_rows(runtime: AgentRuntimeV2) -> tuple[TaskPanelRow, ...]:
     return tuple(TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"]) for task in items.values())
 
 
+# The two builders below are the ONLY frontend read path for live background
+# work, and both must stay a pure peek: `running_task_rows` and
+# `rows_for_display` are the registries' declared non-consuming entries.
+# Reaching for anything else here (a drain, a read, an exit mark) would let a
+# glance at the status row swallow the notification the model is still owed.
+# Read fresh per render — `runtime.run` is replaced on load/resume.
+
+
+def build_shell_task_rows(runtime: AgentRuntimeV2) -> tuple[ShellTaskRow, ...]:
+    from austere.core.tools.implementations.shell import background as shell_background
+
+    return tuple(
+        ShellTaskRow(
+            task_id=row.task_id,
+            command=row.command,
+            elapsed_seconds=row.elapsed_seconds,
+            explanation=row.explanation,
+        )
+        for row in shell_background.running_task_rows(runtime.run.id)
+    )
+
+
+def build_subagent_panel_rows(runtime: AgentRuntimeV2) -> tuple[SubagentPanelRow, ...]:
+    registry = runtime.subagent_registry
+    if registry is None:
+        return ()
+    return tuple(
+        SubagentPanelRow(
+            task_id=row.task_id,
+            status=row.status,
+            task_brief=row.task_brief,
+            latest_action=row.latest_action,
+            elapsed_seconds=row.elapsed_seconds,
+            tool_calls=row.tool_calls,
+        )
+        for row in registry.rows_for_display()
+    )
+
+
 def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:
     records = sorted(runtime.list_saved_run_records(), key=lambda record: record.updated_at, reverse=True)
     return _build_runs_view_from_records(records[:RECENT_RUNS_LIMIT], newest_first=False)
