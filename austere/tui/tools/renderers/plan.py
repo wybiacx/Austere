@@ -9,9 +9,9 @@ from rich.text import Text
 
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.tui.blocks import _result_block
-from austere.tui.layout import LABEL_SEP, branch_ruled, display_tool_name, info_line, left_ruled, status_line
+from austere.tui.layout import LABEL_SEP, branch_ruled, compact, display_tool_name, info_line, left_ruled, status_line
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.tools.base import ToolRenderer, _compact_text, _tool_head
+from austere.tui.tools.base import ToolRenderer, _tool_head
 from austere.tui.tools.registry import register
 
 
@@ -26,13 +26,13 @@ class EnterPlanModeRenderer(ToolRenderer):
         return "success" if ctx.status == "ok" else "danger"
 
     def render_call(self, ctx):
-        task = _compact_text(str(ctx.arguments.get("task", "") or ""), 80)
+        task = compact(str(ctx.arguments.get("task", "") or ""), 80)
         return _tool_head("enter_plan_mode", task)
 
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
-        task = _compact_text(str(ctx.arguments.get("task", "") or ""))
+        task = compact(str(ctx.arguments.get("task", "") or ""))
         head = info_line("enter_plan_mode")
         if not task:
             return head

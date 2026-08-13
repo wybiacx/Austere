@@ -6,9 +6,6 @@
 
 from austere.tui.screens.banner import print_banner, print_help
 from austere.tui.screens.listings import (
-    _format_duration_ms as _format_duration_ms,
-)
-from austere.tui.screens.listings import (
     print_messages,
     print_runs,
     print_stats,

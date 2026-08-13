@@ -92,7 +92,7 @@ from austere.tui.layout import (
     ELLIPSIS,
     LABEL_SEP,
     display_tool_name,
-    format_elapsed,
+    format_turn_duration,
     left_ruled,
     read_only_tally_noun,
     read_only_tally_verb,
@@ -1322,7 +1322,7 @@ class TerminalAdapter:
             head = _live_head(
                 name,
                 row.explanation or row.command,
-                [row.task_id, format_elapsed(row.elapsed_seconds)],
+                [row.task_id, format_turn_duration(row.elapsed_seconds)],
                 head_avail,
             )
             fragments: list[tuple[str, str]] = [
@@ -1375,7 +1375,7 @@ class TerminalAdapter:
                 rows.append([])  # concurrent subagents read as separate blocks
             selected = index == selected_index
             hint = _KILL_CONFIRM_HINT if selected and confirm_task_id == row.task_id else ""
-            trailing = [*_tool_count_segments(row.tool_calls), format_elapsed(row.elapsed_seconds)]
+            trailing = [*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)]
             head = _live_head(name, row.task_brief, trailing, max(1, avail - 2 - len(hint)))
             fragments: list[tuple[str, str]] = [
                 ("class:menu.marker", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
@@ -1595,7 +1595,7 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     sep = LABEL_SEP
     # Capitalize the leading word (working → Working) without touching the rest.
     label = label[:1].upper() + label[1:]
-    text = f"{label}{sep}{format_elapsed(elapsed)}{sep}Esc stop"
+    text = f"{label}{sep}{format_turn_duration(elapsed)}{sep}Esc stop"
     # The turning glyph stays a dim anchor; a soft light sweeps the text beside
     # it, the same shimmer the read-only batch tally uses.
     return [
@@ -1763,7 +1763,7 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
     head = _live_head(
         display_tool_name(tail.name),
         tail.head_suffix,
-        ([] if said_what else ["output"]) + _tool_count_segments(tail.tool_calls) + [format_elapsed(elapsed)],
+        ([] if said_what else ["output"]) + _tool_count_segments(tail.tool_calls) + [format_turn_duration(elapsed)],
         max(1, width - OUTPUT_MARGIN_COLUMNS),
     )
     head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]

@@ -5,11 +5,10 @@ from __future__ import annotations
 from rich.console import Group
 from rich.text import Text
 
-from austere.tui.layout import branch_ruled, info_line
+from austere.tui.layout import branch_ruled, compact, info_line
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
-    _compact_text,
     _is_error_result,
     _safe_error_block,
 )
@@ -36,7 +35,7 @@ class AskUserQuestionRenderer(ToolRenderer):
                 body.append("\n")
             body.append(title, style="muted")
             body.append("：")
-            body.append(_compact_text(answer, 120), style="body")
+            body.append(compact(answer, 120), style="body")
         return Group(info_line("ask_user_question"), branch_ruled(body, glyph_style="left_rule.tool"))
 
     def result_bullet_style(self, ctx):

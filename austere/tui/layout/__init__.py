@@ -13,7 +13,8 @@ from austere.tui.layout.counting import (
 )
 from austere.tui.layout.counting import (
     READ_BATCH_RECENT_OPS,
-    format_elapsed,
+    format_duration,
+    format_turn_duration,
     read_only_tally_noun,
     read_only_tally_verb,
 )
@@ -35,6 +36,7 @@ from austere.tui.layout.rules import (
 from austere.tui.layout.text import (
     ELLIPSIS,
     LABEL_SEP,
+    compact,
     truncate,
 )
 
@@ -43,8 +45,10 @@ __all__ = [
     "LABEL_SEP",
     "READ_BATCH_RECENT_OPS",
     "branch_ruled",
+    "compact",
     "display_tool_name",
-    "format_elapsed",
+    "format_duration",
+    "format_turn_duration",
     "info_line",
     "key_value_lines",
     "labeled_block",

@@ -9,11 +9,10 @@ from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.tui.blocks import _result_block
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, branch_ruled, info_line, key_value_lines
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, branch_ruled, compact, info_line, key_value_lines
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
-    _compact_text,
     _is_error_result,
     _safe_error_block,
     _tool_head,
@@ -46,7 +45,7 @@ class WebSearchRenderer(ToolRenderer):
 
     def approval_title_suffix(self, ctx):
         query = str(ctx.arguments.get("query", "") or "")
-        return f'"{_compact_text(query, 80)}"' if query else ""
+        return f'"{compact(query, 80)}"' if query else ""
 
     def render_approval_detail(self, ctx):
         # Concise title, but the body keeps the FULL query and every param.
@@ -55,7 +54,7 @@ class WebSearchRenderer(ToolRenderer):
     def render_call(self, ctx):
         query = str(ctx.arguments.get("query", "") or "")
         max_results = ctx.arguments.get("max_results")
-        extra = f'"{_compact_text(query, 80)}"'
+        extra = f'"{compact(query, 80)}"'
         if max_results is not None:
             extra = f"{extra}{LABEL_SEP}{max_results} results"
         return _tool_head("web_search", extra)
@@ -70,20 +69,20 @@ class WebSearchRenderer(ToolRenderer):
         result_count = len(results)
         sep = LABEL_SEP
         query = str(ctx.arguments.get("query", "") or "")
-        extra_parts = [f'"{_compact_text(query, 80)}"'] if query else []
+        extra_parts = [f'"{compact(query, 80)}"'] if query else []
         extra_parts.append(f"{result_count} result{'s' if result_count != 1 else ''}")
         head = info_line("web_search", extra=sep.join(extra_parts))
         body = Text()
         if answer:
             body.append("answer", style="label.tool")
             body.append(sep, style="muted")
-            body.append(_compact_text(answer, 120), style="muted")
+            body.append(compact(answer, 120), style="muted")
         for index, (title, url) in enumerate(results[:5], start=1):
             if body.plain:
                 body.append("\n")
             domain = urlparse(url).netloc or url
             body.append(f"{index}. ", style="subtle")
-            body.append(_compact_text(title, 80), style="body")
+            body.append(compact(title, 80), style="body")
             if domain:
                 body.append(f"{sep}{domain}", style="muted")
         omitted = result_count - 5
@@ -108,7 +107,7 @@ class WebFetchRenderer(ToolRenderer):
     def approval_title_suffix(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
         domain = urlparse(url).netloc or url
-        return _compact_text(domain, 80) if domain else ""
+        return compact(domain, 80) if domain else ""
 
     def render_approval_detail(self, ctx):
         # Concise (domain) title, but the body keeps the FULL URL and every param.
@@ -117,7 +116,7 @@ class WebFetchRenderer(ToolRenderer):
     def render_call(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
         domain = urlparse(url).netloc or url
-        extra = _compact_text(domain, 80)
+        extra = compact(domain, 80)
         max_chars = ctx.arguments.get("max_chars")
         if max_chars is not None:
             extra = f"{extra}{LABEL_SEP}{max_chars} chars"
@@ -139,7 +138,7 @@ class WebFetchRenderer(ToolRenderer):
         requested = str(ctx.arguments.get("url", "") or "")
         domain = urlparse(final_url or requested).netloc or (final_url or requested)
         # Domain lives in the head now (no duplicate "source" body line).
-        extra_parts = [part for part in (_compact_text(domain, 80) if domain else "", status) if part]
+        extra_parts = [part for part in (compact(domain, 80) if domain else "", status) if part]
         if characters:
             extra_parts.append(f"extracted {characters} chars")
         if content_truncated:
@@ -150,19 +149,19 @@ class WebFetchRenderer(ToolRenderer):
         if content_type:
             body.append("type", style="label.tool")
             body.append(sep, style="muted")
-            body.append(_compact_text(content_type, 100), style="muted")
+            body.append(compact(content_type, 100), style="muted")
         notice = summary.get("Notice", "")
         if notice:
             if body.plain:
                 body.append("\n")
             body.append("notice", style="label.tool")
             body.append(sep, style="muted")
-            body.append(_compact_text(notice, 140), style="muted")
+            body.append(compact(notice, 140), style="muted")
         content = summary.get("_content", "")
         if content:
             if body.plain:
                 body.append("\n")
-            body.append(_compact_text(content, 180), style="body")
+            body.append(compact(content, 180), style="body")
         if body.plain:
             return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
         return head

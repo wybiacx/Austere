@@ -17,13 +17,14 @@ from austere.tui.console import get_console
 from austere.tui.events import _background_clause, _shorten_display_path
 from austere.tui.layout import (
     _READ_ONLY_TALLY_TENSE,
+    compact,
     display_tool_name,
-    format_elapsed,
+    format_duration,
+    format_turn_duration,
     read_only_tally_noun,
     read_only_tally_verb,
     truncate,
 )
-from austere.tui.tools import _compact_text
 from tests.helpers.tui_snapshot.registry import scenario
 
 
@@ -61,15 +62,13 @@ def _chip_and_tool_counts():
 
 @scenario("duration-formats", "sheets", covers=("sheet:duration",))
 def _duration_formats():
-    for seconds in (0, 5, 59, 60, 87, 3599, 3661):
-        _line(f"format_elapsed({seconds}) -> {format_elapsed(seconds)}")
-    for ms in (999, 9999, 10000, 12345):
-        _line(f"_format_duration_ms({ms}) -> {tui_renderer._format_duration_ms(ms)}")
-    # 三种并存的时长格式并排（T3 现状证据；第四种 `_stream_status_text` 的
-    # `1.2s` 格式已随阶段 2 死代码删除消失）：
-    _line(f"turn marker  87000ms -> {format_elapsed(87.0)}")
-    _line("tool block   1234ms  -> 1234ms")
-    _line(f"stats        12345ms -> {tui_renderer._format_duration_ms(12345)}")
+    # D16 整秒制单一策略（阶段 3B）：0 / 亚秒 ms / 整秒 / 分钟四段一条曲线。
+    for ms in (0, 450, 999, 1000, 1234, 9999, 12345, 59000, 60000, 87000, 3661000):
+        _line(f"format_duration({ms}) -> {format_duration(ms)}")
+    # 同一策略的两种喂入粒度：turn 级表面先取整秒，工具脚注给原始毫秒。
+    _line(f"turn marker  87450ms -> {format_turn_duration(87.45)}")
+    _line(f"tool footer  1234ms  -> {format_duration(1234)}")
+    _line(f"stats        12345ms -> {format_duration(12345)}")
 
 
 @scenario("display-tool-name", "sheets", covers=("sheet:naming",))
@@ -103,7 +102,8 @@ def _wake_status_text_sheet():
 def _ellipsis_and_clip():
     long_ascii = "x" * 30
     long_cjk = "宽字符文本" * 6
-    # ASCII 省略号（_compact_text）与 Unicode …（layout.truncate）并存的现状（T1/T2）。
-    _line(f"_compact_text(30x, limit=20)  -> {_compact_text(long_ascii, 20)}")
-    _line(f"truncate(30x, width=20)       -> {truncate(long_ascii, 20)}")
-    _line(f"truncate(cjk, width=12)       -> {truncate(long_cjk, 12)}")
+    # D15 收敛后的单一实现（阶段 3B）：cell 计数 + token 化 …；
+    # truncate 只截断，compact 先折叠空白再截断。
+    _line(f"truncate(30x, width=20)  -> {truncate(long_ascii, 20)}")
+    _line(f"truncate(cjk, width=12)  -> {truncate(long_cjk, 12)}")
+    _line(f"compact(ws+30x, 20)      -> {compact('a  b\nc ' + long_ascii, 20)}")

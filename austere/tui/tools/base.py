@@ -245,13 +245,6 @@ def _preview_value(value: Any) -> str:
     return str(value)[:120]
 
 
-def _compact_text(value: str, limit: int = 120) -> str:
-    text = " ".join((value or "").split())
-    if len(text) <= limit:
-        return text
-    return f"{text[: max(0, limit - 1)]}..."
-
-
 def _is_error_result(ctx: ToolRenderContext) -> bool:
     return ctx.status != "ok" or (ctx.result_text or "").lstrip().startswith("Error:")
 

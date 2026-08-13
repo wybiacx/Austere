@@ -375,7 +375,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 2 | 死代码与死样式清零（C12、T9 的零消费者部分） | 纯重构 | 已完成 | 快照零差异；清单内符号全仓零引用 |
 | 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 已完成 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
 | 3A | 文本原语收敛（纯重构段）：建 `layout/text.py`（cell 截断单一实现 + `LABEL_SEP` 派生点 + `ellipsis` token），同值折并与 T4 分隔符路由（T1–T4 的值不变部分），截断签名预留 locale 形参 | 纯重构 | 已完成 | 快照零差异；分隔符与省略号只剩单一定义/派生点 |
-| 3B | 文本原语收敛（外观段）：字符计数翻转为 cell、省略号统一 `…`、时长单一策略（T1–T3 其余部分；D15、D16），时长格式化器预留 locale 形参 | 外观变更 | 待开始 | 单行截断/时长各只剩一份实现；差异逐条对应决策 |
+| 3B | 文本原语收敛（外观段）：字符计数翻转为 cell、省略号统一 `…`、时长单一策略（T1–T3 其余部分；D15、D16），时长格式化器预留 locale 形参 | 外观变更 | 已完成 | 单行截断/时长各只剩一份实现；差异逐条对应决策 |
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 待开始 | 快照零差异；两套样式表无同名不同义 key |
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 待开始 | "进行中"单一颜色；差异逐条对应决策 |
 | 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 待开始 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
@@ -940,6 +940,119 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：3B（外观段）。在 3A 提交后的 HEAD 现场重新生成快照基线；全部
   差异逐条对应 D15/D16；`_compact_text`/`_format_duration_ms` 两个私有再
   导出契约随其唯一设施消费者同步移除。
+
+### 阶段 3B：文本原语收敛（外观段）
+
+- 日期：2026-08-13。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：D15 翻转——`layout/text.py` 增 `compact`（折叠空白 + cell 截断）；
+  删除 4 份字符计数单行截断（`tools/base._compact_text` 及其 20+ 调用点改
+  `compact`、`prompt._clip` 改 `truncate`、events `clip` 闭包改 `compact`、
+  subagent `_label` 内联截断改 `compact`）；3 处 ASCII `...` 归一 `…`
+  （`_compact_text` 截断尾随删除消失、流式「earlier output omitted」注记、
+  `regex_match` 脚注）。D16——`layout/counting.py` 增 `format_duration`
+  （整秒制，locale 形参预留），删除 `format_elapsed` 与
+  `listings._format_duration_ms`，3 种时长实现全部并入：turn 级 6 个调用点
+  （spinner/面板/tool tail/turn 标记/subagent 成本）经 `format_turn_duration`
+  整秒喂入口（评审后收敛，见「已处理问题」），工具脚注 2 处与 /stats 按
+  原始毫秒喂入。两个私有再导出契约随唯一设施消费者移除
+  （`tools._compact_text`、`screens._format_duration_ms`）。明确不做：不动
+  纵向省略标记三份（S4/阶段 8）；不动无标记硬切 3 处；不动 Rich
+  `overflow="ellipsis"` 4 处（Rich 内建，非实现重复）；不动 core 侧
+  subagent brief 的字符截断（非 TUI 范围）；不做 T5。
+- 执行基线：提交 `a9ae26f2`（3A HEAD），分支 `feat/sub_agent`，开始时工作区
+  干净。`austere/tui/` 11176 行。快照基线在同一 commit 现场生成（153 场景
+  303 产物）。pytest items：`tests/tui` 701，全仓 2589。
+- 依赖决策：D15、D16（均 2026-08-13 已裁决，见决策表）。
+- 修改文件：修改 16 个 `austere/tui/` 源文件（layout/{text,counting,
+  `__init__`}、tools/{base,`__init__`}、tools/renderers/{execution,
+  interaction,plan,subagent,utility,web}、events、adapter、prompt、
+  screens/{listings,`__init__`}）、3 个测试文件（`test_events_tool_stream`
+  两处注记断言、`test_input_app_turn_markers` 移除旧单测、
+  `test_layout_text` 扩展）、1 个设施文件（sheets.py 两张表重写）；修改本
+  台账。无新增/删除/移动文件。`austere/tui/` 11176 → 11184（+8，含评审轮
+  的喂入口与 docstring 修正）。
+- 消除的问题条目：
+  - T1 全部消除：ASCII `...` 省略号清零，`…` 只在 `GLYPHS["ellipsis"]`
+    定义一次。
+  - T2 全部消除（更正注口径）：6 份单行截断 → `truncate`/`compact` 一对
+    原语（compact = 折叠 + truncate，同一实现）；纵向标记三份属 S4 归
+    阶段 8，无标记硬切 3 处经登记排除。
+  - T3 全部消除：3 种时长实现 → `format_duration` 单一策略；粒度差异
+    （turn 级整秒、工具级毫秒）由调用方喂入粒度表达，格式策略只有一份。
+- 建立的不变量：不变量 3 在单行截断与时长上成立（各一份实现），由
+  `tests/tui/test_layout_text.py` 单元守卫 + 全仓 grep（`format_elapsed`/
+  `_format_duration_ms`/`_compact_text` 零残留）一次性验证；不变量 1 的
+  省略号部分完全成立（`...` 清零）。
+- 快照结果：外观变更。10 个场景（各 .txt/.ansi 成对，20 产物）差异，逐条
+  对应 2 项决策（多对一，显式）：
+  - D16（7 场景）：`approval/bash-approve-merged`、
+    `approval/bash-safety-unavailable-approve`、
+    `replay/event-backed-full-turn`、
+    `transcript/safety-reviewed-safe-merged-bash`（均 `3210ms → 3s`）；
+    `tools/special-bash-narrow-40`（`1100ms → 1s`）；`screens/stats`
+    （`42.0s/7000ms/12.3s → 42s/7s/12s`、`9999ms/1666ms/3210ms →
+    9s/1s/3s`）；`sheets/duration-formats`（表按单一曲线重写，设施同步）。
+  - D15（3 场景）：`tools/special-web-search-overflow`（CJK query 由
+    字符计 80 未截变为 cell 计 80 截断 + `…`；answer 尾 `...` → `…` 且改
+    cell 计数）；`transcript/streamed-window-generic`（`... earlier output
+    omitted` → `… earlier output omitted`）；`sheets/ellipsis-and-clip`
+    （表按单一实现重写，设施同步）。
+  - 其余 143 场景零差异；无无法对应决策的差异。
+- 文件规模：最大改动文件 `events.py` 1703 行（既有超阈值，属 9D 范围）；
+  新增代码集中在 `text.py` 54、`counting.py` 86，均远低于阈值；无已拆分
+  文件回长。
+- 测试变更：① `test_events_tool_stream.py` 两处流式注记断言 `...` → `…`
+  （D15 有意变更）；② `test_input_app_turn_markers.py` 移除
+  `test_format_elapsed_uses_minutes_over_60s`（其覆盖迁至
+  `test_layout_text.py` 的 `test_format_duration_whole_second_strategy`，
+  含原全部断言值的整秒等价形式）；③ `test_layout_text.py` 新增 3 项
+  （compact 折叠+截断、format_duration 全曲线、format_turn_duration 整秒
+  喂入口），守不变量 3 与 D16 的喂入约定。其余全部时长断言（`41s`、
+  `1m 27s`、`1m 30s`、`12ms`、`5ms`、`0s`、`5s` 等）不改而绿——整秒制在
+  turn 级与亚秒工具脚注上与现状逐字节一致，是 D16 裁决预期的直接验证。
+- 验证：`uv run pytest` → 2588 passed, 3 skipped（collected 2589 → 2591：
+  −1 移除 +3 新增，逐项对账成立）；`uv run ruff check .` → All checks
+  passed；`uv run ruff format --check .` → 580 files already formatted。
+  grep：`format_elapsed` 与 `_format_duration_ms` 全仓零残留；
+  `_compact_text` 在 `austere/tui/` 与测试引用面零残留——
+  `austere/core/persistence/store.py:191` 另有一个同名的持久化预览截断
+  函数（sqlite_store 引用），与 TUI 无关、先于本阶段存在，不属收敛范围。
+- 边界检查：`git status` 全部改动在 `austere/tui/`、`tests/tui/`、
+  `tests/helpers/` 与本台账；core/app 零改动。/tmp 快照产物已删除，无临时
+  脚本。
+- 已处理问题：
+  - sheets 重写脚本首跑因断言逻辑写反中止（未产生半改动，重跑成功）；
+    `adapter._tool_tail_rows` 换名后一行超 120 列（E501），拆为续行表达式。
+  - 阶段内评审（提交前）五项发现的处置：① minor「`_label` docstring 仍
+    宣称与后台面板同界」成立——docstring 改为如实描述口径分歧（值同、
+    度量不同，登记残差）；② minor「/stats 整秒精度回退是否接受」经用户
+    复核裁决：维持 D16 整秒制，不为 /stats 增设例外；③ nit「grep 结论
+    『全仓零残留』对 `_compact_text` 不准确」成立——core/persistence 存在
+    先在的同名函数，验证结论改为限定范围（见「验证」）；④ nit
+    「counting.py 模块 docstring 窄于职责」成立——扩写；⑤ nit「整秒喂入
+    在 6 个调用点手写两种形式且无守卫」成立——收敛为
+    `format_turn_duration` 喂入口（值恒等，快照差异集复验不变）加单测
+    守卫。
+- 偏差：无——按批准计划执行（含计划中预告的两个私有再导出契约移除）。
+- 遗留风险：
+  - wizard 自定义答案回显（`truncate(x, 40)`，字符→cell 的可见变化面）
+    快照与行为测试双无覆盖，仅 `test_layout_text.py` 单元兜底——阶段 1
+    登记的 wizard 覆盖缺口再次生效，若后续阶段补 wizard 交互场景应补此
+    分支。
+  - core 侧 subagent brief 先按 120 字符预截（`core/.../subagent/tool.py`），
+    TUI 侧 `compact(…, 120)` 再按 cell 截——CJK brief 在 TUI 显示约 60 字
+    （较 3B 前变短，属 D15 预期但无快照覆盖），后台面板行与 transcript 头
+    对同一 summary 的显示长度可不同；`_label` docstring 已如实声明该分歧
+    （评审修复）；core 侧那份字符截断不属 TUI 范围，未收敛。
+  - `blocks/` 省略脚注文案（`… N more line(s)` 等 `(s)` 复数族）未动，
+    属 T10/阶段 9B；S4 纵向标记三份属阶段 8。
+  - 2B 登记的 11 个私有名再导出减为 9（`_compact_text`、
+    `_format_duration_ms` 随消费者移除），其余仍待阶段 9。
+- 下一阶段：阶段 4（design token 层重建，纯重构）。开始前按其范围核对
+  PALETTE 全覆盖清单与样式表派生方案；死样式判定须复用阶段 2 的「库侧
+  消费」判据。
 
 ### 阶段记录模板
 

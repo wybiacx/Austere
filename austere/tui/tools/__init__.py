@@ -15,9 +15,6 @@ from austere.tui.tools.base import (
     ToolRenderer,
 )
 from austere.tui.tools.base import (
-    _compact_text as _compact_text,
-)
-from austere.tui.tools.base import (
     _strip_exit_code as _strip_exit_code,
 )
 from austere.tui.tools.registry import (

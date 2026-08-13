@@ -8,7 +8,7 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from austere.tui.blocks import _ClampedCommand, _ClampedOutput, _result_block
-from austere.tui.layout import LABEL_SEP, branch_ruled
+from austere.tui.layout import LABEL_SEP, branch_ruled, format_duration
 from austere.tui.theme import PALETTE
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _strip_exit_code, _tool_head
 from austere.tui.tools.registry import register
@@ -90,7 +90,7 @@ class RunBashRenderer(ToolRenderer):
             head.append(f"exit {exit_code}", style="muted")
         if duration_ms is not None:
             head.append(sep, style="muted")
-            head.append(f"{duration_ms}ms", style="muted")
+            head.append(format_duration(duration_ms), style="muted")
         return head, ok
 
     def render_approval_detail(self, ctx):

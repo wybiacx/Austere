@@ -10,11 +10,10 @@ from rich.text import Text
 
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.blocks import _result_block
-from austere.tui.layout import LABEL_SEP, info_line
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, compact, info_line
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
-    _compact_text,
     _is_error_result,
     _safe_error_block,
     _tool_head,
@@ -27,12 +26,12 @@ class CalculatorRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         expr = str(ctx.arguments.get("expression", ""))
-        return _tool_head(ctx.name or self.name, _compact_text(expr))
+        return _tool_head(ctx.name or self.name, compact(expr))
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
             return _safe_error_block(ctx.name or self.name, ctx)
-        return info_line(ctx.name or self.name, extra=_compact_text(ctx.result_text.strip() or "(empty)"))
+        return info_line(ctx.name or self.name, extra=compact(ctx.result_text.strip() or "(empty)"))
 
 
 class CalculateAliasRenderer(CalculatorRenderer):
@@ -46,7 +45,7 @@ class GetCurrentTimeRenderer(ToolRenderer):
     def render_call(self, ctx):
         fmt = ctx.arguments.get("format")
         if fmt:
-            return _tool_head("get_current_time", f"format {_compact_text(str(fmt))}")
+            return _tool_head("get_current_time", f"format {compact(str(fmt))}")
         return _tool_head("get_current_time")
 
     def render_result(self, ctx):
@@ -63,7 +62,7 @@ class TextCountRenderer(ToolRenderer):
         extra = f"{len(text)} chars"
         substring = ctx.arguments.get("substring")
         if isinstance(substring, str) and substring:
-            extra = f"{extra}{LABEL_SEP}substring {_compact_text(substring, 32)}"
+            extra = f"{extra}{LABEL_SEP}substring {compact(substring, 32)}"
         return _tool_head("text_count", extra)
 
     def render_result(self, ctx):
@@ -107,7 +106,7 @@ class DateMathRenderer(ToolRenderer):
         elif operation == "weekday":
             extra = f"{data.get('date', '')}{LABEL_SEP}{data.get('weekday', '')}"
         else:
-            extra = _compact_text(ctx.result_text)
+            extra = compact(ctx.result_text)
         return info_line("date_math", extra=extra.strip())
 
 
@@ -167,7 +166,7 @@ class RegexMatchRenderer(ToolRenderer):
     def render_call(self, ctx):
         pattern = str(ctx.arguments.get("pattern", "") or "")
         text = str(ctx.arguments.get("text", "") or "")
-        extra = f"/{_compact_text(pattern, 48)}/{LABEL_SEP}{len(text)} chars"
+        extra = f"/{compact(pattern, 48)}/{LABEL_SEP}{len(text)} chars"
         if ctx.arguments.get("ignore_case"):
             extra = f"{extra}{LABEL_SEP}ignore case"
         return _tool_head("regex_match", extra)
@@ -197,10 +196,10 @@ class RegexMatchRenderer(ToolRenderer):
             body.append(f"  {index}. ", style="subtle")
             if isinstance(span, list) and len(span) == 2:
                 body.append(f"{span[0]}..{span[1]} ", style="muted")
-            body.append(_compact_text(str(snippet), 80), style="body")
+            body.append(compact(str(snippet), 80), style="body")
         omitted = len(matches) - 5
         if omitted > 0:
-            body.append(f"\n  ... {omitted} more match(es)", style="muted")
+            body.append(f"\n  {ELLIPSIS} {omitted} more match(es)", style="muted")
         return Group(head, body)
 
 
@@ -246,8 +245,8 @@ def _json_value_summary(value: Any) -> str:
     if isinstance(value, list):
         return f"<list len={len(value)}>"
     if isinstance(value, str):
-        return _compact_text(value, 120)
-    return _compact_text(json.dumps(value, ensure_ascii=False), 120)
+        return compact(value, 120)
+    return compact(json.dumps(value, ensure_ascii=False), 120)
 
 
 register(CalculatorRenderer())

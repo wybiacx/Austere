@@ -17,7 +17,7 @@ from austere.core.tools.implementations.subagent import (
     TASK_BRIEF_LIMIT,
 )
 from austere.tui.blocks import _ClampedMarkdown, _ClampedOutput
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, READ_BATCH_RECENT_OPS, branch_ruled, format_elapsed
+from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, branch_ruled, compact, format_turn_duration
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _tool_head
 from austere.tui.tools.registry import get_renderer, register
 from austere.tui.tools.renderers.execution import _BackgroundTaskCompanionRenderer
@@ -91,20 +91,20 @@ class ExploreRenderer(ToolRenderer):
         summary and no longer render the task either, so without it a historical
         block would not say a word about what it explored.
 
-        Capped at the registry's own bound for this label (`TASK_BRIEF_LIMIT`,
-        the single literal): a background block's head and a sync block's head
-        show the same kind of string and must not bound it differently. The head
-        is a wrapping Text in the transcript, so an uncapped fallback — the first
-        line of a task, which is often the whole spec — would wrap into a
-        paragraph.
+        Capped at the registry's limit VALUE (`TASK_BRIEF_LIMIT`, the single
+        literal) but not its measure: since stage 3B this side counts cells
+        (D15) while core pre-cuts the registry's stored brief in characters,
+        so a CJK summary can read shorter here than on the background panel
+        row — a registered residual (the core-side cut is outside the TUI
+        convergence). The head is a wrapping Text in the transcript, so an
+        uncapped fallback — the first line of a task, which is often the
+        whole spec — would wrap into a paragraph.
         """
         args = ctx.arguments_for_display
         summary = str(args.get("task_summary", "") or "")
         if not summary.strip():
             summary = str(args.get("task", "") or "").strip().split("\n")[0]
-        label = " ".join(summary.split())
-        if len(label) > TASK_BRIEF_LIMIT:
-            label = label[: TASK_BRIEF_LIMIT - 1] + ELLIPSIS
+        label = compact(summary, TASK_BRIEF_LIMIT)
         return label
 
     def live_head_suffix(self, ctx):
@@ -335,15 +335,16 @@ def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = No
         rate = usage.get("cache_hit_rate")
         if isinstance(rate, (int, float)):
             parts.append(f"cache {rate:.0%}")
-    # A sub-run is turn-scale, so it takes the turn marker's elapsed format
-    # (`41s` / `1m 27s`), not the execution tools' millisecond count. The
+    # A sub-run is turn-scale, so it feeds format_duration whole seconds
+    # (`41s` / `1m 27s`) like the turn marker does (D16) — the millisecond
+    # tier belongs to the execution tools' footers. The
     # call's wall time is the fallback when the outcome carried no metering
     # (a spawn that failed before producing an outcome).
     duration = meta.get("duration_ms")
     if not isinstance(duration, int) or duration <= 0:
         duration = fallback_duration_ms if isinstance(fallback_duration_ms, int) and fallback_duration_ms > 0 else None
     if duration is not None:
-        parts.append(format_elapsed(duration / 1000))
+        parts.append(format_turn_duration(duration / 1000))
     return LABEL_SEP.join(parts)
 
 

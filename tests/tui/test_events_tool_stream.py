@@ -125,7 +125,7 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
     # promises "latest 4 lines" and exactly 4 output lines are shown.
     assert len(lines) == 6
     assert "Bash · output · latest 4 lines" in rendered
-    assert "⎿ ... earlier output omitted" in rendered
+    assert "⎿ … earlier output omitted" in rendered
     assert "│" not in rendered
     assert "line 8" not in rendered
     assert "line 9" in rendered
@@ -237,7 +237,7 @@ def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
     # head + ⎿ omitted notice + 4 wrapped body lines = 6 total (no blank, no │).
     assert len(lines) == 6
     assert "Bash · output · latest 4 lines" in rendered
-    assert "⎿ ... earlier output omitted" in rendered
+    assert "⎿ … earlier output omitted" in rendered
     assert "│" not in rendered
 
 

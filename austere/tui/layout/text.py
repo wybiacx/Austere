@@ -19,6 +19,15 @@ ELLIPSIS = GLYPHS["ellipsis"]
 LABEL_SEP = f" {GLYPHS['label_sep']} "
 
 
+def compact(text: str, limit: int = 120, *, locale: str | None = None) -> str:
+    """折叠空白后按 cell 截断：单行摘要（工具头、shimmer 标签、任务简述）用。
+
+    与 `truncate` 的分工：`truncate` 假定调用方已控制换行，`compact` 负责把
+    任意多行文本压成一行再截。
+    """
+    return truncate(" ".join((text or "").split()), limit, locale=locale)
+
+
 def truncate(text: str, width: int, *, locale: str | None = None) -> str:
     """Truncate to `width` display cells, marking the cut with a trailing ….
 

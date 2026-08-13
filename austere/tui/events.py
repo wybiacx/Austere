@@ -35,8 +35,10 @@ from austere.tui.layout import (
     ELLIPSIS,
     LABEL_SEP,
     READ_BATCH_RECENT_OPS,
+    compact,
     display_tool_name,
-    format_elapsed,
+    format_duration,
+    format_turn_duration,
     info_line,
     labeled_block,
     read_only_tally_noun,
@@ -537,7 +539,7 @@ def _on_tool_call_completed(event: Event) -> None:
         if exit_code is not None:
             extra_parts.append(f"exit {exit_code}")
         if duration is not None:
-            extra_parts.append(f"{duration}ms")
+            extra_parts.append(format_duration(duration))
         extra = LABEL_SEP.join(extra_parts)
         _print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
         return
@@ -1032,7 +1034,8 @@ def print_turn_finished(
         line.append(f"{GLYPHS['done']} ", style="success")
         line.append(_choose_done_word(), style="muted")
         line.append(LABEL_SEP, style="muted")
-    line.append(format_elapsed(duration_ms / 1000), style="muted")
+    # turn 级表面按整秒喂入（D16）：不足 1s 的 turn 也显示 `0s` 而非毫秒。
+    line.append(format_turn_duration(duration_ms / 1000), style="muted")
     if background:
         line.append(LABEL_SEP, style="muted")
         line.append(background, style="muted")
@@ -1118,15 +1121,11 @@ def _web_activity_label(ctx: ToolRenderContext) -> str:
     `Fetching · domain`."""
     sep = LABEL_SEP
 
-    def clip(text: str, limit: int = 70) -> str:
-        text = " ".join(text.split())
-        return text if len(text) <= limit else text[: limit - 1] + ELLIPSIS
-
     if ctx.name == "web_fetch":
         url = str(ctx.arguments.get("url", "") or "")
-        return f"Fetching{sep}{clip(urlparse(url).netloc or url)}"
+        return f"Fetching{sep}{compact(urlparse(url).netloc or url, 70)}"
     query = str(ctx.arguments.get("query", "") or "")
-    return f'Searching{sep}"{clip(query)}"'
+    return f'Searching{sep}"{compact(query, 70)}"'
 
 
 def _reset_read_only_batch() -> None:
@@ -1515,7 +1514,7 @@ class _ToolOutputRenderable:
             limit=body_budget,
         )
         omitted = rendered.omitted
-        # Show the full output budget; the "... earlier output omitted" notice is
+        # Show the full output budget; the "… earlier output omitted" notice is
         # extra chrome above the tail, not one of the promised body_budget lines.
         # Keeping the notice out of the budget is what makes the head's
         # "latest N lines" match the count actually rendered.
@@ -1531,7 +1530,7 @@ class _ToolOutputRenderable:
         branch_lines: list[list[Segment]] = []
         if omitted:
             branch_lines.extend(
-                console.render_lines(Text("... earlier output omitted", style="muted"), body_options, pad=False)
+                console.render_lines(Text(f"{ELLIPSIS} earlier output omitted", style="muted"), body_options, pad=False)
             )
         if shown:
             branch_lines.extend(shown)

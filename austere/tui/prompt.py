@@ -24,7 +24,7 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
-from austere.tui.layout import ELLIPSIS, LABEL_SEP
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS, PALETTE
 
 INPUT_HISTORY_PATH = Path.home() / ".austere" / "input_history"
@@ -442,9 +442,6 @@ def _build_question_wizard_app(
         st["buf_cursor"] = len(st["buf"])
         event.app.invalidate()
 
-    def _clip(text: str, width: int) -> str:
-        return text if len(text) <= width else text[: width - 1] + ELLIPSIS
-
     def _wrap_visual_lines(text: str, *, width: int) -> list[str]:
         width = max(1, width)
         normalized = " ".join(text.split())
@@ -599,7 +596,7 @@ def _build_question_wizard_app(
             frags.append(("[SetCursorPosition]", ""))
             frags.append(("class:wizard.active", f"▌{after}"))
         elif customs[qi]:
-            frags.append((style, f" {n + 1} 输入你的看法{LABEL_SEP}{_clip(customs[qi], 40)} "))
+            frags.append((style, f" {n + 1} 输入你的看法{LABEL_SEP}{truncate(customs[qi], 40)} "))
         else:
             frags.append((style, f" {n + 1} 输入你的看法 "))
         frags.append(("", "\n"))

@@ -4,15 +4,6 @@ from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
 
 
-def test_format_elapsed_uses_minutes_over_60s():
-    from austere.tui.layout import format_elapsed
-
-    assert format_elapsed(0.0) == "0s"
-    assert format_elapsed(59.9) == "59s"
-    assert format_elapsed(60.0) == "1m 0s"
-    assert format_elapsed(190.6) == "3m 10s"
-
-
 def test_executed_turn_prints_done_marker_to_scrollback(recording_console):
     from austere.tui.events import _DONE_WORDS
 

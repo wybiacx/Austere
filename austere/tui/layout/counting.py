@@ -1,4 +1,4 @@
-"""计数短语与耗时：只读批次的名词/时态词表、批次展示数量策略、turn 耗时格式。"""
+"""计数短语与时长：只读批次的名词/时态词表、批次展示数量策略、时长单一策略（turn 级表面、工具脚注与 /stats 共用）。"""
 
 from __future__ import annotations
 
@@ -67,9 +67,29 @@ def read_only_tally_verb(label: str, *, past: bool) -> str:
 READ_BATCH_RECENT_OPS = 2
 
 
-def format_elapsed(seconds: float) -> str:
-    """turn 耗时展示：`59s` / `1m 27s`。spinner 行与 turn 完成标记共用。"""
-    total = int(seconds)
+def format_duration(ms: int, *, locale: str | None = None) -> str:
+    """时长展示的单一策略（D16 整秒制）：`0s` / `Nms` / `Ns` / `Nm Ns`。
+
+    亚秒只在不足 1s 时以毫秒呈现；其余整秒截断，60s 起进分钟。turn 级表面
+    （spinner、turn 完成标记、subagent 成本行）按整秒喂入以保持秒级粒度，
+    工具脚注与 /stats 按原始毫秒喂入——粒度由调用方数据决定，格式策略只有
+    这一份。`locale` 是 i18n 接口预留（阶段 9C 定来源），当前不参与分支。
+    """
+    del locale
+    if ms <= 0:
+        return "0s"
+    if ms < 1000:
+        return f"{ms}ms"
+    total = ms // 1000
     if total < 60:
         return f"{total}s"
     return f"{total // 60}m {total % 60}s"
+
+
+def format_turn_duration(seconds: float, *, locale: str | None = None) -> str:
+    """turn 级表面（spinner、turn 标记、面板行、subagent 成本）的整秒喂入口。
+
+    D16 的「turn 级按整秒喂入」约定收拢在这一处：秒源直接传秒，毫秒源先除以
+    1000。新的 turn 级表面一律走这里，避免调用点手写取整而静默漏出毫秒档。
+    """
+    return format_duration(int(seconds) * 1000, locale=locale)

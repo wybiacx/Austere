@@ -15,7 +15,7 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.tui.console import get_console
-from austere.tui.layout import LABEL_SEP, key_value_lines, section_rule
+from austere.tui.layout import LABEL_SEP, format_duration, key_value_lines, section_rule
 from austere.tui.markdown import CompactMarkdown
 
 
@@ -143,8 +143,8 @@ def print_stats(view: StatsView) -> None:
             pairs.append(
                 (
                     f"node{LABEL_SEP}{row.node_id}",
-                    f"{row.count}×{LABEL_SEP}total {_format_duration_ms(row.total_ms)}"
-                    f"{LABEL_SEP}avg {_format_duration_ms(row.avg_ms)}{LABEL_SEP}max {_format_duration_ms(row.max_ms)}",
+                    f"{row.count}×{LABEL_SEP}total {format_duration(row.total_ms)}"
+                    f"{LABEL_SEP}avg {format_duration(row.avg_ms)}{LABEL_SEP}max {format_duration(row.max_ms)}",
                 )
             )
     elif view.steps_by_node:
@@ -155,12 +155,6 @@ def print_stats(view: StatsView) -> None:
     console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     console.print()
-
-
-def _format_duration_ms(ms: int) -> str:
-    if ms < 10_000:
-        return f"{ms}ms"
-    return f"{ms / 1000:.1f}s"
 
 
 def _format_cache_hit_rate(view: StatsView) -> str:

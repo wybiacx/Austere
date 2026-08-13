@@ -1,14 +1,15 @@
-"""layout.text 单行截断原语的边界守卫（doc/tui_unification.md 阶段 3A）。
+"""layout 文本/时长原语的边界守卫（doc/tui_unification.md 阶段 3A/3B）。
 
-`truncate` 是全 TUI 单行截断的唯一实现；此前只有 wake notice / task panel /
-wizard 的行为测试间接覆盖。3B 要把字符计数版翻转进来，这些边界正是易改坏处。
+`truncate`/`compact` 是全 TUI 单行截断的唯一实现，`format_duration` 是时长
+展示的唯一策略（D15/D16）；此前只有 wake notice / task panel / wizard 的
+行为测试间接覆盖，这些边界正是后续阶段易改坏处。
 """
 
 from __future__ import annotations
 
 from rich.cells import cell_len
 
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, compact, format_duration, format_turn_duration, truncate
 from austere.tui.theme import GLYPHS
 
 
@@ -46,3 +47,34 @@ def test_text_primitives_are_backed_by_the_glyph_tokens():
     assert ELLIPSIS == GLYPHS["ellipsis"]
     assert LABEL_SEP == f" {GLYPHS['label_sep']} "
     assert truncate("x" * 9, 5).endswith(GLYPHS["ellipsis"])
+
+
+def test_compact_collapses_whitespace_then_truncates_by_cells():
+    assert compact("a  b\n\tc") == "a b c"
+    assert compact("", 10) == ""
+    out = compact("宽 字\n符" * 10, 12)
+    assert cell_len(out) <= 12
+    assert out.endswith(ELLIPSIS)
+
+
+def test_format_duration_whole_second_strategy():
+    # D16 整秒制：0 / 亚秒 ms / 整秒截断 / 60s 起进分钟（无小时桶）。
+    assert format_duration(0) == "0s"
+    assert format_duration(-5) == "0s"
+    assert format_duration(450) == "450ms"
+    assert format_duration(999) == "999ms"
+    assert format_duration(1000) == "1s"
+    assert format_duration(1234) == "1s"
+    assert format_duration(59_900) == "59s"
+    assert format_duration(60_000) == "1m 0s"
+    assert format_duration(87_000) == "1m 27s"
+    assert format_duration(190_600) == "3m 10s"
+    assert format_duration(3_661_000) == "61m 1s"
+
+
+def test_format_turn_duration_feeds_whole_seconds():
+    # turn 级喂入口：亚秒一律落回 `0s`，绝不漏出毫秒档。
+    assert format_turn_duration(0.0) == "0s"
+    assert format_turn_duration(0.95) == "0s"
+    assert format_turn_duration(41.5) == "41s"
+    assert format_turn_duration(87.45) == "1m 27s"
