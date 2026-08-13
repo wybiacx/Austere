@@ -115,9 +115,9 @@ tests/                          # 按源码主要边界组织，顶层不放测�
 
 TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输入/静态屏渲染。`austere/app` 下只允许 `cli.py` 实例化 TUI adapter；其他 app 模块只依赖 session/events/interactions 协议。
 
-`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `TaskPanelView` 等）和对应 `build_*_view()` 构造器。`ReplayToolResult` 把持久化工具结果的 `display_diff` 与 `display_metadata` 带到 replay；live completed event 与 replay 都经 `ToolRenderContext` 进入同一 renderer，保证 UI-only 载荷在实时与恢复展示中一致。
+`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `ResumeHintView` 等）和对应 `build_*` 构造器。构造器名跟着返回形状走，不都叫 `_view`：返回单个 view model 的是 `build_stats_view` / `build_resume_hint` 这类，直接返回行元组的是 `build_task_panel_rows` / `build_shell_task_rows` / `build_subagent_panel_rows` —— 只被当作行集合消费的投影不套一层单字段容器。`ReplayToolResult` 把持久化工具结果的 `display_diff` 与 `display_metadata` 带到 replay；live completed event 与 replay 都经 `ToolRenderContext` 进入同一 renderer，保证 UI-only 载荷在实时与恢复展示中一致。
 
-`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；两个方向都由 `tests/integration/test_layer_boundaries.py` 守住：子进程 import 验证 runner 不会拉入 TUI，grep 验证 renderer 不读 runtime/history/provider 内部。
+`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；两个方向都由 `tests/integration/test_layer_boundaries.py` 守住：子进程 import 验证 runner 与 session/events/interactions/views 四件套都不会拉入 TUI，源码扫描验证消费 app 层数据的每个 TUI 模块（renderer / adapter / events / tool_renderers）不读 runtime/history/provider 内部。
 
 ## First-party 工具模块
 

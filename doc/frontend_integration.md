@@ -136,9 +136,17 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | 事件 | payload | 持久化 | 前端 |
 | --- | --- | --- | --- |
 | `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
-| `background_task_notified` | `tasks: [{task_id, command, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
+| `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
 | `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md` |
+| `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
 | `subagent_progress` | `task_id`、`phase`（spawned/tool_call/denied/node_failed/killing/finished/killed）、`action` | live-only，且**绝不进 `run.events`** | 可选：后台子代理实时面板；无 listener 时直接丢弃 |
+
+三个 `*_notified` / `*_killed` 事件共享同一套 scope 约定：`begin_turn` /
+`begin_wake_turn` 通道是 run scope（`step_id==""`），工具批次通道经 engine 的
+emit 闭包是 step scope——消费方两种都要认。`explanation` 是 UI-only 的人类可读
+说明（缺失时回落到 `command` / `label`）。`background_task_killed` 的
+`exit_code` 在 kill 的确认宽限内未观测到退出时是 `null`，**不得当作真实退出
+码**。
 
 ### 非流式回退
 
@@ -193,12 +201,12 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 
 ## 应保留的边界测试
 
-以下约束应继续由测试覆盖：
+以下约束由 `tests/integration/test_layer_boundaries.py` 覆盖，新增前端能力时不要绕开：
 
 - `austere.app.runners` 不 import `austere.tui` 模块。
-- `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块。
+- `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块（子进程验证传递依赖，本进程 `sys.modules` 会被别的测试污染）。
 - fake 非终端 `RunEventSink` 和 `UserInteractionPort` 可以 headless 跑完整 turn。
-- Renderer tests 保持 TUI renderer 消费 app 层 view model，而不是直接读取 runtime 内部状态。
+- **消费 app 层数据的每个 TUI 模块**（`renderer` / `adapter` / `events` / `tool_renderers`）只吃 typed event 与 view model：源码扫描禁止 `runtime.`、`history.items`、`list_saved_runs`、`executor.provider`、`HistoryItemKind`、`HistoryStore`、`Run)`。扫描前剔除 import 行——`from austere.core.runtime.event import ...` 是合法的事件契约导入。新增 TUI 模块若消费 app 层数据，要加进被扫列表。
 
 ## 暂不做
 

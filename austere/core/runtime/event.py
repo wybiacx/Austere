@@ -42,8 +42,10 @@ class EventKind(StrEnum):
     # 后台任务退出通知注入模型历史时由注入方发射，紧跟注入完成之后。
     # 两种 scope：begin_turn/begin_wake_turn 通道为 run scope（step_id==""、
     # node_id==""），工具批次通道经 engine 的 emit 闭包为 step scope。
-    # payload 约定: {"tasks": [{"task_id": str, "command": str, "exit_code": int}]}
-    # ——与 austere.app.views.WakeTaskRow 同构；TUI live 与回放据此渲染气泡。
+    # payload 约定: {"tasks": [{"task_id": str, "command": str,
+    # "explanation": str, "exit_code": int}]}——与 austere.app.views.WakeTaskRow
+    # 同构；TUI live 与回放据此渲染气泡。explanation 是 UI-only 的人类可读
+    # 说明，缺失（老任务）时消费方回落到 command。
     BACKGROUND_TASK_NOTIFIED = "background_task_notified"
     # 后台派生子代理的实时动作。live-only：绝不 append 进 run.events /
     # Step.events、绝不持久化，只经 SubagentTaskRegistry 的 progress
@@ -60,9 +62,10 @@ class EventKind(StrEnum):
     # 用户主动 kill 的后台任务(bash/subagent)通知注入模型历史时发射，
     # 语义与 scope 约定同 BACKGROUND_TASK_NOTIFIED。payload 约定:
     # {"tasks": [{"kind": "shell"|"subagent", "task_id": str, "label": str,
-    # "uri": str, "exit_code": int|None}]}；持久化、回放渲染 kill 气泡。
-    # exit_code 在 kill 的确认宽限内未观测到退出时为 None——消费方不得把
-    # 它当作真实退出码。
+    # "explanation": str, "uri": str, "exit_code": int|None}]}；持久化、回放
+    # 渲染 kill 气泡。explanation 同 BACKGROUND_TASK_NOTIFIED 是 UI-only，
+    # 缺失时回落到 label。exit_code 在 kill 的确认宽限内未观测到退出时为
+    # None——消费方不得把它当作真实退出码。
     BACKGROUND_TASK_KILLED = "background_task_killed"
 
     # Non-streaming fallback
