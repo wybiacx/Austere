@@ -226,9 +226,14 @@ async def test_an_armed_kill_times_out_on_its_own(monkeypatch):
 
 
 class _FakeSession:
-    def __init__(self, status: str = "ok", message: str = "killed background task 'abc'"):
+    def __init__(
+        self,
+        status: str = "ok",
+        message: str = "killed background task 'abc'",
+        notice_expected: bool = True,
+    ):
         self.calls: list[tuple[str, str]] = []
-        self._result = SimpleNamespace(status=status, message=message)
+        self._result = SimpleNamespace(status=status, message=message, notice_expected=notice_expected)
 
     async def kill_background_task(self, kind: str, task_id: str):
         self.calls.append((kind, task_id))
@@ -236,7 +241,9 @@ class _FakeSession:
 
 
 @pytest.mark.asyncio
-async def test_invoke_kill_calls_the_session_and_echoes_the_outcome(monkeypatch):
+async def test_invoke_kill_calls_the_session_without_echoing_a_successful_kill(monkeypatch):
+    """With a bubble promised (notice_expected), that bubble is the record —
+    echoing the outcome here would say it twice."""
     frontend = TerminalAdapter(PolicySet())
     session = _FakeSession()
     frontend.session = session
@@ -248,8 +255,39 @@ async def test_invoke_kill_calls_the_session_and_echoes_the_outcome(monkeypatch)
     await frontend._invoke_kill("shell", "abc")
 
     assert session.calls == [("shell", "abc")]
+    assert infos == []
+    assert errors == []
+
+
+@pytest.mark.asyncio
+async def test_invoke_kill_echoes_a_successful_kill_without_a_promised_bubble(monkeypatch):
+    """No promise (dropped notice, or --no-auto-wake leaving nothing to drain
+    it) means the bubble may never come — the keypress must not go silent."""
+    frontend = TerminalAdapter(PolicySet())
+    frontend.session = _FakeSession(notice_expected=False)
+    infos: list[str] = []
+    errors: list[str] = []
+    monkeypatch.setattr(frontend, "print_info", infos.append)
+    monkeypatch.setattr(frontend, "print_error", errors.append)
+
+    await frontend._invoke_kill("shell", "abc")
+
     assert infos == ["killed background task 'abc'"]
     assert errors == []
+
+
+@pytest.mark.asyncio
+async def test_invoke_kill_echoes_a_noop_outcome(monkeypatch):
+    """No notice is stashed for an already-exited task, so no bubble will ever
+    come: this echo is the only answer the keypress gets."""
+    frontend = TerminalAdapter(PolicySet())
+    frontend.session = _FakeSession(status="noop", message="task 'abc' already exited")
+    infos: list[str] = []
+    monkeypatch.setattr(frontend, "print_info", infos.append)
+
+    await frontend._invoke_kill("shell", "abc")
+
+    assert infos == ["task 'abc' already exited"]
 
 
 @pytest.mark.asyncio

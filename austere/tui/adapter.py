@@ -1242,7 +1242,18 @@ class TerminalAdapter:
         finally:
             if self._controller is not None:
                 self._controller.invalidate()
-        if result.status in ("ok", "noop"):
+        if result.status == "ok":
+            # Silent only when the session promises a `Killed by user` bubble
+            # (BACKGROUND_TASK_KILLED) will reach the transcript soon —
+            # echoing then would only say it twice. Without that promise the
+            # keypress would otherwise vanish without a trace.
+            if result.notice_expected:
+                return
+            self.print_info(result.message)
+        elif result.status == "noop":
+            # No notice is stashed (the task had already exited, or was
+            # already killed), so no bubble will ever come — this echo is the
+            # only answer the keypress gets.
             self.print_info(result.message)
         else:
             self.print_error(result.message)
@@ -1281,10 +1292,12 @@ class TerminalAdapter:
         """Expanded `shell` group: one pulsing row per running background command.
 
         Deliberately one row (not the subagent panel's two): a background command
-        has no action stream to hang under a ⎿ — the command line and how long it
-        has been up is the whole of what the user can know without reading its
+        has no action stream to hang under a ⎿ — why it was started and how long
+        it has been up is the whole of what the user can know without reading its
         output, and reading output is the model's channel (`bash_output`), not a
-        side effect of glancing at a status panel. The › marker carries the
+        side effect of glancing at a status panel. The row shows the call's
+        explanation (the command as fallback): the command itself is already in
+        the call block, and a row is one line wide. The › marker carries the
         panel's row selection; the selected row grows the kill-confirm hint
         while one is armed. The task id rides the trailing segments so a row
         can be matched against the model's own messages about the task.
@@ -1299,7 +1312,12 @@ class TerminalAdapter:
             selected = index == selected_index
             hint = _KILL_CONFIRM_HINT if selected and confirm_task_id == row.task_id else ""
             head_avail = max(1, avail - 2 - len(hint))
-            head = _live_head(name, row.command, [row.task_id, format_elapsed(row.elapsed_seconds)], head_avail)
+            head = _live_head(
+                name,
+                row.explanation or row.command,
+                [row.task_id, format_elapsed(row.elapsed_seconds)],
+                head_avail,
+            )
             fragments: list[tuple[str, str]] = [
                 ("class:menu.marker", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
                 # Each command breathes on its own clock, like the subagent
@@ -1567,7 +1585,7 @@ def _spinner_frame(elapsed: float) -> str:
 
 def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     frame = _spinner_frame(elapsed)
-    sep = f"  {GLYPHS['label_sep']}  "
+    sep = f" {GLYPHS['label_sep']} "
     # Capitalize the leading word (working → Working) without touching the rest.
     label = label[:1].upper() + label[1:]
     text = f"{label}{sep}{format_elapsed(elapsed)}{sep}Esc stop"
@@ -1640,7 +1658,7 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     # with the ⎿-branched op rows below. The committed 2b keeps the plain margin
     # (no bullet) — the pulse signals "reads in flight", quiet history doesn't.
     margin = " " * OUTPUT_MARGIN_COLUMNS
-    sep = f"  {GLYPHS['label_sep']}  "
+    sep = f" {GLYPHS['label_sep']} "
     branch = GLYPHS["sub_item"]
     tally = sep.join(
         f"{read_only_tally_verb(label, past=False)} {count}{read_only_tally_noun(label, count)}"

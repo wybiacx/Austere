@@ -512,7 +512,8 @@ def print_wake_notice(view: WakeNoticeView) -> None:
 class _WakeLine:
     """One task's status line, always exactly one row.
 
-    The command is the only elastic part: it shrinks to whatever the terminal
+    The task's label — the call's explanation, or its command when none was
+    recorded — is the only elastic part: it shrinks to whatever the terminal
     leaves after the task id and the exit status, and is dropped entirely
     before the status is touched. Task id and status are fixed, so below
     roughly 52 columns the row still ends in the line-level ellipsis and the
@@ -531,7 +532,9 @@ class _WakeLine:
 
         line = Text(no_wrap=True, overflow="ellipsis")
         line.append(head, style="muted")
-        command = _fit_command(self.task.command, budget)
+        # Same identity as the kill bubble and the panel row: why the task was
+        # started outlives the call block that showed the command.
+        command = _fit_command(self.task.explanation or self.task.command, budget)
         if command:
             line.append(sep, style="muted")
             line.append(command, style="muted")

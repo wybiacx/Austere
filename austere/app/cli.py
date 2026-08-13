@@ -324,7 +324,12 @@ async def _run(
     # Read fresh at render time (the run object is replaced on resume), like the
     # subagent snapshot below.
     adapter.shell_rows_provider = lambda: tuple(
-        ShellTaskRow(task_id=row.task_id, command=row.command, elapsed_seconds=row.elapsed_seconds)
+        ShellTaskRow(
+            task_id=row.task_id,
+            command=row.command,
+            elapsed_seconds=row.elapsed_seconds,
+            explanation=row.explanation,
+        )
         for row in shell_background.running_task_rows(runtime.run.id)
     )
     if runtime.subagent_registry is not None:

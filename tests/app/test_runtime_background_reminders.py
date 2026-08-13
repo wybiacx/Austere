@@ -149,7 +149,16 @@ def test_begin_wake_turn_emits_run_scoped_notified_event(tmp_path, monkeypatch):
 
     events = _notified_events(runtime.run)
     assert [event.payload for event in events] == [
-        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+        {
+            "tasks": [
+                {
+                    "task_id": "abc123",
+                    "command": "sleep 5",
+                    "explanation": "let the fixture settle",
+                    "exit_code": 0,
+                }
+            ]
+        }
     ]
     assert events[0].step_id == "" and events[0].node_id == ""
     assert received == events
@@ -165,7 +174,18 @@ def test_begin_turn_emits_notified_event_and_appends_without_callback(tmp_path, 
     runtime.begin_turn("hello", on_event=received.append)
 
     events = _notified_events(runtime.run)
-    assert [event.payload for event in events] == [{"tasks": [{"task_id": "t1", "command": "sleep 5", "exit_code": 0}]}]
+    assert [event.payload for event in events] == [
+        {
+            "tasks": [
+                {
+                    "task_id": "t1",
+                    "command": "sleep 5",
+                    "explanation": "let the fixture settle",
+                    "exit_code": 0,
+                }
+            ]
+        }
+    ]
     assert received == events
 
     # Headless path: no callback, the event still lands on run.events so a
@@ -232,7 +252,16 @@ async def test_tool_channel_emits_step_scoped_notified_event(tmp_path, monkeypat
 
     events = _notified_events(runtime.run)
     assert [event.payload for event in events] == [
-        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+        {
+            "tasks": [
+                {
+                    "task_id": "abc123",
+                    "command": "sleep 5",
+                    "explanation": "let the fixture settle",
+                    "exit_code": 0,
+                }
+            ]
+        }
     ]
     assert events[0].step_id and events[0].node_id == "tools"
     assert events[0] in received

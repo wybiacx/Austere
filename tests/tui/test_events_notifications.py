@@ -48,6 +48,26 @@ def test_background_task_notified_tolerates_malformed_payload(recording_console)
     assert "exit 0" in recording_console.export_text()
 
 
+def test_background_task_notified_prefers_the_explanation(recording_console):
+    # Same identity as the kill bubble and the panel row: the call block that
+    # showed the command has scrolled away by the time the task exits.
+    on_event_v2(
+        _background_notified_event(
+            {"tasks": [{"task_id": "abc", "command": "sleep 5", "explanation": "wait out the deploy", "exit_code": 0}]}
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "wait out the deploy" in out
+    assert "sleep 5" not in out
+
+
+def test_background_task_notified_falls_back_to_the_command(recording_console):
+    on_event_v2(_background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]}))
+
+    assert "sleep 5" in recording_console.export_text()
+
+
 def test_background_task_killed_renders_a_line_per_task(recording_console):
     from austere.tui.theme import PALETTE
 
@@ -60,6 +80,7 @@ def test_background_task_killed_renders_a_line_per_task(recording_console):
                     "kind": "shell",
                     "task_id": "abc123def456",
                     "label": "npm run watch",
+                    "explanation": "watch the frontend build",
                     "uri": "austere://tool-output/bash-killed-abc.txt",
                     "exit_code": -9,
                 },
@@ -71,14 +92,32 @@ def test_background_task_killed_renders_a_line_per_task(recording_console):
     # The bullet is the loud part: a kill is a red-flavored event.
     assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
     out = recording_console.export_text()
-    assert "Killed by user · Bash · npm run watch" in out
+    # Why the command was started, not the command: the call block that showed
+    # the command has long scrolled past.
+    assert "Killed by user · Bash · watch the frontend build" in out
+    assert "npm run watch" not in out
     # Scrollback content wraps rather than clipping, so the URI survives even
     # when the line folds; assert the pieces independently of the fold point.
     assert "output saved at" in out
     assert "austere://tool-output/bash-killed-abc.txt" in out
+    # A subagent notice carries no explanation — its brief is the label.
     assert "Killed by user · Explore · map the code" in out
     # No URI on the subagent line — nothing was preserved to point at.
     assert "Explore · map the code · output saved" not in out
+
+
+def test_background_task_killed_falls_back_to_the_command(recording_console):
+    # Tasks started before the explanation was recorded (and the Windows facade
+    # path) still identify themselves by command rather than going blank.
+    on_event_v2(
+        _event(
+            EventKind.BACKGROUND_TASK_KILLED,
+            node_id="",
+            tasks=[{"kind": "shell", "task_id": "abc123def456", "label": "npm run watch", "uri": ""}],
+        )
+    )
+
+    assert "Killed by user · Bash · npm run watch" in recording_console.export_text()
 
 
 def test_background_task_killed_tolerates_malformed_payload(recording_console):

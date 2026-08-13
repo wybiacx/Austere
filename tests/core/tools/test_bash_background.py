@@ -323,6 +323,9 @@ def test_running_task_rows_are_a_pure_peek(tmp_path):
         rows = background.running_task_rows("run-a")
         assert [row.task_id for row in rows] == [task_id]
         assert rows[0].command == "sleep 30"
+        # Recorded at spawn: the frontend's row says why the task is up long
+        # after the call block scrolled away.
+        assert rows[0].explanation == "start an owned background process"
         assert rows[0].elapsed_seconds >= 0.0
         assert (task.read_offset, task.exit_notified) == before
         # Same ownership rule as running_task_count, and the count is derived

@@ -247,7 +247,15 @@ def build_background_completion_reminder(
                 kind=EventKind.BACKGROUND_TASK_NOTIFIED.value,
                 payload={
                     "tasks": [
-                        {"task_id": entry.task_id, "command": entry.command, "exit_code": entry.exit_code}
+                        {
+                            "task_id": entry.task_id,
+                            "command": entry.command,
+                            # UI-only, same rule as the kill bubble: the
+                            # notice line prefers it and falls back to the
+                            # command when absent.
+                            "explanation": entry.explanation,
+                            "exit_code": entry.exit_code,
+                        }
                         for entry in pending
                     ]
                 },
@@ -426,6 +434,10 @@ def build_user_kill_reminder(notices: Sequence[UserKillNotice]) -> tuple[Runtime
                 "kind": notice.kind,
                 "task_id": notice.task_id,
                 "label": notice.label,
+                # UI-only: the kill bubble prefers it over the raw command,
+                # and falls back to `label` when absent (subagents, tasks
+                # started before the field existed).
+                "explanation": notice.explanation,
                 "uri": notice.uri,
                 "exit_code": notice.exit_code,
             }

@@ -26,8 +26,12 @@ def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
     return fake
 
 
-def _task_exit(task_id: str = "abc123", command: str = "sleep 5") -> BackgroundTaskExit:
-    return BackgroundTaskExit(task_id=task_id, command=command, pid=4242, exit_code=0)
+def _task_exit(
+    task_id: str = "abc123",
+    command: str = "sleep 5",
+    explanation: str = "let the fixture settle",
+) -> BackgroundTaskExit:
+    return BackgroundTaskExit(task_id=task_id, command=command, pid=4242, exit_code=0, explanation=explanation)
 
 
 def _notified_events(run):

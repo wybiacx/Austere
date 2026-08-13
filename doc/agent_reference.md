@@ -544,8 +544,10 @@ the status row shows the key legend. Inside the panel `↓`/`↑` move the row
 selection (clamped, no wraparound), `←`/`→` switch which group the panel
 shows (selection and any armed kill reset), `Enter`/`Esc` close it, and `x`
 pressed twice kills the selected task through
-`AgentSession.kill_background_task` (fire-and-forget; the outcome echoes to
-scrollback and the row leaves on the frame after the registry drops it). The
+`AgentSession.kill_background_task` (fire-and-forget; the row leaves on the
+frame after the registry drops it, and the outcome echoes to scrollback
+unless `BackgroundKillResult.notice_expected` promises a `Killed by user`
+bubble instead — see below). The
 kill confirmation is keyed by task_id, never row index — a list that drifted
 between the two presses re-arms on the row now selected instead of killing
 whatever slid under the cursor — and it retracts on movement, Esc, group
@@ -604,9 +606,26 @@ notification flow — a kill notice must never claim an exit the user did not
 cause. The subagent reminder line keeps the `[killed subagent task '<id>']`
 marker verbatim: it is a lost-scan resolution marker, and without it a
 restart would re-report the killed task as lost. The
-`EventKind.BACKGROUND_TASK_KILLED` display event is durable and replayed;
-the transcript echo at keypress time answers "did it take", the bubble
-answers "when did the model learn".
+`EventKind.BACKGROUND_TASK_KILLED` display event is durable and replayed, and
+is the transcript record of a successful kill. The keypress-time echo is
+suppressed only against a positive promise that the bubble will arrive:
+`_stash_notice` reports whether the notice actually reached the mailbox
+(`UserKillCommandOutcome.notice_stashed` — false when the run switched
+mid-kill), and the session turns that plus `background_wake` into
+`BackgroundKillResult.notice_expected`. That predicate is deliberately
+conservative — it counts only auto-wake, not the tool channel that also
+drains mid-turn — so with `--no-auto-wake` a kill during a turn may both echo
+and bubble; the reverse (silence) is the failure that matters. The promise
+can still be broken after the fact, because `/clear`, `/load` and `/rollback`
+drop the whole mailbox (`_reset_turn_notices`) without draining it: those
+three commands read the pending kill ids BEFORE the reset and append a note
+to their own result, so the kill keeps a record either way. The bubble (and
+the expanded shell panel row, and the ordinary completion notice) identifies
+a bash task by the call's `explanation`, recorded on the background task at
+spawn and carried through `UserKillResult` / `BackgroundTaskExit` → notice →
+payload, with the command as fallback — the command itself is already in the
+call block, and all three surfaces are one line wide. Model-facing reminder
+text keeps quoting the command: that is how the model identifies a task.
 
 Backgrounding is frontend-gated: `AgentRuntimeV2.subagent_background`
 (default False) builds the registry only where notifications are actually

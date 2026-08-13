@@ -208,7 +208,7 @@ def test_read_batch_rows_render_tally_ops_and_overflow():
 
     # Row 0: the tally, led by a pulsing ● gutter. Chars are shimmer/pulse-styled,
     # but the text is stable.
-    assert text(rows[0]) == "● Reading 3 files  ·  Running Git 2 commands"
+    assert text(rows[0]) == "● Reading 3 files · Running Git 2 commands"
     # Rows 1-2: the two recent ops under a ⎿ branch.
     assert text(rows[1]) == "⎿ Read · src/ · a.py"
     assert text(rows[2]) == "⎿ GitStatus"

@@ -183,6 +183,22 @@ def test_no_controller_means_no_panel(recording_console):
     assert _frontend(shells=1, subagents=1)._chip_panel_rows() == []
 
 
+def test_shell_panel_row_prefers_the_explanation(recording_console):
+    # The command is already in the call block; a one-line row says why the
+    # task is up. Without an explanation the command is still the fallback.
+    frontend = _frontend()
+    frontend.shell_rows_provider = lambda: (
+        ShellTaskRow("s1", "npm run dev", 30.0, explanation="serve the docs site"),
+        ShellTaskRow("s2", "pytest -q", 5.0),
+    )
+    _ChipNav(frontend, focused="shell", expanded="shell")
+
+    rows = _panel(frontend)
+    assert "serve the docs site" in rows[0]
+    assert "npm run dev" not in rows[0]
+    assert "pytest -q" in rows[1]
+
+
 def test_shell_panel_clips_an_overlong_command(recording_console):
     recording_console.width = 40
     frontend = _frontend()

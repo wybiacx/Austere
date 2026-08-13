@@ -75,6 +75,21 @@ class SessionCommandResult:
 
 
 @dataclass(frozen=True)
+class BackgroundKillResult(SessionCommandResult):
+    """A user-initiated kill's outcome, plus whether the frontend can stay quiet.
+
+    `notice_expected` answers one question the frontend cannot answer itself:
+    is a `BACKGROUND_TASK_KILLED` bubble guaranteed to reach the transcript
+    soon? Only then may the keypress go without an echo. It is False whenever
+    the notice never reached the mailbox (the run switched mid-kill) or
+    nothing will drain it until the user speaks again (--no-auto-wake), so a
+    successful kill can never end in silence.
+    """
+
+    notice_expected: bool = False
+
+
+@dataclass(frozen=True)
 class SessionStatus:
     mode: str
     model: str
@@ -316,7 +331,30 @@ class AgentSession:
             )
         )
 
+    def _pending_kill_task_ids(self) -> tuple[str, ...]:
+        """Kill notices still waiting in the mailbox, newest last.
+
+        Read BEFORE a command that replaces the run: `_reset_turn_notices`
+        drops the whole mailbox, so anything listed here is about to lose its
+        `Killed by user` bubble.
+        """
+        return tuple(notice.task_id for notice in self.runtime._user_kill_notices.values())
+
+    @staticmethod
+    def _dropped_kill_notice_note(task_ids: Sequence[str]) -> str:
+        """User-facing line for kills whose notice died with the old run.
+
+        The frontend stayed quiet at keypress time on the promise of a bubble
+        (`BackgroundKillResult.notice_expected`); a run reset breaks that
+        promise after the fact, so this is the kill's only surviving record.
+        """
+        if not task_ids:
+            return ""
+        listed = ", ".join(f"'{task_id}'" for task_id in task_ids)
+        return f"note: the pending kill notice for {listed} went with it — the agent was never told."
+
     async def load_run(self, run_id: str) -> SessionCommandResult:
+        dropped = self._pending_kill_task_ids()
         try:
             snapshot = self.runtime.load_latest_run() if run_id == "latest" else self.runtime.load_run(run_id)
         except FileNotFoundError:
@@ -329,6 +367,9 @@ class AgentSession:
         status = _snapshot_status(self.runtime, snapshot)
         node = snapshot.state.get("current_node") or "-"
         messages = [f"loaded run: {snapshot.run_id} ({status}, node={node})"]
+        note = self._dropped_kill_notice_note(dropped)
+        if note:
+            messages.append(note)
         if run_id == "latest" and self.runtime.latest_run_used_workspace_fallback:
             messages.append("no saved run matched the current workspace; loaded the latest saved run globally.")
         messages.extend(f"warning: {warning}" for warning in self._resume_warnings(snapshot))
@@ -346,8 +387,13 @@ class AgentSession:
         return SessionCommandResult("ok", f"saved run: {snapshot.run_id}", self.runtime.run)
 
     def clear_conversation(self) -> SessionCommandResult:
+        dropped = self._pending_kill_task_ids()
         self.runtime.clear_history()
-        return SessionCommandResult("ok", "conversation cleared.", self.runtime.run)
+        message = "conversation cleared."
+        note = self._dropped_kill_notice_note(dropped)
+        if note:
+            message = f"{message}\n{note}"
+        return SessionCommandResult("ok", message, self.runtime.run)
 
     def delete_run(self, run_id: str) -> SessionCommandResult:
         if run_id == "latest":
@@ -384,7 +430,7 @@ class AgentSession:
     def cycle_approval_mode(self) -> ApprovalMode:
         return self.runtime.policy.cycle_approval_mode()
 
-    async def kill_background_task(self, kind: str, task_id: str) -> SessionCommandResult:
+    async def kill_background_task(self, kind: str, task_id: str) -> BackgroundKillResult:
         """User-initiated kill of a background task (bash/shell or subagent).
 
         Allowed while a turn is active: the kill notice reaches the model
@@ -393,14 +439,24 @@ class AgentSession:
         try:
             outcome = await self.runtime.kill_background_task(kind, task_id)
         except Exception as exc:
-            return SessionCommandResult("error", f"kill failed: {exc}")
+            return BackgroundKillResult("error", f"kill failed: {exc}")
         if outcome.status == "ok":
             # The kill suppressed the task's completion notification forever;
             # an agent idle-waiting on it would deadlock until the next user
             # message. Ring the doorbell so the stashed kill notice opens a
             # wake turn immediately (harmless when wake is disabled).
             self.notify_wake()
-        return SessionCommandResult(outcome.status, outcome.message, self.runtime.run)
+        # Auto-wake is what makes the delivery timely, whether the notice
+        # goes out through the tool-batch channel of a running turn or a wake
+        # turn started by the doorbell above. With it off, the notice waits
+        # for a turn the user may never start, so the frontend has to speak.
+        notice_expected = outcome.status == "ok" and outcome.notice_stashed and self.background_wake
+        return BackgroundKillResult(
+            outcome.status,
+            outcome.message,
+            self.runtime.run,
+            notice_expected=notice_expected,
+        )
 
     def request_stop(self, reason: str = "user requested to stop the current turn") -> bool:
         if self._active_task is None or self._active_task.done():
@@ -420,6 +476,7 @@ class AgentSession:
         restore_workspace: bool,
         force: bool = False,
     ) -> SessionCommandResult:
+        dropped = self._pending_kill_task_ids()
         try:
             preview = self.runtime.preview_rollback(checkpoint_id)
         except FileNotFoundError:
@@ -439,6 +496,9 @@ class AgentSession:
             message = f"rollback applied: {len(result.restored_paths)} file operation(s) restored."
         else:
             message = "rollback applied: conversation restored; workspace files unchanged."
+        note = self._dropped_kill_notice_note(dropped)
+        if note:
+            message = f"{message}\n{note}"
         return SessionCommandResult("ok", message, self.runtime.run)
 
     # Queries

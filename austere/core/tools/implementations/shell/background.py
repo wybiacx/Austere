@@ -48,6 +48,10 @@ class _BackgroundTask:
     proc: subprocess.Popen[str]
     log_path: str
     task_dir: str
+    # Why the model started this command, for user-facing surfaces (panel row,
+    # user-kill bubble) that outlive the call block where it was rendered. The
+    # command stays the model-facing identity; this never replaces it.
+    explanation: str = ""
     read_offset: int = 0
     # Run that created the task. Empty when created outside a tool execution
     # context (direct embedding/tests); such tasks stay unrestricted.
@@ -71,6 +75,7 @@ class BackgroundTaskExit:
     command: str
     pid: int
     exit_code: int
+    explanation: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,6 +85,7 @@ class BackgroundTaskRow:
     task_id: str
     command: str
     elapsed_seconds: float
+    explanation: str = ""
 
 
 @dataclass(frozen=True)
@@ -95,6 +101,7 @@ class UserKillResult:
     command: str = ""
     exit_code: int | None = None
     log_text: str = ""
+    explanation: str = ""
 
 
 # Every registry constructed in this process, so notification queries cover
@@ -118,6 +125,7 @@ def _task_exit_snapshot(task: _BackgroundTask, exit_code: int) -> BackgroundTask
         command=task.command,
         pid=task.proc.pid,
         exit_code=exit_code,
+        explanation=task.explanation,
     )
 
 
@@ -194,6 +202,7 @@ def running_task_rows(run_id: str) -> tuple[BackgroundTaskRow, ...]:
                     task_id=task.task_id,
                     command=task.command,
                     elapsed_seconds=max(0.0, now - task.started_at),
+                    explanation=task.explanation,
                 )
             )
     return tuple(rows)
@@ -516,5 +525,6 @@ def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
             command=task.command,
             exit_code=task.proc.poll(),
             log_text=log_text,
+            explanation=task.explanation,
         )
     return UserKillResult(status="not_found")

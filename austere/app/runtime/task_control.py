@@ -37,6 +37,10 @@ class UserKillNotice:
     task_id: str
     # command (shell) or task brief (subagent).
     label: str
+    # Shell only: the call's explanation, for the user-facing kill bubble. The
+    # model-facing reminder keeps quoting `label` — the command is how the
+    # model identifies the task.
+    explanation: str = ""
     uri: str = ""
     inline_tail: str = ""
     exit_code: int | None = None
@@ -48,6 +52,11 @@ class UserKillCommandOutcome:
 
     status: Literal["ok", "noop", "not_found", "error"]
     message: str
+    # Whether a kill notice actually reached the mailbox. A successful kill
+    # whose notice was dropped (the run switched mid-kill) produces no
+    # `Killed by user` bubble, so "ok" alone must not be read as "the user
+    # will see this somewhere else".
+    notice_stashed: bool = False
 
 
 async def kill_background_task(rt: AgentRuntimeV2, kind: str, task_id: str) -> UserKillCommandOutcome:
@@ -80,19 +89,20 @@ async def kill_shell_task(rt: AgentRuntimeV2, task_id: str) -> UserKillCommandOu
         # whoever guesses them. Same fold in kill_subagent_task below.
         return UserKillCommandOutcome("not_found", f"no such background task: '{task_id}'")
     uri, inline_tail = await asyncio.to_thread(_persist_residual_output, rt, run_id, task_id, result.log_text)
-    _stash_notice(
+    stashed = _stash_notice(
         rt,
         run_id,
         UserKillNotice(
             kind="shell",
             task_id=task_id,
             label=result.command,
+            explanation=result.explanation,
             uri=uri,
             inline_tail=inline_tail,
             exit_code=result.exit_code,
         ),
     )
-    return UserKillCommandOutcome("ok", f"killed background task '{task_id}'")
+    return UserKillCommandOutcome("ok", f"killed background task '{task_id}'", notice_stashed=stashed)
 
 
 async def kill_subagent_task(rt: AgentRuntimeV2, task_id: str) -> UserKillCommandOutcome:
@@ -113,13 +123,15 @@ async def kill_subagent_task(rt: AgentRuntimeV2, task_id: str) -> UserKillComman
         # the answer file (then silently sheds the moot outcome) — the
         # reminder must not flatly claim nothing was preserved.
         uri = subagent_uri(task_id) if result.status == "settling" else ""
-        _stash_notice(rt, run_id, UserKillNotice(kind="subagent", task_id=task_id, label=result.task_brief, uri=uri))
+        stashed = _stash_notice(
+            rt, run_id, UserKillNotice(kind="subagent", task_id=task_id, label=result.task_brief, uri=uri)
+        )
         message = (
             f"killed subagent task '{task_id}'"
             if result.status == "killed"
             else f"kill requested for subagent task '{task_id}'; it is still terminating"
         )
-        return UserKillCommandOutcome("ok", message)
+        return UserKillCommandOutcome("ok", message, notice_stashed=stashed)
     if result.status in ("already_completed", "already_killed"):
         return UserKillCommandOutcome("noop", result.message)
     # Same deliberate not_found/not_owner fold as the shell path above.
@@ -153,12 +165,14 @@ def _persist_residual_output(rt: AgentRuntimeV2, run_id: str, task_id: str, log_
     return "", log_text[-_INLINE_TAIL_MAX_CHARS:]
 
 
-def _stash_notice(rt: AgentRuntimeV2, run_id: str, notice: UserKillNotice) -> None:
+def _stash_notice(rt: AgentRuntimeV2, run_id: str, notice: UserKillNotice) -> bool:
+    """Stash the notice; False when it was dropped as belonging to a dead run."""
     if rt.run.id != run_id:
         # The kill outlived its run: clear/load/rollback ran during the await
         # windows (subagent settle, shell grace + persist IO), and
         # _reset_turn_notices already dropped that run's mailbox — the notice
         # must not resurrect into a timeline that never saw the task.
         logger.debug("dropping user-kill notice for %s: run switched mid-kill", notice.task_id)
-        return
+        return False
     rt._user_kill_notices[(notice.kind, notice.task_id)] = notice
+    return True

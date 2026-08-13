@@ -530,9 +530,9 @@ def _choose_stream_status_word(current: str | None = None) -> str:
 
 def _stream_status_text(label: str, elapsed: float) -> Text:
     text = Text(label, style="thinking")
-    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
     text.append(f"{elapsed:0.1f}s", style="muted")
-    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
     text.append("Esc stop", style="muted")
     return text
 

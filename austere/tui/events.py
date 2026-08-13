@@ -711,6 +711,7 @@ def _on_background_task_notified(event: Event) -> None:
                     task_id=str(task.get("task_id", "") or ""),
                     command=str(task.get("command", "") or ""),
                     exit_code=exit_code,
+                    explanation=str(task.get("explanation", "") or ""),
                 )
             )
     print_wake_notice(WakeNoticeView(tasks=tuple(rows)))
@@ -755,8 +756,9 @@ def _on_subagent_task_notified(event: Event) -> None:
 def _on_background_task_killed(event: Event) -> None:
     """用户 kill 通知气泡:live 与回放共用(事件在 kill 通知注入模型历史后
     发射),payload 防御性解析(同 _on_background_task_notified 的纪律:
-    畸形条目跳过、绝不抛)。这一行回答"模型何时得知";按键时刻的即时回显
-    由 adapter 在 kill 命令返回时另行打印。"""
+    畸形条目跳过、绝不抛)。这一行回答"模型何时得知",同时是成功 kill 在
+    scrollback 里的记录——adapter 只在本气泡确定会及时到达时
+    (BackgroundKillResult.notice_expected)才省掉按键时刻的回显。"""
     get_display().hide()
     _flush_read_only_batch()
     get_display().flush_transcript_gap(include_text=True)
@@ -767,7 +769,11 @@ def _on_background_task_killed(event: Event) -> None:
             if not isinstance(task, dict):
                 continue
             kind = str(task.get("kind", "") or "")
-            label = str(task.get("label", "") or "")
+            # A shell task's explanation says why the command was started —
+            # more use to the user here than the command, which scrolled past
+            # with its call block. Falls back to the command (subagent notices,
+            # and tasks from before the field existed).
+            label = str(task.get("explanation", "") or "") or str(task.get("label", "") or "")
             uri = str(task.get("uri", "") or "")
             source = "Explore" if kind == "subagent" else display_tool_name("bash")
             # Scrollback content: wraps naturally, so the URI is never sheared
@@ -1016,17 +1022,17 @@ def print_turn_finished(
     if outcome != "ok":
         line.append(f"{GLYPHS['canceled']} ", style="warning")
         line.append(outcome, style="muted")
-        line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+        line.append(f" {GLYPHS['label_sep']} ", style="muted")
     elif background:
         # No completion word: the glyph and the clause below say where it stands.
         line.append(f"{GLYPHS['running']} ", style="tool")
     else:
         line.append(f"{GLYPHS['done']} ", style="success")
         line.append(_choose_done_word(), style="muted")
-        line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+        line.append(f" {GLYPHS['label_sep']} ", style="muted")
     line.append(format_elapsed(duration_ms / 1000), style="muted")
     if background:
-        line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+        line.append(f" {GLYPHS['label_sep']} ", style="muted")
         line.append(background, style="muted")
     console = get_console()
     with without_output_margin(console):

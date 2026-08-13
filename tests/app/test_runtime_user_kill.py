@@ -72,7 +72,13 @@ async def test_shell_kill_persists_output_and_injects_reminder(tmp_path, monkeyp
     runtime = _runtime(tmp_path)
     calls = _install_shell_kill(
         monkeypatch,
-        UserKillResult(status="killed", command="npm run watch", exit_code=-9, log_text="build output tail"),
+        UserKillResult(
+            status="killed",
+            command="npm run watch",
+            exit_code=-9,
+            log_text="build output tail",
+            explanation="watch the frontend build",
+        ),
     )
 
     outcome = await runtime.kill_background_task("shell", TASK_ID)
@@ -95,10 +101,13 @@ async def test_shell_kill_persists_output_and_injects_reminder(tmp_path, monkeyp
     assert "deliberate user action, not a failure" in reminder_text
     [event] = _killed_events(runtime.run)
     [payload] = event.payload["tasks"]
+    # The model-facing reminder quotes the command; the display payload also
+    # carries the explanation, which is what the kill bubble renders.
     assert payload == {
         "kind": "shell",
         "task_id": TASK_ID,
         "label": "npm run watch",
+        "explanation": "watch the frontend build",
         "uri": notice.uri,
         "exit_code": -9,
     }
@@ -324,6 +333,9 @@ async def test_run_switch_during_a_shell_kill_drops_the_notice(tmp_path, monkeyp
     outcome = await runtime.kill_background_task("shell", TASK_ID)
 
     assert outcome.status == "ok"  # the process WAS killed
+    # …but nothing was stashed, so no kill bubble can ever be rendered: the
+    # frontend must not read "ok" as "the user will hear about it elsewhere".
+    assert outcome.notice_stashed is False
     assert runtime._user_kill_notices == {}
     old_files = list(runtime.tool_output_store.output_dir(old_run_id).glob("bash-killed-*"))
     assert len(old_files) == 1
@@ -349,6 +361,7 @@ async def test_run_switch_during_a_subagent_kill_drops_the_notice(tmp_path, monk
     outcome = await runtime.kill_background_task("subagent", task_id)
 
     assert outcome.status == "ok"
+    assert outcome.notice_stashed is False
     assert runtime._user_kill_notices == {}
     runtime.begin_turn("hello")
     assert all("killed by the user" not in text for text in _reminder_texts(runtime))

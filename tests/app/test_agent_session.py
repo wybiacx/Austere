@@ -306,7 +306,9 @@ def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
 
 
 def _task_exit(task_id: str = "abc123") -> shell_background.BackgroundTaskExit:
-    return shell_background.BackgroundTaskExit(task_id=task_id, command="sleep 5", pid=4242, exit_code=0)
+    return shell_background.BackgroundTaskExit(
+        task_id=task_id, command="sleep 5", pid=4242, exit_code=0, explanation="let the fixture settle"
+    )
 
 
 @pytest.mark.asyncio
@@ -340,7 +342,16 @@ async def test_background_notified_event_reaches_sink_and_persists(tmp_path, mon
     assert EventKind.BACKGROUND_TASK_NOTIFIED in kinds
     notified = [event for event in sink.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
     assert [event.payload for event in notified] == [
-        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+        {
+            "tasks": [
+                {
+                    "task_id": "abc123",
+                    "command": "sleep 5",
+                    "explanation": "let the fixture settle",
+                    "exit_code": 0,
+                }
+            ]
+        }
     ]
     # Durable: the event survives the store round trip for resume replay.
     restored = restore_run(runtime.run_store.load(runtime.run.id))
@@ -479,10 +490,40 @@ async def test_kill_background_task_command_maps_outcomes(tmp_path, monkeypatch)
     assert result.status == "ok"
     assert "killed background task 'abc123def456'" in result.message
     assert runtime._user_kill_notices
+    # Wake is off in this session: nothing drains the notice until the user
+    # speaks again, so no bubble is promised and the frontend must echo.
+    assert result.notice_expected is False
 
     # No registry in this session: an unknown subagent id is a not_found.
     result = await session.kill_background_task("subagent", "feedfeedfeed")
     assert result.status == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_run_reset_reports_kill_notices_it_drops(tmp_path, monkeypatch):
+    # The frontend stayed quiet at keypress time because a bubble was promised;
+    # /clear, /load and /rollback drop the mailbox and break that promise after
+    # the fact, so the command that did it has to say so.
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime, background_wake=True)
+    monkeypatch.setattr(
+        shell_background,
+        "kill_task_for_user",
+        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
+            status="killed", command="sleep 30", exit_code=-9
+        ),
+    )
+    kill = await session.kill_background_task("shell", "abc123def456")
+    assert kill.notice_expected is True
+
+    result = session.clear_conversation()
+
+    assert result.status == "ok"
+    assert "conversation cleared." in result.message
+    assert "'abc123def456'" in result.message
+    assert "the agent was never told" in result.message
+    # Mailbox empty now: a second reset has nothing left to report.
+    assert "abc123def456" not in session.clear_conversation().message
 
 
 @pytest.mark.asyncio
@@ -528,6 +569,37 @@ async def test_kill_rings_the_wake_doorbell(tmp_path, monkeypatch):
     assert wake.status == "ok"
     assert runtime._user_kill_notices == {}
     assert session.has_pending_background_wake() is False
+
+
+@pytest.mark.asyncio
+async def test_kill_promises_a_bubble_only_when_the_notice_can_be_delivered(tmp_path, monkeypatch):
+    # `notice_expected` is the frontend's licence to stay quiet, so it may only
+    # be true when the notice was stashed AND something will drain it: with
+    # wake on, the doorbell rung above opens a wake turn; the run-switch case
+    # stashed nothing at all.
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    session = AgentSession(runtime, background_wake=True)
+    monkeypatch.setattr(
+        shell_background,
+        "kill_task_for_user",
+        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
+            status="killed", command="sleep 30", exit_code=-9
+        ),
+    )
+
+    result = await session.kill_background_task("shell", "abc123def456")
+    assert result.notice_expected is True
+
+    async def dropped_stash(kind, task_id):
+        from austere.app.runtime.task_control import UserKillCommandOutcome
+
+        return UserKillCommandOutcome("ok", "killed background task 'abc'", notice_stashed=False)
+
+    monkeypatch.setattr(runtime, "kill_background_task", dropped_stash)
+    result = await session.kill_background_task("shell", "abc123def456")
+    assert result.status == "ok"
+    assert result.notice_expected is False
 
 
 @pytest.mark.asyncio

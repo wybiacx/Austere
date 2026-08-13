@@ -47,7 +47,9 @@ def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
 
 
 def _bg_task_exit(task_id: str = "abc123") -> shell_background.BackgroundTaskExit:
-    return shell_background.BackgroundTaskExit(task_id=task_id, command="sleep 5", pid=4242, exit_code=0)
+    return shell_background.BackgroundTaskExit(
+        task_id=task_id, command="sleep 5", pid=4242, exit_code=0, explanation="let the fixture settle"
+    )
 
 
 class WakeCapableReplUI(RecordingReplUI):
@@ -105,7 +107,16 @@ async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monke
     # handler), emitted after the notification landed in history.
     notified = [event for event in runtime.run.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
     assert [event.payload for event in notified] == [
-        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+        {
+            "tasks": [
+                {
+                    "task_id": "abc123",
+                    "command": "sleep 5",
+                    "explanation": "let the fixture settle",
+                    "exit_code": 0,
+                }
+            ]
+        }
     ]
     # The wake turn opened with the completion reminder and ran the graph.
     assert any("task 'abc123'" in text for text in _message_texts(runtime.history))

@@ -101,6 +101,7 @@ class WakeTaskRow:
     command: str
     # Negative values are signal terminations (POSIX subprocess convention).
     exit_code: int
+    explanation: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,7 @@ class ShellTaskRow:
     task_id: str
     command: str
     elapsed_seconds: float
+    explanation: str = ""
 
 
 @dataclass(frozen=True)
