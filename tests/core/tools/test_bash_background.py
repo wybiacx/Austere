@@ -309,6 +309,35 @@ def test_running_task_count_follows_ownership_and_exit(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_running_task_rows_are_a_pure_peek(tmp_path):
+    # The status row shows these rows while the user just looks at the prompt.
+    # If reading them consumed output or marked the exit seen, glancing at a
+    # task would silently swallow the completion notification the model is
+    # still owed — bash_output is the ONLY drain.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+    task = bash_server._background_tasks[task_id]
+    before = (task.read_offset, task.exit_notified)
+
+    try:
+        rows = background.running_task_rows("run-a")
+        assert [row.task_id for row in rows] == [task_id]
+        assert rows[0].command == "sleep 30"
+        assert rows[0].elapsed_seconds >= 0.0
+        assert (task.read_offset, task.exit_notified) == before
+        # Same ownership rule as running_task_count, and the count is derived
+        # from these rows so the two can never disagree.
+        assert background.running_task_rows("run-b") == ()
+        assert background.running_task_count("run-a") == len(background.running_task_rows("run-a"))
+    finally:
+        token = _run_context_token("run-a")
+        try:
+            bash_server.bash_kill(task_id)
+        finally:
+            reset_tool_execution_context(token)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 def test_killed_task_leaves_no_pending_notification(tmp_path):
     bash_server.configure(mode="host", workspace=[str(tmp_path)])
     started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)

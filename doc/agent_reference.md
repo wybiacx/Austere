@@ -505,18 +505,66 @@ replaced during unwinding still reports `timeout`, never a mislabeled
 `partial`.
 `task_summary` is a required display label in the user's language and never
 reaches the subagent (only `task` + `expected_output` do): it is the spawn's
-name on every human-facing surface — the live tail head, the pinned SubAgent
-panel, the spawn and completion blocks' heads, and the model-facing completion
+name on every human-facing surface — the live tail head, the expanded
+`subagent` status-row group (see Background Chips below), the spawn and
+completion blocks' heads, and the model-facing completion
 reminder's header (via the registry's `task_brief`, whose `TASK_BRIEF_LIMIT`
 is the single bound the TUI shares). The `task` text itself has no display
 slot; it stays in the tool journal and the approval panel. A blank or missing
 summary is an error result, not a fallback; the TUI keeps one only for
 replaying runs saved before the argument existed.
-Both live surfaces carry the same running `N tools`: the background panel
+Both live surfaces carry the same running `N tools`: the background group
 pulls it from the registry, and the sync tail counts `SUBAGENT_TOOL_CALL_MARKER`
 lines off the tool's own output stream (its only channel to a frontend).
 Graph steps are a settlement-time number — they appear in the completion
 block's cost line, never live.
+
+### Background Chips
+
+Both kinds of background work — `run_in_background` bash tasks and background
+subagents — surface as counted chips on the persistent status row
+(`manual  model · max · 1 shell · 2 subagents`). Only non-empty groups appear,
+counts are running-only, and the chips ride the same width budget as the
+context gauge: they are placed first and the gauge's existing degradation
+ladder absorbs the pressure.
+
+The chips are the always-on summary; details are opt-in. `↓` past the newest
+history entry moves focus from the input box to the first chip, `←`/`→` cycle
+the highlight with wraparound, `Enter` opens or closes the focused group as a
+panel in the live region above the input box, and `↑`/`Esc` return to the
+input. Focus and expansion are reconciled against the live chip listing on
+read, so a task finishing never leaves focus — or a panel — on a group that is
+gone. All of it lives inside the one persistent `Application`; nothing opens a
+second one.
+
+`Enter` is the ONLY key that opens or closes a panel, and expansion is per
+group (both can be open at once, and a panel outlives the focus that opened
+it). Moving the highlight, leaving the chips, or typing must never take a panel
+off the screen: a single expanded-flag riding on the focused chip made `←`/`→`
+swap a panel's contents out from under a glance, and made every keystroke close
+a view the user was reading from. `Esc` therefore adds exactly one level ahead
+of its four older meanings — release focus — so it can never cost more than the
+one press it takes to get back to typing.
+
+Two states refuse the `↓` handoff: a chip is already focused (`↓` is the way
+in, so it is spent once inside), and the input holds a draft. The second is a
+correctness rule, not a preference — `↓` on the newest history entry used to be
+a plain no-op, so taking focus there would turn the very next `Enter` from
+"send this message" into "open a panel", with nothing but a chip's background
+color to explain why.
+
+The repaint loop follows what actually animates: `_LIVE_TICK_SECONDS` while a
+turn runs or any panel is open (spinner, streaming tail, a group's pulse and
+clock), and `_IDLE_CHIP_TICK_SECONDS` when only the static chip counts are on
+screen. Without the second rate an idle prompt beside a dev server that has
+been up for hours would repaint several times a second forever.
+
+Both group snapshots are pure peeks —
+`shell/background.running_task_rows` and `SubagentTaskRegistry.rows_for_display`
+— so looking at a task can never consume its output or mark its exit seen.
+Expansion is deliberately opt-in: a session can hold background work for
+minutes, and pinning it unprompted is what made the earlier always-on subagent
+panel crowd the prompt.
 
 Backgrounding is frontend-gated: `AgentRuntimeV2.subagent_background`
 (default False) builds the registry only where notifications are actually

@@ -175,7 +175,11 @@ austere/tui/    # terminal adapter and renderers
   `mark_exit_notified`) and one reminder builder feeding every delivery path —
   never add a second notification path. A cancelled `bash_output` read must
   stay a no-op on task state (`cancel_event` + `defer_tool_commit`); the wake
-  doorbell is best-effort latency only.
+  doorbell is best-effort latency only. Frontend display of background work
+  (`running_task_rows` and the subagent registry's `rows_for_display`, behind
+  the status-row chips) is a PURE peek — it must never advance `read_offset`
+  or set `exit_notified`, or glancing at a task would swallow the model's
+  notification. See `doc/agent_reference.md` § Background Chips.
 - MCP is enabled only when an explicit config is supplied.
 
 ## Verification Policy

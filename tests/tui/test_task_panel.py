@@ -5,6 +5,7 @@ from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui.adapter import TerminalAdapter
+from tests.helpers.tui_input_app import _expand_chip
 
 
 def _status(*, task_panel=()) -> SessionStatus:
@@ -372,7 +373,7 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
     assert text_rows[3] == "● Explore · find callers · 12s"
     assert text_rows[4] == "    ⎿ ✗ denied: write_file"
     assert not any("ab12cd34ef56" in row for row in text_rows)
-    assert frontend._subagent_panel_active() is True
+    assert frontend._has_background_tasks() is True
 
 
 def test_subagent_panel_columns_match_the_live_tool_tail():
@@ -425,6 +426,7 @@ def test_exec_region_separates_the_subagent_panel_from_spinner_and_tasks(recordi
     frontend._turn_active = True
     frontend._turn_started = 0.0
     frontend.subagent_rows_provider = lambda: (_subagent_row(task_brief="map paths", latest_action=""),)
+    _expand_chip(frontend, "subagent")
     frontend.apply_status(_status(task_panel=(TaskPanelRow(id="1", status="pending", subject="Alpha"),)))
     display = v2_display.get_display()
     display.show_thinking()
@@ -492,7 +494,7 @@ def test_subagent_panel_hides_finished_rows_and_survives_provider_bugs():
         _subagent_row(task_id="ddddeeeeffff", status="killed", latest_action="killed"),
     )
     assert frontend._subagent_panel_rows() == []
-    assert frontend._subagent_panel_active() is False
+    assert frontend._has_background_tasks() is False
 
     def _broken():
         raise RuntimeError("registry gone")

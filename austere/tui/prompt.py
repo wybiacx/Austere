@@ -139,6 +139,12 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.value": "ansiwhite bold",
         "toolbar.sep": PALETTE["subtle"],
         "toolbar.hint": "ansiwhite",
+        # Background-task chips. Unfocused they read as quiet state (same gray
+        # as the model); the focused one takes the theme's low-key highlight
+        # background (theme.py `user_message` is the same vocabulary) so keyboard
+        # focus is legible without introducing a new accent color to the row.
+        "toolbar.chip": PALETTE["muted"],
+        "toolbar.chip.focused": "ansiwhite bold bg:#2a2622 noreverse noinherit",
         # Execution status row + streaming tool-output tail (the live region).
         "toolbar.spinner": f"{PALETTE['accent']} bold",
         # The turning spinner glyph on the exec row: a quiet dark anchor while

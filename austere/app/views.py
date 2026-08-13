@@ -140,6 +140,19 @@ class SubagentPanelRow:
 
 
 @dataclass(frozen=True)
+class ShellTaskRow:
+    """后台 shell 组的一行:一个仍在运行的 bash/shell 后台任务的快照。
+
+    与 SubagentPanelRow 同族的边界约定:cli 从 core 注册表的纯 peek 快照
+    逐字段映射而来。只列运行中的任务——状态栏 chip 的计数与展开后的行数
+    必须是同一个集合。"""
+
+    task_id: str
+    command: str
+    elapsed_seconds: float
+
+
+@dataclass(frozen=True)
 class RunRow:
     run_id: str
     graph_name: str

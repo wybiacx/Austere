@@ -1465,7 +1465,7 @@ class ExploreRenderer(ToolRenderer):
 
     def is_merged_execution(self, ctx: ToolRenderContext) -> bool:
         # Background spawn (the default) returns a task id immediately: a
-        # normal small block, progress lives in the pinned SubAgent panel and
+        # normal small block, progress lives in the `subagent` chip's group and
         # the conclusion arrives as a SUBAGENT_TASK_NOTIFIED block. Only the
         # sync path holds its call for the single merged completion.
         #

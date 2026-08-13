@@ -45,6 +45,7 @@ from austere.app.views import (
     RollbackScope,
     RunRow,
     RunsView,
+    ShellTaskRow,
     StatsView,
     SubagentPanelRow,
     SummaryView,
@@ -104,6 +105,12 @@ from austere.tui.tool_renderers import ToolRenderContext, _ClampedCommand, get_r
 
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _SPINNER_PERIOD = 0.12
+# Live-region repaint cadence. The fast rate drives everything that animates
+# between frames; the slow one only has to notice a background chip's count
+# changing, which is why it applies exactly when no panel is open and no turn
+# is running (see `_tick_interval`).
+_LIVE_TICK_SECONDS = 0.15
+_IDLE_CHIP_TICK_SECONDS = 1.0
 
 _DEFAULT_STATUS: dict[str, object] = {
     "mode": "react-v2",
@@ -172,16 +179,18 @@ class TerminalAdapter:
         self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
-        # Snapshot provider for the pinned SubAgent panel, wired by cli.py
+        # Snapshot provider for the `subagent` background group, wired by cli.py
         # when the runtime has a registry (cli maps the registry rows into
         # ``SubagentPanelRow`` view models — the TUI never consumes core
         # registry types). Pulled fresh every render (the turn ticker keeps
         # elapsed moving); None = no panel.
         self.subagent_rows_provider: Callable[[], tuple[SubagentPanelRow, ...]] | None = None
-        # How many background bash/shell tasks are still running, wired by
-        # cli.py the same way. The turn marker asks so it can stop claiming the
-        # work is done; there is no panel for them, so it is a count, not rows.
-        self.background_command_count_provider: Callable[[], int] | None = None
+        # Running background bash/shell tasks, wired by cli.py the same way from
+        # a pure-peek registry snapshot — reading it can never consume output or
+        # swallow the exit notification the model is still owed. One provider,
+        # not one per consumer: the turn marker's count and the chip's rows are
+        # the same fact, and two sources for it would drift.
+        self.shell_rows_provider: Callable[[], tuple[ShellTaskRow, ...]] | None = None
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._controller: ReplInputController | None = None
         # The spinner persists for a whole turn (not per node/mode) and times the
@@ -211,17 +220,17 @@ class TerminalAdapter:
         on_event_v2(event)
 
     def on_subagent_progress(self, event: Event) -> None:
-        """SubagentTaskRegistry progress listener: nudge a repaint so the
-        pinned SubAgent panel tracks the latest action.
+        """SubagentTaskRegistry progress listener: nudge a repaint so an open
+        `subagent` group tracks the latest action.
 
         Delivered OUTSIDE the run event stream (never through
         on_event/RunEventSink): progress keeps flowing while the main run
-        pauses at HumanNode, and the panel lives across turns. The panel
+        pauses at HumanNode, and the chips live across turns. The group's
         content itself is pulled fresh from subagent_rows_provider at render
         time, so this handler only invalidates — and makes sure the repaint
         loop is up, since between two progress events (a subagent generating
         can be silent for tens of seconds) nothing else would repaint the
-        panel's clock and pulse while the prompt sits idle.
+        group's clock and pulse while the prompt sits idle.
         """
         if self._controller is not None:
             self._controller.invalidate()
@@ -898,6 +907,7 @@ class TerminalAdapter:
             cycle_approval_mode=self.cycle_approval_mode,
             is_turn_active=lambda: self._turn_active,
             notify=self._notify_paste,
+            nav_chips=self._nav_chips,
         )
         get_display().set_redraw_hook(self._controller.invalidate)
         # raw=True: Rich already emits its own ANSI (force_terminal). With
@@ -1022,32 +1032,56 @@ class TerminalAdapter:
                 # The SubAgent panel is blank-less too, but for the opposite reason:
                 # it wants a blank, and supplies its own (_exec_region) rather than
                 # committing one that a completion block would then double.
-                subagent_rows = self._running_subagent_rows()
                 print_turn_finished(
                     duration_ms,
                     outcome,
-                    trailing_blank=not (self._status.get("task_panel") or subagent_rows),
-                    background_explorations=len(subagent_rows),
-                    background_commands=self._background_command_count(),
+                    trailing_blank=not (self._status.get("task_panel") or self._chip_panel_rows()),
+                    background_explorations=len(self._running_subagent_rows()),
+                    background_commands=len(self._running_shell_rows()),
                 )
         self._turn_active = False
-        # Background subagents outlive the turn and their panel animates, so the
-        # repaint loop only stops when nothing is left to animate; it exits on
-        # its own once the last one finishes.
-        if not self._subagent_panel_active():
+        # Background tasks outlive the turn and their chips tick, so the repaint
+        # loop only stops when nothing is left to animate; it exits on its own
+        # once the last one finishes.
+        if not self._has_background_tasks():
             self._stop_live_ticker()
         if self._controller is not None:
             self._controller.invalidate()
 
     async def _turn_tick(self) -> None:
         try:
-            while self._turn_active or self._subagent_panel_active():
+            while self._turn_active or self._has_background_tasks():
                 flushed_transcript = get_display().flush_deferred_markdown()
                 if self._controller is not None and not flushed_transcript:
                     self._controller.invalidate()
-                await asyncio.sleep(0.15)
+                await asyncio.sleep(self._tick_interval())
+            # The loop ends the moment the last background task finishes, and
+            # the frame still on screen is the one that counted it. Nothing else
+            # is guaranteed to repaint it away: bash exit notifications defer
+            # for the whole of plan mode, and --no-auto-wake turns the doorbell
+            # off entirely — either way the row would keep claiming a task that
+            # is over until the user happened to press a key.
+            if self._controller is not None:
+                self._controller.invalidate()
         except asyncio.CancelledError:
+            # Cancelled at teardown or by a new turn taking over; whoever
+            # cancelled owns the repaint from here.
             pass
+
+    def _tick_interval(self) -> float:
+        """How fast the live region has to be redrawn right now.
+
+        The fast rate exists for things that move between frames: the spinner,
+        the streaming tail, and an open background panel's pulse and clock. A
+        long-lived background task with every panel closed leaves only a static
+        chip count on screen, and its one pending change — the chip going away
+        when the task ends — is fine to notice a beat later. Without this an
+        idle prompt next to a dev server that has been up for hours would repaint
+        ~7 times a second forever, for a row that never changes.
+        """
+        if self._turn_active or self._chip_nav_state()[1]:
+            return _LIVE_TICK_SECONDS
+        return _IDLE_CHIP_TICK_SECONDS
 
     def _exec_region(self):
         """Live region rendered ABOVE the input box: tool tail + spinner + task panel.
@@ -1097,19 +1131,19 @@ class TerminalAdapter:
             force_spinner_blank = not has_overlay and kind in ("thinking", "streaming")
             if force_spinner_blank or get_display().owes_transcript_gap():
                 rows.insert(0, [])
-        subagent_rows = self._subagent_panel_rows()
-        if subagent_rows:
+        chip_rows = self._chip_panel_rows()
+        if chip_rows:
             if rows or get_display().owes_transcript_gap():
                 # The panel is its own block, like the overlays above the
                 # spinner. With no rows above it, it is "the next renderer" in
                 # the lazy-gap protocol: the turn marker ends blank-less right
-                # above it, and gluing running subagents onto it would read as
-                # part of the marker.
+                # above it, and gluing the panel onto it would read as part of
+                # the marker.
                 rows.append([])
-            rows.extend(subagent_rows)
+            rows.extend(chip_rows)
         task_rows = self._task_panel_rows()
         if task_rows:
-            if subagent_rows:
+            if chip_rows:
                 rows.append([])
             rows.extend(task_rows)
         if not rows:
@@ -1130,25 +1164,110 @@ class TerminalAdapter:
         except Exception:
             return ()
 
-    def _subagent_panel_active(self) -> bool:
-        return bool(self._running_subagent_rows())
-
-    def _background_command_count(self) -> int:
-        provider = self.background_command_count_provider
+    def _running_shell_rows(self) -> tuple[ShellTaskRow, ...]:
+        provider = self.shell_rows_provider
         if provider is None:
-            return 0
+            return ()
         try:
-            return max(0, int(provider()))
+            return tuple(provider())
         except Exception:
-            return 0
+            return ()
+
+    # ── background-task chips ──────────────────────────────────────────────
+
+    def _background_chips(self) -> list[tuple[str, int]]:
+        """`(key, running count)` per non-empty background group, in row order.
+
+        Counts are running-only, so a chip stops claiming work the moment it
+        ends. The chip and its panel read the same provider but take their own
+        snapshot of it, so a task exiting between the two reads can leave them
+        off by one for a frame; the next repaint settles it, which is cheaper
+        than caching a frame's worth of registry state to make a transient
+        count agree with itself.
+        """
+        groups = [("shell", len(self._running_shell_rows())), ("subagent", len(self._running_subagent_rows()))]
+        return [group for group in groups if group[1] > 0]
+
+    def _nav_chips(self) -> tuple[str, ...]:
+        return tuple(key for key, _count in self._background_chips())
+
+    def _chip_nav_state(self) -> tuple[str | None, frozenset[str]]:
+        if self._controller is None:
+            return None, frozenset()
+        return self._controller.chip_nav_state()
+
+    def _has_background_tasks(self) -> bool:
+        """Anything running in the background — the repaint loop's liveness test.
+
+        Not "is a panel showing": the chips tick across turns whether or not
+        anything is expanded, and they have to stop counting a task the moment
+        it finishes.
+        """
+        return bool(self._background_chips())
+
+    def _chip_panel_rows(self) -> list[list[tuple[str, str]]]:
+        """Every open background group, in chip order; nothing when none are open.
+
+        The groups are independent — Enter opens and closes one at a time — so
+        both can be on screen at once, separated like the other blocks in this
+        region. The chips themselves are the always-on summary; expansion is
+        deliberately opt-in, since a session can hold background work for
+        minutes and pinning it unprompted is what made the old always-on
+        subagent panel crowd the prompt.
+        """
+        _focused, expanded = self._chip_nav_state()
+        if not expanded:
+            return []
+        renderers = {"shell": self._shell_panel_rows, "subagent": self._subagent_panel_rows}
+        rows: list[list[tuple[str, str]]] = []
+        for key, _count in self._background_chips():
+            if key not in expanded:
+                continue
+            group = renderers[key]()
+            if not group:
+                continue
+            if rows:
+                rows.append([])
+            rows.extend(group)
+        return rows
+
+    def _shell_panel_rows(self) -> list[list[tuple[str, str]]]:
+        """Expanded `shell` group: one pulsing row per running background command.
+
+        Deliberately one row (not the subagent panel's two): a background command
+        has no action stream to hang under a ⎿ — the command line and how long it
+        has been up is the whole of what the user can know without reading its
+        output, and reading output is the model's channel (`bash_output`), not a
+        side effect of glancing at a status panel.
+        """
+        panel = self._running_shell_rows()
+        if not panel:
+            return []
+        name = display_tool_name("bash")
+        avail = max(1, get_console().width - OUTPUT_MARGIN_COLUMNS)
+        rows: list[list[tuple[str, str]]] = []
+        for row in panel:
+            head = _live_head(name, row.command, [format_elapsed(row.elapsed_seconds)], avail)
+            rows.append(
+                [
+                    # Each command breathes on its own clock, like the subagent
+                    # blocks below and the live tool tail.
+                    _pulse_bullet_fragment(row.elapsed_seconds),
+                    ("", " "),
+                    ("class:toolbar.tool.line", head),
+                ]
+            )
+        return rows
 
     def _subagent_panel_rows(self) -> list[list[tuple[str, str]]]:
-        """Pinned SubAgent panel: one block per running background subagent,
+        """Expanded `subagent` group: one block per running background subagent,
         shaped exactly like the live tool tail — a pulsing ● head carrying the
         elapsed and the task brief (col 0), the latest action hung under a ⎿
         (col 4). Lives across turns — the tasks outlive the turn that spawned
         them — so it renders whether or not a turn is active; blocks leave when
         the registry snapshot no longer lists them as running (finished/killed).
+        Rendering is pure and unconditional; whether it is on screen at all is
+        the expanded-chip decision in `_chip_panel_rows`.
 
         Each block self-labels, so there is no group header; the 12-hex task id
         is dropped too — nothing addresses a running subagent by id (the
@@ -1258,6 +1377,16 @@ class TerminalAdapter:
         # turns, so the chip must track the session, not the last apply_status.
         if self._plan_mode_active():
             toolbar += [sep, ("class:toolbar.value", "plan")]
+        # Background chips sit before the context gauge, so their width is part
+        # of `used` below and the gauge's existing degradation ladder absorbs
+        # the pressure. They get no ladder of their own: the whole segment is
+        # ~24 columns at its widest, and it reports work the user started and
+        # can still act on, which outranks a budget indicator that already
+        # knows how to shrink.
+        focused_chip, _expanded_chips = self._chip_nav_state()
+        for key, count in self._background_chips():
+            style = "class:toolbar.chip.focused" if key == focused_chip else "class:toolbar.chip"
+            toolbar += [sep, (style, f"{count} {key}" if count == 1 else f"{count} {key}s")]
         status = self._context_status()
         # No budget to measure against (headless, or before the first step):
         # bail out before the terminal-size ioctl, there is nothing to place.
@@ -1505,8 +1634,8 @@ def _live_head(name: str, label: str, trailing: Sequence[str], avail: int) -> st
     always model-authored prose of no bounded length (a bash explanation, a
     subagent's task summary).
 
-    Shared by the live tool tail and the pinned SubAgent panel: they show the
-    same three fields and must show them the same way.
+    Shared by the live tool tail and the expanded background groups: they show
+    the same three fields and must show them the same way.
     """
     sep = f" {GLYPHS['label_sep']} "
     head = sep.join([name, *trailing])
@@ -1523,8 +1652,8 @@ def _live_head(name: str, label: str, trailing: Sequence[str], avail: int) -> st
 def _tool_count_segments(count: int) -> list[str]:
     """The running `N tools` head segment, or nothing at 0.
 
-    The live tail (sync explore, counted off its output stream) and the pinned
-    SubAgent panel (background explore, pulled from the registry) must word the
+    The live tail (sync explore, counted off its output stream) and the expanded
+    `subagent` group (background explore, pulled from the registry) must word the
     same running count identically — that sameness is the whole point of the two
     surfaces sharing a shape. 0 is the beat before the subagent's first tool
     call and says nothing worth a segment.
@@ -1590,8 +1719,8 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
         # Raw output is ONE block: the ⎿ connector at col 4 on its first line,
         # continuations aligned two cells in (col 6). A sub-run's lines are not
         # one block — each is a separate tool call — so each carries its own
-        # connector, the shape the read overlay and the pinned panel already
-        # give those very calls. Neither has a length bound, so both clip like
+        # connector, the shape the read overlay and the expanded `subagent`
+        # group already give those very calls. Neither has a length bound, so both clip like
         # the rest of the region rather than dying at the edge.
         if subagent_trail or index == 0:
             rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(f"{branch} {line}", width - 4))])

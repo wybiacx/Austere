@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
 from austere.core.tools.flow.execution_context import (
@@ -50,6 +50,11 @@ class _BackgroundTask:
     # the completion reminder provider and by read_task_output when the model
     # reads an exited status. In-process only, like the registry itself.
     exit_notified: bool = False
+    # When the task was launched, for the frontend's elapsed display. A default
+    # factory rather than a facade argument: both platform facades construct
+    # this positionally, and "the moment the record exists" is the same instant
+    # as the spawn they wrap it around.
+    started_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass(frozen=True)
@@ -60,6 +65,15 @@ class BackgroundTaskExit:
     command: str
     pid: int
     exit_code: int
+
+
+@dataclass(frozen=True)
+class BackgroundTaskRow:
+    """Display snapshot of one still-running background task."""
+
+    task_id: str
+    command: str
+    elapsed_seconds: float
 
 
 # Every registry constructed in this process, so notification queries cover
@@ -134,23 +148,43 @@ def pending_exit_notifications(run_id: str) -> tuple[BackgroundTaskExit, ...]:
     return tuple(pending)
 
 
-def running_task_count(run_id: str) -> int:
-    """Background tasks visible to ``run_id`` whose process has not exited.
+def running_task_rows(run_id: str) -> tuple[BackgroundTaskRow, ...]:
+    """Still-running background tasks visible to ``run_id`` (pure peek).
 
     Same ownership rule and same pure-peek discipline as
     pending_exit_notifications; the frontend asks so a turn marker can say what
-    is still running instead of claiming the work is done. NOT a notification
-    path — it never marks anything, and an exited task simply stops counting
-    here while its exit stays pending for the one drain source.
+    is still running instead of claiming the work is done, and so the status
+    row can show what the session left behind. NOT a notification path — it
+    never marks anything and never advances a read offset, so looking at a task
+    here can not consume output or swallow the exit notification the model is
+    still owed. An exited task simply stops appearing while its exit stays
+    pending for the one drain source.
     """
-    count = 0
+    now = time.monotonic()
+    rows: list[BackgroundTaskRow] = []
     for registry in list(_REGISTRIES):
         for task in list(registry.tasks.values()):
             if task.owner_run_id and task.owner_run_id != run_id:
                 continue
-            if task.proc.poll() is None:
-                count += 1
-    return count
+            if task.proc.poll() is not None:
+                continue
+            rows.append(
+                BackgroundTaskRow(
+                    task_id=task.task_id,
+                    command=task.command,
+                    elapsed_seconds=max(0.0, now - task.started_at),
+                )
+            )
+    return tuple(rows)
+
+
+def running_task_count(run_id: str) -> int:
+    """How many background tasks visible to ``run_id`` are still running.
+
+    Derived from running_task_rows so the ownership rule and the poll that
+    decides "still running" exist exactly once.
+    """
+    return len(running_task_rows(run_id))
 
 
 def mark_exit_notified(task_ids: Iterable[str]) -> None:

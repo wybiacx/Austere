@@ -1166,7 +1166,7 @@ def format_subagent_action(action: str) -> str:
     is `→ read_file({"file_path": "/abs/…", "offset": 1, "limit": 100})` — the
     very operation the main agent shows as `Reading · doc/ · frontend_int…`. Two
     live surfaces render that trail (the foreground exploration's output box and
-    the pinned panel of a background one) and both come through here, so a
+    the expanded `subagent` group of a background one) and both come through here, so a
     delegated read reads like a read wherever it happens.
 
     Lives here, next to the batch it borrows from, rather than in the renderer

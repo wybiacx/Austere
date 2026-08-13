@@ -8,6 +8,7 @@ import pytest
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui import display as v2_display
 from austere.tui.adapter import TerminalAdapter
+from tests.helpers.tui_input_app import _expand_chip
 
 
 def test_exec_region_empty_while_idle():
@@ -271,21 +272,14 @@ async def _run_one_tick(frontend: TerminalAdapter) -> None:
 
 @pytest.mark.asyncio
 async def test_ticker_keeps_repainting_for_background_subagents_after_the_turn():
-    # The SubAgent panel animates (pulsing ●) and counts elapsed, and it outlives
-    # the turn that spawned it. Progress events can be tens of seconds apart, so
-    # without the ticker the pulse would freeze mid-breath at an idle prompt —
-    # reading as hung.
+    # An open subagent group animates (pulsing ●) and counts elapsed, and it
+    # outlives the turn that spawned it. Progress events can be tens of seconds
+    # apart, so without the ticker the pulse would freeze mid-breath at an idle
+    # prompt — reading as hung.
     from austere.app.views import SubagentPanelRow
 
     frontend = TerminalAdapter(PolicySet())
-
-    class FakeController:
-        stop_event = asyncio.Event()
-
-        def invalidate(self):
-            pass
-
-    frontend._controller = FakeController()
+    _expand_chip(frontend, "subagent")
     frontend.subagent_rows_provider = lambda: (SubagentPanelRow("t1", "running", "map paths", "", 1.0),)
     frontend._begin_turn()
     ticker = frontend._turn_ticker
@@ -304,10 +298,27 @@ async def test_ticker_keeps_repainting_for_background_subagents_after_the_turn()
     frontend._stop_live_ticker()
 
 
-def test_subagent_panel_opens_with_a_blank_after_the_turn_marker(recording_console):
+def test_expanded_chip_panel_opens_with_a_blank_after_the_turn_marker(recording_console):
     # The marker ends blank-less so a completion block can own the spacing
-    # later; the panel is the next renderer meanwhile and supplies the gap
-    # itself, otherwise the running blocks glue onto the marker line.
+    # later; the expanded panel is the next renderer meanwhile and supplies the
+    # gap itself, otherwise the running blocks glue onto the marker line.
+    from austere.app.views import SubagentPanelRow
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (SubagentPanelRow("t1", "running", "map paths", "", 1.0),)
+    _expand_chip(frontend, "subagent")
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._end_turn()
+
+    assert v2_display.get_display().owes_transcript_gap()
+    assert frontend._exec_region()[0] == ("", "\n")
+
+
+def test_collapsed_chips_let_the_turn_marker_keep_its_own_blank(recording_console):
+    # Nothing renders below the marker while the groups stay collapsed, so the
+    # marker owns its trailing gap rather than deferring it to a panel that
+    # never appears.
     from austere.app.views import SubagentPanelRow
 
     frontend = TerminalAdapter(PolicySet())
@@ -316,8 +327,8 @@ def test_subagent_panel_opens_with_a_blank_after_the_turn_marker(recording_conso
     frontend.reset_run_events()
     frontend._end_turn()
 
-    assert v2_display.get_display().owes_transcript_gap()
-    assert frontend._exec_region()[0] == ("", "\n")
+    assert not v2_display.get_display().owes_transcript_gap()
+    assert frontend._exec_region() == []
 
 
 @pytest.mark.asyncio
@@ -356,7 +367,10 @@ async def test_turn_tick_flushes_deferred_markdown_before_invalidating(monkeypat
 
     await asyncio.wait_for(_run_one_tick(frontend), timeout=1)
 
-    assert calls == ["flush", "invalidate"]
+    # `_run_one_tick` drives the loop to its natural end, which owes one last
+    # repaint (see the ticker); this test is about the ordering inside the body.
+    assert calls[-1] == "invalidate"
+    assert calls[:-1] == ["flush", "invalidate"]
 
 
 @pytest.mark.asyncio
@@ -375,7 +389,10 @@ async def test_turn_tick_skips_extra_invalidate_after_transcript_flush(monkeypat
 
     await asyncio.wait_for(_run_one_tick(frontend), timeout=1)
 
-    assert calls == ["flush"]
+    # The trailing entry is the loop's exit repaint; the body itself added no
+    # invalidate, because the flush already repainted the transcript.
+    assert calls[-1] == "invalidate"
+    assert calls[:-1] == ["flush"]
 
 
 def test_exec_region_adds_gap_after_blankless_tool_line(recording_console):

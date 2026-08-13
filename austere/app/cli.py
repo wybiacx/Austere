@@ -39,7 +39,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
 from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
-from austere.app.views import SubagentPanelRow
+from austere.app.views import ShellTaskRow, SubagentPanelRow
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.implementations.shell import background as shell_background
@@ -323,10 +323,14 @@ async def _run(
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
     # Read fresh at render time (the run object is replaced on resume), like the
     # subagent snapshot below.
-    adapter.background_command_count_provider = lambda: shell_background.running_task_count(runtime.run.id)
+    adapter.shell_rows_provider = lambda: tuple(
+        ShellTaskRow(task_id=row.task_id, command=row.command, elapsed_seconds=row.elapsed_seconds)
+        for row in shell_background.running_task_rows(runtime.run.id)
+    )
     if runtime.subagent_registry is not None:
-        # Live SubAgent panel: progress bypasses the RunEventSink on purpose —
-        # background tasks keep acting while the main run pauses at HumanNode.
+        # Live subagent chip / expanded group: progress bypasses the
+        # RunEventSink on purpose — background tasks keep acting while the main
+        # run pauses at HumanNode.
         # The registry snapshot is mapped into app/views SubagentPanelRow here
         # so the TUI consumes view models, never core registry types.
         subagent_registry = runtime.subagent_registry

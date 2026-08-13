@@ -51,14 +51,14 @@ def test_canceled_turn_prints_canceled_marker_to_scrollback(recording_console):
 def test_running_background_work_replaces_the_done_marker(recording_console):
     # The turn ended, the work did not: a ✓ + "wrapped up" would be a lie while
     # delegations and commands keep running. Only the RUNNING rows count.
-    from austere.app.views import SubagentPanelRow
+    from austere.app.views import ShellTaskRow, SubagentPanelRow
 
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
         SubagentPanelRow("t1", "running", "审查核心", "", 12.0),
         SubagentPanelRow("t2", "completed", "已经完成的", "", 30.0),
     )
-    frontend.background_command_count_provider = lambda: 1
+    frontend.shell_rows_provider = lambda: (ShellTaskRow("s1", "npm run dev", 30.0),)
     frontend._begin_turn()
     frontend.reset_run_events()
     frontend._end_turn()
@@ -69,12 +69,16 @@ def test_running_background_work_replaces_the_done_marker(recording_console):
 
 
 def test_background_commands_alone_still_replace_the_marker(recording_console):
-    # No subagent panel to hug, so the marker keeps its own trailing blank —
+    # Nothing expanded below the marker, so it keeps its own trailing blank —
     # and the clause pluralizes.
+    from austere.app.views import ShellTaskRow
     from austere.tui import display as v2_display
 
     frontend = TerminalAdapter(PolicySet())
-    frontend.background_command_count_provider = lambda: 2
+    frontend.shell_rows_provider = lambda: (
+        ShellTaskRow("s1", "npm run dev", 30.0),
+        ShellTaskRow("s2", "pytest -q", 5.0),
+    )
     frontend._begin_turn()
     frontend.reset_run_events()
     frontend._end_turn()

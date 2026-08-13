@@ -32,7 +32,7 @@ from contextlib import suppress
 from prompt_toolkit.application import Application
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.filters import Condition
+from prompt_toolkit.filters import Condition, has_selection
 from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
@@ -72,6 +72,7 @@ class ReplInputController:
         cycle_approval_mode: Callable[[], object],
         is_turn_active: Callable[[], bool] | None = None,
         notify: Callable[[str, bool], None] | None = None,
+        nav_chips: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         # Pending type-ahead submissions awaiting the next turn. A plain list
         # (not a Queue) so the box can display them and Esc can retract the
@@ -103,6 +104,20 @@ class ReplInputController:
         # bypasses the text setter, so Ctrl+C clearing its own line does not.
         self._exit_confirm_active = False
         self._exit_confirm_timer: asyncio.TimerHandle | None = None
+        # Status-row chip navigation. `nav_chips` reports the chips currently on
+        # the row (keys, in display order); the focus below is a key into that
+        # listing rather than an index, so a chip appearing or leaving while one
+        # is focused shifts nothing under the user. No chips = no navigation.
+        #
+        # Expansion is per group and independent of focus: Enter is the ONLY key
+        # that opens or closes a panel. Moving the highlight, leaving the chips,
+        # or typing must never take a panel off the screen — a view the user
+        # opened stays open until they close it, and two groups can be open at
+        # once. (A single "expanded" flag riding on the focused chip made ←/→
+        # swap the panel's contents out from under a glance.)
+        self._nav_chips = nav_chips or (lambda: ())
+        self._focused_chip: str | None = None
+        self._expanded_chips: set[str] = set()
         self._buffer = Buffer(
             multiline=False,
             completer=V2CommandCompleter(),
@@ -110,7 +125,7 @@ class ReplInputController:
             history=create_input_history(),
             auto_suggest=AutoSuggestFromHistory(),
             accept_handler=self._accept,
-            on_text_changed=lambda _buffer: self._disarm_exit_confirm(),
+            on_text_changed=lambda _buffer: self._on_text_changed(),
         )
         self._app: Application = self._build_app()
         self._loop_task: asyncio.Task[None] | None = None
@@ -248,6 +263,41 @@ class ReplInputController:
         if self._exit_confirm_active:
             self._exit_confirm_active = False
             self.invalidate()
+
+    def _on_text_changed(self) -> None:
+        # Editing the buffer is an explicit "I'm back at the input": it disarms
+        # the exit confirmation and drops status-row chip focus, so a keystroke
+        # typed while a chip is focused lands in the buffer AND puts the cursor
+        # back where the user is looking. Open panels stay open — only Enter
+        # closes one, so a user can read a background group while typing.
+        self._disarm_exit_confirm()
+        self._blur_chip()
+
+    # ── status-row chip navigation ───────────────────────────────────────────
+
+    def chip_nav_state(self) -> tuple[str | None, frozenset[str]]:
+        """`(focused chip key, expanded chip keys)` reconciled against the live chips.
+
+        Background tasks finish on their own clock, so a chip the user focused
+        or opened can vanish between two keystrokes. Reconciling on read (and
+        clearing the stale keys in place) keeps focus from hanging on a chip
+        that is no longer rendered and keeps a panel from outliving its group;
+        clearing in place also stops either from resurrecting if a later task
+        puts the same chip back. The clear is idempotent bookkeeping, not state
+        derived on the render path.
+        """
+        chips = set(self._nav_chips())
+        if self._focused_chip is not None and self._focused_chip not in chips:
+            self._focused_chip = None
+        self._expanded_chips &= chips
+        return self._focused_chip, frozenset(self._expanded_chips)
+
+    def _blur_chip(self) -> None:
+        """Leave chip navigation. Deliberately does NOT close open panels."""
+        self._focused_chip = None
+
+    def _chip_focused(self) -> bool:
+        return self.chip_nav_state()[0] is not None
 
     # ── internals ────────────────────────────────────────────────────────────
 
@@ -445,6 +495,22 @@ class ReplInputController:
         app.timeoutlen = 0.1
         return app
 
+    def _escape_leaves_chips(self, event) -> bool:
+        """Release status-row chip focus; True when Esc was spent doing it.
+
+        Esc already means four things at this prompt, so the new one is
+        strictly additive and exactly one level deep: it fires only while a
+        chip is focused — a state that did not exist before — and only returns
+        the focus to the input. Open panels are untouched; Enter is the only
+        key that closes one, so Esc can never cost the user more than the one
+        press it takes to get back to typing.
+        """
+        if not self._chip_focused():
+            return False
+        self._blur_chip()
+        event.app.invalidate()
+        return True
+
     def _escape_once(self, event) -> None:
         """One Esc press: retract the newest queued line, else request a stop."""
         if self._pending:
@@ -458,6 +524,84 @@ class ReplInputController:
 
     def _build_keys(self) -> KeyBindings:
         kb = KeyBindings()
+        chip_focused = Condition(self._chip_focused)
+
+        # ── status-row chip navigation ───────────────────────────────────────
+        # App-level bindings outrank prompt_toolkit's defaults (the merged
+        # registry appends them after `_default_bindings` and the key processor
+        # takes the last match), so each of these must either do the default's
+        # job or be filtered to a state the default never sees.
+
+        @kb.add("down", filter=~has_selection)
+        def _down(event):
+            """↓ past the newest history entry hands focus to the status row.
+
+            prompt_toolkit exposes no "can move forward" predicate — history_forward
+            decides through a private working-lines list and a search filter — so
+            rather than reimplementing that judgment, delegate to the very call the
+            default binding makes and take focus only when it turned out to be a
+            no-op. An active selection keeps its default handler (this binding is
+            filtered out of it); incremental search needs no such filter because
+            this input has no search control to enter it with — the BufferControl
+            below is built without one, so `start_search` is a no-op here.
+
+            Three states refuse the handoff outright. ↓ is the way IN, so once a
+            chip is focused it is spent (←/→ move, ↑/Esc leave) rather than
+            snapping the selection back to the first chip. A draft in the box
+            keeps the focus: ↓ used to be a plain no-op there, so taking focus
+            would turn the very next Enter from "send this message" into "open a
+            panel" with nothing but a chip's background color to say why. And a
+            completion menu owns ↓ outright.
+            """
+            buffer = self._buffer
+            if self._chip_focused():
+                return
+            if buffer.complete_state is not None:
+                buffer.auto_down(count=event.arg)  # the completion menu owns ↓
+                return
+            before = (buffer.working_index, buffer.text, buffer.cursor_position)
+            buffer.auto_down(count=event.arg)
+            if (buffer.working_index, buffer.text, buffer.cursor_position) != before:
+                return
+            chips = self._nav_chips()
+            if chips and not buffer.text.strip():
+                # Taking focus is a deliberate action with a visible effect, so
+                # it disarms the exit confirmation like every other one (Shift+Tab,
+                # Ctrl+L, paste). Without this the chips would stay hidden behind
+                # the confirmation hint while the focus — and any panel Enter then
+                # opened — sat on a row the user cannot see. Plain ↓ navigation
+                # above still does NOT disarm: that keeps the module's rule that
+                # cursor motion alone is not an "I'm still here".
+                self._disarm_exit_confirm()
+                self._focused_chip = chips[0]
+                event.app.invalidate()
+
+        @kb.add("right", filter=chip_focused)
+        @kb.add("left", filter=chip_focused)
+        def _cycle_chip(event):
+            # Moves the highlight only. Whatever panels are open stay open —
+            # ←/→ browsing the row must not swap a panel's contents.
+            chips = self._nav_chips()
+            if not chips or self._focused_chip not in chips:
+                return
+            step = 1 if event.key_sequence[-1].key == "right" else -1
+            self._focused_chip = chips[(chips.index(self._focused_chip) + step) % len(chips)]
+            event.app.invalidate()
+
+        @kb.add("enter", filter=chip_focused)
+        def _toggle_chip_panel(event):
+            # The one key that opens and closes a panel, and it acts on the
+            # focused group alone — the groups are independent, so both can be
+            # open at once. Enter belongs to the chip here, not to the buffer:
+            # the input is not where the user is (and ↓ refuses the handoff
+            # while a draft exists, so there is never a message to lose).
+            self._expanded_chips ^= {self._focused_chip}
+            event.app.invalidate()
+
+        @kb.add("up", filter=chip_focused)
+        def _leave_chips(event):
+            self._blur_chip()
+            event.app.invalidate()
 
         @kb.add("s-tab")
         def _toggle(event):
@@ -502,6 +646,8 @@ class ReplInputController:
                 # the user meant as "never mind".
                 self._disarm_exit_confirm()
                 return
+            if self._escape_leaves_chips(event):
+                return
             self._escape_once(event)
 
         @kb.add("escape", "escape")
@@ -517,6 +663,15 @@ class ReplInputController:
                 # for exactly one press. Consuming both keeps "never mind" from
                 # also retracting a line or requesting a stop.
                 self._disarm_exit_confirm()
+                return
+            if self._chip_focused():
+                # The first press returns focus to the input; the second is
+                # then an ordinary idle Esc, so replay it through the normal
+                # chain. Falling straight through to /rollback would open a
+                # destructive screen from a keystroke the user aimed at the
+                # status row.
+                self._escape_leaves_chips(event)
+                self._escape_once(event)
                 return
             if self._pending:
                 self._escape_once(event)  # retract two lines: one per keystroke
