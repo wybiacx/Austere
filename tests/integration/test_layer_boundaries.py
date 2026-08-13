@@ -1,14 +1,21 @@
 """Structural witnesses for the app↔tui layering contract.
 
-`austere.app.runners` must stay TUI-free so headless callers can use it, and
-`austere.tui.renderer` must consume view models only. If anyone reaches across
+Both directions are pinned here. Downward: the app-layer protocol modules
+(`runners`, plus the `session`/`events`/`interactions`/`views` quartet a
+non-terminal frontend imports) must stay TUI-free, so a headless or Web caller
+does not inherit a terminal stack. Upward: every TUI module that consumes
+app-layer data must go through typed events and view models, never a live
+runtime, history, provider, or persistence object. If anyone reaches across
 either direction, one of these tests fails.
 """
 
 from __future__ import annotations
 
+import ast
+import io
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -26,19 +33,118 @@ from austere.core.tools.providers.local import LocalToolProvider
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_tui_renderer_does_not_reach_into_runtime_or_history_objects():
-    source = (REPO_ROOT / "austere/tui/renderer.py").read_text(encoding="utf-8")
+# Every TUI module that consumes app-layer data. The rule is the same for all
+# of them: typed events and view models only — no live runtime, history,
+# provider, or persistence objects.
+_TUI_CONSUMER_MODULES = (
+    "austere/tui/renderer.py",
+    "austere/tui/adapter.py",
+    "austere/tui/events.py",
+    "austere/tui/tool_renderers.py",
+)
 
-    forbidden = [
-        "runtime.",
-        "history.items",
-        "list_saved_runs",
-        "executor.provider",
-        "HistoryItemKind",
-        "HistoryStore",
-        "Run)",
-    ]
-    assert [token for token in forbidden if token in source] == []
+_FORBIDDEN_TUI_TOKENS = (
+    "runtime.",
+    "history.items",
+    "list_saved_runs",
+    "executor.provider",
+    "HistoryItemKind",
+    "HistoryStore",
+    "Run)",
+)
+
+
+def _executable_source(source: str) -> str:
+    """Source with imports, comments, and string literals blanked out.
+
+    This test must fail on code that reaches through a layer, never on prose
+    that merely mentions one — otherwise the fix for a red run is to reword a
+    comment, and the witness stops meaning anything. Three things are not
+    reach-through: imports are declarations (`from austere.core.runtime.event
+    import ...` is the legitimate event contract, and parenthesized blocks
+    continue onto lines that no prefix check would catch), comments are
+    documentation, and string literals are display text.
+
+    Blanked in place rather than filtered out: joining surviving tokens would
+    split `session.runtime.policy` apart and the scan would miss the very
+    thing it exists to catch.
+    """
+    lines = source.splitlines()
+    spans: list[tuple[int, int, int, int]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            end = node.end_lineno or node.lineno
+            spans.append((node.lineno, 0, end, len(lines[end - 1])))
+    # FSTRING_MIDDLE is the literal text of an f-string; its interpolations are
+    # ordinary NAME/OP tokens and stay scannable.
+    literal_types = {tokenize.COMMENT, tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", -1)}
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type in literal_types:
+            spans.append((*token.start, *token.end))
+
+    grid = [list(line) for line in lines]
+    for start_row, start_col, end_row, end_col in spans:
+        for row in range(start_row, end_row + 1):
+            cells = grid[row - 1]
+            first = start_col if row == start_row else 0
+            last = end_col if row == end_row else len(cells)
+            for column in range(first, min(last, len(cells))):
+                cells[column] = " "
+    return "\n".join("".join(cells) for cells in grid)
+
+
+@pytest.mark.parametrize("module_path", _TUI_CONSUMER_MODULES)
+def test_tui_does_not_reach_into_runtime_or_history_objects(module_path):
+    body = _executable_source((REPO_ROOT / module_path).read_text(encoding="utf-8"))
+
+    assert [token for token in _FORBIDDEN_TUI_TOKENS if token in body] == []
+
+
+def test_tui_reach_through_scan_reads_code_not_prose():
+    """The scan's own witness: real access caught, prose and imports ignored.
+
+    Without this, a future "simplification" of `_executable_source` could
+    silently reduce the scan to nothing and every module above would still
+    pass.
+    """
+    caught = _executable_source("def f(self):\n    return self.session.runtime.policy.auto_approve\n")
+    assert "runtime." in caught
+
+    ignored = _executable_source(
+        "from austere.core.runtime.event import Event\n"
+        "from austere.app.views import (\n"
+        "    HistoryStore,\n"
+        ")\n"
+        "# explains why we never touch runtime.history here\n"
+        'NOTE = "history.items is off limits"\n'
+    )
+    assert [token for token in _FORBIDDEN_TUI_TOKENS if token in ignored] == []
+
+
+def test_app_protocol_modules_stay_tui_free():
+    """The four modules a non-terminal frontend imports must not pull in TUI.
+
+    `session` / `events` / `interactions` / `views` are the whole platform
+    contract; if any of them transitively imports `austere.tui`, a Web or GUI
+    adapter inherits prompt_toolkit and Rich just by importing the protocol.
+    Subprocess for the same reason as the runners test below.
+    """
+    code = (
+        "import sys; "
+        "import austere.app.session, austere.app.events, "
+        "austere.app.interactions, austere.app.views; "
+        "leaked = sorted(m for m in sys.modules if m.startswith('austere.tui')); "
+        "print(repr(leaked))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    leaked = eval(result.stdout.strip())
+    assert leaked == [], f"app protocol modules transitively imported tui: {leaked}"
 
 
 class _FinalOnlyLLM:
