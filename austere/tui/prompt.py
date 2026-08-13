@@ -24,6 +24,7 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
+from austere.tui.layout import ELLIPSIS, LABEL_SEP
 from austere.tui.theme import GLYPHS, PALETTE
 
 INPUT_HISTORY_PATH = Path.home() / ".austere" / "input_history"
@@ -277,7 +278,7 @@ def _build_select_app(
             if on_cycle_approval_mode is not None:
                 parts.append("Shift+Tab mode")
             parts.append(f"Esc {cancel_hint}")
-            fragments.append(("class:menu.hint", "  " + " · ".join(parts)))
+            fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
         return fragments
 
     control = FormattedTextControl(get_fragments, focusable=True)
@@ -442,18 +443,7 @@ def _build_question_wizard_app(
         event.app.invalidate()
 
     def _clip(text: str, width: int) -> str:
-        return text if len(text) <= width else text[: width - 1] + "…"
-
-    def _clip_cells(text: str, width: int) -> str:
-        cells = 0
-        result: list[str] = []
-        for char in text:
-            char_width = get_cwidth(char)
-            if cells + char_width > width:
-                break
-            result.append(char)
-            cells += char_width
-        return "".join(result)
+        return text if len(text) <= width else text[: width - 1] + ELLIPSIS
 
     def _wrap_visual_lines(text: str, *, width: int) -> list[str]:
         width = max(1, width)
@@ -478,7 +468,14 @@ def _build_question_wizard_app(
         if len(lines) <= max_lines:
             return lines
         visible = lines[:max_lines]
-        visible[-1] = _clip_cells(visible[-1], width - 1) + "…"
+        # 纵向省略标记：末行无论长短都缀 …（标记「下面还有行」，不是单行超宽），
+        # 为它让出 1 cell。「wrap 后按视觉行钳制」与 _ClampedCommand 同族（S4），
+        # 阶段 8 合一；单行截断请走 layout.truncate。wrap 已保证行宽 ≤ width，
+        # 故这个回退循环至多执行一次（去掉一个 1–2 cell 字符即 ≤ width-1）。
+        last = visible[-1]
+        while last and get_cwidth(last) > width - 1:
+            last = last[:-1]
+        visible[-1] = last + ELLIPSIS
         return visible
 
     def _marker(active: bool, *, anchor: bool = True) -> list[tuple[str, str]]:
@@ -552,9 +549,9 @@ def _build_question_wizard_app(
             if st["warn"] and first_unanswered() is not None:
                 gap = first_unanswered()
                 frags.append(("[SetCursorPosition]", ""))
-                frags.append(("class:wizard.active", f"  ⚠ 还有第 {gap + 1} 题未作答 · ←→ 去补全"))
+                frags.append(("class:wizard.active", f"  ⚠ 还有第 {gap + 1} 题未作答{LABEL_SEP}←→ 去补全"))
                 return frags
-            frags.append(("class:wizard.hint", "  Enter 提交 · ←→ 返回修改 · Esc 取消"))
+            frags.append(("class:wizard.hint", "  " + LABEL_SEP.join(("Enter 提交", "←→ 返回修改", "Esc 取消"))))
             return frags
 
         qi = st["q"]
@@ -602,7 +599,7 @@ def _build_question_wizard_app(
             frags.append(("[SetCursorPosition]", ""))
             frags.append(("class:wizard.active", f"▌{after}"))
         elif customs[qi]:
-            frags.append((style, f" {n + 1} 输入你的看法 · {_clip(customs[qi], 40)} "))
+            frags.append((style, f" {n + 1} 输入你的看法{LABEL_SEP}{_clip(customs[qi], 40)} "))
         else:
             frags.append((style, f" {n + 1} 输入你的看法 "))
         frags.append(("", "\n"))
@@ -619,7 +616,7 @@ def _build_question_wizard_app(
             parts = ["↑↓ 选项", "Space/Enter 勾选", "next 下一题", "←→ 切题", "Esc 取消"]
         else:
             parts = ["↑↓ 选项", "Enter 选择并下一题", "←→ 切题", "Esc 取消"]
-        frags.append(("class:wizard.hint", "  " + " · ".join(parts)))
+        frags.append(("class:wizard.hint", "  " + LABEL_SEP.join(parts)))
         return frags
 
     not_editing = Condition(lambda: not st["editing"])

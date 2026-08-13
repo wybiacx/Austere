@@ -9,6 +9,7 @@ from rich.console import Console, ConsoleOptions, RenderResult
 from rich.segment import Segment
 from rich.text import Text
 
+from austere.tui.layout import ELLIPSIS
 from austere.tui.markdown import CompactMarkdown
 
 
@@ -44,7 +45,7 @@ class _ClampedCommand:
         yield from last
         # Plain … (no style lookup): the command line is default-colored, and a
         # bare Console without the theme can't resolve a named style.
-        yield Segment("…")
+        yield Segment(ELLIPSIS)
         yield Segment.line()
 
 
@@ -80,7 +81,7 @@ class _ClampedOutput:
         # the text is `danger`, and a default-colored … would read as unrelated.
         # `default` keeps a themeless Console (an embedder's, a bare test one)
         # from raising MissingStyle — the same fallback `Text.render` uses.
-        ellipsis = Segment("…", console.get_style(self.style, default=""))
+        ellipsis = Segment(ELLIPSIS, console.get_style(self.style, default=""))
         crop_width = max(1, options.max_width - 1)
 
         shown: list[list[Segment]] = []
@@ -116,7 +117,10 @@ class _ClampedOutput:
         # reading from the tail (what was dropped is above) and trails otherwise.
         notice: list[list[Segment]] = []
         if omitted > 0:
-            label = f"… {omitted} earlier line(s) omitted" if self.tail else f"… {omitted} more line(s)"
+            if self.tail:
+                label = f"{ELLIPSIS} {omitted} earlier line(s) omitted"
+            else:
+                label = f"{ELLIPSIS} {omitted} more line(s)"
             notice = console.render_lines(Text(label, style="muted"), options, pad=False)
 
         for segments in [*notice, *shown] if self.tail else [*shown, *notice]:
@@ -156,6 +160,6 @@ class _ClampedMarkdown:
             return
         # Same footer wording as every other capped preview; the full text stays
         # in the tool journal and in the model's context.
-        for line in console.render_lines(Text(f"… {omitted} more line(s)", style="muted"), options, pad=False):
+        for line in console.render_lines(Text(f"{ELLIPSIS} {omitted} more line(s)", style="muted"), options, pad=False):
             yield from line
             yield Segment.line()

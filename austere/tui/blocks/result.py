@@ -12,7 +12,7 @@ from rich.console import Group, RenderableType
 from rich.syntax import Syntax
 from rich.text import Text
 
-from austere.tui.layout import branch_ruled, info_line, left_ruled, status_line
+from austere.tui.layout import ELLIPSIS, branch_ruled, info_line, left_ruled, status_line
 
 _RESULT_PREVIEW_LINES = 12
 
@@ -66,7 +66,7 @@ def _result_block(
 
     parts: list[RenderableType] = [body]
     if omitted > 0:
-        parts.append(Text(f"… {omitted} more line(s)", style="muted"))
+        parts.append(Text(f"{ELLIPSIS} {omitted} more line(s)", style="muted"))
 
     if branch:
         return Group(head, branch_ruled(Group(*parts), glyph_style=rule_style))
@@ -86,5 +86,5 @@ def _capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType
     )
     omitted = len(lines) - len(shown_lines)
     if omitted > 0:
-        return Group(code, Text(f"… {omitted} more line(s)", style="muted"))
+        return Group(code, Text(f"{ELLIPSIS} {omitted} more line(s)", style="muted"))
     return code

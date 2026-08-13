@@ -15,14 +15,14 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.tui.console import get_console
-from austere.tui.layout import key_value_lines, section_rule
+from austere.tui.layout import LABEL_SEP, key_value_lines, section_rule
 from austere.tui.markdown import CompactMarkdown
 
 
 def print_messages(view: MessagesView) -> None:
     console = get_console()
     console.print()
-    console.print(section_rule(f"history · {len(view.items)} items"))
+    console.print(section_rule(f"history{LABEL_SEP}{len(view.items)} items"))
 
     for item in view.items:
         prefix = Text(f"[{item.index}] ", style="muted")
@@ -60,7 +60,7 @@ def print_summary(view: SummaryView) -> None:
         console.print()
         return
     console.print()
-    console.print(section_rule(f"summary · id={view.summary_id}"))
+    console.print(section_rule(f"summary{LABEL_SEP}id={view.summary_id}"))
     console.print(CompactMarkdown(view.text))
     console.print(section_rule())
     console.print()
@@ -69,7 +69,7 @@ def print_summary(view: SummaryView) -> None:
 def print_tools(view: ToolsView) -> None:
     console = get_console()
     console.print()
-    console.print(section_rule(f"tools · {len(view.tools)}"))
+    console.print(section_rule(f"tools{LABEL_SEP}{len(view.tools)}"))
     for tool in view.tools:
         line = Text()
         line.append(tool.name, style="tool.name")
@@ -86,7 +86,7 @@ def print_tools(view: ToolsView) -> None:
 def print_runs(view: RunsView) -> None:
     console = get_console()
     console.print()
-    console.print(section_rule(f"runs · {len(view.runs)}"))
+    console.print(section_rule(f"runs{LABEL_SEP}{len(view.runs)}"))
     if not view.runs:
         console.print(Text("no saved runs.", style="muted"))
     for index, run in enumerate(view.runs):
@@ -142,9 +142,9 @@ def print_stats(view: StatsView) -> None:
         for row in view.node_timings:
             pairs.append(
                 (
-                    f"node · {row.node_id}",
-                    f"{row.count}× · total {_format_duration_ms(row.total_ms)}"
-                    f" · avg {_format_duration_ms(row.avg_ms)} · max {_format_duration_ms(row.max_ms)}",
+                    f"node{LABEL_SEP}{row.node_id}",
+                    f"{row.count}×{LABEL_SEP}total {_format_duration_ms(row.total_ms)}"
+                    f"{LABEL_SEP}avg {_format_duration_ms(row.avg_ms)}{LABEL_SEP}max {_format_duration_ms(row.max_ms)}",
                 )
             )
     elif view.steps_by_node:

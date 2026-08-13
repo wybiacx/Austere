@@ -12,7 +12,7 @@ import os
 from rich.text import Text
 
 from austere.tui import screens as tui_renderer
-from austere.tui.adapter import _clip_to_width, _tool_count_segments
+from austere.tui.adapter import _tool_count_segments
 from austere.tui.console import get_console
 from austere.tui.events import _background_clause, _shorten_display_path
 from austere.tui.layout import (
@@ -21,6 +21,7 @@ from austere.tui.layout import (
     format_elapsed,
     read_only_tally_noun,
     read_only_tally_verb,
+    truncate,
 )
 from austere.tui.tools import _compact_text
 from tests.helpers.tui_snapshot.registry import scenario
@@ -102,7 +103,7 @@ def _wake_status_text_sheet():
 def _ellipsis_and_clip():
     long_ascii = "x" * 30
     long_cjk = "宽字符文本" * 6
-    # ASCII 省略号（_compact_text）与 Unicode …（_clip_to_width）并存的现状（T1/T2）。
+    # ASCII 省略号（_compact_text）与 Unicode …（layout.truncate）并存的现状（T1/T2）。
     _line(f"_compact_text(30x, limit=20)  -> {_compact_text(long_ascii, 20)}")
-    _line(f"_clip_to_width(30x, width=20) -> {_clip_to_width(long_ascii, 20)}")
-    _line(f"_clip_to_width(cjk, width=12) -> {_clip_to_width(long_cjk, 12)}")
+    _line(f"truncate(30x, width=20)       -> {truncate(long_ascii, 20)}")
+    _line(f"truncate(cjk, width=12)       -> {truncate(long_cjk, 12)}")

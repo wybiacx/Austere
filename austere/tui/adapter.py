@@ -30,6 +30,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.utils import get_cwidth
 from rich import box
+from rich.cells import cell_len
 from rich.color import Color
 from rich.console import Group, RenderableType
 from rich.rule import Rule
@@ -88,11 +89,14 @@ from austere.tui.events import (
 )
 from austere.tui.input_app import PanelNavState, ReplInputController
 from austere.tui.layout import (
+    ELLIPSIS,
+    LABEL_SEP,
     display_tool_name,
     format_elapsed,
     left_ruled,
     read_only_tally_noun,
     read_only_tally_verb,
+    truncate,
 )
 from austere.tui.prompt import (
     PROMPT_STYLE,
@@ -116,8 +120,8 @@ _IDLE_CHIP_TICK_SECONDS = 1.0
 # Modal task panel affordances: the armed-kill hint rides the selected row,
 # the key legend takes the status row's tail while the panel replaces the
 # input box.
-_KILL_CONFIRM_HINT = " · press x again to kill"
-_PANEL_KEYS_HINT = "↑↓ select · x kill · ←→ switch · esc close"
+_KILL_CONFIRM_HINT = f"{LABEL_SEP}press x again to kill"
+_PANEL_KEYS_HINT = LABEL_SEP.join(("↑↓ select", "x kill", "←→ switch", "esc close"))
 
 _DEFAULT_STATUS: dict[str, object] = {
     "model": "",
@@ -414,8 +418,8 @@ class TerminalAdapter:
         selected = await self._select_prompt(
             "select rollback scope",
             [
-                ("1", "conversation only · keep workspace files"),
-                ("2", "conversation + files · restore tracked file changes"),
+                ("1", f"conversation only{LABEL_SEP}keep workspace files"),
+                ("2", f"conversation + files{LABEL_SEP}restore tracked file changes"),
                 ("3", "cancel"),
             ],
             default_index=0,
@@ -451,7 +455,7 @@ class TerminalAdapter:
         # left in scrollback ("bash · … · accepted") is its sibling.
         # No "approval" prefix — the menu below already says a decision is
         # being asked for.
-        sep = f" {GLYPHS['label_sep']} "
+        sep = LABEL_SEP
         title: RenderableType | None = renderer.render_approval_title(ctx)
         if title is None:
             head = Text()
@@ -520,8 +524,8 @@ class TerminalAdapter:
             choice = await self._select_prompt(
                 menu_title,
                 [
-                    ("approve", "approve · execute the tool"),
-                    ("cancel_to_human", "cancel · return to user"),
+                    ("approve", f"approve{LABEL_SEP}execute the tool"),
+                    ("cancel_to_human", f"cancel{LABEL_SEP}return to user"),
                 ],
                 default_index=1 if dangerous else 0,
                 approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
@@ -674,15 +678,17 @@ class TerminalAdapter:
         header: AnyFormattedText | None = None,
         menu_title: str = "select an action",
     ) -> str:
-        choices = [("approve", "accept · run once")]
+        choices = [("approve", f"accept{LABEL_SEP}run once")]
         if self.remember_bash_prefix_callback is not None:
             try:
                 pattern = derive_bash_approval_pattern(invocation.arguments)
                 label = _format_bash_approval_prefix_label(pattern)
-                choices.append(("remember", f"remember · allow `{label} …` without asking"))
+                # 这里的 … 是「前缀通配、后接任意参数」的示意，不是截断标记；
+                # 与截断共用 ELLIPSIS token 是 3A 引入的耦合，阶段 7 一符一义复核。
+                choices.append(("remember", f"remember{LABEL_SEP}allow `{label} {ELLIPSIS}` without asking"))
             except ValueError:
                 pass
-        choices.append(("cancel_to_human", "cancel · return to user"))
+        choices.append(("cancel_to_human", f"cancel{LABEL_SEP}return to user"))
         # A dangerous safety-review verdict defaults the selection to cancel so
         # a reflexive Enter never runs the flagged command.
         default_index = len(choices) - 1 if _is_dangerous_safety_review(invocation.safety_review) else 0
@@ -725,10 +731,10 @@ class TerminalAdapter:
                 await self._select_prompt(
                     menu_title,
                     [
-                        ("approve", "approve · execute the plan"),
-                        ("approve_auto_edits", "approve + auto edits · switch approvals to auto edits"),
-                        ("feedback", "revise · give feedback (multi-line: Ctrl+J)"),
-                        ("cancel_to_human", "return to user · stay in plan mode"),
+                        ("approve", f"approve{LABEL_SEP}execute the plan"),
+                        ("approve_auto_edits", f"approve + auto edits{LABEL_SEP}switch approvals to auto edits"),
+                        ("feedback", f"revise{LABEL_SEP}give feedback (multi-line: Ctrl+J)"),
+                        ("cancel_to_human", f"return to user{LABEL_SEP}stay in plan mode"),
                     ],
                     default_index=0,
                     header=header,
@@ -739,7 +745,9 @@ class TerminalAdapter:
                 return choice, ""
             try:
                 feedback = (
-                    await self.read_prompt("feedback ", hint="Ctrl+J newline · Enter submit · empty to go back")
+                    await self.read_prompt(
+                        "feedback ", hint=LABEL_SEP.join(("Ctrl+J newline", "Enter submit", "empty to go back"))
+                    )
                 ).strip()
             except (EOFError, KeyboardInterrupt):
                 feedback = ""
@@ -1382,7 +1390,7 @@ class TerminalAdapter:
             rows.append(fragments)
             if row.latest_action:
                 action = f"{GLYPHS['sub_item']} {format_subagent_action(row.latest_action)}"
-                rows.append([("", "      "), ("class:toolbar.tool.line", _clip_to_width(action, max(1, width - 6)))])
+                rows.append([("", "      "), ("class:toolbar.tool.line", truncate(action, max(1, width - 6)))])
         return rows
 
     def _task_panel_rows(self) -> list[list[tuple[str, str]]]:
@@ -1429,7 +1437,7 @@ class TerminalAdapter:
                 [
                     ("", margin + _TASK_PANEL_INDENT),
                     (style, f"{glyph} "),
-                    (subject_style, _clip_to_width(row.subject, subject_room)),
+                    (subject_style, truncate(row.subject, subject_room)),
                 ]
             )
         remaining = len(panel) - len(visible)
@@ -1440,7 +1448,7 @@ class TerminalAdapter:
     def _bottom_toolbar(self):
         approval = self.approval_mode_label()
         mode_style = _APPROVAL_MODE_STYLE.get(approval, "class:toolbar.mode.manual")
-        sep = ("class:toolbar.sep", " · ")
+        sep = ("class:toolbar.sep", LABEL_SEP)
         toolbar: list[tuple[str, str]] = [
             # 2-col left inset so the row aligns under the banner and never
             # touches the terminal edge (the right keeps its own gap below).
@@ -1584,7 +1592,7 @@ def _spinner_frame(elapsed: float) -> str:
 
 def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     frame = _spinner_frame(elapsed)
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     # Capitalize the leading word (working → Working) without touching the rest.
     label = label[:1].upper() + label[1:]
     text = f"{label}{sep}{format_elapsed(elapsed)}{sep}Esc stop"
@@ -1657,7 +1665,7 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     # with the ⎿-branched op rows below. The committed 2b keeps the plain margin
     # (no bullet) — the pulse signals "reads in flight", quiet history doesn't.
     margin = " " * OUTPUT_MARGIN_COLUMNS
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     branch = GLYPHS["sub_item"]
     tally = sep.join(
         f"{read_only_tally_verb(label, past=False)} {count}{read_only_tally_noun(label, count)}"
@@ -1682,32 +1690,6 @@ def _web_activity_rows(view: WebActivityView, elapsed: float) -> list[list[tuple
     return [[*head_gutter, *_shimmer_fragments(view.label, elapsed)]]
 
 
-def _clip_to_width(text: str, width: int) -> str:
-    """Truncate to `width` display cells, marking the cut with a trailing ….
-
-    The exec region's Window renders with wrap_lines=False (see input_app), so an
-    over-long row is CUT at the terminal edge leaving no sign anything was
-    dropped. Rows carrying model-authored text of unbounded length — a bash
-    explanation, a subagent's task brief and progress line — clip through here
-    so the reader can tell. Measured in cells, not characters, so CJK text
-    clips at the right place.
-    """
-    if width <= 0:
-        return ""
-    if get_cwidth(text) <= width:
-        return text
-    budget = width - 1  # room for the …
-    used = 0
-    kept: list[str] = []
-    for char in text:
-        cell = get_cwidth(char)
-        if used + cell > budget:
-            break
-        used += cell
-        kept.append(char)
-    return "".join(kept) + "…"
-
-
 def _live_head(name: str, label: str, trailing: Sequence[str], avail: int) -> str:
     """`<Name> · <label> · <trailing…>`, clipped to `avail` display cells.
 
@@ -1721,16 +1703,18 @@ def _live_head(name: str, label: str, trailing: Sequence[str], avail: int) -> st
     Shared by the live tool tail and the expanded background groups: they show
     the same three fields and must show them the same way.
     """
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     head = sep.join([name, *trailing])
     if label:
-        room = avail - get_cwidth(head) - get_cwidth(sep)
+        # 预算与裁剪同尺：room 按 rich cell_len 计，与 truncate 的度量一致——
+        # 两库混用时依赖升级可能差出一个 cell。
+        room = avail - cell_len(head) - cell_len(sep)
         # Newlines collapse: one line.
-        clipped = _clip_to_width(" ".join(label.split()), room) if room > 0 else ""
+        clipped = truncate(" ".join(label.split()), room) if room > 0 else ""
         if clipped:
             head = sep.join([name, clipped, *trailing])
     # Backstop for a terminal too narrow for even the name and the trailing bits.
-    return _clip_to_width(head, avail)
+    return truncate(head, avail)
 
 
 def _tool_count_segments(count: int) -> list[str]:
@@ -1807,9 +1791,9 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
         # group already give those very calls. Neither has a length bound, so both clip like
         # the rest of the region rather than dying at the edge.
         if subagent_trail or index == 0:
-            rows.append([("", "    "), ("class:toolbar.tool.line", _clip_to_width(f"{branch} {line}", width - 4))])
+            rows.append([("", "    "), ("class:toolbar.tool.line", truncate(f"{branch} {line}", width - 4))])
         else:
-            rows.append([("", "      "), ("class:toolbar.tool.line", _clip_to_width(line, width - 6))])
+            rows.append([("", "      "), ("class:toolbar.tool.line", truncate(line, width - 6))])
     return rows
 
 
@@ -1821,7 +1805,7 @@ def _option_label(option: dict[str, object]) -> str:
     label = str(option.get("label") or "").strip()
     description = str(option.get("description") or "").strip()
     if description:
-        return f"{label} · {description}"
+        return f"{label}{LABEL_SEP}{description}"
     return label
 
 
@@ -1889,7 +1873,7 @@ def _print_approval_decision(
     rewrite the plan and resubmit, so the held call block is dropped with no
     `… · canceled` trace between the two attempts.
     """
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     if not approved:
         # The TOOL_DENIED event that follows would only repeat this record.
         suppress_next_denied_trace(invocation.tool_name, invocation.arguments)
@@ -1991,23 +1975,23 @@ def _safety_review_line(review: SafetyReviewResult | None) -> Text | None:
         if review.unavailable_reason:
             line.append(f" — {review.unavailable_reason}", style="muted")
         return line
-    truncated_suffix = " · truncated command" if review.truncated else ""
+    truncated_suffix = f"{LABEL_SEP}truncated command" if review.truncated else ""
     if review.verdict == SafetyVerdict.DANGEROUS:
         style = "danger"
-        line.append(f"safety review · DANGEROUS{truncated_suffix}", style=style)
+        line.append(f"safety review{LABEL_SEP}DANGEROUS{truncated_suffix}", style=style)
     elif review.verdict == SafetyVerdict.UNCERTAIN:
         style = "warning"
-        line.append(f"safety review · uncertain{truncated_suffix}", style=style)
+        line.append(f"safety review{LABEL_SEP}uncertain{truncated_suffix}", style=style)
     else:
         return None
     if review.reason:
         line.append(f" — {review.reason}", style=style)
     if review.categories:
         line.append("\n")
-        line.append(f"categories · {', '.join(review.categories)}", style=style)
+        line.append(f"categories{LABEL_SEP}{', '.join(review.categories)}", style=style)
     if review.evidence:
         line.append("\n")
-        line.append("evidence · ", style=style)
+        line.append(f"evidence{LABEL_SEP}", style=style)
         line.append(review.evidence, style="muted")
     return line
 
@@ -2020,8 +2004,8 @@ def _format_bash_approval_prefix_label(pattern: str) -> str:
 
 
 def _run_selection_label(run: RunRow) -> str:
-    summary = f" · {run.summary[:70]}" if run.summary else ""
-    return f"{run.run_id[:8]} · {run.status} · {_format_time(run.updated_at)}{summary}"
+    summary = f"{LABEL_SEP}{run.summary[:70]}" if run.summary else ""
+    return f"{run.run_id[:8]}{LABEL_SEP}{run.status}{LABEL_SEP}{_format_time(run.updated_at)}{summary}"
 
 
 def _format_time(ts: float) -> str:

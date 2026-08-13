@@ -45,11 +45,11 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| T1 | 省略号两种字符：`_compact_text` 与流式输出注记用 ASCII `...`，其余用 `…` | `tool_renderers.py:1863` / `events.py:1532` |
-| T2 | 截断有 5 份实现，3 份按 cell、2 份按字符；wizard 的自定义答案回显走字符版 | `tool_renderers.py:1859` / `prompt.py:445,448,606` / `adapter.py:1686` / `renderer.py:546` |
+| T1 | 省略号两种字符：`_compact_text` 与流式输出注记用 ASCII `...`，其余用 `…`。（阶段 3A 核实更正：ASCII `...` 实为 3 处——另有 `regex_match` 省略脚注（拆包后 `tools/renderers/utility.py:204`）漏计；见阶段 3A 记录） | `tool_renderers.py:1863` / `events.py:1532` |
+| T2 | 截断有 5 份实现，3 份按 cell、2 份按字符；wizard 的自定义答案回显走字符版。（阶段 3A 核实更正：单行「截断+省略号」实为 6 份——另有 events 的 `clip` 闭包与 subagent 标签内联截断两处漏网；原清单中 prompt 的 `_clip_cells`+`_clamp_visual_lines` 经核实是「wrap 后钳制 + 无条件尾 `…`」的纵向省略标记，与 `blocks/clamp.py` 两份 Segment 级实现同归 S4 族由阶段 8 合一；另有 3 处无标记硬切（events `_unknown_call_identifier`、adapter `/resume` 摘要、`_preview_value`）不属本义，不动；见阶段 3A 记录） | `tool_renderers.py:1859` / `prompt.py:445,448,606` / `adapter.py:1686` / `renderer.py:546` |
 | T3 | 时长有 4 种格式：`1m 27s`、`1234ms`、`12.3s`、`1.2s`；同一次 bash 调用在 transcript 与 spinner 中格式不同 | `layout.py:171` / `tool_renderers.py:687` / `renderer.py:438` / `display.py:534` |
-| T4 | `GLYPHS["label_sep"]` 在 `prompt.py`、`input_app.py` 零使用，`adapter.py` 另有约 12 处字面量 `" · "` | `adapter.py:118,417,523,677,728,1444,1825,1995` 等 |
-| T5 | 大小写无统一约定：工具标签 PascalCase、section rule 与状态词小写、`DANGEROUS` 全大写（直接违反 `layout.py:280` 声明的规则）；首字母大写逻辑实现两遍 | `adapter.py:1590,1998` / `events.py:983` / `layout.py:280` |
+| T4 | `GLYPHS["label_sep"]` 在 `prompt.py`、`input_app.py` 零使用，`adapter.py` 另有约 12 处字面量 `" · "`。（阶段 3A 核实更正：字面量渲染点合计约 42 处——adapter 23、prompt 5、events 6、listings 6、plan 1、banner 跨行拼接 1 组，原估偏低；见阶段 3A 记录） | `adapter.py:118,417,523,677,728,1444,1825,1995` 等 |
+| T5 | 大小写无统一约定：工具标签 PascalCase、section rule 与状态词小写、`DANGEROUS` 全大写（直接违反 `layout.py:280` 声明的规则）；首字母大写逻辑实现两遍。（阶段 3 计划期核实（2026-08-13）：本条未被任何阶段认领；用户裁决不纳入阶段 3，`layout/text.py` 的大小写槽位留空，建议由阶段 10 认领——I2 的提示排版（esc/Esc）同属大小写约定，两份不等价的首字母大写实现（`adapter._execution_row` 只改首字符 vs `events._choose_done_word` 的 `str.capitalize()` 连带小写化其余）随其收敛） | `adapter.py:1590,1998` / `events.py:983` / `layout.py:280` |
 | T6 | 语言混杂：全站英文，仅 ask_user_question wizard 为中文/双语并使用全角标点；同一功能的 non-tty 降级路径中英混排后又转回英文 | `prompt.py:523,537,556,602,614` / `adapter.py:628,657,1834` / `tool_renderers.py:1398` |
 | T7 | `●` 一符两义：transcript 中表示"块头/状态"，wizard 中表示"当前第几题" | `theme.py:114` / `prompt.py:515` |
 | T8 | `_TASK_PANEL_GLYPHS` 声明了 live region 的 ASCII-only 规则并给出理由，但同一 region 的其余五处渲染全部输出 `●`/`⎿`/`›` | `adapter.py:138-149` vs `:1322,1374,1385,1644,1670,1811` |
@@ -342,6 +342,8 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 待裁决 |
 | D13 | 工具显示名（`Read`/`Bash`/`GitLog`）是否可翻译。它们同时喂给审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化 | 9C | 待裁决 |
 | D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 待裁决 |
+| D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整 |
+| D16 | 时长格式的单一策略：3 种实现（turn 级 `1m 27s`、裸 `{ms}ms` 脚注、/stats 的 `_format_duration_ms`）折成一个格式化器 | 3B | 已裁决（2026-08-13）：整秒制——`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns`。turn 级表面（spinner/turn 标记/subagent 成本）按整秒喂入保持现状粒度；策略差异体现在工具脚注（`1234ms→1s`）与 /stats |
 
 ## 已确认的初始基线
 
@@ -372,7 +374,8 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 1 | 渲染快照基线设施：覆盖 transcript 块、slash 屏、审批面板、live region、markdown 的固定场景集 | 设施 | 已完成 | 场景集可复现生成快照，全套与 Ruff 通过 |
 | 2 | 死代码与死样式清零（C12、T9 的零消费者部分） | 纯重构 | 已完成 | 快照零差异；清单内符号全仓零引用 |
 | 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 已完成 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
-| 3 | 文本原语收敛：截断、省略号、时长、分隔符（T1–T4），并为 locale 分支预留形参 | 外观变更 | 待开始 | 5 份截断→1 份、4 种时长→单一策略；格式化器签名可接 locale；差异逐条对应 |
+| 3A | 文本原语收敛（纯重构段）：建 `layout/text.py`（cell 截断单一实现 + `LABEL_SEP` 派生点 + `ellipsis` token），同值折并与 T4 分隔符路由（T1–T4 的值不变部分），截断签名预留 locale 形参 | 纯重构 | 已完成 | 快照零差异；分隔符与省略号只剩单一定义/派生点 |
+| 3B | 文本原语收敛（外观段）：字符计数翻转为 cell、省略号统一 `…`、时长单一策略（T1–T3 其余部分；D15、D16），时长格式化器预留 locale 形参 | 外观变更 | 待开始 | 单行截断/时长各只剩一份实现；差异逐条对应决策 |
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 待开始 | 快照零差异；两套样式表无同名不同义 key |
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 待开始 | "进行中"单一颜色；差异逐条对应决策 |
 | 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 待开始 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
@@ -419,6 +422,13 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 其中两份（`prompt._clip`、`tool_renderers._compact_text`）按字符计数，收敛时必然改变
 输出宽度。先把它们折成一份，阶段 4 的 token 派生才能在"输出已稳定"的前提下要求快照
 零差异；反过来做，阶段 4 的零差异要求会被阶段 3 的宽度变化污染。
+
+阶段 3 在其计划期（2026-08-13）拆分为 3A/3B 两行，原因记录如下：计划期摸底确认原
+阶段 3 是混合阶段——T4 分隔符路由（token 与字面量同值，路由零外观差异）与同值截断
+实现的折并是值不变搬迁，而字符计数翻转 cell、省略号归一、时长单一策略是值改变决策。
+按「一个阶段不得同时包含搬迁与决策」的约束（阶段 8 先例）经用户裁决拆分：3A 承担
+纯重构段并建立 `layout/text.py`，3B 承担全部外观差异且逐条对应 D15/D16。阶段 4 及
+以后的编号和范围不变。
 
 ## 阶段记录
 
@@ -821,6 +831,115 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：阶段 3（文本原语收敛）。开始前裁决其外观差异对应的决策项；
   `layout/text.py` 由该阶段创建；5 份截断实现的收敛将改变输出宽度，须在其
   基线 commit 现场重新生成快照并逐条对应差异。
+
+### 阶段 3A：文本原语收敛（纯重构段）
+
+- 日期：2026-08-13。
+- 状态：已完成。
+- 类别：纯重构。
+- 范围：建 `layout/text.py`（`truncate` 单一 cell 截断、`ELLIPSIS`/`LABEL_SEP`
+  唯一派生点，`truncate` 签名预留 locale 形参）；`theme.py` GLYPHS 新增
+  `ellipsis` token；同值折并——`adapter._clip_to_width`（6 调用点）与
+  `notices._fit_command` 核心循环折入 `truncate`；全部代码路径 `…` 字面量改引
+  `ELLIPSIS`（值同）；T4 分隔符路由——约 42 处字面量 `" · "` 渲染点与约 60 处
+  `f" {GLYPHS['label_sep']} "` 惯用式全部改走 `LABEL_SEP`。明确不做：不翻转
+  4 份字符计数截断（`_compact_text`/`_clip`/events `clip`/subagent 标签，3B）；
+  不改 `...` 三处省略号字符（3B/D15）；不动时长（3B/D16）；不动
+  `blocks/clamp.py` Segment 级钳制（S4/阶段 8）；不动 3 处无标记硬切；不做
+  T5 大小写（用户裁决，去向注见 T5 行）；不动 core 侧（subagent brief 的
+  core 侧同逻辑截断在 `core/tools/implementations/subagent/tool.py`，非 TUI
+  范围）。
+- 执行基线：提交 `59de2833`，分支 `feat/sub_agent`，开始时工作区干净。
+  `austere/tui/` 11138 行；主要涉及文件（改前行数）：`theme.py` 118、
+  `layout/__init__.py` 49、`adapter.py` 2109、`prompt.py` 766、`events.py`
+  1703、`screens/notices.py` 136。快照基线在同一 commit 现场生成
+  （`uv run python -m tests.helpers.tui_snapshot --out DIR`，153 场景 303
+  产物）。pytest items：`tests/tui` 695，全仓 2583。
+- 依赖决策：阶段拆分裁决（见阶段表下方拆分原因段）与 T5 不纳入裁决（均
+  2026-08-13 用户裁决）；D15 的 token 承载部分（`GLYPHS["ellipsis"]` 键由本
+  阶段建立，取值 `…` 与现状多数派一致，字符归一属 3B）。D16 不依赖。
+- 修改文件：新增 `layout/text.py`（45 行）与 `tests/tui/test_layout_text.py`
+  （48 行，评审补充，见「测试变更」）；修改 19 个 `austere/tui/` 源文件
+  （theme、layout/`__init__`、layout/naming、adapter、prompt、events、display、
+  blocks/{clamp,diff,result}、screens/{banner,listings,notices,replay}、
+  tools/base、tools/renderers/{execution,plan,subagent,utility,web}）与 1 个
+  设施文件（`tests/helpers/tui_snapshot/scenarios/sheets.py`，import 与两行
+  标签）；修改本台账。无删除、无移动文件。`austere/tui/` 11138 → 11176
+  （+38：text.py 45 − 折并净删除 + 评审补注释与 import）。
+- 消除的问题条目：
+  - T4 全部消除：`label_sep` 绕过清零——字面量渲染点与惯用式全部经
+    `LABEL_SEP` 单点派生（`grep` 复核：`austere/tui/` 渲染路径无 `" · "`
+    字面量残留，`label_sep` 组合仅剩 theme 定义与 text.py 派生行）；
+    `prompt.py` 首次消费 token，`input_app.py` 经核实本就无渲染字面量。
+  - T1/T2 部分消除（值不变部分）：ellipsis token 建立；6 份单行截断中
+    2 份 cell 版（`_clip_to_width`、`_fit_command` 核心）折入 `truncate`。
+    其余 4 份字符版与 `...` 字符归一由 3B 消除。
+- 建立的不变量：不变量 1 的省略号/分隔符部分（token 唯一定义、`LABEL_SEP`
+  唯一派生）——grep 一次性验证 + 快照守；不变量 3 的单行截断部分在 cell 版
+  内成立（`truncate` 唯一实现），字符版待 3B。
+- 快照结果：纯重构，三点比对：基线 A → A'（设施同步 + 零消费者 text.py）
+  差异仅 `sheets/ellipsis-and-clip.{txt,ansi}` 各 2 行标签文本
+  （`_clip_to_width(...)` → `truncate(...)`，截断输出值逐字节一致）；
+  A' → B（全部产品折并与路由）**严格零差异**（153 场景 303 产物 `diff -r`）。
+- 文件规模：最大新文件 `text.py` 45 行；无新增超阈值文件；`adapter.py`
+  2109→2088（既有超阈值文件，−21，其分解属阶段 9D）；无已拆分文件回长。
+- 测试变更：既有测试零增删改——wizard/task-panel/wake-notice/bash-result 的
+  `…` 行为断言不改而绿，作为折并等价性的行为证据。新增
+  `tests/tui/test_layout_text.py` 6 项（width≤0、恰合宽不动、预算恰含、CJK
+  不劈半字、放不下时退化为单个 `…`、ELLIPSIS/LABEL_SEP 的 token 背书），
+  覆盖不变量 1/3 的文本部分；为评审发现「truncate 作为唯一实现无直接单测」
+  的修复，是 3B 翻转字符版前的边界守卫。设施同步：sheets.py 仅 import 与
+  两行标签（上文快照结果已登记）。
+- 验证：`uv run pytest` → 2586 passed, 3 skipped（collected 2583 → 2589，
+  +6 全部来自新增单测文件，逐项对账成立）；`uv run ruff check .` → All
+  checks passed；`uv run ruff format --check .` → 580 files already
+  formatted。grep 复核：`_clip_to_width`/`_clip_cells` 全仓零引用；分隔符
+  残留复核见「消除的问题条目」。
+- 边界检查：`git diff` 全部在 `austere/tui/` 与 sheets.py 及本台账；core/app
+  零改动。/tmp 快照产物已删除，无临时脚本。
+- 已处理问题：
+  - 等价性误判被行为测试抓住：计划把 `_clamp_visual_lines` 尾行的
+    `_clip_cells(x, width-1) + "…"` 折为 `truncate(x, width)`，但该 `…` 是
+    **纵向省略标记**（末行无论长短都追加，标记「下面还有行」），而
+    `truncate` 只在超宽时标记——2 个 wizard 钳制测试红。改为族内保留
+    两行修剪 + 无条件缀 `ELLIPSIS` 并注明与 `_ClampedCommand` 同族，测试
+    复绿。快照未抓到该差异（wizard 钳制路径无快照覆盖，阶段 1 已知缺口），
+    行为测试是唯一守卫——这正是「wizard 测试必须不改而绿」被列为验收项的
+    原因。
+  - 摸底清单外实施中续发现 4 处分隔符字面量（events 的 policy 回退与
+    compact 分节线两处、plan 的 exit_plan_mode 头），一并路由并回写 T4
+    更正注。
+  - `blocks/clamp.py` 改 ELLIPSIS 后一行超 120 列（E501），拆为 if/else。
+  - 阶段内评审（提交前）五项发现的处置：① minor「truncate 无直接单测」
+    成立——补 `tests/tui/test_layout_text.py` 6 项边界守卫；② nit「ELLIPSIS
+    双语义」确认为本次引入的耦合（遗留风险已登记），调用点补语义注释；
+    ③ nit「`_live_head` 预算用 get_cwidth、裁剪用 cell_len 混尺」成立——
+    room 计算改按 `cell_len` 与 `truncate` 同尺（adapter 1485/1497 的
+    toolbar 度量与 truncate 无交互，保持 get_cwidth）；④ nit
+    「`_clamp_visual_lines` 回退循环 O(n²)」经复核不成立——wrap 已保证行宽
+    ≤ width，循环至多执行一次（去掉一个 1–2 cell 字符即达标），实为 O(n)，
+    不改实现、注释补上界说明；⑤ nit「locale 形参无消费者」属计划内预留
+    （验收条目「格式化器签名可接 locale」明文要求），仅记录。
+- 偏差：① `_clip_cells` 未按计划折入 `truncate`——属盘点归类修正（见
+  「已处理问题」与 T2 更正注），其功能以纵向钳制惯用式的形态留在
+  `_clamp_visual_lines` 内，归 S4 族由阶段 8 合一；② banner.py 漏出机械
+  替换名单后手工处理（跨行拼接形态本就需手改）。其余按批准计划执行。
+- 遗留风险：
+  - `ELLIPSIS` token 同时承担「截断标记」与「前缀通配示意」（adapter 的
+    bash remember 选项 `allow \`cmd …\``）两个语义；一符一义（不变量 8）
+    由阶段 7 复核。
+  - 纵向省略标记（wrap 后钳制 + 无条件尾缀 `…`）实为三份：
+    `prompt._clamp_visual_lines`、`_ClampedCommand`、`_ClampedOutput`——
+    S4 族清单由两份修正为三份，阶段 8 合一时不得漏掉 wizard 侧。
+  - `truncate` 宽度函数取 rich `cell_len`，wizard 的软换行仍用
+    prompt_toolkit `get_cwidth`；两库经逐字符实测（ASCII/CJK/全角/组合符/
+    歧义宽度/本仓字形）完全一致，但依赖升级可能分化——快照与 wizard 行为
+    测试守。
+  - 4 份字符计数单行截断与 3 处 ASCII `...` 保持原状至 3B；3B 前它们与
+    `truncate` 并存，不变量 3 在字符版上尚不成立。
+- 下一阶段：3B（外观段）。在 3A 提交后的 HEAD 现场重新生成快照基线；全部
+  差异逐条对应 D15/D16；`_compact_text`/`_format_duration_ms` 两个私有再
+  导出契约随其唯一设施消费者同步移除。
 
 ### 阶段记录模板
 

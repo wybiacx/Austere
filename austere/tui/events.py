@@ -32,6 +32,8 @@ from austere.tui.console import (
 )
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
+    ELLIPSIS,
+    LABEL_SEP,
     READ_BATCH_RECENT_OPS,
     display_tool_name,
     format_elapsed,
@@ -249,7 +251,7 @@ def _flush_interrupted_call_block() -> None:
         # Keep the authorization decision that was already attached (a safety
         # verdict); the interruption is an additional fact, not a replacement.
         note.append_text(_deferred_call_note)
-        note.append(f" {GLYPHS['label_sep']} ", style="muted")
+        note.append(LABEL_SEP, style="muted")
     note.append("interrupted", style="danger")
     flush_deferred_tool_call(note, bullet_style="danger")
 
@@ -304,7 +306,7 @@ def _with_head_note(renderable: RenderableType, note: Text) -> RenderableType:
         if children and isinstance(children[0], Text):
             head = children[0]
     if head is not None:
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append(LABEL_SEP, style="muted")
         head.append_text(note)
     return renderable
 
@@ -393,9 +395,9 @@ def _on_llm_retrying(event: Event) -> None:
     else:
         detail = f"network unstable; retrying in {delay_text}s"
     text = Text("llm", style="label")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(LABEL_SEP, style="muted")
     text.append("retry", style="warning")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(LABEL_SEP, style="muted")
     text.append(f"{detail} {attempt}/{max_retries} ({error_type})", style="muted")
     _print_tool_renderable(text)
 
@@ -406,9 +408,9 @@ def _on_llm_stream_interrupted(event: Event) -> None:
     message = str(event.payload.get("message") or "model stream closed before completion")
     reason = str(event.payload.get("reason") or "")
     text = Text("llm", style="label")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(LABEL_SEP, style="muted")
     text.append("interrupted", style="warning")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(LABEL_SEP, style="muted")
     text.append(message, style="muted")
     if reason and reason != message:
         text.append(f" ({reason})", style="muted")
@@ -536,7 +538,7 @@ def _on_tool_call_completed(event: Event) -> None:
             extra_parts.append(f"exit {exit_code}")
         if duration is not None:
             extra_parts.append(f"{duration}ms")
-        extra = f" {GLYPHS['label_sep']} ".join(extra_parts)
+        extra = LABEL_SEP.join(extra_parts)
         _print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
         return
     _print_tool_result(ctx)
@@ -661,7 +663,7 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     name = str(payload.get("name", "") or "tool")
     risk = str(payload.get("risk", "") or "unknown risk")
     reason = str(payload.get("reason", "") or "tool result is unknown")
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     # Name the target: for a crashed write, which file may be partially written
     # is the audit fact that matters most. The header carries it when present.
     identifier = _unknown_call_identifier(payload.get("arguments"))
@@ -780,16 +782,16 @@ def _on_background_task_killed(event: Event) -> None:
             # off the way a live-region row would clip it.
             line = Text()
             line.append("Killed by user", style="warning")
-            line.append(" · ", style="muted")
+            line.append(LABEL_SEP, style="muted")
             line.append(source, style="tool")
             if label:
-                line.append(" · ", style="muted")
+                line.append(LABEL_SEP, style="muted")
                 line.append(label, style="muted")
             if uri:
                 # A shell URI is a fact (the log was snapshotted before the
                 # kill); a subagent URI is a settling kill's "if it completed
                 # anyway" pointer — the bubble must not overclaim.
-                saved = " · output saved at " if kind != "subagent" else " · answer (if any) at "
+                saved = f"{LABEL_SEP}output saved at " if kind != "subagent" else f"{LABEL_SEP}answer (if any) at "
                 line.append(saved, style="muted")
                 line.append(uri, style="muted")
             _print_tool_renderable(line, bullet_style="danger")
@@ -867,12 +869,12 @@ def _on_policy_decided(event: Event) -> None:
     reason = event.payload.get("reason", "") or event.payload.get("rule", "")
     label_style, rule_style, title = {
         "deny": ("danger", "left_rule.danger", "policy denied"),
-    }.get(decision, ("warning", "left_rule.warning", f"policy · {decision}"))
+    }.get(decision, ("warning", "left_rule.warning", f"policy{LABEL_SEP}{decision}"))
 
     body = Text(str(reason) if reason else "(no reason)", style="muted")
     get_console().print(
         labeled_block(
-            f"policy {GLYPHS['label_sep']} {display_tool_name(name)} {GLYPHS['label_sep']} {title}",
+            f"policy{LABEL_SEP}{display_tool_name(name)}{LABEL_SEP}{title}",
             body,
             label_style=label_style,
             rule_style=rule_style,
@@ -893,7 +895,7 @@ def _on_safety_reviewed(event: Event) -> None:
     _flush_read_only_batch()
     name = str(event.payload.get("name", "") or "tool")
     model = str(event.payload.get("model", "") or "")
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     # The reviewer actually judged this command, so surface `safe · <model>` —
     # that verdict is information, not ceremony. The "auto approved" word is
     # dropped (auto-approval under the user's mode needs no per-call label).
@@ -933,7 +935,7 @@ def _on_node_started(event: Event) -> None:
     get_display().hide()
     console = get_console()
     console.print()
-    console.print(section_rule("compact · summarizing"))
+    console.print(section_rule(f"compact{LABEL_SEP}summarizing"))
 
 
 def _on_node_completed(event: Event) -> None:
@@ -942,7 +944,7 @@ def _on_node_completed(event: Event) -> None:
     _flush_read_only_batch()
     get_display().hide()
     console = get_console()
-    console.print(section_rule("compact · done"))
+    console.print(section_rule(f"compact{LABEL_SEP}done"))
     console.print()
 
 
@@ -954,7 +956,7 @@ def _on_node_failed(event: Event) -> None:
     body = Text(err or "(no error message)", style="danger")
     get_console().print(
         labeled_block(
-            f"node {GLYPHS['label_sep']} {node} {GLYPHS['label_sep']} failed",
+            f"node{LABEL_SEP}{node}{LABEL_SEP}failed",
             body,
             label_style="danger",
             rule_style="left_rule.danger",
@@ -985,7 +987,7 @@ def _choose_done_word() -> str:
 
 def _background_clause(explorations: int, commands: int) -> str:
     """`2 explorations · 1 command in background`; empty when nothing runs."""
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     parts = [
         f"{count} {noun}" if count == 1 else f"{count} {noun}s"
         for count, noun in ((explorations, "exploration"), (commands, "command"))
@@ -1022,17 +1024,17 @@ def print_turn_finished(
     if outcome != "ok":
         line.append(f"{GLYPHS['canceled']} ", style="warning")
         line.append(outcome, style="muted")
-        line.append(f" {GLYPHS['label_sep']} ", style="muted")
+        line.append(LABEL_SEP, style="muted")
     elif background:
         # No completion word: the glyph and the clause below say where it stands.
         line.append(f"{GLYPHS['running']} ", style="tool")
     else:
         line.append(f"{GLYPHS['done']} ", style="success")
         line.append(_choose_done_word(), style="muted")
-        line.append(f" {GLYPHS['label_sep']} ", style="muted")
+        line.append(LABEL_SEP, style="muted")
     line.append(format_elapsed(duration_ms / 1000), style="muted")
     if background:
-        line.append(f" {GLYPHS['label_sep']} ", style="muted")
+        line.append(LABEL_SEP, style="muted")
         line.append(background, style="muted")
     console = get_console()
     with without_output_margin(console):
@@ -1114,11 +1116,11 @@ def _is_web_activity_tool(name: str) -> bool:
 def _web_activity_label(ctx: ToolRenderContext) -> str:
     """The live shimmer line for an in-flight web tool: `Searching · "query"` /
     `Fetching · domain`."""
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
 
     def clip(text: str, limit: int = 70) -> str:
         text = " ".join(text.split())
-        return text if len(text) <= limit else text[: limit - 1] + "…"
+        return text if len(text) <= limit else text[: limit - 1] + ELLIPSIS
 
     if ctx.name == "web_fetch":
         url = str(ctx.arguments.get("url", "") or "")
@@ -1168,7 +1170,7 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
     # The line never wraps — overflow crops with an ellipsis. The whole line is
     # muted (past tense, e.g. `Read 6 files · Searched 3 patterns`): a committed
     # read burst is quiet history, not an active tool call, so no accent hue.
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     line = Text(no_wrap=True, overflow="ellipsis")
     for index, (label, count) in enumerate(_read_only_tally(entries)):
         if index:
@@ -1198,7 +1200,7 @@ def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:
     tally — the op is in flight while this line shows.
     """
     item = _read_only_tree_item(entry)
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     parts = [read_only_tally_verb(display_tool_name(entry.name), past=False)]
     if item.root not in ("", ".", "git"):
         parts.append(item.root)
@@ -1539,7 +1541,7 @@ class _ToolOutputRenderable:
 
 
 def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     head = Text()
     head.append(display_tool_name(name), style="label.tool")
     head.append(sep, style="muted")

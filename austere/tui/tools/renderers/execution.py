@@ -8,8 +8,8 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from austere.tui.blocks import _ClampedCommand, _ClampedOutput, _result_block
-from austere.tui.layout import branch_ruled
-from austere.tui.theme import GLYPHS, PALETTE
+from austere.tui.layout import LABEL_SEP, branch_ruled
+from austere.tui.theme import PALETTE
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _strip_exit_code, _tool_head
 from austere.tui.tools.registry import register
 
@@ -37,7 +37,7 @@ class RunBashRenderer(ToolRenderer):
         head.append(self.label(ctx), style="label.tool")
         suffix = self.approval_title_suffix(ctx)
         if suffix:
-            head.append(f" {GLYPHS['label_sep']} ", style="muted")
+            head.append(LABEL_SEP, style="muted")
             head.append(suffix, style="label.tool")
         timeout = ctx.arguments.get("timeout")
         if timeout is not None:
@@ -77,7 +77,7 @@ class RunBashRenderer(ToolRenderer):
         exit_code, _ = _strip_exit_code(ctx.result_text)
         ok = self.execution_ok(ctx)
         head = self.execution_call_head(ctx)
-        sep = f" {GLYPHS['label_sep']} "
+        sep = LABEL_SEP
         if note is not None and note.plain:
             head.append(sep, style="muted")
             head.append_text(note)
@@ -123,7 +123,7 @@ class RunBashRenderer(ToolRenderer):
             parts.append(" ".join(explanation.split()))
         if ctx.execution_sandboxed is not None:
             parts.append("in sandbox" if ctx.execution_sandboxed else "out of sandbox")
-        return f" {GLYPHS['label_sep']} ".join(parts)
+        return LABEL_SEP.join(parts)
 
     def render_result(self, ctx):
         return self.render_merged_result(ctx)

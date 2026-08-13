@@ -16,8 +16,7 @@ from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.tui.blocks import _result_block
-from austere.tui.layout import display_tool_name, key_value_lines, left_ruled
-from austere.tui.theme import GLYPHS
+from austere.tui.layout import LABEL_SEP, display_tool_name, key_value_lines, left_ruled
 
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
@@ -224,7 +223,7 @@ def _tool_head(name: str, extra: str = "") -> Text:
     head = Text()
     head.append(display_tool_name(name), style="label.tool")
     if extra:
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append(LABEL_SEP, style="muted")
         head.append(extra, style="muted")
     return head
 

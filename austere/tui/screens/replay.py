@@ -18,7 +18,7 @@ from austere.app.views import (
     ReplayView,
 )
 from austere.tui.console import get_console, without_output_margin
-from austere.tui.layout import display_tool_name, section_rule
+from austere.tui.layout import LABEL_SEP, display_tool_name, section_rule
 from austere.tui.markdown import CJKText, CompactMarkdown
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
@@ -213,7 +213,7 @@ def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
         return None
     # Mirror the live tool-line grammar so replay matches: the tool name carries
     # the slate-blue `label.tool` hue, separators and metadata stay muted.
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     line = Text()
     line.append(display_tool_name(entry.tool_name), style="label.tool")
     for item in meta:

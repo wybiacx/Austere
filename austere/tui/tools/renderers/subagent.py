@@ -17,8 +17,7 @@ from austere.core.tools.implementations.subagent import (
     TASK_BRIEF_LIMIT,
 )
 from austere.tui.blocks import _ClampedMarkdown, _ClampedOutput
-from austere.tui.layout import READ_BATCH_RECENT_OPS, branch_ruled, format_elapsed
-from austere.tui.theme import GLYPHS
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, READ_BATCH_RECENT_OPS, branch_ruled, format_elapsed
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _tool_head
 from austere.tui.tools.registry import get_renderer, register
 from austere.tui.tools.renderers.execution import _BackgroundTaskCompanionRenderer
@@ -105,7 +104,7 @@ class ExploreRenderer(ToolRenderer):
             summary = str(args.get("task", "") or "").strip().split("\n")[0]
         label = " ".join(summary.split())
         if len(label) > TASK_BRIEF_LIMIT:
-            label = label[: TASK_BRIEF_LIMIT - 1] + "…"
+            label = label[: TASK_BRIEF_LIMIT - 1] + ELLIPSIS
         return label
 
     def live_head_suffix(self, ctx):
@@ -138,7 +137,7 @@ class ExploreRenderer(ToolRenderer):
         head = _tool_head(self.name)
         label = self._label(ctx)
         if label:
-            head.append(f" {GLYPHS['label_sep']} ", style="muted")
+            head.append(LABEL_SEP, style="muted")
             head.append(label, style="label.tool")
         return head
 
@@ -154,7 +153,7 @@ class ExploreRenderer(ToolRenderer):
             # the result text is model-facing; the reader gets the conclusion
             # later as the completion-notice block.
             head = self._head(ctx)
-            sep = f" {GLYPHS['label_sep']} "
+            sep = LABEL_SEP
             task_id = str(spawn.get("task_id", "") or "")
             head.append(sep, style="muted")
             head.append(f"task {task_id}" if task_id else "background", style="muted")
@@ -175,7 +174,7 @@ class ExploreRenderer(ToolRenderer):
         and the conclusion. The single completion path — live and replay alike."""
         ok = self.execution_ok(ctx)
         head = self._head(ctx)
-        sep = f" {GLYPHS['label_sep']} "
+        sep = LABEL_SEP
         if note is not None and note.plain:
             head.append(sep, style="muted")
             head.append_text(note)
@@ -255,7 +254,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
     that carries its summary and task id inline.
     """
     renderer = get_renderer("explore")
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     head = _tool_head("explore")
     head.append(sep, style="muted")
     head.append(f"{len(contexts)} explorations", style="muted")
@@ -281,7 +280,7 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
     ⎿ 结论摘要),外加一行 austere://subagent/ URI 指向全文。"""
     ok = task.status == "completed"
     head = _tool_head("explore")
-    sep = f" {GLYPHS['label_sep']} "
+    sep = LABEL_SEP
     if task.task:
         # 与同步块同位同样式:摘要紧跟工具名。`task` 字段装的一直是注册表
         # spawn 时算好的 brief(现在即 task_summary),不是委托原文。
@@ -345,7 +344,7 @@ def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = No
         duration = fallback_duration_ms if isinstance(fallback_duration_ms, int) and fallback_duration_ms > 0 else None
     if duration is not None:
         parts.append(format_elapsed(duration / 1000))
-    return f" {GLYPHS['label_sep']} ".join(parts)
+    return LABEL_SEP.join(parts)
 
 
 register(ExploreRenderer())

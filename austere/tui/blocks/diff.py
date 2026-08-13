@@ -10,6 +10,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from austere.tui.layout import ELLIPSIS
+
 _DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
@@ -118,7 +120,7 @@ def _render_review_diff(diff_text: str, cap: int | None = None, lang: str = "tex
             style=row_style,
         )
     if omitted > 0:
-        return Group(table, Text(f"… {omitted} more diff line(s)", style="muted"))
+        return Group(table, Text(f"{ELLIPSIS} {omitted} more diff line(s)", style="muted"))
     return table
 
 

@@ -109,6 +109,7 @@ GLYPHS = {
     "menu_cursor": "›",
     "response_prefix": "●",
     "label_sep": "·",
+    "ellipsis": "…",
     "spinner": "dots",
     "done": "✓",
     "canceled": "✕",

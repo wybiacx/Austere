@@ -10,8 +10,7 @@ from rich.text import Text
 
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.blocks import _result_block
-from austere.tui.layout import info_line
-from austere.tui.theme import GLYPHS
+from austere.tui.layout import LABEL_SEP, info_line
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -64,7 +63,7 @@ class TextCountRenderer(ToolRenderer):
         extra = f"{len(text)} chars"
         substring = ctx.arguments.get("substring")
         if isinstance(substring, str) and substring:
-            extra = f"{extra} {GLYPHS['label_sep']} substring {_compact_text(substring, 32)}"
+            extra = f"{extra}{LABEL_SEP}substring {_compact_text(substring, 32)}"
         return _tool_head("text_count", extra)
 
     def render_result(self, ctx):
@@ -80,7 +79,7 @@ class TextCountRenderer(ToolRenderer):
         ]
         if "substring_occurrences" in data:
             parts.append(f"substring {data.get('substring_occurrences', 0)}")
-        return info_line("text_count", extra=f" {GLYPHS['label_sep']} ".join(parts))
+        return info_line("text_count", extra=LABEL_SEP.join(parts))
 
 
 class DateMathRenderer(ToolRenderer):
@@ -89,7 +88,7 @@ class DateMathRenderer(ToolRenderer):
     def render_call(self, ctx):
         operation = str(ctx.arguments.get("operation", "") or "")
         date_value = str(ctx.arguments.get("date_value", "") or "")
-        return _tool_head("date_math", f"{operation} {GLYPHS['label_sep']} {date_value}".strip())
+        return _tool_head("date_math", f"{operation}{LABEL_SEP}{date_value}".strip())
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
@@ -100,13 +99,13 @@ class DateMathRenderer(ToolRenderer):
         operation = str(data.get("operation", "") or "")
         if operation == "add_days":
             extra = (
-                f"{data.get('input', '')} + {data.get('days', 0)}d = {data.get('result', '')} "
-                f"{GLYPHS['label_sep']} {data.get('weekday', '')}"
+                f"{data.get('input', '')} + {data.get('days', 0)}d = {data.get('result', '')}"
+                f"{LABEL_SEP}{data.get('weekday', '')}"
             )
         elif operation == "diff_days":
             extra = f"{data.get('date_value', '')} to {data.get('other_date', '')} = {data.get('days', 0)} days"
         elif operation == "weekday":
-            extra = f"{data.get('date', '')} {GLYPHS['label_sep']} {data.get('weekday', '')}"
+            extra = f"{data.get('date', '')}{LABEL_SEP}{data.get('weekday', '')}"
         else:
             extra = _compact_text(ctx.result_text)
         return info_line("date_math", extra=extra.strip())
@@ -118,7 +117,7 @@ class HashTextRenderer(ToolRenderer):
     def render_call(self, ctx):
         text = str(ctx.arguments.get("text", "") or "")
         algorithm = str(ctx.arguments.get("algorithm", "sha256") or "sha256")
-        return _tool_head("hash_text", f"{algorithm} {GLYPHS['label_sep']} {len(text.encode('utf-8'))} bytes")
+        return _tool_head("hash_text", f"{algorithm}{LABEL_SEP}{len(text.encode('utf-8'))} bytes")
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
@@ -129,7 +128,7 @@ class HashTextRenderer(ToolRenderer):
         algorithm = str(data.get("algorithm", "") or "")
         byte_count = data.get("bytes", 0)
         digest = str(data.get("hex", "") or "")
-        head = info_line("hash_text", extra=f"{algorithm} {GLYPHS['label_sep']} {byte_count} bytes")
+        head = info_line("hash_text", extra=f"{algorithm}{LABEL_SEP}{byte_count} bytes")
         body = Text(f"  {digest}", style="accent") if digest else Text("")
         return Group(head, body) if digest else head
 
@@ -142,7 +141,7 @@ class JsonParseRenderer(ToolRenderer):
         path = str(ctx.arguments.get("path", "") or "")
         extra = f"{len(text)} chars"
         if path:
-            extra = f"{extra} {GLYPHS['label_sep']} path {path}"
+            extra = f"{extra}{LABEL_SEP}path {path}"
         return _tool_head("json_parse", extra)
 
     def render_result(self, ctx):
@@ -156,10 +155,10 @@ class JsonParseRenderer(ToolRenderer):
         value = data.get("value")
         extra = json_type
         if path:
-            extra = f"{extra} {GLYPHS['label_sep']} {path}"
+            extra = f"{extra}{LABEL_SEP}{path}"
         head = info_line("json_parse", extra=extra)
         value_text = _json_value_summary(value)
-        return Group(head, Text(f"  value {GLYPHS['label_sep']} {value_text}", style="muted"))
+        return Group(head, Text(f"  value{LABEL_SEP}{value_text}", style="muted"))
 
 
 class RegexMatchRenderer(ToolRenderer):
@@ -168,9 +167,9 @@ class RegexMatchRenderer(ToolRenderer):
     def render_call(self, ctx):
         pattern = str(ctx.arguments.get("pattern", "") or "")
         text = str(ctx.arguments.get("text", "") or "")
-        extra = f"/{_compact_text(pattern, 48)}/ {GLYPHS['label_sep']} {len(text)} chars"
+        extra = f"/{_compact_text(pattern, 48)}/{LABEL_SEP}{len(text)} chars"
         if ctx.arguments.get("ignore_case"):
-            extra = f"{extra} {GLYPHS['label_sep']} ignore case"
+            extra = f"{extra}{LABEL_SEP}ignore case"
         return _tool_head("regex_match", extra)
 
     def render_result(self, ctx):
@@ -184,7 +183,7 @@ class RegexMatchRenderer(ToolRenderer):
         truncated = bool(data.get("truncated"))
         extra = "no matches" if not matched else f"{count} match{'es' if count != 1 else ''}"
         if truncated:
-            extra = f"{extra} {GLYPHS['label_sep']} truncated"
+            extra = f"{extra}{LABEL_SEP}truncated"
         head = info_line("regex_match", extra=extra)
         matches = data.get("matches")
         if not isinstance(matches, list) or not matches:

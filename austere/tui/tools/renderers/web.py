@@ -9,8 +9,7 @@ from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.tui.blocks import _result_block
-from austere.tui.layout import branch_ruled, info_line, key_value_lines
-from austere.tui.theme import GLYPHS
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, branch_ruled, info_line, key_value_lines
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -58,7 +57,7 @@ class WebSearchRenderer(ToolRenderer):
         max_results = ctx.arguments.get("max_results")
         extra = f'"{_compact_text(query, 80)}"'
         if max_results is not None:
-            extra = f"{extra} {GLYPHS['label_sep']} {max_results} results"
+            extra = f"{extra}{LABEL_SEP}{max_results} results"
         return _tool_head("web_search", extra)
 
     def render_result(self, ctx):
@@ -69,7 +68,7 @@ class WebSearchRenderer(ToolRenderer):
             return _result_block("web_search", "ok", ctx.result_text, kind="ok", branch=True)
         answer, results = summary
         result_count = len(results)
-        sep = f" {GLYPHS['label_sep']} "
+        sep = LABEL_SEP
         query = str(ctx.arguments.get("query", "") or "")
         extra_parts = [f'"{_compact_text(query, 80)}"'] if query else []
         extra_parts.append(f"{result_count} result{'s' if result_count != 1 else ''}")
@@ -89,7 +88,7 @@ class WebSearchRenderer(ToolRenderer):
                 body.append(f"{sep}{domain}", style="muted")
         omitted = result_count - 5
         if omitted > 0:
-            body.append(f"\n… {omitted} more result(s)", style="muted")
+            body.append(f"\n{ELLIPSIS} {omitted} more result(s)", style="muted")
         if body.plain:
             return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
         return head
@@ -121,7 +120,7 @@ class WebFetchRenderer(ToolRenderer):
         extra = _compact_text(domain, 80)
         max_chars = ctx.arguments.get("max_chars")
         if max_chars is not None:
-            extra = f"{extra} {GLYPHS['label_sep']} {max_chars} chars"
+            extra = f"{extra}{LABEL_SEP}{max_chars} chars"
         return _tool_head("web_fetch", extra)
 
     def render_result(self, ctx):
@@ -131,7 +130,7 @@ class WebFetchRenderer(ToolRenderer):
         if summary is None:
             return _result_block("web_fetch", "ok", ctx.result_text, kind="ok", branch=True)
 
-        sep = f" {GLYPHS['label_sep']} "
+        sep = LABEL_SEP
         status = summary.get("Status", "")
         content_type = summary.get("Content-Type", "")
         characters = summary.get("Extracted-Characters", "")

@@ -8,7 +8,7 @@ from rich.text import Text
 
 from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console, without_output_margin
-from austere.tui.layout import branch_ruled
+from austere.tui.layout import LABEL_SEP, branch_ruled, truncate
 from austere.tui.theme import GLYPHS
 
 
@@ -87,7 +87,7 @@ class _WakeLine:
         self.prefix = prefix
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        sep = f" {GLYPHS['label_sep']} "
+        sep = LABEL_SEP
         head = f"{self.prefix} '{self.task.task_id}'"
         status = _wake_status_text(self.task.exit_code)
         budget = options.max_width - cell_len(head) - cell_len(status) - 2 * cell_len(sep)
@@ -110,14 +110,7 @@ def _fit_command(command: str, budget: int) -> str:
     limit = min(_WAKE_COMMAND_LIMIT, budget)
     if not text or limit < _WAKE_COMMAND_MIN:
         return ""
-    if cell_len(text) <= limit:
-        return text
-    kept = ""
-    for char in text:
-        if cell_len(kept) + cell_len(char) > limit - 1:
-            break
-        kept += char
-    return f"{kept}…"
+    return truncate(text, limit)
 
 
 def _wake_status_text(exit_code: int) -> str:

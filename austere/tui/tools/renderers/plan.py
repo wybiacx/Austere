@@ -9,9 +9,8 @@ from rich.text import Text
 
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.tui.blocks import _result_block
-from austere.tui.layout import branch_ruled, display_tool_name, info_line, left_ruled, status_line
+from austere.tui.layout import LABEL_SEP, branch_ruled, display_tool_name, info_line, left_ruled, status_line
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.theme import GLYPHS
 from austere.tui.tools.base import ToolRenderer, _compact_text, _tool_head
 from austere.tui.tools.registry import register
 
@@ -94,7 +93,7 @@ class ExitPlanModeRenderer(ToolRenderer):
         if preview is None or getattr(preview, "tool", "") != "exit_plan_mode" or preview.kind == "error":
             error = getattr(preview, "error", "") or "plan file preview unavailable"
             return Text(f"{error} — deny and ask for write_plan", style="danger")
-        header = Text(f"plan file {GLYPHS['label_sep']} {preview.path}", style="muted")
+        header = Text(f"plan file{LABEL_SEP}{preview.path}", style="muted")
         return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
 
     def render_approval_title(self, ctx):
@@ -102,11 +101,11 @@ class ExitPlanModeRenderer(ToolRenderer):
         # text stays aligned with the detail body instead of shifting right.
         head = Text()
         head.append(display_tool_name("exit_plan_mode"), style="approval.head")
-        head.append(f" {GLYPHS['label_sep']} plan review", style="approval.head")
+        head.append(f"{LABEL_SEP}plan review", style="approval.head")
         path = str(getattr(ctx.preview, "path", "") or "")
         if path:
             uri = f"{PLAN_URI_PREFIX}{PurePath(path).name}"
-            head.append(f" {GLYPHS['label_sep']} {uri}", style="approval.head")
+            head.append(f"{LABEL_SEP}{uri}", style="approval.head")
         return head
 
     def approval_title_bullet_style(self, ctx):
@@ -114,12 +113,12 @@ class ExitPlanModeRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if ctx.status == "ok":
-            head = info_line("exit_plan_mode", extra="plan approved · executing")
+            head = info_line("exit_plan_mode", extra=f"plan approved{LABEL_SEP}executing")
             plan_document = ctx.display_metadata.get("plan_document")
             if not isinstance(plan_document, str) or not plan_document.strip():
                 return head
             uri = _plan_uri_from_result(ctx.result_text)
-            header = Text(f"plan file {GLYPHS['label_sep']} {uri}", style="muted")
+            header = Text(f"plan file{LABEL_SEP}{uri}", style="muted")
             return Group(
                 head,
                 Text(""),

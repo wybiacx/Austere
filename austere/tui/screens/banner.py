@@ -6,8 +6,7 @@ from rich.console import Group
 from rich.text import Text
 
 from austere.tui.console import get_console, without_output_margin
-from austere.tui.layout import key_value_lines, left_ruled, section_rule
-from austere.tui.theme import GLYPHS
+from austere.tui.layout import LABEL_SEP, key_value_lines, left_ruled, section_rule
 
 
 def print_banner(
@@ -23,16 +22,24 @@ def print_banner(
 
     meta = Text()
     meta.append(model, style="banner.meta")
-    meta.append(f" {GLYPHS['label_sep']} ", style="muted")
+    meta.append(LABEL_SEP, style="muted")
     meta.append(reasoning, style="banner.meta")
     if mcp:
-        meta.append(f" {GLYPHS['label_sep']} ", style="muted")
+        meta.append(LABEL_SEP, style="muted")
         meta.append("mcp", style="muted")
 
     hint = Text(
-        f"/help for commands {GLYPHS['label_sep']} /exit to quit "
-        f"{GLYPHS['label_sep']} shift+tab approval {GLYPHS['label_sep']} ctrl+l clears input "
-        f"{GLYPHS['label_sep']} ctrl+j newline {GLYPHS['label_sep']} esc/ctrl+c stop {GLYPHS['label_sep']} esc retract",
+        LABEL_SEP.join(
+            (
+                "/help for commands",
+                "/exit to quit",
+                "shift+tab approval",
+                "ctrl+l clears input",
+                "ctrl+j newline",
+                "esc/ctrl+c stop",
+                "esc retract",
+            )
+        ),
         style="muted",
     )
 

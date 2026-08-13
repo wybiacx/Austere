@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from rich.text import Text
 
-from austere.tui.theme import GLYPHS
+from austere.tui.layout.text import LABEL_SEP
 
 # Display labels for the KNOWN first-party tools only. Unknown or external
 # (MCP) tools keep their raw registered name — the transform is a curated
@@ -98,14 +98,14 @@ def status_line(status: str, name: str, *, extra: str = "") -> Text:
     """工具完成后的单行汇总，例：`Read · ok`。"""
     text = Text()
     text.append(display_tool_name(name), style="label.tool")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(LABEL_SEP, style="muted")
     style_map = {
         "ok": "success",
         "denied": "warning",
     }
     text.append(status, style=style_map.get(status, "danger"))
     if extra:
-        text.append(f" {GLYPHS['label_sep']} ", style="muted")
+        text.append(LABEL_SEP, style="muted")
         text.append(extra, style="muted")
     return text
 
@@ -119,6 +119,6 @@ def info_line(name: str, *, extra: str = "") -> Text:
     text = Text()
     text.append(display_tool_name(name), style="label.tool")
     if extra:
-        text.append(f" {GLYPHS['label_sep']} ", style="muted")
+        text.append(LABEL_SEP, style="muted")
         text.append(extra, style="muted")
     return text

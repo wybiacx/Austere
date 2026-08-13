@@ -1,0 +1,45 @@
+"""文本原语：截断与标签分隔符的单一实现（doc/tui_unification.md 阶段 3）。
+
+- 截断按终端 cell 计数（CJK 在正确的位置截断），截断标记取
+  `GLYPHS["ellipsis"]`——省略号只在 token 层定义一次。
+- `LABEL_SEP` 是「带空格标签分隔符」的唯一派生点：token 存裸 `·`，
+  渲染层一律取这里的成品，不再各自拼 `f" {GLYPHS['label_sep']} "`。
+- `locale` 形参是 i18n 接口预留（阶段 9C 定来源与解析），当前不参与分支。
+
+大小写原语的槽位有意留空：T5 未被本阶段认领（见台账 T5 行的去向注）。
+"""
+
+from __future__ import annotations
+
+from rich.cells import cell_len
+
+from austere.tui.theme import GLYPHS
+
+ELLIPSIS = GLYPHS["ellipsis"]
+LABEL_SEP = f" {GLYPHS['label_sep']} "
+
+
+def truncate(text: str, width: int, *, locale: str | None = None) -> str:
+    """Truncate to `width` display cells, marking the cut with a trailing ….
+
+    Rendering surfaces that cannot wrap (the exec region's Window renders with
+    wrap_lines=False, single-line heads and labels elsewhere) cut an over-long
+    row at the terminal edge leaving no sign anything was dropped; clipping
+    through here keeps the cut visible. Measured in cells, not characters, so
+    CJK text clips at the right place.
+    """
+    del locale  # i18n 预留：省略字符与截断位按 locale 分支时启用。
+    if width <= 0:
+        return ""
+    if cell_len(text) <= width:
+        return text
+    budget = width - 1  # room for the ellipsis
+    used = 0
+    kept: list[str] = []
+    for char in text:
+        cell = cell_len(char)
+        if used + cell > budget:
+            break
+        used += cell
+        kept.append(char)
+    return "".join(kept) + ELLIPSIS
