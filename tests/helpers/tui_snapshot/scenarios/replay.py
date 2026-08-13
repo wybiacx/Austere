@@ -18,7 +18,7 @@ from austere.app.views import (
     ReplayView,
 )
 from austere.core.runtime.event import Event, EventKind
-from austere.tui.renderer import print_run_replay
+from austere.tui.screens import print_run_replay
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_snapshot.registry import scenario
 

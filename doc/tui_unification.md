@@ -76,7 +76,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | S1 | `events.py` ↔ `renderer.py` 循环依赖，靠 5 处函数内 import 掩盖 | `renderer.py:144` / `events.py:692,745,798` |
 | S2 | `adapter.py` 从三个模块导入私有名 | `adapter.py:75,99-100,104` |
 | S3 | `events.py` 保留 8 个模块级可变全局；`adapter.py` docstring 声称的"per-session 状态"迁移只覆盖了 adapter 自身 | `events.py:975,1061-1077` / `adapter.py:3-6` |
-| S4 | 「头行 + 截断正文 + 省略脚注」有三份实现，三种预算单位（12 源行 / 4 视觉行 / 6−2 视觉行）与三种脚注文案 | `tool_renderers.py:1944,725` / `events.py:1492` |
+| S4 | 「头行 + 截断正文 + 省略脚注」有三份实现，三种预算单位（12 源行 / 4 视觉行 / 6−2 视觉行）与三种脚注文案。（阶段 2B 补充：`_capped_code` 为逃过盘点的第四份「截断+脚注」实现，拆包后与 `_result_block` 同落 `blocks/result.py`，阶段 8 合一范围应含它） | `tool_renderers.py:1944,725` / `events.py:1492` |
 | S5 | 间距三套机制：`_transcript_tail` 惰性协议、散落的 `console.print()`、`Padding(...)` | `display.py:414-451` / `renderer.py` 多处 |
 | S6 | margin 两套机制：`AustereConsole.print` 自动包 `OutputMargin`，9 处用 `without_output_margin()` 逃出后手动重包带 marker 的版本 | `console.py:32-43` / 全仓 9 处 |
 | S7 | 三套视觉语法并存：transcript 的 `●`/`│`/`⎿`、slash 屏的 `section_rule` + 表格、`/messages` 的第三套 | `layout.py:1` / `renderer.py:72-134` |
@@ -371,7 +371,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 0 | 问题盘点、目标分层、设计不变量与本台账 | 设施 | 已完成 | 问题条目、目标结构、不变量和记录模板明确 |
 | 1 | 渲染快照基线设施：覆盖 transcript 块、slash 屏、审批面板、live region、markdown 的固定场景集 | 设施 | 已完成 | 场景集可复现生成快照，全套与 Ruff 通过 |
 | 2 | 死代码与死样式清零（C12、T9 的零消费者部分） | 纯重构 | 已完成 | 快照零差异；清单内符号全仓零引用 |
-| 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 待开始 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
+| 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 已完成 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
 | 3 | 文本原语收敛：截断、省略号、时长、分隔符（T1–T4），并为 locale 分支预留形参 | 外观变更 | 待开始 | 5 份截断→1 份、4 种时长→单一策略；格式化器签名可接 locale；差异逐条对应 |
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 待开始 | 快照零差异；两套样式表无同名不同义 key |
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 待开始 | "进行中"单一颜色；差异逐条对应决策 |
@@ -686,6 +686,141 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：阶段 2B（无状态层物理分解）。开始前在其基线 commit 现场生成快照；
   按「移动类阶段」附加要求准备 facade 再导出的可用性验证，若移动测试文件则按
   `doc/test_suite_migration.md` 记录 node ID 守恒。
+
+### 阶段 2B：无状态层物理分解
+
+- 日期：2026-08-13。
+- 状态：已完成。
+- 类别：纯重构（移动类）。
+- 范围：四组无状态模块按目标结构拆包——`tool_renderers.py`(2315) → `tools/` +
+  `blocks/`、`renderer.py`(584) → `screens/`、`layout.py`(343) → `layout/`、
+  `markdown.py`(203)+`markdown_wrap.py`(291)+`markdown_stream.py`(299) →
+  `markdown/`；注册机制去中心化（`_register_builtins()` 解散为各 renderer 模块
+  尾部的 `register(...)`，值与注册名不变）；随迁清除两个零消费者死符号
+  `renderer.print_group`、`tool_renderers._markdown_body`（计划期用户裁决，
+  T9 同类补充）。明确不做：不动 `events.py`/`adapter.py`/`prompt.py`/
+  `input_app.py`（有状态部分属阶段 9/9D）；不建 `layout/text.py`（当前无截断/
+  大小写内容，阶段 3 创建）；不移动任何测试文件；不改历史台账类文档
+  （`test_suite_migration.md`、`reduce_approval/` 的旧路径引用保持原文）；
+  不顺手清 T4 等其他盘点项；不改 `_tool_output_line_text` 死形参。
+- 执行基线：提交 `0110e0c5`，分支 `feat/sub_agent`，开始时工作区干净。涉及源
+  文件（行）：`tool_renderers.py` 2315、`renderer.py` 584、`layout.py` 343、
+  `markdown.py` 203、`markdown_wrap.py` 291、`markdown_stream.py` 299（合计
+  4035）。快照基线在同一 commit 现场生成（153 场景 303 产物）。pytest items：
+  `tests/tui` 695，全仓 2567。
+- 依赖决策：不依赖 D1–D14 待裁决条目。计划期裁决并已实施：①「facade 保持既有
+  import 路径」解释为**包根门面**而非旧模块名 shim——目标结构本身已无
+  `renderer.py`/`tool_renderers.py`，空壳 shim 与不变量 14 冲突且会让
+  layer-boundary 路径守卫静默扫空文件；`layout`、`markdown` 包化后路径逐字
+  不变，`renderer→screens`、`tool_renderers→tools/blocks`、
+  `markdown_wrap/_stream→markdown.{wrap,stream}` 更新全部调用方（全仓无
+  monkeypatch 依赖旧模块路径）。② 目标树之外新增 `tools/registry.py`：
+  `renderers/subagent.py` 需要 `get_renderer` 而 `tools/__init__.py` 需要
+  import 全部 renderer 模块触发注册，注册表不独立成文件即成环。③ 死符号
+  处置与 ④ 提交标记 `[stg2B]` 为用户裁决。
+- 修改文件：新增 5 个包共 30 个文件（`layout/` 4：`__init__` 49、`rules` 150、
+  `naming` 124、`counting` 75；`markdown/` 4：`__init__` 20、`document` 203、
+  `wrap` 291、`stream` 299；`blocks/` 5：`__init__` 23、`clamp` 161、`diff`
+  221、`lang` 89、`result` 90；`tools/` 12：`__init__` 59、`base` 272、
+  `registry` 21、`renderers/` 下 8 个域文件 77–352；`screens/` 5：`__init__`
+  52、`banner` 74、`listings` 178、`replay` 222、`notices` 136）。删除 6 个旧
+  模块（上列基线文件）。移动关系：`layout.py`→`layout/rules.py`（修剪）、
+  `markdown.py`→`markdown/document.py`、`markdown_wrap.py`→`markdown/wrap.py`、
+  `markdown_stream.py`→`markdown/stream.py` 经 git 重命名保留；
+  `tool_renderers.py`/`renderer.py` 为一对多拆分，git 记为删除+新增。修改调用
+  方与契约：产品 3 文件（`adapter.py`、`events.py`、`display.py` 仅 import
+  行）、测试/设施 26 文件（import 机械替换 + 2 处契约同步）、现状文档 4 处
+  （`v2_architecture.md`、`frontend_integration.md`、`agent_reference.md`、
+  `v2_current_structure.md`）。`austere/tui/` 10755 → 11137 行（+382，为 24 个
+  实现文件重复的 import 头/docstring 固定开销）。
+- 消除的问题条目：S10 部分消除——无状态四组全部拆至阈值下（拆前超阈值 3 个
+  文件中 `tool_renderers.py` 2315 已消除）；`events.py` 1703、`adapter.py`
+  2108、`input_app.py` 903 仍待阶段 9D（有状态部分，属该行既定范围）。
+- 建立的不变量：不变量 14（一个文件一个被读取的理由）在无状态层成立，由包
+  结构本身与 800 行阈值守；facade 只做再导出由人工评审守（登记遗留）。
+- 快照结果：纯重构，**严格零差异**——基线 commit 快照 A vs 拆包后快照 B，
+  153 场景 303 产物 `diff -r` 逐字节一致（本阶段设施只改 import 路径不动场景
+  语义，无需中间基线）。
+- 文件规模：最大新文件 `tools/renderers/subagent.py` 352 行，全部低于阈值；
+  无已拆分文件回长。读取成本实测（阶段 0 遗留要求）：三个典型修改点的需读入
+  行数——bash 审批面板 2315→237（`renderers/execution.py`；连基类 `base.py`
+  272 也仅 509）、/stats 屏 584→178（`screens/listings.py`）、review diff
+  渲染 2315→221（`blocks/diff.py`）。
+- 测试变更：无测试增删，全部为 import 路径机械替换（20+ 文件）加两处契约
+  同步：① `test_tool_renderers_registry.py` 的 `__module__` 相等判断改为
+  `.startswith("austere.tui.tools.")`——原判断在拆包后会静默跳过全部内建
+  renderer，测试绿着变哑；② `test_layer_boundaries.py` 的
+  `_TUI_CONSUMER_MODULES` 从 4 条手写路径改为**按包收集**：adapter/events 两个
+  固定条目 + `screens/`、`blocks/`、`tools/` 三个包 rglob 实现文件（排除只做
+  再导出的 `__init__.py`），今日展开仍为 20 个；空包守卫让包改名/删除时立即
+  AssertionError，而不是静默掉出扫描。三个私有名的导入改从 owning 包取：
+  `_ClampedOutput`/`_render_review_diff`/`_guess_lang` ←
+  `austere.tui.blocks`。设施同步：4 个场景文件与 meta-test 仅 import/别名/
+  docstring 更新，场景语义零改动。
+- 验证：`uv run pytest tests/tui` → 692 passed, 3 skipped（collected 695 不
+  变）；`uv run pytest` → 2580 passed, 3 skipped；`uv run ruff check .` → All
+  checks passed；`uv run ruff format --check .` → 578 files already formatted。
+  passed/skipped 的划分随环境变化（integration 条目按 API key 等条件 skip）；
+  collected 总数是守恒量：全仓 2567→2583，+16 全部来自 layer-boundary 参数化
+  名单 4→20，逐项对账成立。facade 可用性验证（移动类附加要求）：脚本逐包 import 五个包根
+  的全部再导出符号（含 11 个下划线名）、断言 `len(_REGISTRY) == 42` 且全部
+  renderer 的 `__module__` 落在 `austere.tui.tools.renderers.*` 8 个模块；
+  grep 确认全仓（历史台账除外）无 `austere.tui.tool_renderers` /
+  `austere.tui.renderer` / `markdown_wrap` / `markdown_stream` 残留引用。打包
+  验证：`uv run python scripts/build_wheel.py` 通过——24 个新子模块全部编译为
+  平台 `.so`，6 个 facade `__init__.py` 保持明文，wheel 校验器通过（产物已
+  清理）。
+- node ID 守恒（移动类附加要求）：未移动任何测试文件，node ID 守恒项不适用
+  ——依据 AGENTS.md「mirror per behavior, not per directory」与
+  `doc/test_suite_migration.md` 先例（`tests/core/runtime/` 未建立），源码
+  内部拆包不构成建测试子目录的理由。唯一 node ID 变化单列：
+  `test_tui_does_not_reach_into_runtime_or_history_objects` 的参数化 ID 即
+  文件路径，随扫描名单更新由 4 个变为 20 个（含 +16 收集数）。
+- 边界检查：`git diff` 中 `austere/` 改动全部在 `austere/tui/`（core/app 零
+  改动，`app/views` 未触碰）；/tmp 快照与 dist 产物已清理，无临时脚本。
+- 已处理问题：
+  - `renderers/utility.py` 拆出后缺 `typing.Any` import（`_parse_json_object`
+    的注解），ruff F821 抓出补齐。
+  - `display.py` 的 `markdown_stream` 替换后与既有 `markdown` import 成两个
+    相邻块，ruff isort 合并。
+  - `tool_renderers.py:1242` 的 `# ── registry ──` 分节横幅位置与内容不符
+    （其后是 Skill/Plan/Interaction），随拆包丢弃。
+  - 阶段内评审（提交前）确认四项问题并已修复：① layer-boundary 扫描名单为
+    20 条手写路径、无完整性断言——`renderers/` 是按域持续新增文件的目录，
+    新文件会被静默漏扫（改前 4 条名单同样靠人工维护，但新增 TUI 顶层模块是
+    罕见事件，2B 把暴露面放大了数量级）——改为按包 rglob 收集 + 空包守卫
+    （见「测试变更」②）；② `tools/__init__.py` 的「导入即注册」块只列 7 个
+    模块，subagent 靠符号再导出语句顺带导入、依赖隐蔽一层——补进显式块对齐；
+    ③ `events.py:690-691`/`:1222` 两条解释「为什么必须函数级导入」的注释仍指
+    已删除的 `renderer`/`tool_renderers` 模块名——更新为 `screens.replay`/
+    tools 包；④ 本记录曾记 `blocks/__init__` 17 行，实为 23（17 是 ruff
+    整理 import 前的行数）——已更正，其余 29 个新文件行数复核一致。
+- 偏差：计划估 24 个新文件，实际 30（计划少数了各包 `__init__.py` 与
+  `renderers/__init__.py`）；其余按批准计划执行。
+- 遗留风险：
+  - 跨模块私有名依赖原样保留：五个包门面再导出 11 个下划线名（测试/快照/
+    adapter 的既有契约），`renderers/subagent.py` 跨模块继承 execution 的
+    私有基类 `_BackgroundTaskCompanionRenderer`——均登记待阶段 9「私有名提升
+    公开 API」收敛，在此之前 facade 私有段属人工评审守。
+  - merged-execution 鸭子类型契约（`render_merged_result`/`execution_ok`）
+    现横跨 `renderers/execution.py` 与 `renderers/subagent.py` 两个文件，仅
+    `tools/base.py` 的类注释描述它。
+  - `_REGISTRY` 完整性依赖 `tools/__init__.py` import 全部 8 个 renderer
+    模块；漏 import 由 `test_snapshot_facility.py` 的 fixtures/_REGISTRY 严格
+    相等断言守住（报错形态是「orphan fixtures」）。
+  - T10 九处复数文案随拆包散至五个文件，阶段 8/9B 的找齐清单：
+    `blocks/clamp.py` 2 处、`blocks/result.py` 2 处（`_result_block` 与
+    `_capped_code` 各一）、`blocks/diff.py` 1 处、`renderers/utility.py`
+    2 处、`renderers/web.py` 2 处。
+  - S4 的「头行+截断正文+省略脚注」在拆包后的落点：`blocks/result.py` 持有
+    两份（`_result_block` 与第四份 `_capped_code`，后者为本阶段核实补记），
+    另两份在 execution/subagent 的 `render_merged_result` 与 events.py 流式
+    窗口；阶段 8 在 `blocks/result.py` 合一。
+  - 拆包固定开销 +382 行（import 头与 docstring 重复），后续阶段行数对比以
+    11137 为新基准。
+- 下一阶段：阶段 3（文本原语收敛）。开始前裁决其外观差异对应的决策项；
+  `layout/text.py` 由该阶段创建；5 份截断实现的收敛将改变输出宽度，须在其
+  基线 commit 现场重新生成快照并逐条对应差异。
 
 ### 阶段记录模板
 

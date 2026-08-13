@@ -5,12 +5,9 @@ from io import StringIO
 
 from rich.console import Console
 
+from austere.tui.blocks import _ClampedOutput
 from austere.tui.theme import GLYPHS
-from austere.tui.tool_renderers import (
-    ToolRenderContext,
-    _ClampedOutput,
-    get_renderer,
-)
+from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
 
 

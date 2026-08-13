@@ -11,7 +11,7 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import get_display
-from austere.tui.renderer import (
+from austere.tui.screens import (
     print_run_replay,
 )
 from austere.tui.theme import GLYPHS

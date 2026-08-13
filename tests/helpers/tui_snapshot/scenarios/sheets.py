@@ -11,7 +11,7 @@ import os
 
 from rich.text import Text
 
-from austere.tui import renderer as tui_renderer
+from austere.tui import screens as tui_renderer
 from austere.tui.adapter import _clip_to_width, _tool_count_segments
 from austere.tui.console import get_console
 from austere.tui.events import _background_clause, _shorten_display_path
@@ -22,7 +22,7 @@ from austere.tui.layout import (
     read_only_tally_noun,
     read_only_tally_verb,
 )
-from austere.tui.tool_renderers import _compact_text
+from austere.tui.tools import _compact_text
 from tests.helpers.tui_snapshot.registry import scenario
 
 

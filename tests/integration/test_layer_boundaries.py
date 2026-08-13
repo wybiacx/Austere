@@ -35,13 +35,34 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Every TUI module that consumes app-layer data. The rule is the same for all
 # of them: typed events and view models only — no live runtime, history,
-# provider, or persistence objects.
-_TUI_CONSUMER_MODULES = (
-    "austere/tui/renderer.py",
-    "austere/tui/adapter.py",
-    "austere/tui/events.py",
-    "austere/tui/tool_renderers.py",
+# provider, or persistence objects. Stage 2B split renderer.py into screens/
+# and tool_renderers.py into tools/ + blocks/; the implementation files of
+# those packages are COLLECTED, not enumerated — renderers/ is a directory
+# that grows a file per domain, and a hand-written list would silently skip
+# every new one. Facade `__init__.py`s only re-export (invariant 14) and are
+# excluded; adapter/events stay top-level modules until stage 9D.
+_TUI_CONSUMER_PACKAGES = (
+    "austere/tui/screens",
+    "austere/tui/blocks",
+    "austere/tui/tools",
 )
+
+
+def _tui_consumer_modules() -> tuple[str, ...]:
+    modules = ["austere/tui/adapter.py", "austere/tui/events.py"]
+    for package in _TUI_CONSUMER_PACKAGES:
+        found = sorted((REPO_ROOT / package).rglob("*.py"))
+        implementation = [path for path in found if path.name != "__init__.py"]
+        # A renamed or deleted package must fail HERE: rglob on a missing
+        # directory silently yields nothing, and an empty contribution would
+        # drop a whole package from the scan without a red test.
+        if not implementation:
+            raise AssertionError(f"no implementation files under {package} — package moved?")
+        modules.extend(str(path.relative_to(REPO_ROOT)) for path in implementation)
+    return tuple(modules)
+
+
+_TUI_CONSUMER_MODULES = _tui_consumer_modules()
 
 _FORBIDDEN_TUI_TOKENS = (
     "runtime.",

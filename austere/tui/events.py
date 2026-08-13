@@ -43,7 +43,7 @@ from austere.tui.layout import (
     status_line,
 )
 from austere.tui.theme import GLYPHS
-from austere.tui.tool_renderers import (
+from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
     is_explore_background_spawn,
@@ -687,9 +687,9 @@ def _on_background_task_notified(event: Event) -> None:
     """后台任务退出通知气泡：live 与回放共用（事件由注入方在通知进入模型
     历史后发射，三条投递通道同一 kind）。payload 防御性解析——事件可能来自
     旧库或异构 scope，畸形条目跳过、绝不抛。"""
-    # 函数级导入，与 renderer._print_event_replay 延迟导入 events 对称：
-    # events ↔ renderer 之间不建立任何模块级的环边。
-    from austere.tui.renderer import print_wake_notice
+    # 函数级导入，与 screens.replay._print_event_replay 延迟导入 events 对称：
+    # events ↔ screens 之间不建立任何模块级的环边。
+    from austere.tui.screens import print_wake_notice
 
     get_display().hide()
     _flush_read_only_batch()
@@ -742,7 +742,7 @@ def _on_subagent_task_notified(event: Event) -> None:
                 )
             )
     if not rows:
-        from austere.tui.renderer import print_info
+        from austere.tui.screens import print_info
 
         print_info("background subagent task finished")
         return
@@ -795,7 +795,7 @@ def _on_background_task_killed(event: Event) -> None:
             _print_tool_renderable(line, bullet_style="danger")
             printed = True
     if not printed:
-        from austere.tui.renderer import print_info
+        from austere.tui.screens import print_info
 
         print_info("background task killed by user")
 
@@ -1218,8 +1218,8 @@ def format_subagent_action(action: str) -> str:
     delegated read reads like a read wherever it happens.
 
     Lives here, next to the batch it borrows from, rather than in the renderer
-    registry: the grammar and its path shortening are this module's, and
-    tool_renderers cannot import them back (events depends on it, not the
+    registry: the grammar and its path shortening are this module's, and the
+    tools package cannot import them back (events depends on it, not the
     reverse).
 
     Anything else passes through verbatim — a denial, a node failure, or a call

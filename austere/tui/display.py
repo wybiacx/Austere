@@ -45,8 +45,8 @@ from austere.tui.console import (
     without_output_margin,
 )
 from austere.tui.layout import display_tool_name
-from austere.tui.markdown import CompactMarkdown
-from austere.tui.markdown_stream import (
+from austere.tui.markdown import (
+    CompactMarkdown,
     is_structural_block,
     split_committable_markdown,
     split_markdown_blocks,

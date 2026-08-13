@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_snapshot.registry import Scenario, register
 from tests.helpers.tui_snapshot.scenarios._common import (
     PLAN_DOCUMENT,

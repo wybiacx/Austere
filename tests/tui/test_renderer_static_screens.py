@@ -3,7 +3,7 @@ from __future__ import annotations
 from rich.cells import cell_len
 
 from austere.app.views import StatsView
-from austere.tui.renderer import (
+from austere.tui.screens import (
     print_banner,
     print_help,
     print_info,

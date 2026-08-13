@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from austere.tui.tool_renderers import (
+from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
 )

@@ -4,7 +4,7 @@ from io import StringIO
 
 from austere.tui.console import create_console
 from austere.tui.theme import GLYPHS
-from austere.tui.tool_renderers import (
+from austere.tui.tools import (
     _EXPLORE_RESULT_PREVIEW_LINES,
     ToolRenderContext,
     get_renderer,

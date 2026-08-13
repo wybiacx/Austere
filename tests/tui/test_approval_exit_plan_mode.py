@@ -131,7 +131,7 @@ def test_exit_plan_mode_feedback_drops_held_call_block_without_trace(recording_c
     from rich.text import Text
 
     import austere.tui.events as v2_events
-    from austere.tui.tool_renderers import ToolRenderContext
+    from austere.tui.tools import ToolRenderContext
 
     v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
     v2_adapter._print_approval_decision(
@@ -151,7 +151,7 @@ def test_exit_plan_mode_cancel_flushes_call_head_with_red_bullet(recording_conso
 
     import austere.tui.events as v2_events
     from austere.tui.theme import PALETTE
-    from austere.tui.tool_renderers import ToolRenderContext
+    from austere.tui.tools import ToolRenderContext
 
     v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
     v2_adapter._print_approval_decision(

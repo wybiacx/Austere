@@ -68,7 +68,8 @@ from austere.core.tools.implementations.user_question import (
     AskUserQuestionResult,
     normalize_ask_user_question_arguments,
 )
-from austere.tui import renderer as static_renderer
+from austere.tui import screens as static_renderer
+from austere.tui.blocks import _ClampedCommand
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
@@ -101,7 +102,7 @@ from austere.tui.prompt import (
     create_input_history,
 )
 from austere.tui.theme import GLYPHS, PALETTE
-from austere.tui.tool_renderers import ToolRenderContext, _ClampedCommand, get_renderer
+from austere.tui.tools import ToolRenderContext, get_renderer
 
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _SPINNER_PERIOD = 0.12

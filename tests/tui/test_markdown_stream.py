@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.tui.markdown_stream import split_committable_markdown, split_markdown_blocks
+from austere.tui.markdown import split_committable_markdown, split_markdown_blocks
 
 
 def test_split_commits_complete_paragraph_before_tail():
@@ -122,7 +122,7 @@ def test_split_markdown_blocks_skips_leading_blanks():
 
 
 def test_is_structural_block_classification():
-    from austere.tui.markdown_stream import is_structural_block
+    from austere.tui.markdown import is_structural_block
 
     assert not is_structural_block("Plain paragraph text.\n\n")
     assert not is_structural_block("")

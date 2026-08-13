@@ -185,7 +185,7 @@ def test_background_companion_failure_renders_red_bullet(recording_console):
 def test_explore_streams_progress_live_and_commits_one_merged_block(recording_console):
     from austere.tui.display import get_display
     from austere.tui.theme import PALETTE
-    from austere.tui.tool_renderers import get_renderer
+    from austere.tui.tools import get_renderer
 
     # The subagent's progress lines are a running-time surface: they tail in the
     # live box (whose head carries the summary, so it says what is being
@@ -476,7 +476,7 @@ def test_replayed_user_prompt_cannot_land_above_a_held_spawn(recording_console):
     # TURN_FINISHED lost to a crash) must still commit before the next turn's
     # prompt, not below it.
     from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
-    from austere.tui.renderer import print_run_replay
+    from austere.tui.screens import print_run_replay
 
     spawn = _spawn_events("审查子代理核心", "c761ffdec2f9")[-1]
     print_run_replay(

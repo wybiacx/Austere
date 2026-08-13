@@ -1,0 +1,272 @@
+"""ToolRenderContext、ToolRenderer 基类与钩子契约，及跨域共享的小 helper。
+
+merged-execution 的鸭子类型契约（`render_merged_result` / `execution_ok`）横跨
+`renderers/execution.py`（RunBashRenderer）与 `renderers/subagent.py`
+（ExploreRenderer）两个文件，见 `ToolRenderer.merged_execution` 的注释。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from rich.console import Group, RenderableType
+from rich.text import Text
+
+from austere.tui.blocks import _result_block
+from austere.tui.layout import display_tool_name, key_value_lines, left_ruled
+from austere.tui.theme import GLYPHS
+
+_EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
+
+
+@dataclass
+class ToolRenderContext:
+    """传给每个渲染钩子的统一上下文。"""
+
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    display_arguments: dict[str, Any] = field(default_factory=dict)
+    status: str = ""
+    result_text: str = ""
+    # 审批阶段的只读预览（带真实行号 diff），由 ToolInvocation.preview 透传；
+    # 仅审批渲染用（render_approval_detail），结果/replay 渲染不用它。可能为 None。
+    preview: Any = None
+    # 审批阶段 first-party bash/shell 的实际 OS sandbox 状态；其他工具为 None。
+    execution_sandboxed: bool | None = None
+    # 结果阶段展示 diff：来自 completed 事件 payload 的 display_diff（源自
+    # result.display_diff，已持久化），供 live 与 replay 渲染写后 diff。
+    display_diff: str = ""
+    # 工具特定的 UI 展示载荷（源自 result.display_metadata，已持久化、不进 LLM
+    # 投影）：exit_plan_mode 的获批计划正文（"plan_document"）走这里。
+    display_metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
+        args = payload.get("arguments", {})
+        if not isinstance(args, dict):
+            args = {}
+        display_args = payload.get("display_arguments", {})
+        if not isinstance(display_args, dict):
+            display_args = args
+        display_metadata = payload.get("display_metadata", {})
+        if not isinstance(display_metadata, dict):
+            display_metadata = {}
+        return cls(
+            name=str(payload.get("name", "") or "tool"),
+            arguments=args,
+            display_arguments=display_args,
+            status=str(payload.get("status", "") or ""),
+            result_text=str(payload.get("text", "") or ""),
+            display_diff=str(payload.get("display_diff", "") or ""),
+            display_metadata=display_metadata,
+        )
+
+    @property
+    def arguments_for_display(self) -> dict[str, Any]:
+        return self.display_arguments or self.arguments
+
+
+class ToolRenderer:
+    """所有 renderer 的基类。子类至少覆盖 `name`。"""
+
+    name: str = "generic"
+    quiet_result_on_ok: bool = False
+    # Skip the call block (args preview) in the timeline. Used by tools whose
+    # detail is surfaced elsewhere — e.g. task tools render to the pinned task
+    # panel — but still want a one-line completion marker.
+    suppress_call: bool = False
+    # The completion result re-renders everything the call block carried
+    # (head, target, detail), so a call block still held at completion is
+    # dropped instead of flushed — one merged block, not two near-identical
+    # neighbors. Write tools and merged execution tools set this.
+    result_supersedes_call: bool = False
+    # Long-running tool whose call block is held through the whole run: its
+    # identifier line (live_context_line) lives in the live toolbar while
+    # running and the completion prints one merged block (head · exit +
+    # identifier + output preview). Implies result_supersedes_call. A renderer
+    # that sets this MUST supply `render_merged_result` and `execution_ok` —
+    # the completion handler calls both (RunBashRenderer for bash/shell,
+    # ExploreRenderer for the exploration subagent).
+    merged_execution: bool = False
+    # The live streamed-output window is a running-time surface only: at
+    # completion it is dropped and the renderer's own result block is
+    # committed. Set by tools whose result carries context the raw stream does
+    # not (the background companions' task id and status line).
+    streamed_output_is_live_only: bool = False
+    # Whether the approval detail body gets the left-rule wrap. Shell commands
+    # opt out: a bare highlighted command reads better than a ruled block.
+    approval_detail_ruled: bool = True
+
+    def is_merged_execution(self, ctx: ToolRenderContext) -> bool:
+        """Per-call merged-execution decision; defaults to the class flag.
+
+        Explore splits on run_in_background: a background spawn returns
+        immediately (normal call/result pair), only the sync path holds its
+        block for the single merged completion.
+        """
+        return self.merged_execution
+
+    def label(self, ctx: ToolRenderContext) -> str:
+        return display_tool_name(ctx.name)
+
+    # Visual-line budget for that identifier line, shared by the live box and
+    # the committed block (they must not reflow against each other). Two lines
+    # for a command — its tail carries flags that change what ran. One is enough
+    # for prose the model wrote for itself (the subagent task): the full text
+    # lives in the approval panel and the tool journal.
+    live_context_max_lines: int = 2
+    # Tail budget for the live output box while the call streams, or None for
+    # the shared default. A tool whose progress lines are long and low-density
+    # (the subagent's `→ tool(args)` trail) takes a shorter one so the box does
+    # not dominate the space above the input.
+    live_output_max_lines: int | None = None
+    # Prefix marking one tool call in this tool's live output, or None when its
+    # stream has nothing countable. The live box tallies matching lines into its
+    # head (`N tools`) — renderer-owned like the rest of the box's content, so
+    # another tool's stdout happening to contain the same glyph is never counted.
+    live_tool_call_marker: str | None = None
+
+    def live_context_line(self, ctx: ToolRenderContext) -> str:
+        """Identifier line for the live output box while the call runs.
+
+        Says WHAT is running when the tool name alone does not: the command for
+        execution tools, the task id for the background companions, the task for
+        the exploration subagent. Empty means the live box keeps its bare
+        `<tool> · output` head. The committed block renders the same string, so
+        overriding this and the block's identifier line together keeps the
+        live→committed handoff free of reflow.
+        """
+        args = ctx.arguments
+        return str(args.get("command", "") or args.get("task_id", "") or "")
+
+    def live_head_suffix(self, ctx: ToolRenderContext) -> str:
+        """Extra context for the live box's HEAD line, or empty for a bare name.
+
+        Says WHY the call is running where the identifier line only says what:
+        bash surfaces the model's `explanation`. The committed block's head
+        already carries it, so this keeps the live face from being the only
+        place the reason is missing. Renderer-owned for the same reason
+        `live_context_line` is — the raw output stream does not carry it.
+        """
+        return ""
+
+    def render_call(self, ctx: ToolRenderContext) -> RenderableType:
+        head = Text()
+        head.append(self.label(ctx), style="label.tool")
+
+        body = self._format_args(ctx.arguments_for_display)
+        return Group(head, Text(""), left_ruled(body, rule_style="left_rule.tool"))
+
+    def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
+        ok = ctx.status == "ok" or ctx.status == ""
+        if self.quiet_result_on_ok and ok:
+            return None
+
+        exit_code, body_text = _strip_exit_code(ctx.result_text)
+        if not ok:
+            return _result_block(ctx.name, ctx.status, body_text, kind="error")
+
+        extra = f"exit {exit_code}" if exit_code is not None else ""
+        return _result_block(
+            ctx.name,
+            "ok",
+            body_text,
+            extra=extra,
+            kind="ok",
+        )
+
+    def result_bullet_style(self, ctx: ToolRenderContext) -> str | None:
+        """Style name for a far-left ● bullet on the result head, or None for no
+        bullet. Tools whose result reads as produced output (web_search/fetch)
+        opt in with "success"/"danger" so the transcript matches the bash block.
+        """
+        return None
+
+    def render_denied(self, ctx: ToolRenderContext) -> RenderableType | None:
+        """Custom rendering for a denied/canceled call, or None to keep the
+        generic one-line ``<name> · denied · <reason>``. Opting in gets a red ●
+        head plus the reason under a ⎿ branch (the events layer supplies the
+        bullet)."""
+        return None
+
+    def render_approval_detail(self, ctx: ToolRenderContext) -> RenderableType:
+        if not ctx.arguments:
+            return Text("(no arguments)", style="muted")
+        args = ctx.arguments_for_display
+        pairs = [(key, _preview_value(args[key])) for key in args]
+        return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
+
+    def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
+        return ""
+
+    def render_approval_title(self, ctx: ToolRenderContext) -> RenderableType | None:
+        """Custom approval-panel title renderable (may span lines), or None to
+        use the generic `<ToolName> · <approval_title_suffix>` head."""
+        return None
+
+    def approval_title_bullet_style(self, ctx: ToolRenderContext) -> str | None:
+        """Style for a far-left approval-title bullet, or None for a plain margin."""
+        return None
+
+    # helpers
+
+    def _format_args(self, arguments: dict[str, Any]) -> RenderableType:
+        if not arguments:
+            return Text("(no arguments)", style="muted")
+        pairs = [(key, _preview_value(arguments[key])) for key in arguments]
+        return key_value_lines(pairs)
+
+
+def _tool_head(name: str, extra: str = "") -> Text:
+    head = Text()
+    head.append(display_tool_name(name), style="label.tool")
+    if extra:
+        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append(extra, style="muted")
+    return head
+
+
+def _preview_value(value: Any) -> str:
+    if isinstance(value, str):
+        if "\n" in value or len(value) > 120:
+            return f"<{len(value)} chars>"
+        return value
+    if isinstance(value, (int, float, bool)) or value is None:
+        return repr(value)
+    if isinstance(value, list):
+        return f"<list len={len(value)}>"
+    if isinstance(value, dict):
+        try:
+            return json.dumps(value, ensure_ascii=False)[:120]
+        except Exception:
+            return f"<dict keys={len(value)}>"
+    return str(value)[:120]
+
+
+def _compact_text(value: str, limit: int = 120) -> str:
+    text = " ".join((value or "").split())
+    if len(text) <= limit:
+        return text
+    return f"{text[: max(0, limit - 1)]}..."
+
+
+def _is_error_result(ctx: ToolRenderContext) -> bool:
+    return ctx.status != "ok" or (ctx.result_text or "").lstrip().startswith("Error:")
+
+
+def _safe_error_block(name: str, ctx: ToolRenderContext, *, branch: bool = False) -> RenderableType:
+    status = ctx.status if ctx.status != "ok" else "error"
+    return _result_block(name, status, ctx.result_text, kind="error", branch=branch)
+
+
+def _strip_exit_code(text: str) -> tuple[int | None, str]:
+    lines = (text or "").splitlines()
+    if not lines:
+        return None, text or ""
+    match = _EXIT_CODE_RE.match(lines[-1].strip())
+    if match:
+        return int(match.group(1)), "\n".join(lines[:-1])
+    return None, text

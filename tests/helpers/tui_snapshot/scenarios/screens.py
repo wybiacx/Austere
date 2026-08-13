@@ -1,6 +1,6 @@
 """screens 族 — 静态 slash 屏与单行通知。
 
-全部经 `austere.tui.renderer` 的公开打印函数 + `austere/app/views` 视图模型。
+全部经 `austere.tui.screens` 的公开打印函数 + `austere/app/views` 视图模型。
 时间戳一律固定（TZ 已钉 UTC）。
 """
 
@@ -19,7 +19,7 @@ from austere.app.views import (
     WakeNoticeView,
     WakeTaskRow,
 )
-from austere.tui import renderer
+from austere.tui import screens as renderer
 from tests.helpers.tui_snapshot.harness import FIXED_TIME
 from tests.helpers.tui_snapshot.registry import scenario
 

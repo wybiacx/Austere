@@ -82,14 +82,13 @@ austere/
 │   ├── display.py              # streaming/thinking DisplayManager
 │   ├── events.py               # EventKind dispatch handlers
 │   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Alt+V / Ctrl+V 图片粘贴
-│   ├── layout.py               # left-rule layout primitives
-│   ├── markdown.py              # markdown renderers tuned for terminal transcript
-│   ├── markdown_stream.py      # streaming markdown paragraph commit
-│   ├── markdown_wrap.py        # CJK-aware Rich text wrapping（markdown.py 使用）
+│   ├── blocks/                 # 块语法原语：clamp / diff / lang / result
+│   ├── layout/                 # left-rule layout primitives：rules / counting / naming
+│   ├── markdown/               # markdown 渲染族：document / wrap / stream
 │   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / _build_select_app
-│   ├── renderer.py             # static screens / run replay（只消费 views.py 的 view model）
+│   ├── screens/                # static screens / run replay：banner / listings / replay / notices
 │   ├── theme.py                # Rich theme and palette
-│   └── tool_renderers.py       # tool renderer registry
+│   └── tools/                  # tool renderer registry：base / registry / renderers/<域>
 └── logging.py
 
 tests/                          # 按源码主要边界组织，顶层不放测试

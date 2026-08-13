@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.tui.tool_renderers import (
-    ToolRenderContext,
-    _guess_lang,
-    get_renderer,
-)
+from austere.tui.blocks import _guess_lang
+from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
 
 

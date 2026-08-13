@@ -21,7 +21,7 @@ from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 
-from austere.tui.markdown_wrap import CJKText
+from austere.tui.markdown.wrap import CJKText
 
 
 class CompactParagraph(Paragraph):

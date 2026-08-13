@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text
 
 

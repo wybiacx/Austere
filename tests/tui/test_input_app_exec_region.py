@@ -168,7 +168,7 @@ def test_live_and_committed_command_wrap_identically(recording_console):
     # way — same wrap points, same … truncation — so a narrow terminal or a wide
     # command never reflows on the live→committed handoff.
     from austere.tui.adapter import _clamped_command_lines
-    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+    from austere.tui.tools import ToolRenderContext, get_renderer
 
     recording_console.width = 24
     command = "uv run pytest " + "tests/tui/test_events.py " * 4
@@ -194,7 +194,7 @@ def test_explore_has_no_identifier_line_live_or_committed(recording_console):
     # would simply vanish on the handoff.
     from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
-    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+    from austere.tui.tools import ToolRenderContext, get_renderer
 
     args = {"task": "map every path-validation site in the repo", "task_summary": "摸清路径处理"}
     renderer = get_renderer("explore")
@@ -445,7 +445,7 @@ def test_exec_region_no_double_gap_before_read_batch_after_stream(recording_cons
 
 
 def test_user_echo_marks_blankless_transcript_end(recording_console):
-    from austere.tui.renderer import print_user_message
+    from austere.tui.screens import print_user_message
 
     display = v2_display.get_display()
     display.reset()

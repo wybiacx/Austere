@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.layout import display_tool_name
-from austere.tui.tool_renderers import (
+from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
 )

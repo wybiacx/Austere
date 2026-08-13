@@ -1442,7 +1442,7 @@ The `GitToolset` is workspace-bound: `build_git_provider(workspace=...)` resolve
 the default git root from the runtime workspace. The tools are composed into
 `CompositeToolProvider` via `build_first_party_provider()`. Each tool has its
 own TUI renderer (`GitStatusRenderer` … `GitRefsRenderer` in
-`tui/tool_renderers.py`), all `quiet_result_on_ok`: the call head carries the
+`tui/tools/renderers/git.py`), all `quiet_result_on_ok`: the call head carries the
 distinguishing argument (`git_log` a ref or `from..to` range plus a non-default
 `n=` and `include_body` when set, `git_diff` `--staged` or the range plus
 `--stat` when set, `git_show` the

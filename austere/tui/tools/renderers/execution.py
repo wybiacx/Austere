@@ -1,0 +1,237 @@
+"""execution 域：bash/shell 合并块与后台伴生工具（output/kill）。"""
+
+from __future__ import annotations
+
+from rich.console import Group, RenderableType
+from rich.padding import Padding
+from rich.syntax import Syntax
+from rich.text import Text
+
+from austere.tui.blocks import _ClampedCommand, _ClampedOutput, _result_block
+from austere.tui.layout import branch_ruled
+from austere.tui.theme import GLYPHS, PALETTE
+from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _strip_exit_code, _tool_head
+from austere.tui.tools.registry import register
+
+# Execution (bash/shell) merged-block output preview. Kept short so a long run's
+# transcript stays scannable; the shared _RESULT_PREVIEW_LINES governs other
+# tools' previews and is deliberately left untouched.
+_EXEC_RESULT_PREVIEW_LINES = 4
+
+
+class RunBashRenderer(ToolRenderer):
+    name = "run_bash"
+    approval_detail_ruled = False
+    result_supersedes_call = True
+    merged_execution = True
+    syntax_lang = "bash"
+
+    def render_call(self, ctx):
+        return Group(
+            self.execution_call_head(ctx),
+            Padding(self.execution_command_body(ctx), (0, 0, 0, 2)),
+        )
+
+    def execution_call_head(self, ctx: ToolRenderContext) -> Text:
+        head = Text()
+        head.append(self.label(ctx), style="label.tool")
+        suffix = self.approval_title_suffix(ctx)
+        if suffix:
+            head.append(f" {GLYPHS['label_sep']} ", style="muted")
+            head.append(suffix, style="label.tool")
+        timeout = ctx.arguments.get("timeout")
+        if timeout is not None:
+            head.append(f"  timeout={timeout}s", style="muted")
+        return head
+
+    def execution_command_body(self, ctx: ToolRenderContext) -> RenderableType:
+        # Plain text, not syntax-highlighted: the executed command reads as one
+        # string in the transcript and live tail (only the approval panel
+        # highlights it). Long commands clamp to two lines with a trailing ….
+        return _ClampedCommand(str(ctx.arguments.get("command", "")), max_lines=self.live_context_max_lines)
+
+    def execution_ok(self, ctx: ToolRenderContext) -> bool:
+        """Whether the call reads as a success: the tool ran AND the command
+        exited 0.
+
+        The single source of truth for everything the outcome drives — the head's
+        status word, the ● bullet, the rule colour, and which end of the output
+        the preview folds away. Callers that need only the verdict use this
+        instead of building a head they throw away.
+        """
+        exit_code, _ = _strip_exit_code(ctx.result_text)
+        return ctx.status == "ok" and (exit_code is None or exit_code == 0)
+
+    def execution_result_head(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> tuple[Text, bool]:
+        """Merged-block head: `Bash · <suffix>  timeout=Ns [· note] [· status] · exit N [· Nms]`.
+
+        The status word only shows on failure (danger, never swallowed); a
+        clean run stays silent of it like the rest of the transcript.
+        """
+        exit_code, _ = _strip_exit_code(ctx.result_text)
+        ok = self.execution_ok(ctx)
+        head = self.execution_call_head(ctx)
+        sep = f" {GLYPHS['label_sep']} "
+        if note is not None and note.plain:
+            head.append(sep, style="muted")
+            head.append_text(note)
+        if not ok:
+            status = ctx.status if ctx.status not in ("", "ok") else "error"
+            head.append(sep, style="muted")
+            head.append(status, style="danger")
+        if exit_code is not None:
+            head.append(sep, style="muted")
+            head.append(f"exit {exit_code}", style="muted")
+        if duration_ms is not None:
+            head.append(sep, style="muted")
+            head.append(f"{duration_ms}ms", style="muted")
+        return head, ok
+
+    def render_approval_detail(self, ctx):
+        command = ctx.arguments.get("command")
+        if not isinstance(command, str) or command == "":
+            return Text("missing argument: command", style="danger")
+
+        # 无左竖条的命令用与 markdown 围栏代码块同款的底色块提供边界感。
+        return Syntax(
+            command,
+            self.syntax_lang,
+            theme="ansi_dark",
+            background_color=PALETTE["code_bg"],
+            line_numbers=False,
+            word_wrap=True,
+            padding=(1, 0, 1, 1),
+        )
+
+    def live_head_suffix(self, ctx):
+        # Same string the committed head appends, from the same builder: outside
+        # the approval path `execution_sandboxed` is never populated, so what
+        # reaches the live head is the explanation alone.
+        return self.approval_title_suffix(ctx)
+
+    def approval_title_suffix(self, ctx):
+        parts: list[str] = []
+        explanation = ctx.arguments.get("explanation")
+        if isinstance(explanation, str) and explanation.strip():
+            # Collapse newlines/whitespace so the single-line panel title stays clean.
+            parts.append(" ".join(explanation.split()))
+        if ctx.execution_sandboxed is not None:
+            parts.append("in sandbox" if ctx.execution_sandboxed else "out of sandbox")
+        return f" {GLYPHS['label_sep']} ".join(parts)
+
+    def render_result(self, ctx):
+        return self.render_merged_result(ctx)
+
+    def render_merged_result(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> RenderableType:
+        """One block for the whole call: head (with exit code) + command + output preview.
+
+        The single completion path for execution tools — live (streamed or not)
+        and replay alike. The call block never printed separately, so the
+        command always renders here. A clean run with no output shows just head
+        + command.
+
+        The preview folds away from what matters: a successful run keeps its
+        first lines, a failure keeps its last ones (see `_ClampedOutput`), so a
+        red block always shows the diagnosis instead of a banner.
+        """
+        head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
+        _, body_text = _strip_exit_code(ctx.result_text)
+        glyph_style = "left_rule.tool" if ok else "left_rule.danger"
+        rows: list[RenderableType] = [head, Padding(self.execution_command_body(ctx), (0, 0, 0, 2))]
+        if any(line.strip() for line in (body_text or "").splitlines()):
+            body = _ClampedOutput(
+                body_text,
+                max_lines=_EXEC_RESULT_PREVIEW_LINES,
+                style="body" if ok else "danger",
+                tail=not ok,
+            )
+            rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+        return Group(*rows)
+
+
+class BashAliasRenderer(RunBashRenderer):
+    name = "bash"
+
+
+class ShellRenderer(RunBashRenderer):
+    name = "shell"
+    syntax_lang = "powershell"
+
+
+class _BackgroundTaskCompanionRenderer(ToolRenderer):
+    """bash_output/bash_kill 及 shell 变体:一次调用一个块。
+
+    call 块与结果块都以 task_id 开头,分开渲染纯属重复——call 块被 hold,
+    完成时只落 `<Name> · <task_id>` 头 + 结果体的单块(result_supersedes_call);
+    call 渲染只在降级 flush(denied/crash)时出现,保持一行紧凑。
+
+    bash_output 带 wait 阻塞时会实时推 output delta,但那只是运行期的 live 面:
+    完成时仍落本 renderer 的结果块,因为 task_id 与 status 行不在裸流里。
+    """
+
+    result_supersedes_call = True
+    streamed_output_is_live_only = True
+
+    def _task_id(self, ctx: ToolRenderContext) -> str:
+        return str(ctx.arguments_for_display.get("task_id", "") or "")
+
+    def result_bullet_style(self, ctx):
+        # Far-left ● on the committed head: green on success, red on failure —
+        # the same bash-block signal as the execution tools these companions
+        # read output from / kill.
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+
+    def render_call(self, ctx):
+        return _tool_head(self.name, self._task_id(ctx))
+
+    def render_result(self, ctx):
+        status = ctx.status if ctx.status not in ("", "ok") else "ok"
+        kind = "ok" if status == "ok" else "error"
+        # Keep it short like the execution tail, but from the HEAD: background
+        # task output leads with a `status:` line that must stay visible.
+        return _result_block(
+            ctx.name,
+            status,
+            ctx.result_text,
+            extra=self._task_id(ctx),
+            kind=kind,
+            branch=True,
+            max_lines=_EXEC_RESULT_PREVIEW_LINES,
+        )
+
+
+class BashOutputRenderer(_BackgroundTaskCompanionRenderer):
+    name = "bash_output"
+
+
+class ShellOutputRenderer(_BackgroundTaskCompanionRenderer):
+    name = "shell_output"
+
+
+class BashKillRenderer(_BackgroundTaskCompanionRenderer):
+    name = "bash_kill"
+
+
+class ShellKillRenderer(_BackgroundTaskCompanionRenderer):
+    name = "shell_kill"
+
+
+register(RunBashRenderer())
+register(BashAliasRenderer())
+register(ShellRenderer())
+register(BashOutputRenderer())
+register(ShellOutputRenderer())
+register(BashKillRenderer())
+register(ShellKillRenderer())

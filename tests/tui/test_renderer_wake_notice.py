@@ -3,7 +3,7 @@ from __future__ import annotations
 from rich.cells import cell_len
 
 from austere.app.views import WakeNoticeView, WakeTaskRow
-from austere.tui.renderer import (
+from austere.tui.screens import (
     _wake_style,
     print_wake_notice,
 )

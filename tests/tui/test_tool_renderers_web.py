@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.tui.tool_renderers import (
+from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
 )

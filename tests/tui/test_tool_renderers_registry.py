@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from austere.tui.layout import _TOOL_DISPLAY_NAMES, display_tool_name
-from austere.tui.tool_renderers import (
+from austere.tui.tools import (
     _REGISTRY,
     ToolRenderContext,
     ToolRenderer,
@@ -156,6 +156,6 @@ def test_every_registered_renderer_has_a_display_name():
     # Only real builtin renderers count — other tests register ad-hoc renderers
     # into the shared registry from the test module.
     for name, renderer in _REGISTRY.items():
-        if type(renderer).__module__ != "austere.tui.tool_renderers":
+        if not type(renderer).__module__.startswith("austere.tui.tools."):
             continue
         assert name in _TOOL_DISPLAY_NAMES, f"{name} missing from _TOOL_DISPLAY_NAMES"

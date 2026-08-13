@@ -1,9 +1,7 @@
 from __future__ import annotations
 
+from austere.tui.blocks import _render_review_diff
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.tool_renderers import (
-    _render_review_diff,
-)
 from tests.helpers.tui_tool_renderers import _render_to_text
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
