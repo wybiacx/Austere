@@ -8,7 +8,7 @@ from austere.app.views import (
     build_runs_view,
     build_stats_view,
     build_summary_view,
-    build_task_panel_view,
+    build_task_panel_rows,
     build_tools_view,
 )
 from austere.core.context.eviction import EvictionRecord
@@ -243,9 +243,9 @@ def test_usage_projects_provider_cache_fields():
     assert zero_hit_usage.cache_hit_rate == 0.0
 
 
-def test_build_task_panel_view_projects_run_state_tasks(tmp_path):
+def test_build_task_panel_rows_projects_run_state_tasks(tmp_path):
     runtime = _runtime(tmp_path)
-    assert build_task_panel_view(runtime).rows == ()
+    assert build_task_panel_rows(runtime) == ()
 
     runtime.run.state.data["tasks"] = {
         "seq": 2,
@@ -254,7 +254,7 @@ def test_build_task_panel_view_projects_run_state_tasks(tmp_path):
             "2": {"id": "2", "status": "in_progress", "subject": "B"},
         },
     }
-    rows = build_task_panel_view(runtime).rows
+    rows = build_task_panel_rows(runtime)
     assert [(r.id, r.status, r.subject) for r in rows] == [
         ("1", "completed", "A"),
         ("2", "in_progress", "B"),

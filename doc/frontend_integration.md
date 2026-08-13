@@ -119,7 +119,6 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | `approval_required` | `name`、`arguments`、`reason`、`rule` | 进程内 | 可忽略：审批走交互桥，TUI 不渲染它 |
 | `tool_invocation_started` / `_completed` / `_failed` | `tool_call_id`、`invocation_id`、`status`、`error`、`exit_code`、`duration_ms` | 进程内 | 可忽略：审计用，TUI 不消费 |
 | `tool_invocation_unknown` | `name`、`arguments`、`risk`、`reason` | durable | 必需：崩溃后 journal 中已 started 未完成的调用，必须让用户看见 |
-| `tool_result` | — | — | **无发射点**：保留的枚举占位，勿依赖 |
 
 ### 节点与图
 

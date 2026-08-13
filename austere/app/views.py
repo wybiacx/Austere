@@ -34,7 +34,6 @@ _REPLAY_EVENT_KINDS = {
     EventKind.TOOL_CALL_COMPLETED,
     EventKind.TOOL_DENIED,
     EventKind.APPROVAL_REQUIRED,
-    EventKind.TOOL_RESULT,
     EventKind.TOOL_INVOCATION_STARTED,
     EventKind.TOOL_INVOCATION_COMPLETED,
     EventKind.TOOL_INVOCATION_FAILED,
@@ -88,11 +87,6 @@ class TaskPanelRow:
     id: str
     status: str
     subject: str
-
-
-@dataclass(frozen=True)
-class TaskPanelView:
-    rows: tuple[TaskPanelRow, ...]
 
 
 @dataclass(frozen=True)
@@ -387,10 +381,9 @@ def build_tools_view(runtime: AgentRuntimeV2) -> ToolsView:
     )
 
 
-def build_task_panel_view(runtime: AgentRuntimeV2) -> TaskPanelView:
+def build_task_panel_rows(runtime: AgentRuntimeV2) -> tuple[TaskPanelRow, ...]:
     items = runtime.run.state.data.get("tasks", {}).get("items", {})
-    rows = tuple(TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"]) for task in items.values())
-    return TaskPanelView(rows=rows)
+    return tuple(TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"]) for task in items.values())
 
 
 def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:

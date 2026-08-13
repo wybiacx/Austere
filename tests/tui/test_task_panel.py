@@ -3,7 +3,7 @@ from __future__ import annotations
 from austere.app.session import SessionStatus
 from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
-from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
 from tests.helpers.tui_input_app import _expand_chip
 
@@ -14,7 +14,6 @@ def _status(*, task_panel=()) -> SessionStatus:
         model="",
         reasoning="default",
         mcp_enabled=False,
-        approval_mode=ApprovalMode.MANUAL,
         context_tokens=0,
         context_limit_tokens=0,
         context_overflow_tokens=0,

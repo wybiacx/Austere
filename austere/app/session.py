@@ -43,7 +43,7 @@ from austere.app.views import (
     build_runs_view,
     build_stats_view,
     build_summary_view,
-    build_task_panel_view,
+    build_task_panel_rows,
     build_tools_view,
 )
 from austere.core.persistence import PersistenceError, RunCheckpoint
@@ -95,7 +95,6 @@ class SessionStatus:
     model: str
     reasoning: str
     mcp_enabled: bool
-    approval_mode: ApprovalMode
     context_tokens: int
     context_limit_tokens: int
     context_overflow_tokens: int
@@ -513,7 +512,6 @@ class AgentSession:
             model=self.model,
             reasoning=self.reasoning,
             mcp_enabled=self.mcp_enabled,
-            approval_mode=self.runtime.policy.approval_mode,
             plan_active=self.plan_mode_active(),
             context_tokens=context.context_tokens,
             context_limit_tokens=context.compact_at_tokens,
@@ -570,7 +568,7 @@ class AgentSession:
         return build_rollback_draft(checkpoint, self.runtime.history)
 
     def task_rows(self) -> tuple[TaskPanelRow, ...]:
-        return build_task_panel_view(self.runtime).rows
+        return build_task_panel_rows(self.runtime)
 
     def approval_mode_label(self) -> str:
         return approval_mode_label(self.runtime.policy.approval_mode)

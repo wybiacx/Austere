@@ -10,7 +10,7 @@ import pytest
 
 from austere.app.session import SessionStatus
 from austere.app.views import ShellTaskRow, SubagentPanelRow
-from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import _IDLE_CHIP_TICK_SECONDS, _LIVE_TICK_SECONDS, TerminalAdapter
 from tests.helpers.tui_input_app import _active, _bindings, _ChipNavController, _controller, _press
 
@@ -21,7 +21,6 @@ def _status(**kwargs) -> SessionStatus:
         "model": "deepseek-v4-pro",
         "reasoning": "max",
         "mcp_enabled": False,
-        "approval_mode": ApprovalMode.MANUAL,
         "context_tokens": 0,
         "context_limit_tokens": 0,
         "context_overflow_tokens": 0,

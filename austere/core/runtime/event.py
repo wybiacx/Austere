@@ -18,7 +18,6 @@ class EventKind(StrEnum):
     TOOL_CALL_COMPLETED = "tool_call_completed"
     TOOL_DENIED = "tool_denied"
     APPROVAL_REQUIRED = "approval_required"
-    TOOL_RESULT = "tool_result"
     TOOL_OUTPUT_DELTA = "tool_output_delta"
     POLICY_DECIDED = "policy_decided"
     SAFETY_REVIEWED = "safety_reviewed"

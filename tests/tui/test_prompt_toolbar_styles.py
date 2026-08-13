@@ -21,7 +21,6 @@ def _status(**kwargs) -> SessionStatus:
         "model": "",
         "reasoning": "default",
         "mcp_enabled": False,
-        "approval_mode": ApprovalMode.MANUAL,
         "context_tokens": 0,
         "context_limit_tokens": 0,
         "context_overflow_tokens": 0,
@@ -112,7 +111,7 @@ def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():
     }
     for mode, style in modes.items():
         frontend = TerminalAdapter(PolicySet(approval_mode=mode))
-        frontend.apply_status(_status(model="deepseek-v4-pro", reasoning="max", approval_mode=mode))
+        frontend.apply_status(_status(model="deepseek-v4-pro", reasoning="max"))
         fragments = frontend._bottom_toolbar()
 
         # 2-col inset, then the mode leads in its own color.
