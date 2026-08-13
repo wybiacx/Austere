@@ -154,7 +154,6 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.canceled": f"{PALETTE['warning']} bold",
         "toolbar.status": PALETTE["muted"],
         "toolbar.tool.line": PALETTE["muted"],
-        "toolbar.tool.stderr": f"{PALETTE['warning']}",
         # Horizontal rules bracketing the persistent input box.
         "rule": f"{PALETTE['subtle']} noreverse noinherit",
         # Queued type-ahead lines shown above the input box.

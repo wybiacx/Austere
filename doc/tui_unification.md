@@ -39,7 +39,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | C9 | accent 橙的角色声明为"人类视角"，但被用作 hash 摘要的数据高亮 | `theme.py:4` / `tool_renderers.py:935` |
 | C10 | `summary` 标签渲染为 `warning`（琥珀），语义上不是警告 | `renderer.py:111,244` |
 | C11 | markdown 主题被压平但压漏：`em`/`link`/`h1..h6` 被设为 default/bold，`s`、`kbd`、`list`、`h7` 保留 rich 默认（含 bright_yellow、cyan）；实测 `*斜体*` 与正文无差异、H1 与 H6 完全相同 | `theme.py:79-98`，实际渲染验证 |
-| C12 | 死样式：`toolbar.tool.stderr`（零引用，且其断言的 stderr 着色约定被渲染层明确否定）、`selected`、`approval.hint`、`label.compact`、`code`、`markdown.item.number` | `prompt.py:124,157` / `theme.py:50,56,78,87` / `events.py:1607-1611` |
+| C12 | 死样式：`toolbar.tool.stderr`（零引用，且其断言的 stderr 着色约定被渲染层明确否定）、`selected`、`approval.hint`、`label.compact`、`code`、`markdown.item.number`。（阶段 2 核实更正：`selected` 与 `markdown.item.number` 有库侧消费者——prompt_toolkit 选区高亮与 rich 有序列表编号——非死样式，不删；见阶段 2 记录） | `prompt.py:124,157` / `theme.py:50,56,78,87` / `events.py:1607-1611` |
 
 ### 文本与字形
 
@@ -328,7 +328,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 
 | 编号 | 决策 | 阻塞阶段 | 状态 |
 |---|---|---|---|
-| D1 | live tail 中 stderr 是否着色（删 `toolbar.tool.stderr`，还是恢复渲染层的区分） | 2 / 5 | 待裁决 |
+| D1 | live tail 中 stderr 是否着色（删 `toolbar.tool.stderr`，还是恢复渲染层的区分） | 2 / 5 | 已裁决（2026-08-13）：删除 key，stderr 不单独着色，认可渲染层统一渲染现状；阶段 5 不再回访 |
 | D2 | markdown 标题 h1–h6 是否恢复层级差异 | 6 | 待裁决 |
 | D3 | `*斜体*` 与链接是否恢复可辨识样式 | 6 | 待裁决 |
 | D4 | live region 字形规则：全 ASCII，还是全 Unicode 并放弃 `_TASK_PANEL_GLYPHS` 的理由 | 7 | 待裁决 |
@@ -370,7 +370,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 |---:|---|---|---|---|
 | 0 | 问题盘点、目标分层、设计不变量与本台账 | 设施 | 已完成 | 问题条目、目标结构、不变量和记录模板明确 |
 | 1 | 渲染快照基线设施：覆盖 transcript 块、slash 屏、审批面板、live region、markdown 的固定场景集 | 设施 | 已完成 | 场景集可复现生成快照，全套与 Ruff 通过 |
-| 2 | 死代码与死样式清零（C12、T9 的零消费者部分） | 纯重构 | 待开始 | 快照零差异；清单内符号全仓零引用 |
+| 2 | 死代码与死样式清零（C12、T9 的零消费者部分） | 纯重构 | 已完成 | 快照零差异；清单内符号全仓零引用 |
 | 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 待开始 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
 | 3 | 文本原语收敛：截断、省略号、时长、分隔符（T1–T4），并为 locale 分支预留形参 | 外观变更 | 待开始 | 5 份截断→1 份、4 种时长→单一策略；格式化器签名可接 locale；差异逐条对应 |
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 待开始 | 快照零差异；两套样式表无同名不同义 key |
@@ -594,6 +594,98 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   快照；C12/T9 清单内符号删除后要求快照零差异。注意 `_stream_status_text` 目前
   被 `sheets/duration-formats` 对照表引用——若阶段 2 按 T9 删除它，该对照表行
   属于「设施随删除同步调整」，须在阶段 2 记录中显式登记而不是留下失效引用。
+
+### 阶段 2：死代码与死样式清零
+
+- 日期：2026-08-13。
+- 状态：已完成。
+- 类别：纯重构。
+- 范围：删除 C12/T9 清单中经复核确为生产零消费者的符号：4 个样式 key
+  （`toolbar.tool.stderr`、`approval.hint`、`label.compact`、`code`，含级联孤儿
+  `PALETTE["code_fg"]`）、`layout.microlabel()`、`display._stream_status_text()`、
+  `_DEFAULT_STATUS["mode"]`（连同 `apply_status` 的写入行）。明确不做：不动
+  `selected` 与 `markdown.item.number`（计划期核实为盘点误判，见「已处理问题」）；
+  不改 `_tool_output_line_text` 的 `stream` 死形参签名（不在 C12/T9 清单）；不清
+  T4 的 `label_sep` 字面量等其他盘点项；不动 `tests/tui/conftest.py`；不删 app 层
+  `SessionStatus.mode` 协议字段（TUI 范围外）。
+- 执行基线：提交 `96194816`，分支 `feat/sub_agent`，开始时工作区干净。涉及源文件
+  （行）：`theme.py` 122、`prompt.py` 767、`layout.py` 360、`display.py` 579、
+  `adapter.py` 2110。快照基线在同一 commit 现场生成
+  （`uv run python -m tests.helpers.tui_snapshot --out DIR`，153 场景 303 产物）。
+  pytest items：`tests/tui` 695，全仓 2567。
+- 依赖决策：D1，2026-08-13 裁决为删除 `toolbar.tool.stderr`——认可渲染层现状
+  （`events._tool_output_line_text` 的注释明确 stdout/stderr 统一渲染、不区分
+  颜色），阶段 5 不再回访 stderr 着色。
+- 修改文件：修改 5 个产品源文件（全部为删除）：`theme.py` 122→118（三个样式 key
+  与 `code_fg`）、`prompt.py` 767→766（`toolbar.tool.stderr`）、`layout.py`
+  360→343（`microlabel()`）、`display.py` 579→568（`_stream_status_text()` 及随之
+  孤儿的 `rich.text.Text` import）、`adapter.py` 2110→2108（`"mode"` 默认条目与
+  写入行）；修改 2 个测试/设施文件：`tests/tui/test_display.py`（摘死断言并改名，
+  见「测试变更」）、`tests/helpers/tui_snapshot/scenarios/sheets.py`（duration 表
+  摘行）；修改本台账（C12 更正注、D1 裁决、阶段表状态、本记录）。无新增、无删除
+  文件、无移动。`austere/tui/` 10790→10755 行。
+- 消除的问题条目：
+  - C12 部分消除后关闭：清单 6 个 key 中 4 个确认零引用并删除；其余 2 个
+    （`selected`、`markdown.item.number`）核实为误判、非死样式，不删除，已在盘点
+    表 C12 行追加更正注。
+  - T9 全部消除：`microlabel()`（全仓零调用，其 docstring 中「禁止 UPPERCASE」
+    规则的唯一代码内表述随之消失，该规则由本台账 T5 行引述在案）；
+    `_stream_status_text()`（被 `adapter._execution_row` 取代的 Rich 版旧实现）；
+    `_DEFAULT_STATUS["mode"]`（全仓零读取点，`test_prompt_toolbar_styles.py` 反向
+    断言其不渲染，删除后仍绿）。
+- 建立的不变量：无新增设计不变量。删除符号的零引用由逐符号 `git grep` 复核与
+  ruff F401 守住（一次性验证，非常驻检查）。
+- 快照结果：纯重构，零差异。三点比对：基线 commit 生成快照 A → 仅设施同步
+  （sheets.py 摘行）后生成 A' → 产品删除后生成 B（均 153 场景 303 产物）。
+  `diff -r A' B` 严格零差异，是产品删除渲染中性的直接证明；`diff -r A B` 仅
+  `sheets/duration-formats.{txt,ansi}` 各少一行 `stream text`，即阶段 1 记录预告、
+  本阶段显式登记的「设施随删除同步调整」，非验收违例。
+- 文件规模：本阶段只删不增；最大涉及文件 `adapter.py` 2108 行为既有超阈值文件
+  （本阶段 −2 行，其分解属阶段 9D 既定范围）；无已拆分文件回长。
+- 测试变更：`tests/tui/test_display.py` 的
+  `test_stream_status_does_not_include_raw_markdown_body` 摘除对已删
+  `_stream_status_text` 的 4 行断言，保留 feed_markdown 缓冲与 hide 冲刷的活断言，
+  改名 `test_feed_markdown_holds_incomplete_block_until_hide` 以反映剩余行为；
+  import 块同步删除该符号。无测试删除，收集数不变。设施同步：sheets.py
+  `duration-formats` 表摘除 `_stream_status_text` 两行与孤儿 import
+  `tui_display`，「四种时长格式」注释改为三种并注明第四种随本阶段消失；
+  `sheet:duration` 覆盖守恒场景保留在位。
+- 验证：`uv run pytest tests/tui` → 692 passed, 3 skipped；`uv run pytest` →
+  2564 passed, 3 skipped；`uv run ruff check .` → All checks passed；
+  `uv run ruff format --check .` → 554 files already formatted。收集数不变
+  （`tests/tui` 695、全仓 2567）。逐符号 `git grep` 复核：全部删除符号在
+  `austere/` 与 `tests/` 零代码引用（`_stream_status_text` 仅剩 sheets.py 注释里
+  的删除缘由说明文字）。
+- 边界检查：`git diff` 仅 5 个 `austere/tui/` 源文件（纯删除）、2 个测试/设施
+  文件与本台账；core/app 零改动。/tmp 快照产物已删除，无临时脚本。
+- 已处理问题：
+  - 盘点 C12 两项在计划期核实中被推翻：`selected` 是 prompt_toolkit 内建样式
+    class（`styles/defaults.py` 定义默认 `reverse`；`HighlightSelectionProcessor`
+    由 `BufferControl` 默认注入并发出 `class:selected`，本仓 `input_app.py` 的裸
+    `BufferControl` 正在消费），删除会让输入框选区从 accent 橙退成终端反色并使
+    `test_prompt_toolbar_styles.py` KeyError；`markdown.item.number` 被 rich 有序
+    列表编号消费（本仓 `CompactListItem` 只覆写 `render_bullet`，`render_number`
+    继承 rich 并 `get_style("markdown.item.number")`），删除会使编号回落 rich 默认
+    cyan 并产生快照 diff。两者根因相同：阶段 0 的死样式判定脚本只扫了本仓，未覆盖
+    库侧消费。
+  - 删 `_stream_status_text` 后 `display.py` 顶部 `rich.text.Text` import 孤儿化，
+    ruff F401 抓出，一并删除并复跑快照比对（仍零差异）。
+  - C12 行号笔误（`label.compact` 实为 theme.py:50、`code` 实为 :56，盘点写 78）
+    不影响符号定位，未改盘点原文。
+- 偏差：无——按批准计划执行，含计划中预告的级联删除（`code_fg`）与设施同步。
+- 遗留风险：
+  - 死样式判定必须同时扫库侧消费：prompt_toolkit 内建 class 名单
+    （`styles/defaults.py`）与 rich 包内 `get_style("...")` 调用点。阶段 4（token
+    重建）与阶段 5（色板归一）处理样式 key 时必须复用这条判据，否则会重蹈
+    `selected` / `markdown.item.number` 的误判。
+  - `events._tool_output_line_text` 仍接收 `stream` 死形参（调用点传入后即被
+    丢弃）；D1 裁决后它彻底失义，但签名清理不在 C12/T9 清单内，留给阶段 9
+    （事件流收敛）顺路处理。
+  - 「禁止 UPPERCASE」设计规则的代码内表述已随 `microlabel` 消失，现仅存于本台账
+    T5 行；阶段 3 裁决大小写约定时以台账为准。
+- 下一阶段：阶段 2B（无状态层物理分解）。开始前在其基线 commit 现场生成快照；
+  按「移动类阶段」附加要求准备 facade 再导出的可用性验证，若移动测试文件则按
+  `doc/test_suite_migration.md` 记录 node ID 守恒。
 
 ### 阶段记录模板
 

@@ -38,8 +38,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from rich.text import Text
-
 from austere.tui.console import (
     OUTPUT_MARGIN_COLUMNS,
     OutputMargin,
@@ -526,15 +524,6 @@ class DisplayManager:
 def _choose_stream_status_word(current: str | None = None) -> str:
     choices = [word for word in _STREAM_STATUS_WORDS if word != current]
     return random.choice(choices or list(_STREAM_STATUS_WORDS))
-
-
-def _stream_status_text(label: str, elapsed: float) -> Text:
-    text = Text(label, style="thinking")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
-    text.append(f"{elapsed:0.1f}s", style="muted")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
-    text.append("Esc stop", style="muted")
-    return text
 
 
 _display: DisplayManager | None = None

@@ -13,7 +13,6 @@ from austere.tui.display import (
     _TOOL_TAIL_LINES,
     DisplayManager,
     _choose_stream_status_word,
-    _stream_status_text,
     get_display,
 )
 from austere.tui.theme import GLYPHS
@@ -266,15 +265,11 @@ def test_turn_boundary_reset_carries_a_blank_less_marker_tail(recording_console)
     assert display_module.get_display().owes_transcript_gap()
 
 
-def test_stream_status_does_not_include_raw_markdown_body(recording_console):
+def test_feed_markdown_holds_incomplete_block_until_hide(recording_console):
     dm = DisplayManager()
     text = "# Title\n\n- item\n\nend"
     dm.feed_markdown(text)
 
-    status = _stream_status_text("composing", 1.2)
-    assert "composing" in status.plain
-    assert "1.2s" in status.plain
-    assert "chars" not in status.plain
     assert dm._md_buffer == "- item\n\nend"
     dm.hide()
     out = recording_console.export_text()

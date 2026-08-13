@@ -21,7 +21,6 @@ PALETTE = {
     # Approval-mode chips (see prompt.py toolbar.mode.*): auto_edits takes a
     # cool hue so it never reads as the warm safe/danger anchors.
     "mode_auto_edits": "#6fa89e",  # teal — auto edits, safety-reviewed commands
-    "code_fg": "#dcd8cc",
     "code_bg": "#1c1a18",
     "inline_code": "#a6cce0",
 }
@@ -47,13 +46,11 @@ ATELIER_THEME = Theme(
         "rule": PALETTE["subtle"],
         "label": f"{PALETTE['muted']}",
         "label.tool": f"{PALETTE['tool']}",
-        "label.compact": f"{PALETTE['muted']} italic",
         "left_rule": PALETTE["subtle"],
         "left_rule.tool": PALETTE["tool"],
         "left_rule.accent": PALETTE["accent"],
         "left_rule.warning": PALETTE["warning"],
         "left_rule.danger": PALETTE["danger"],
-        "code": f"{PALETTE['code_fg']}",
         # diff: 增删行用低饱和背景；行内真正变化的片段再用更亮背景强调。
         "diff.add": "default on #003806",
         "diff.add.gutter": f"{PALETTE['muted']} on #003806",
@@ -75,7 +72,6 @@ ATELIER_THEME = Theme(
         "approval.head": f"{PALETTE['tool']} bold",
         "approval.key": PALETTE["muted"],
         "approval.value": "bold",
-        "approval.hint": "default",
         "markdown.h1": "bold",
         "markdown.h2": "bold",
         "markdown.h3": "bold",

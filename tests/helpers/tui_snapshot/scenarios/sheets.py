@@ -11,7 +11,6 @@ import os
 
 from rich.text import Text
 
-from austere.tui import display as tui_display
 from austere.tui import renderer as tui_renderer
 from austere.tui.adapter import _clip_to_width, _tool_count_segments
 from austere.tui.console import get_console
@@ -65,12 +64,11 @@ def _duration_formats():
         _line(f"format_elapsed({seconds}) -> {format_elapsed(seconds)}")
     for ms in (999, 9999, 10000, 12345):
         _line(f"_format_duration_ms({ms}) -> {tui_renderer._format_duration_ms(ms)}")
-    # 四种并存的时长格式并排（T3 现状证据）：
+    # 三种并存的时长格式并排（T3 现状证据；第四种 `_stream_status_text` 的
+    # `1.2s` 格式已随阶段 2 死代码删除消失）：
     _line(f"turn marker  87000ms -> {format_elapsed(87.0)}")
     _line("tool block   1234ms  -> 1234ms")
     _line(f"stats        12345ms -> {tui_renderer._format_duration_ms(12345)}")
-    status = tui_display._stream_status_text("drafting", 1.23)
-    _line(f"stream text  1.23s   -> {status.plain}")
 
 
 @scenario("display-tool-name", "sheets", covers=("sheet:naming",))

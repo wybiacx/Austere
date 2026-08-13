@@ -119,7 +119,6 @@ _KILL_CONFIRM_HINT = " · press x again to kill"
 _PANEL_KEYS_HINT = "↑↓ select · x kill · ←→ switch · esc close"
 
 _DEFAULT_STATUS: dict[str, object] = {
-    "mode": "react-v2",
     "model": "",
     "reasoning": "default",
     "mcp": False,
@@ -806,7 +805,6 @@ class TerminalAdapter:
     def apply_status(self, status: SessionStatus) -> None:
         self._status.update(
             {
-                "mode": status.mode,
                 "model": status.model,
                 "reasoning": status.reasoning,
                 "mcp": status.mcp_enabled,

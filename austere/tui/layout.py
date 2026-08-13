@@ -269,23 +269,6 @@ class BranchRuled:
             yield Segment.line()
 
 
-def microlabel(
-    label: str,
-    *,
-    style: str = "label",
-    suffix: str = "",
-) -> Text:
-    """小写微标签，例：`read_file` / `compact · summarizing`。
-
-    主题 design rule：禁止 UPPERCASE 大喊。
-    """
-    text = Text(label, style=style)
-    if suffix:
-        text.append(f" {GLYPHS['label_sep']} ", style="muted")
-        text.append(suffix, style=style)
-    return text
-
-
 def section_rule(label: str = "") -> RenderableType:
     """灰色细横线作为段落分隔。可选左上角标签。"""
     if not label:
