@@ -137,6 +137,7 @@ def test_exit_plan_mode_feedback_drops_held_call_block_without_trace(recording_c
     v2_adapter._print_approval_decision(
         _invocation(EXIT_PLAN_MODE_TOOL, {}),
         Text(),
+        panel_bullet_style=None,
         approved=False,
         revising=True,
         panel_in_scrollback=True,
@@ -157,6 +158,7 @@ def test_exit_plan_mode_cancel_flushes_call_head_with_red_bullet(recording_conso
     v2_adapter._print_approval_decision(
         _invocation(EXIT_PLAN_MODE_TOOL, {}),
         Text(),
+        panel_bullet_style=None,
         approved=False,
         revising=False,
         panel_in_scrollback=True,

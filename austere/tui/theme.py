@@ -156,10 +156,19 @@ GLYPHS = {
     "response_prefix": "●",
     "label_sep": "·",
     "ellipsis": "…",
-    "spinner": "dots",
+    # Live-region spinner 的动画帧（adapter 的执行行自绘轮转）——帧序列的
+    # 唯一定义点。
+    "spinner_frames": "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏",
     "done": "✓",
     "canceled": "✕",
-    # Turn marker for a turn that ended with background work still running:
-    # neither finished (✓) nor aborted (✕).
+    # 「进行中」双消费点：turn 尾标（结束时后台工作未竟，非 ✓ 非 ✕）与
+    # 任务面板的 in_progress 行（D4 已裁决 live region 全 Unicode，面板并轨
+    # transcript 的 turn-marker 词汇）。
     "running": "◐",
+    # 任务/步骤未开始（任务面板 pending 行、wizard 提交清单未答项）。
+    "pending": "○",
+    # wizard 进度点（T7 已裁决换字形对）：当前题实心、其余空心——●
+    # 归还 transcript 块头单义。
+    "wizard_step_current": "◆",
+    "wizard_step": "◇",
 }

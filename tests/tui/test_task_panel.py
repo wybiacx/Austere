@@ -5,6 +5,7 @@ from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.theme import GLYPHS
 from tests.helpers.tui_input_app import _expand_chip
 
 
@@ -99,9 +100,9 @@ def test_exec_region_renders_pinned_task_panel_when_idle():
     text = "".join(fragment for _style, fragment in frontend._exec_region())
     assert "Alpha" in text
     assert "Beta" in text
-    # Fixed-width ASCII markers stay aligned on legacy Windows PowerShell.
-    assert "[x]" in text  # Alpha completed
-    assert "[>]" in text  # Beta in_progress
+    # D4 已裁决：面板与 transcript 共用 turn-marker 词汇（全 Unicode）。
+    assert GLYPHS["done"] in text  # Alpha completed
+    assert GLYPHS["running"] in text  # Beta in_progress
     assert "tasks" not in text
 
 
@@ -110,7 +111,19 @@ def test_exec_region_empty_without_tasks():
     assert frontend._exec_region() == []
 
 
-def test_task_panel_uses_fixed_width_markers_and_completed_strike_style():
+def test_task_panel_glyphs_share_the_turn_marker_vocabulary():
+    # D4 守卫：面板三态字形恒等于 GLYPHS 的 done/running/pending——live region
+    # 与 transcript 一套词汇，不再有面板私有的 ASCII 标记。
+    from austere.tui.adapter import _TASK_PANEL_GLYPHS
+
+    assert {status: glyph for status, (_style, glyph) in _TASK_PANEL_GLYPHS.items()} == {
+        "completed": GLYPHS["done"],
+        "in_progress": GLYPHS["running"],
+        "pending": GLYPHS["pending"],
+    }
+
+
+def test_task_panel_uses_glyph_markers_and_completed_strike_style():
     frontend = TerminalAdapter(PolicySet())
     frontend.apply_status(
         _status(
@@ -123,7 +136,11 @@ def test_task_panel_uses_fixed_width_markers_and_completed_strike_style():
     )
 
     rows = frontend._task_panel_rows()
-    assert [row[1][1] for row in rows] == ["[x] ", "[>] ", "[ ] "]
+    assert [row[1][1] for row in rows] == [
+        f"{GLYPHS['done']} ",
+        f"{GLYPHS['running']} ",
+        f"{GLYPHS['pending']} ",
+    ]
     assert "strike" in rows[0][2][0]
     assert all("strike" not in row[2][0] for row in rows[1:])
 

@@ -422,7 +422,8 @@ def _build_question_wizard_app(
         plain = "  "
         for i in range(total):
             active = st["q"] == i
-            dot = "●" if active else "○"
+            # T7 已裁决：进度点用 wizard 专用字形对，● 归还 transcript 块头。
+            dot = GLYPHS["wizard_step_current"] if active else GLYPHS["wizard_step"]
             frags.append(("class:wizard.active" if active else "class:wizard.item", dot))
             frags.append(("class:wizard.item", " "))
             plain += dot + " "
@@ -440,14 +441,14 @@ def _build_question_wizard_app(
     def get_fragments() -> AnyFormattedText:
         # A rule brackets the top of the live region (indented 2 cols each side),
         # with the progress row directly beneath it — no blank line between.
-        dashes = "─" * max(0, _width() - 4)
+        dashes = GLYPHS["section_rule"] * max(0, _width() - 4)
         frags: list[tuple[str, str]] = [("class:rule", f"  {dashes}\n")]
         frags.extend(_progress_row())
         if st["q"] == submit_step:
             frags.append(("class:wizard.title", "  确认提交\n\n"))
             for i, question in enumerate(questions):
                 done = answered(i)
-                prefix = f"  {'✓' if done else '○'} {i + 1}. "
+                prefix = f"  {GLYPHS['done'] if done else GLYPHS['pending']} {i + 1}. "
                 title = _clamp_visual_lines(
                     question["title"] or "answer question",
                     width=max(1, _width() - get_cwidth(prefix) - 2),

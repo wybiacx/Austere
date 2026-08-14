@@ -16,6 +16,7 @@ from prompt_toolkit.output.base import Size
 from austere.tui.prompt import (
     _build_question_wizard_app,
 )
+from austere.tui.theme import GLYPHS
 
 # ── ask_user_question live wizard ────────────────────────────────────────────
 
@@ -85,7 +86,9 @@ def test_wizard_renders_rule_progress_title_and_neutral_styles():
     styles = {style for style, _text in fragments}
     # Progress dots + count on the left, the Submit affordance on the right, the
     # free-text row, and question switching are all present.
-    assert "●" in text and "○" in text
+    # T7 守卫：进度点用 wizard 专用字形对，● 不再出现在 wizard 里（块头单义）。
+    assert GLYPHS["wizard_step_current"] in text and GLYPHS["wizard_step"] in text
+    assert "●" not in text
     assert "1/2" in text
     assert "Risk?" in text
     assert "输入你的看法" in text

@@ -24,12 +24,7 @@ from rich.text import Text
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
-from austere.tui.console import (
-    OUTPUT_MARGIN_COLUMNS,
-    OutputMargin,
-    get_console,
-    without_output_margin,
-)
+from austere.tui.console import get_console
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
     ELLIPSIS,
@@ -1040,12 +1035,11 @@ def print_turn_finished(
         line.append(LABEL_SEP, style="muted")
         line.append(background, style="muted")
     console = get_console()
-    with without_output_margin(console):
-        console.print(line)
-        if trailing_blank:
-            console.print()
-        else:
-            get_display().note_transcript_text()
+    console.print(line, margin=False)
+    if trailing_blank:
+        console.print()
+    else:
+        get_display().note_transcript_text()
 
 
 def _on_turn_finished(event: Event) -> None:
@@ -1653,15 +1647,7 @@ def _print_tool_renderable(renderable: RenderableType, *, bullet_style: str | No
     if bullet_style is not None:
         # A ● bullet in the far-left gutter of the first line (the head): green
         # on a successful command, red on a failure — a scannable exit signal.
-        with without_output_margin(console):
-            console.print(
-                OutputMargin(
-                    renderable,
-                    OUTPUT_MARGIN_COLUMNS,
-                    marker=GLYPHS["response_prefix"],
-                    marker_style=bullet_style,
-                )
-            )
+        console.print(renderable, marker=GLYPHS["response_prefix"], marker_style=bullet_style)
         return
     console.print(renderable)
 

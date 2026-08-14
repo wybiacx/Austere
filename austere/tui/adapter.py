@@ -71,7 +71,7 @@ from austere.core.tools.implementations.user_question import (
 )
 from austere.tui import screens as static_renderer
 from austere.tui.blocks import _ClampedCommand
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, AustereConsole, get_console
 from austere.tui.controls import PROMPT_STYLE
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
@@ -108,7 +108,7 @@ from austere.tui.prompt import (
 from austere.tui.theme import GLYPHS, PALETTE
 from austere.tui.tools import ToolRenderContext, get_renderer
 
-_SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+_SPINNER_FRAMES = GLYPHS["spinner_frames"]
 _SPINNER_PERIOD = 0.12
 # Live-region repaint cadence. The fast rate drives everything that animates
 # between frames; the slow one only has to notice a background chip's count
@@ -139,18 +139,17 @@ _TASK_PANEL_INDENT = "  "
 # the command through the SAME _ClampedCommand at (console width − this), so the
 # live and committed command wrap/truncate identically (no reflow on handoff).
 _COMMITTED_COMMAND_INSET = 6
-# Keep these markers ASCII-only. PowerShell's legacy Win32 output can render
-# checkbox/block glyphs through a fallback font whose cell width disagrees with
-# prompt_toolkit, making the pinned panel drift or leave redraw artifacts. The
-# rule is about blast radius, not about the glyphs themselves: these feed
-# `_exec_region`, a MULTI-ROW live region where one mis-measured cell corrupts
-# the incremental diff across rows. The single fixed-height status row below is
-# redrawn wholesale every keystroke, so it can afford box-drawing glyphs.
+# 任务面板与 transcript 共用 turn-marker 词汇（D4 已裁决 live region 全
+# Unicode：同一多行区域早已在跑 ●/⎿/›/盲文 spinner，原 ASCII-only 规则事实
+# 已死）——✓ 完成、◐ 进行中、○ 未开始，字形一律取自 GLYPHS。
 _TASK_PANEL_GLYPHS = {
-    "completed": ("class:toolbar.done", "[x]"),
-    "in_progress": ("class:toolbar.running", "[>]"),
-    "pending": ("class:toolbar.status", "[ ]"),
+    "completed": ("class:toolbar.done", GLYPHS["done"]),
+    "in_progress": ("class:toolbar.running", GLYPHS["running"]),
+    "pending": ("class:toolbar.status", GLYPHS["pending"]),
 }
+# 三个状态字形同宽（1 cell）才能让主体列对齐；取 max 让换 token 时对不齐
+# 立刻可见（宽度不一时最宽者决定主体列）。
+_TASK_PANEL_GLYPH_CELLS = max(cell_len(glyph) for _, glyph in _TASK_PANEL_GLYPHS.values())
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 # Symmetric with the 2-column left inset the status row opens with.
 _CONTEXT_STATUS_RIGHT_PADDING = 2
@@ -486,25 +485,20 @@ class TerminalAdapter:
                 characters=GLYPHS["section_rule"],
             )
             panel = Group(top_rule, title, Text(), detail)
-        title_bullet_style = renderer.approval_title_bullet_style(ctx)
-        if title_bullet_style is not None:
-            panel = OutputMargin(
-                panel,
-                OUTPUT_MARGIN_COLUMNS,
-                marker=GLYPHS["response_prefix"],
-                marker_style=title_bullet_style,
-            )
+        # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
+        # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
+        panel_bullet_style = renderer.approval_title_bullet_style(ctx)
         # The panel is transient interaction context: it lives in the dynamic
         # region with the menu and is erased with it. Scrollback gets only the
         # decision record. Fallback to the scrollback print when there is no
         # dynamic region (non-tty) or the content is taller than the viewport
         # (review needs terminal scrollback then).
-        header = _approval_panel_header(panel)
+        header = _approval_panel_header(panel, panel_bullet_style)
         panel_in_scrollback = header is None
         if panel_in_scrollback:
             console = get_console()
             console.print()
-            console.print(panel)
+            _print_approval_panel(console, panel, panel_bullet_style)
             console.print()
 
         # With the panel in the dynamic header the menu needs no title of its
@@ -536,6 +530,7 @@ class TerminalAdapter:
         _print_approval_decision(
             invocation,
             panel,
+            panel_bullet_style=panel_bullet_style,
             approved=choice == "approve",
             revising=choice == "feedback",
             panel_in_scrollback=panel_in_scrollback,
@@ -1419,14 +1414,14 @@ class TerminalAdapter:
                     continue
                 visible.append(row)
             visible = visible[:max_rows]
-        # margin + indent + "[x] " — where a subject starts, so it clips against
+        # margin + indent + "✓ " — where a subject starts, so it clips against
         # what is actually left of the line (the subject is model-authored and
         # uncapped, and this region does not wrap).
-        subject_indent = OUTPUT_MARGIN_COLUMNS + len(_TASK_PANEL_INDENT) + 4
+        subject_indent = OUTPUT_MARGIN_COLUMNS + len(_TASK_PANEL_INDENT) + _TASK_PANEL_GLYPH_CELLS + 1
         subject_room = max(1, get_console().width - subject_indent)
         rows: list[list[tuple[str, str]]] = []
         for row in visible:
-            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "[ ]"))
+            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", GLYPHS["pending"]))
             if row.status == "in_progress":
                 subject_style = "class:toolbar.value"
             elif row.status == "completed":
@@ -1836,7 +1831,15 @@ _APPROVAL_MENU_OVERHEAD_ROWS = 12
 _APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file", EXIT_PLAN_MODE_TOOL})
 
 
-def _approval_panel_header(panel: RenderableType) -> AnyFormattedText | None:
+def _print_approval_panel(console: AustereConsole, panel: RenderableType, bullet_style: str | None) -> None:
+    """Print the approval panel with its ● title bullet in the margin gutter."""
+    if bullet_style is not None:
+        console.print(panel, marker=GLYPHS["response_prefix"], marker_style=bullet_style)
+    else:
+        console.print(panel)
+
+
+def _approval_panel_header(panel: RenderableType, bullet_style: str | None) -> AnyFormattedText | None:
     """Render the approval panel for the dynamic select region.
 
     Returns None when there is no dynamic region (non-tty) or the panel does
@@ -1847,7 +1850,7 @@ def _approval_panel_header(panel: RenderableType) -> AnyFormattedText | None:
         return None
     console = get_console()
     with console.capture() as capture:
-        console.print(panel)
+        _print_approval_panel(console, panel, bullet_style)
     ansi = capture.get()
     if ansi.count("\n") > console.size.height - _APPROVAL_MENU_OVERHEAD_ROWS:
         return None
@@ -1858,6 +1861,7 @@ def _print_approval_decision(
     invocation: ToolInvocation,
     panel: RenderableType,
     *,
+    panel_bullet_style: str | None,
     approved: bool,
     panel_in_scrollback: bool,
     revising: bool = False,
@@ -1905,7 +1909,7 @@ def _print_approval_decision(
         # one merged line (bare call head, no "accepted" ceremony) instead of
         # two near-identical neighbors. The reviewed detail commits now.
         if not panel_in_scrollback:
-            _print_tool_renderable(panel)
+            _print_tool_renderable(panel, bullet_style=panel_bullet_style)
         return
     if approved and hold_execution_call(note):
         # Merged-execution tools (bash/shell): the approval panel is already
@@ -1960,7 +1964,7 @@ def _print_approval_decision(
             line.append_text(note)
         _print_tool_renderable(line, bullet_style=bullet_style)
     if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
-        _print_tool_renderable(panel)
+        _print_tool_renderable(panel, bullet_style=panel_bullet_style)
 
 
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:

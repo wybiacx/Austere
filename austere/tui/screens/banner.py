@@ -5,7 +5,7 @@ from __future__ import annotations
 from rich.console import Group
 from rich.text import Text
 
-from austere.tui.console import get_console, without_output_margin
+from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, key_value_lines, left_ruled, section_rule
 
 
@@ -43,12 +43,11 @@ def print_banner(
         style="muted",
     )
 
-    with without_output_margin(console):
-        console.print()
-        console.print(left_ruled(Group(title, meta), rule_style="left_rule.accent"))
-        console.print()
-        console.print(hint)
-        console.print()
+    console.print()
+    console.print(left_ruled(Group(title, meta), rule_style="left_rule.accent"), margin=False)
+    console.print()
+    console.print(hint, margin=False)
+    console.print()
 
 
 def print_help() -> None:

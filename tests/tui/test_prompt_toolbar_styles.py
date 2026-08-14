@@ -118,7 +118,7 @@ def test_style_sheets_share_no_conflicting_key_names():
 
 def test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim():
     rules = _style_rules()
-    # C7：「进行中」的语义色是 tool 蓝——任务面板 [>] 与面板 ● 脉冲同色；
+    # C7：「进行中」的语义色是 tool 蓝——任务面板 ◐ 与面板 ● 脉冲同色；
     # spinner 字形是非语义锚点，保持 subtle 灰（扫光文字才是进行中信号）。
     assert PALETTE["tool"] in rules["toolbar.running"]
     assert PALETTE["accent"] not in rules["toolbar.running"]

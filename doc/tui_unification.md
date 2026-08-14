@@ -52,7 +52,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | T5 | 大小写无统一约定：工具标签 PascalCase、section rule 与状态词小写、`DANGEROUS` 全大写（直接违反 `layout.py:280` 声明的规则）；首字母大写逻辑实现两遍。（阶段 3 计划期核实（2026-08-13）：本条未被任何阶段认领；用户裁决不纳入阶段 3，`layout/text.py` 的大小写槽位留空，建议由阶段 10 认领——I2 的提示排版（esc/Esc）同属大小写约定，两份不等价的首字母大写实现（`adapter._execution_row` 只改首字符 vs `events._choose_done_word` 的 `str.capitalize()` 连带小写化其余）随其收敛） | `adapter.py:1590,1998` / `events.py:983` / `layout.py:280` |
 | T6 | 语言混杂：全站英文，仅 ask_user_question wizard 为中文/双语并使用全角标点；同一功能的 non-tty 降级路径中英混排后又转回英文 | `prompt.py:523,537,556,602,614` / `adapter.py:628,657,1834` / `tool_renderers.py:1398` |
 | T7 | `●` 一符两义：transcript 中表示"块头/状态"，wizard 中表示"当前第几题" | `theme.py:114` / `prompt.py:515` |
-| T8 | `_TASK_PANEL_GLYPHS` 声明了 live region 的 ASCII-only 规则并给出理由，但同一 region 的其余五处渲染全部输出 `●`/`⎿`/`›` | `adapter.py:138-149` vs `:1322,1374,1385,1644,1670,1811` |
+| T8 | `_TASK_PANEL_GLYPHS` 声明了 live region 的 ASCII-only 规则并给出理由，但同一 region 的其余五处渲染全部输出 `●`/`⎿`/`›`。（阶段 7 核实更正：违规点实为 6 处 `●`/`⎿`/`›`（2×`›`、3×`⎿`、1×`●`），另有盲文 spinner 帧与 `…` 截断标记同在该区域；规则事实上唯一的遵守者就是面板自身；见阶段 7 记录） | `adapter.py:138-149` vs `:1322,1374,1385,1644,1670,1811` |
 | T9 | 死代码：`layout.microlabel()` 全仓零调用（"禁止 UPPERCASE"这条设计规则就写在它的 docstring 里），`display._stream_status_text()` 只被测试引用，`_DEFAULT_STATUS["mode"]` 持续更新但从不渲染 | `layout.py:272` / `display.py:531` / `adapter.py:122` |
 | T10 | 英文复数规则有三套并存的写法：条件 `-s`、内联 `{'es' if count != 1}`、括号式 `(s)` / `(es)`；同一份"省略脚注"文案在不同实现里分属两套 | `layout.py:130` / `adapter.py:1470` / `events.py:990` / `tool_renderers.py:571,611,987,1006,1060,1077,1993,2107,2223` |
 | T11 | 英文时态作为数据表硬编码在原语层：`_READ_ONLY_TALLY_TENSE` 为每个工具维护现在分词/过去式词对，`read_only_tally_verb` 另有 `Ran`/`Running` 前缀分支 | `layout.py:138-159` |
@@ -78,7 +78,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | S3 | `events.py` 保留 8 个模块级可变全局；`adapter.py` docstring 声称的"per-session 状态"迁移只覆盖了 adapter 自身 | `events.py:975,1061-1077` / `adapter.py:3-6` |
 | S4 | 「头行 + 截断正文 + 省略脚注」有三份实现，三种预算单位（12 源行 / 4 视觉行 / 6−2 视觉行）与三种脚注文案。（阶段 2B 补充：`_capped_code` 为逃过盘点的第四份「截断+脚注」实现，拆包后与 `_result_block` 同落 `blocks/result.py`，阶段 8 合一范围应含它） | `tool_renderers.py:1944,725` / `events.py:1492` |
 | S5 | 间距三套机制：`_transcript_tail` 惰性协议、散落的 `console.print()`、`Padding(...)` | `display.py:414-451` / `renderer.py` 多处 |
-| S6 | margin 两套机制：`AustereConsole.print` 自动包 `OutputMargin`，9 处用 `without_output_margin()` 逃出后手动重包带 marker 的版本 | `console.py:32-43` / 全仓 9 处 |
+| S6 | margin 两套机制：`AustereConsole.print` 自动包 `OutputMargin`，9 处用 `without_output_margin()` 逃出后手动重包带 marker 的版本。（阶段 7 核实更正：9 = 8 处逃逸 + 1 处 adapter 直接构造 `OutputMargin`（审批面板作为「值」被测量/capture/scrollback/决策后重打四用，无逃逸）；8 处逃逸中仅 3 处重包带 marker，5 处为纯顶格；见阶段 7 记录） | `console.py:32-43` / 全仓 9 处 |
 | S7 | 三套视觉语法并存：transcript 的 `●`/`│`/`⎿`、slash 屏的 `section_rule` + 表格、`/messages` 的第三套 | `layout.py:1` / `renderer.py:72-134` |
 | S8 | `menu.*` 与 `wizard.*` 两套样式族，对应 key 的值完全相同 | `prompt.py:112-123` |
 | S9 | `_format_time` 在两个文件中逐字重复 | `adapter.py:2028` / `renderer.py:581` |
@@ -331,7 +331,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D1 | live tail 中 stderr 是否着色（删 `toolbar.tool.stderr`，还是恢复渲染层的区分） | 2 / 5 | 已裁决（2026-08-13）：删除 key，stderr 不单独着色，认可渲染层统一渲染现状；阶段 5 不再回访 |
 | D2 | markdown 标题 h1–h6 是否恢复层级差异 | 6 | 已裁决（2026-08-14）：两级口径——h1 = bold underline（章级），h2–h6 维持 bold 同貌（节级）；不引入颜色阶梯，未选语法前缀显层级方案 |
 | D3 | `*斜体*` 与链接是否恢复可辨识样式 | 6 | 已裁决（2026-08-14）：只恢复链接——链接文字（hyperlinks=True 下活 key 是 `markdown.link_url`）加 underline；`*斜体*` 维持与正文同貌（CJK 斜体在终端字体下不可靠），em 维度以「裁决保留压平」关闭 |
-| D4 | live region 字形规则：全 ASCII，还是全 Unicode 并放弃 `_TASK_PANEL_GLYPHS` 的理由 | 7 | 待裁决 |
+| D4 | live region 字形规则：全 ASCII，还是全 Unicode 并放弃 `_TASK_PANEL_GLYPHS` 的理由 | 7 | 已裁决（2026-08-14）：全 Unicode——废除 ASCII-only 规则（同一多行区域的 `●`/`⎿`/`›`/盲文 spinner 已长期稳定运行，规则事实已死，唯一遵守者是面板自身）；任务面板并轨 transcript 的 turn-marker 词汇（`✓`=done、`◐`=running 语义并轨「进行中」、`○` 新增 pending token）；legacy Win32 PowerShell fallback 字体的宽度误判风险随裁决被接受 |
 | D5 | 默认 locale 是什么；wizard 现有中文文案是并入默认 locale、还是作为 `zh-CN` 的首批条目而默认 locale 补英文 | 9C / 11 | 待裁决 |
 | D6 | `/messages` 与 `/tools` 是否继续显示原始工具名；若是，如何在屏幕上标明这是 debug 视图 | 10 | 待裁决 |
 | D7 | 列表导航越界：统一为循环还是统一为钳位 | 10 | 待裁决 |
@@ -342,7 +342,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 待裁决 |
 | D13 | 工具显示名（`Read`/`Bash`/`GitLog`）是否可翻译。它们同时喂给审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化 | 9C | 待裁决 |
 | D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 待裁决 |
-| D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整 |
+| D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整（阶段 7 已裁决 D4 全 Unicode，该预案不触发） |
 | D16 | 时长格式的单一策略：3 种实现（turn 级 `1m 27s`、裸 `{ms}ms` 脚注、/stats 的 `_format_duration_ms`）折成一个格式化器 | 3B | 已裁决（2026-08-13）：整秒制——`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns`。turn 级表面（spinner/turn 标记/subagent 成本）按整秒喂入保持现状粒度；策略差异体现在工具脚注（`1234ms→1s`）与 /stats |
 | D17 | prompt_toolkit 具名 ANSI 色（`ansiwhite`/`ansiyellow`/`ansibrightblack`，阶段 4 原值收进 `PALETTE` 的 `control_*` token）是否统一为 truecolor。登记背景：阶段 4 是纯重构、不可动值，token 化后色板并存两套颜色词汇（truecolor hex 与终端调色板具名色），后者的实际颜色随终端主题浮动、rich 不可解析 | 5 | 已裁决（2026-08-14）：统一 truecolor——control_bright→#eae4d6、control_completion_accent→#dcb870、control_ghost→#6a655d（与 shimmer_peak/warning/subtle 同值不同角色，token 独立保留） |
 
@@ -380,7 +380,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 已完成 | 快照零差异；两套样式表无同名不同义 key |
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 已完成 | "进行中"单一颜色；差异逐条对应决策 |
 | 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 已完成 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
-| 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 待开始 | `without_output_margin` + 手动重包的 9 处清零 |
+| 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 已完成 | `without_output_margin` + 手动重包的 9 处清零 |
 | 8 | 块语法层收敛：三份块实现合入 `blocks/result.py`、间距单一协议、slash 屏语法归属（S4、S5、S7、D10） | 混合，需拆为 8A 纯重构 / 8B 外观变更 | 待规划 | 三份块实现→一份；间距只剩惰性协议 |
 | 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 待开始 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
 | 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 待开始 | 全仓只剩一种复数写法；差异逐条对应决策 |
@@ -1483,6 +1483,176 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   开始前需裁决 D4（live region 全 ASCII 还是全 Unicode）；
   `without_output_margin` + 手动重包的 9 处清零是其验收，计划期需摸底
   该 9 处清单的现状。
+
+### 阶段 7：字形与 gutter 语法统一（T7、T8、S6、D4）
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：S6——marker/margin 升为 `AustereConsole.print` 的一等参数，9 处
+  逃逸/重包清零，`without_output_margin` 消亡，`OutputMargin` 构造收归
+  console.py。T8/D4——废除 `_TASK_PANEL_GLYPHS` 的 ASCII-only 规则，任务
+  面板并轨 transcript 的 turn-marker 词汇。T7——wizard 进度点换 wizard
+  专用字形对，`●` 归还 transcript 块头单义。附带 token 归一：死 key
+  `GLYPHS["spinner"]`（"dots"，零消费诱饵）换成真被消费的
+  `spinner_frames`（adapter 盲文帧字面量收归）；wizard 手拼 `─` 与提交
+  清单 `✓` 接线既有 token（零外观变化）。明确不做：live region ASCII 化
+  （D4 未选）；删进度点留计数方案（T7 未选）；wizard 其余字面量
+  （`☑`/`☐`/`◉`/`▌`/`⚠`、`←→`/`↑↓` 提示——I2/后续阶段）；
+  `_NO_VERTICAL_PANEL_BOX` 死常量（clean 域，观察登记）；status row 的
+  `━`/`─` gauge（D4 后整个 live region 同规，无需原注释的例外条款）；
+  D15 的省略号 ASCII 预案（不触发）；core/app 一切。
+- 执行基线：提交 `5ce0cdae`，分支 `feat/sub_agent`，开始时工作区干净。
+  涉及源文件：console.py 142、theme.py 165、adapter.py 2094、events.py
+  1704、display.py 568、prompt.py 677、screens/banner.py 81、
+  screens/notices.py 129、screens/replay.py 222。快照基线 153 场景 303
+  产物（`uv run python -m tests.helpers.tui_snapshot --out …`）+
+  GLYPHS（14 键）dump JSON 双证据。pytest items：全仓 2601。
+- 依赖决策：D4 已裁决（2026-08-14，全 Unicode，见决策表——面板映射
+  `✓`/`◐`/`○` 随裁决一并确认）。T7 解法经用户裁决（2026-08-14，未单独
+  编号）：进度点换字形对 `◆`/`◇`（保留逐题点阵；未采纳「删点留计数」的
+  推荐方案）。
+- 修改文件：修改 austere/tui/{console,theme,adapter,events,display,
+  prompt}.py 与 screens/{banner,notices,replay}.py、tests/tui/
+  {test_console,test_task_panel,test_prompt_question_wizard,
+  test_approval_exit_plan_mode}.py，另有评审轮触及的
+  tests/tui/{test_tool_renderers_bash_result,test_prompt_toolbar_styles}.py
+  （仅注释）；修改本台账。无新增/删除/移动文件。
+- 消除的问题条目：
+  - S6：margin 只剩一套机制。5 处纯顶格（turn 完成行、banner、replay
+    用户行、error/info）→ `print(x, margin=False)`；3 处逃逸+重包
+    （工具块 ●、流式 markdown 首块 ●、wake 气泡 ●）→
+    `print(x, marker=…, marker_style=…)`；adapter 审批面板改存未包裹的
+    Group，`panel_bullet_style` 线程化到四个消费点（scrollback 打印、
+    capture 成 pt 头、决策后两处 `_print_tool_renderable`），每处在打印
+    时经 marker 参数带 ● 头。`without_output_margin` 与
+    `_output_margin_disabled` 计数器删除。
+  - T8：ASCII-only 规则废除（D4）。面板 `[x]`/`[>]`/`[ ]` →
+    `GLYPHS["done"/"running"/"pending"]`（`✓`/`◐`/`○`），主体列随定宽
+    标记 4→2 cell 左移 2 列；ASCII 理由注释删除，换 D4 裁决注释；
+    `subject_indent` 从硬编码 `+ 4` 改按字形 cell 宽计算
+    （`_TASK_PANEL_GLYPH_CELLS` 取 max，字形宽度不一时对不齐立刻可见）。
+  - T7：wizard 进度点 `●`/`○` →
+    `GLYPHS["wizard_step_current"/"wizard_step"]`（`◆`/`◇`）；`●` 全
+    wizard 清零，回归 transcript 块头单义。
+- 建立的不变量：
+  - margin 单一机制：margin/marker 是 print 一等参数，逃逸上下文管理器
+    不复存在（API 删除即守卫——回退必须重新引入符号，藏不住）；marker
+    的三条约束（恰一个 renderable、与 margin=False 互斥、拒绝已包裹的
+    OutputMargin/Control——普通路径的静默防双包在 marker 路径改为显式
+    ValueError，两份 margin 指令冲突时静默任何一边都藏 bug）由
+    test_console 三条 ValueError 用例守住；顶格与 marker 形态由改写后的
+    test_console 及既有 exact-output 断言（如
+    `test_info_status_prints_without_transcript_margin`）守住。
+  - `set_console` 契约收紧为 AustereConsole（标注 + 装入时 isinstance
+    检查抛 TypeError，`get_console` 返回标注同步收紧）：渲染层普遍调用
+    `print(margin=…/marker=…)`，旧的「任何 Console 皆可」容忍（原
+    `without_output_margin` 的 isinstance 降级分支）已随逃逸机制消亡，
+    错误在装入时现形而非推迟到第一次顶格打印。由
+    `test_set_console_rejects_a_plain_rich_console` 守住。
+  - 面板词汇并轨：`test_task_panel_glyphs_share_the_turn_marker_vocabulary`
+    断言三态字形恒等于 GLYPHS 的 done/running/pending。
+  - wizard 无 `●`：`test_wizard_renders_rule_progress_title_and_neutral_styles`
+    增 `"●" not in text` 负断言。
+  - 三条守卫经红测验证（临时回退面板 pending 字形 / wizard 当前题点 /
+    print_info 的 margin=False → 分别 2/1/1 failed，恢复 → 全绿）。
+  - 「`OutputMargin` 构造仅存 console.py」无自动守卫（评审 grep 兜底），
+    登记遗留风险。
+- 快照结果：外观变更。5 件产物差异（其余 148 场景零差异），逐条对应
+  2 项裁决，无账外差异：
+  - D4（2 件）：`live/task-panel-rows.fragments`（`[x] `/`[>] `/`[ ] `
+    片段 → `✓ `/`◐ `/`○ `，样式类原样）、`live/task-panel-rows.txt`
+    （同字形替换 + 主体列左移 2 列）。计划预期的「长标题截断点右移
+    2 列」未现形——场景宽度下 in_progress 长标题在 A/B 均完整渲染
+    （未触发截断），据实收窄（无账外内容）。
+  - T7（3 件）：`live/wizard-single-grid.txt`、`wizard-multi-grid.txt`、
+    `wizard-narrow-grid.txt`——均仅进度行 `●`→`◆`、`○`→`◇`
+    （narrow 场景计划预期集漏列，实测差异精确对应 T7，补入对应表）。
+  - S6 零差异即证据：其余全部场景逐字节相同（含全部 approval/tools/
+    replay/markdown/screens/transcript 产物）——9 处迁移与面板 marker
+    线程化逐字节等价的机器验证。
+  - 双证据：GLYPHS dump 差异恰 4 行——`spinner: dots`（死 key）删除、
+    `spinner_frames`/`pending`/`wizard_step_current`/`wizard_step`
+    新增，与裁决及 token 归一一一对应，无账外键。
+- 文件规模：adapter.py 2098（既有超阈值文件，本阶段 +4 行，拆分归阶段
+  9D）；events.py 1690（既有超阈值，−14）；其余全部低于阈值（console.py
+  163、theme.py 174、最大测试 test_task_panel.py 535）。无已拆分文件
+  回长。
+- 测试变更：
+  - test_console.py（39→73）：逃逸上下文管理器用例随 API 消亡删除，改
+    margin=False 用例；新增 marker kwarg 形态、marker 三条约束的
+    ValueError 用例与 `set_console` 拒绝普通 Console 的用例；Control
+    跳过与防双包不变量用例保留。
+  - test_task_panel.py（518→535）：`[x]`/`[>]` 断言与「ASCII 对齐」注释
+    改 GLYPHS token 断言（`…uses_fixed_width_markers…` 更名
+    `…uses_glyph_markers…`）；新增词汇并轨守卫。
+  - test_prompt_question_wizard.py（373→376）：`●`/`○` 断言改 GLYPHS
+    `◆`/`◇`，新增 `●` 不在 wizard 的负断言。
+  - test_approval_exit_plan_mode.py（167→169）：两处直接调用
+    `_print_approval_decision` 的测试补 `panel_bullet_style=None`
+    （签名扩参波及，非行为变化）。
+  - test_tool_renderers_bash_result.py / test_prompt_toolbar_styles.py：
+    仅注释修正（评审轮 ①③，见「已处理问题」），断言零改动。
+- 验证：`uv run pytest tests/tui` → 716 passed, 3 skipped；
+  `uv run pytest` → 2604 passed, 3 skipped（collected 2601→2607：
+  console 净 +5、面板守卫 +1）；`uv run ruff check .` → All checks
+  passed；`uv run ruff format --check .` → 583 files already formatted。
+  验收 grep：`without_output_margin` 全仓 `.py` 零命中；`OutputMargin(`
+  构造在 austere/ 内仅存 console.py；`_TASK_PANEL_GLYPHS` 无 ASCII
+  字面量。快照 A/B `diff -r` 与 GLYPHS dump 对账如上。
+- 边界检查：`git status` 仅 9 个 austere/tui 源文件、4 个 tests/tui
+  文件与本台账；core/app 零改动。/tmp 快照与 dump 产物已删除，无临时
+  脚本、无调试文件。
+- 已处理问题：
+  - 迁移后 events.py/display.py 的 `OUTPUT_MARGIN_COLUMNS` import 失去
+    消费（ruff F401 两处），清除后重新生成快照 B 复核与清理前逐字节
+    相同（import 清理渲染中性）。
+  - 计划预期差异集漏列 `live/wizard-narrow-grid`（第三个 wizard
+    场景）——实测差异精确对应 T7，补入对应表。
+  - `_print_approval_decision` 扩参使两处直接调用的测试 TypeError——补
+    `panel_bullet_style=None`；面板未包裹化后
+    `_is_compact_tool_renderable` 的输入从 OutputMargin 变 Group（含非
+    Text 子项），两者同返回 False，间距行为核实不变。
+  - 提交前评审四项发现，逐条实测确认后处置：① minor「`set_console`
+    类型契约失守」成立——旧 `without_output_margin` 有显式 isinstance
+    降级分支刻意容忍普通 Console 替身，本阶段删容忍但签名/标注未收紧，
+    普通 Console 装入后首次 `print(margin=…/marker=…)` 即 TypeError
+    （实测复现），且 test_tool_renderers_bash_result.py 的「set_console()
+    takes any Console」注释静默失效——收紧 `set_console`/`get_console`
+    标注为 AustereConsole 并加装入时 isinstance 检查（TypeError 在装入
+    时现形），改写该注释（测试真正守的无主题样式回退不受影响），新增
+    拒绝用例；仓内安装点（conftest、快照 harness）均走 `create_console`，
+    无波及。② nit「提交清单未答项 `'○'` 字面量」成立（同一表达式一半
+    token 一半字面量）——接线 `GLYPHS["pending"]`（同字形，零外观变化，
+    theme.py 注释补第二消费点）。③ nit「test_prompt_toolbar_styles
+    注释仍写面板 `[>]`」成立——改 `◐`。④ nit「marker 路径无防双包
+    守卫」成立——实测已包裹对象 + marker 渲染出 `● ● alpha` 双层
+    margin；两份 margin 指令冲突，静默跳过任何一边都藏 bug，改为第三条
+    ValueError 约束并新增用例（当前调用点全传新构造 renderable，无现行
+    回归）。修复轮后以 stash 重做 A/B 快照对账：仍恰为同 5 件产物差异
+    （②同字形、④不可达路径、①装载检查均渲染中性的机器验证）。
+- 偏差：无——按批准计划执行；wizard-narrow-grid 漏列与截断点预测未现形
+  均在计划内置的「以实测为准、逐条核对」步骤中消化，未产生计划外改动。
+- 遗留风险：
+  - 「`OutputMargin` 构造仅存 console.py」暂无自动守卫（评审 grep
+    兜底）；若出现第二个「面板作为值」类调用点，届时考虑公开 marker 化
+    构造器或补结构检查。
+  - D4 接受了 legacy Win32 PowerShell fallback 字体宽度误判的风险（原
+    ASCII-only 注释所防）；若实际出现面板漂移报告，翻案须经新决策，
+    不得静默回退字形。
+  - `○` 现有两处消费：`GLYPHS["pending"]` token（面板 pending 行 +
+    提交清单未答项，评审轮 ② 后同源）与 wizard radio 未选字面量一处；
+    同属「未/空」语义族，未逾 T7 所治的 `●` 两义口径，radio 字面量随
+    wizard 字面量 token 化（后续阶段）统一裁量。
+  - 观察登记（未在本阶段范围）：wizard 其余字面量
+    （`☑`/`☐`/`◉`/`▌`/`⚠`、`←→`/`↑↓`）、`_NO_VERTICAL_PANEL_BOX`
+    死常量（clean 域）、`format_subagent_action` 对子代理动作串的
+    `→`/`✗` 透传进 live region。
+- 下一阶段：阶段 8（块语法层收敛——S4、S5、S7、D10，混合类）。台账在
+  阶段 0 即标注需拆为 8A 纯重构 / 8B 外观变更；开始前需完成拆分规划并
+  裁决 D10（slash 屏与 `/messages` 是否并入 transcript 块语法），核心是
+  三份「头行 + 截断正文 + 省略脚注」块实现（含 2B 补记的 `_capped_code`
+  第四份）合一与间距单一协议。
 
 ### 阶段记录模板
 

@@ -38,12 +38,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from austere.tui.console import (
-    OUTPUT_MARGIN_COLUMNS,
-    OutputMargin,
-    get_console,
-    without_output_margin,
-)
+from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name
 from austere.tui.markdown import (
     CompactMarkdown,
@@ -493,15 +488,11 @@ class DisplayManager:
             if is_first:
                 # First block of an assistant text segment carries the ● bullet
                 # in the left gutter (machine-view "tool" hue), like Claude Code.
-                with without_output_margin(console):
-                    console.print(
-                        OutputMargin(
-                            CompactMarkdown(block),
-                            OUTPUT_MARGIN_COLUMNS,
-                            marker=GLYPHS["response_prefix"],
-                            marker_style="tool",
-                        )
-                    )
+                console.print(
+                    CompactMarkdown(block),
+                    marker=GLYPHS["response_prefix"],
+                    marker_style="tool",
+                )
             else:
                 console.print(CompactMarkdown(block))
             self._transcript_tail = "text"

@@ -126,10 +126,11 @@ def test_run_bash_failure_clamps_a_single_long_line_from_the_tail(recording_cons
 
 
 def test_clamped_output_renders_on_a_themeless_console():
-    # set_console() takes any Console, so an embedder can install one without
-    # the Austere theme. Resolving the body's named style must fall back there
-    # instead of raising MissingStyle — and the lookup runs on every render,
-    # not just the ones that actually crop.
+    # An embedder can render our renderables on its own bare Console without
+    # the Austere theme (the singleton hook itself now requires AustereConsole).
+    # Resolving the body's named style must fall back there instead of raising
+    # MissingStyle — and the lookup runs on every render, not just the ones
+    # that actually crop.
     console = Console(file=StringIO(), width=20, force_terminal=False)
     console.print(_ClampedOutput("x" * 100, max_lines=2, style="danger", tail=True))
     console.print(_ClampedOutput("short", max_lines=2, style="body"))

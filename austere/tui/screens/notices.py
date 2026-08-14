@@ -7,7 +7,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.text import Text
 
 from austere.app.views import WakeNoticeView, WakeTaskRow
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console, without_output_margin
+from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, branch_ruled, truncate
 from austere.tui.theme import GLYPHS
 
@@ -17,14 +17,11 @@ def print_error(message: str) -> None:
     line = Text()
     line.append("error  ", style="danger")
     line.append(message, style="body")
-    with without_output_margin(console):
-        console.print(line)
+    console.print(line, margin=False)
 
 
 def print_info(message: str) -> None:
-    console = get_console()
-    with without_output_margin(console):
-        console.print(Text(message, style="muted"))
+    get_console().print(Text(message, style="muted"), margin=False)
 
 
 _WAKE_COMMAND_LIMIT = 48
@@ -59,15 +56,7 @@ def print_wake_notice(view: WakeNoticeView) -> None:
         body = Group(head, *rows)
         marker_style = "tool"
 
-    with without_output_margin(console):
-        console.print(
-            OutputMargin(
-                body,
-                OUTPUT_MARGIN_COLUMNS,
-                marker=GLYPHS["response_prefix"],
-                marker_style=marker_style,
-            )
-        )
+    console.print(body, marker=GLYPHS["response_prefix"], marker_style=marker_style)
     console.print()
 
 

@@ -17,7 +17,7 @@ from austere.app.views import (
     ReplayUserPrompt,
     ReplayView,
 )
-from austere.tui.console import get_console, without_output_margin
+from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name, section_rule
 from austere.tui.markdown import CJKText, CompactMarkdown
 from austere.tui.theme import GLYPHS
@@ -91,27 +91,27 @@ def print_user_message(text: str, *, label: str = "", trailing_blank: bool = Fal
     identically — a background-highlighted block, never rule-wrapped.
     """
     console = get_console()
-    with without_output_margin(console):
-        for index, line_text in enumerate(text.split("\n")):
-            line = CJKText(style="user_message")
-            if index == 0:
-                line.append(f"{GLYPHS['prompt_prefix']} ", style="user_message.prompt")
-                if label:
-                    line.append(f"{label} ", style="muted")
-            else:
-                line.append("  ")
-                if label:
-                    line.append(" " * (len(label) + 1))
-            line.append(line_text, style="user_input")
-            console.print(_UserMessageLine(line))
-        if trailing_blank:
-            console.print()
+    for index, line_text in enumerate(text.split("\n")):
+        line = CJKText(style="user_message")
+        if index == 0:
+            line.append(f"{GLYPHS['prompt_prefix']} ", style="user_message.prompt")
+            if label:
+                line.append(f"{label} ", style="muted")
         else:
-            # Direct print outside the display protocols: mark the blank-less
-            # end so the live region supplies its leading gap.
-            from austere.tui.display import get_display
+            line.append("  ")
+            if label:
+                line.append(" " * (len(label) + 1))
+        line.append(line_text, style="user_input")
+        # 顶格：整行背景高亮要覆盖到左 gutter，margin 列必须在高亮 span 内。
+        console.print(_UserMessageLine(line), margin=False)
+    if trailing_blank:
+        console.print()
+    else:
+        # Direct print outside the display protocols: mark the blank-less
+        # end so the live region supplies its leading gap.
+        from austere.tui.display import get_display
 
-            get_display().note_transcript_text()
+        get_display().note_transcript_text()
 
 
 def _print_replayed_user_prompt(content: str) -> None:
