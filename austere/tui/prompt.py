@@ -21,11 +21,11 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
+from austere.tui.controls import PROMPT_STYLE
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
-from austere.tui.theme import GLYPHS, PALETTE
+from austere.tui.theme import GLYPHS
 
 INPUT_HISTORY_PATH = Path.home() / ".austere" / "input_history"
 _INPUT_HISTORY_MAX_ENTRIES = 1000
@@ -99,89 +99,6 @@ _V2_COMMANDS = [
     "/delete-run",
     "/prune-runs",
 ]
-
-
-PROMPT_STYLE = Style.from_dict(
-    {
-        "": "bg:default",
-        # Live input arrow: white (the transcript echoes it in dim gray instead).
-        "prompt": "ansiwhite bold",
-        "muted": PALETTE["muted"],
-        # 选择菜单统一走 ask_user_question 向导的灰/白配色（无 accent 橙）：
-        # 聚焦项/标题/光标读白，未选中项与提示读灰，靠明度对比引导视线。
-        # 不指定背景 = 用终端默认背景。
-        "menu": "bg:default noreverse noinherit",
-        "menu.title": "ansiwhite bold bg:default noreverse noinherit",
-        "menu.selected": "ansiwhite bold bg:default noreverse noinherit",
-        "menu.item": f"{PALETTE['muted']} bg:default noreverse noinherit",
-        "menu.marker": "ansiwhite bold bg:default noreverse noinherit",
-        "menu.hint": f"{PALETTE['muted']} bg:default noreverse noinherit",
-        # ask_user_question wizard: a plain gray/white scheme (no accent orange).
-        # Focused row / title / current step read white; everything else is gray.
-        "wizard.title": "ansiwhite bold bg:default noreverse noinherit",
-        "wizard.active": "ansiwhite bold bg:default noreverse noinherit",
-        "wizard.item": f"{PALETTE['muted']} bg:default noreverse noinherit",
-        "wizard.hint": f"{PALETTE['muted']} bg:default noreverse noinherit",
-        "selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
-        # Persistent status row: the approval mode leads, color-coded per mode;
-        # the model is always a dim gray so the mode carries the eye. Separators
-        # recede to `subtle` (the rule color) as quiet structure.
-        # Colors: green (manual, human-gated) and red (auto, full autonomy)
-        # anchor the ends; auto_edits takes a cool teal (a cousin of the safe
-        # green). No yellow/orange on the MODE chip — the context gauge owns
-        # amber (see toolbar.ctx.* below), and the two vocabularies stay apart:
-        # green/teal/red = the autonomy you toggle, gray/amber/red = the budget
-        # that drifts on its own.
-        "toolbar.mode.manual": f"{PALETTE['success']} bold",
-        "toolbar.mode.auto_edits": f"{PALETTE['mode_auto_edits']} bold",
-        "toolbar.mode.full_auto": f"{PALETTE['danger']} bold",
-        "toolbar.model": PALETTE["muted"],
-        "toolbar.key": PALETTE["subtle"],
-        "toolbar.value": "ansiwhite bold",
-        "toolbar.sep": PALETTE["subtle"],
-        "toolbar.hint": "ansiwhite",
-        # Background-task chips. Unfocused they read as quiet state (same gray
-        # as the model); the focused one takes the theme's low-key highlight
-        # background (theme.py `user_message` is the same vocabulary) so keyboard
-        # focus is legible without introducing a new accent color to the row.
-        "toolbar.chip": PALETTE["muted"],
-        "toolbar.chip.focused": "ansiwhite bold bg:#2a2622 noreverse noinherit",
-        # Execution status row + streaming tool-output tail (the live region).
-        "toolbar.spinner": f"{PALETTE['accent']} bold",
-        # The turning spinner glyph on the exec row: a quiet dark anchor while
-        # the light sweeps the text beside it (see adapter._execution_row).
-        "toolbar.spinner.dim": PALETTE["subtle"],
-        "toolbar.done": f"{PALETTE['success']} bold",
-        "toolbar.canceled": f"{PALETTE['warning']} bold",
-        "toolbar.status": PALETTE["muted"],
-        "toolbar.tool.line": PALETTE["muted"],
-        # Horizontal rules bracketing the persistent input box.
-        "rule": f"{PALETTE['subtle']} noreverse noinherit",
-        # Queued type-ahead lines shown above the input box.
-        "pending.marker": f"{PALETTE['accent']} noreverse noinherit",
-        "pending": f"{PALETTE['muted']} noreverse noinherit",
-        # Context gauge. Three levels, each a distinct hue AND weight so the row
-        # escalates twice over: quiet gray while there is room, amber once the
-        # end is in sight, red once compaction is actually dropping content.
-        # `calm` is deliberately as dim as `toolbar.model` — at low usage the
-        # gauge should read as texture, not as a number demanding attention.
-        "toolbar.ctx.empty": PALETTE["subtle"],
-        "toolbar.ctx.calm": PALETTE["muted"],
-        "toolbar.ctx.warn": f"{PALETTE['warning']} bold",
-        "toolbar.ctx.danger": f"{PALETTE['danger']} bold",
-        # 关键：覆盖 prompt_toolkit 自带的默认背景反色。
-        # bottom-toolbar 默认是 'reverse'，会在深色终端上变白底。
-        # completion-menu 默认是 lightgray 底，需要彻底清掉。
-        "bottom-toolbar": "noreverse noinherit",
-        "bottom-toolbar.text": "noreverse noinherit",
-        "completion-menu": "noinherit",
-        "completion-menu.completion": "noinherit",
-        "completion-menu.completion.current": "ansiyellow bold noinherit",
-        "completion-menu.meta.completion": "noinherit",
-        "completion-menu.meta.completion.current": "ansiyellow noinherit",
-        "auto-suggestion": "ansibrightblack",
-    }
-)
 
 
 class V2CommandCompleter(Completer):

@@ -72,6 +72,7 @@ from austere.core.tools.implementations.user_question import (
 from austere.tui import screens as static_renderer
 from austere.tui.blocks import _ClampedCommand
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console
+from austere.tui.controls import PROMPT_STYLE
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
     _print_tool_renderable,
@@ -99,7 +100,6 @@ from austere.tui.layout import (
     truncate,
 )
 from austere.tui.prompt import (
-    PROMPT_STYLE,
     V2CommandCompleter,
     _build_question_wizard_app,
     _build_select_app,
@@ -1608,11 +1608,12 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
 # to signal "reads in progress". Brightness is a continuous RGB interpolation
 # between a dim base and a light peak, with a wide raised-cosine falloff — a
 # gentle glow, not a hard bright point. The whole line stays readable at base.
+# Both endpoints come from PALETTE, same as the pulse below.
 _SHIMMER_SPEED = 9.0  # band travel, characters per second (float center = sub-char drift)
 _SHIMMER_WIDTH = 8.0  # glow half-width in chars; larger = softer, wider falloff
 _SHIMMER_TAIL = 14  # dwell past the right edge before the glow loops back
-_SHIMMER_BASE_RGB = (0x78, 0x73, 0x6A)  # dim readable base
-_SHIMMER_PEAK_RGB = (0xEA, 0xE4, 0xD6)  # soft warm light at the glow center
+_SHIMMER_BASE_RGB = tuple(Color.parse(PALETTE["shimmer_base"]).get_truecolor())  # dim readable base
+_SHIMMER_PEAK_RGB = tuple(Color.parse(PALETTE["shimmer_peak"]).get_truecolor())  # soft warm light at the glow center
 
 
 def _shimmer_fragments(text: str, elapsed: float) -> list[tuple[str, str]]:

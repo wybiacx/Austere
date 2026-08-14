@@ -344,6 +344,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 待裁决 |
 | D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整 |
 | D16 | 时长格式的单一策略：3 种实现（turn 级 `1m 27s`、裸 `{ms}ms` 脚注、/stats 的 `_format_duration_ms`）折成一个格式化器 | 3B | 已裁决（2026-08-13）：整秒制——`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns`。turn 级表面（spinner/turn 标记/subagent 成本）按整秒喂入保持现状粒度；策略差异体现在工具脚注（`1234ms→1s`）与 /stats |
+| D17 | prompt_toolkit 具名 ANSI 色（`ansiwhite`/`ansiyellow`/`ansibrightblack`，阶段 4 原值收进 `PALETTE` 的 `control_*` token）是否统一为 truecolor。登记背景：阶段 4 是纯重构、不可动值，token 化后色板并存两套颜色词汇（truecolor hex 与终端调色板具名色），后者的实际颜色随终端主题浮动、rich 不可解析 | 5 | 待裁决 |
 
 ## 已确认的初始基线
 
@@ -376,7 +377,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 2B | 无状态层物理分解：`tool_renderers.py` → `tools/` + `blocks/`、`markdown*.py` → `markdown/`、`renderer.py` → `screens/`、`layout.py` → `layout/`（S10 的无状态部分） | 纯重构 | 已完成 | 快照零差异；facade 保持既有 import 路径；本阶段目标文件均低于阈值 |
 | 3A | 文本原语收敛（纯重构段）：建 `layout/text.py`（cell 截断单一实现 + `LABEL_SEP` 派生点 + `ellipsis` token），同值折并与 T4 分隔符路由（T1–T4 的值不变部分），截断签名预留 locale 形参 | 纯重构 | 已完成 | 快照零差异；分隔符与省略号只剩单一定义/派生点 |
 | 3B | 文本原语收敛（外观段）：字符计数翻转为 cell、省略号统一 `…`、时长单一策略（T1–T3 其余部分；D15、D16），时长格式化器预留 locale 形参 | 外观变更 | 已完成 | 单行截断/时长各只剩一份实现；差异逐条对应决策 |
-| 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 待开始 | 快照零差异；两套样式表无同名不同义 key |
+| 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 已完成 | 快照零差异；两套样式表无同名不同义 key |
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 待开始 | "进行中"单一颜色；差异逐条对应决策 |
 | 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 待开始 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
 | 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 待开始 | `without_output_margin` + 手动重包的 9 处清零 |
@@ -1053,6 +1054,131 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：阶段 4（design token 层重建，纯重构）。开始前按其范围核对
   PALETTE 全覆盖清单与样式表派生方案；死样式判定须复用阶段 2 的「库侧
   消费」判据。
+
+### 阶段 4：design token 层重建
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：纯重构（含符号迁移）。
+- 范围：PALETTE 收口全部本仓颜色定义（新增 11 个 token，值全部沿用现值）：
+  `highlight_bg`、diff 四底色、`diff_hunk`（C4 的 yellow，仅收口不换色）、
+  shimmer 两端点、`control_*` 三个 prompt_toolkit 具名 ANSI 色；ATELIER_THEME
+  覆盖表提为具名常量 `THEME_STYLES` 并全量改为 token 派生；rich 侧 `prompt`
+  key 改名 `user_message.prompt`（C1，唯一消费点 `screens/replay.py` 同步）；
+  新建 `austere/tui/controls/` 包（本阶段只落 `style.py` + 包门面，9D 补控件
+  文件），PROMPT_STYLE 全量迁入并由 PALETTE 派生，menu.\*/wizard.\* 四对同值
+  key 由共享常量单一派生（S8，类名保留）；adapter shimmer 端点改从 PALETTE
+  派生（C5）。明确不做：任何颜色值的改变（具名 ANSI 色转 truecolor 归
+  D17/阶段 5；`diff_hunk` 换色归 C4/阶段 5）；adapter 面板行借用
+  `class:menu.marker` 的错位（C8 族，阶段 5/10）；markdown 主题（阶段 6）；
+  控件文件迁入 controls/（9D）；wizard/menu 类名合并（9D/10）；`selected` 与
+  completion-menu 覆盖项的值（不动）；pygments Syntax 主题。
+- 执行基线：提交 `e42ee93f`，分支 `feat/sub_agent`，开始时工作区干净。涉及
+  源文件：theme.py 119、prompt.py 760、adapter.py 2093、input_app.py 903、
+  screens/replay.py 222（austere/tui 合计 11184 行）。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out DIR`，153 场景 303 产物；
+  快照外另建样式表基线：两张样式表（`PROMPT_STYLE.style_rules` 45 条 +
+  `ATELIER_THEME.styles` 合并表 190 键）dump 为 JSON 备比对。pytest items：
+  `tests/tui` 703、全仓 2591。
+- 依赖决策：不依赖 D1–D16 待裁决项。计划期经用户裁决三项（2026-08-14）：
+  ① S8 保留 menu.\*/wizard.\* 两族类名、值由 style.py 共享常量单一派生，
+  类名是否合并留给 9D/10；② C6 的具名 ANSI 色原值 token 化入 PALETTE
+  （`control_` 前缀 + prompt_toolkit 专用注释），是否转 truecolor 登记为
+  新决策 D17 归阶段 5；③ C1 改 rich 侧，`prompt` → `user_message.prompt`。
+  裁决 ③ 的前提经库源码核实：prompt_toolkit 3.0.52
+  `PromptSession._get_prompt()` 把整条 message 隐式包进 `class:prompt`
+  （adapter 的 muted label 因此继承其 bold），pt 侧 key 属库侧消费、不可
+  改名——阶段 2「库侧消费」判据在样式改名上同样成立。
+- 修改文件：新增 `austere/tui/controls/__init__.py`（12）、
+  `austere/tui/controls/style.py`（108）。移动：PROMPT_STYLE 定义
+  prompt.py → controls/style.py（迁移即更新全部消费点，旧路径不保留，见
+  「移动类附加」）。修改：theme.py（119→144）、prompt.py（760→677）、
+  adapter.py（2093→2094）、input_app.py（903→904）、screens/replay.py
+  （222，1 行）、tests/tui/test_prompt_toolbar_styles.py（337→349）；修改
+  本台账。无删除。
+- 消除的问题条目：
+  - C1：rich 侧 `prompt` 改名 `user_message.prompt`，裸 `prompt` key 归 pt
+    表独有。`rule` 经后检为同名**同义**（双侧均派生 `PALETTE["subtle"]`、
+    语义同为分隔线），保留双侧定义，由守卫测试白名单显式接受——不变量 2
+    禁止的是同名不同义。
+  - C2：`#2a2622` 收进 `PALETTE["highlight_bg"]`，`user_message` 与
+    `toolbar.chip.focused` 同 token 派生。
+  - C3：diff 四底色 + highlight 底色全部入 PALETTE，theme 覆盖表零内联 hex。
+  - C5：shimmer 两端点入 PALETTE（`shimmer_base`/`shimmer_peak`），adapter
+    与 pulse 同法 `Color.parse(...).get_truecolor()` 派生（端点等值经断言
+    实测）。
+  - C6（按裁决 ② 的口径）：样式表不再手写任何颜色，三个具名 ANSI 色收进
+    `control_*` token；两套颜色词汇在 token 层的并存是显式登记的残留
+    （D17，遗留风险）。
+  - S8：menu.title/selected 与 wizard.title/active 同派生 `_CONTROL_FOCUS`，
+    menu.item/hint 与 wizard.item/hint 同派生 `_CONTROL_QUIET`，定义只剩
+    一份；类名双族保留（裁决 ①）。
+- 建立的不变量：不变量 1 的颜色部分——austere/tui 除 theme.py 外零颜色
+  字面量，由 grep 复核守住（仅人工步骤，登记遗留风险）；不变量 2——新增
+  守卫测试 `test_style_sheets_share_no_conflicting_key_names`（两表 key 名
+  交集 ⊆ {muted, rule} 且交集 key 双侧派生同一 token）。
+- 快照结果：纯重构，零差异——`diff -r` 153 场景 303 产物严格零差异（在
+  ruff format 后的最终代码态复核）。快照对 pt 样式的**颜色**变化盲
+  （.fragments 只序列化类名、grid 只有字符），等价性另由样式表 dump 比对
+  补证：pt 表 45 条逐字节相等；rich 合并表唯一差异 = `user_message.prompt`
+  新增（值同 `#6a655d`）+ 裸 `prompt` 回落 rich `DEFAULT_STYLES` 空样式
+  （本仓已无渲染路径读它）。
+- 文件规模：本阶段新文件最大 style.py 108 行；adapter.py 2094 为既有超
+  阈值文件（本阶段 +1 行，拆分归 9D）；无已拆分文件回长。
+- 测试变更：`test_input_arrow_white_history_arrow_dim` 改写——rich 侧断言
+  从合并表 `styles["prompt"]` 改为覆盖表 `THEME_STYLES["user_message.prompt"]`
+  并新增「rich 不再覆盖裸 `prompt`」断言（C1 的正向守卫）；PROMPT_STYLE
+  import 路径 prompt → controls；新增
+  `test_style_sheets_share_no_conflicting_key_names`（不变量 2）。无因外观
+  变更而更新的测试（纯重构，零外观差异）。
+- 验证：`uv run pytest tests/tui` → 701 passed, 3 skipped（collected
+  703→704）；`uv run pytest` → 2589 passed, 3 skipped（collected
+  2591→2592）；`uv run ruff check .` → All checks passed；
+  `uv run ruff format --check .` → 582 files already formatted。grep 复核：
+  austere/tui 除 theme.py 外 `#RRGGBB` 与 ansi 具名色字面量零残留（adapter
+  运行期计算的 `fg:#…` f-string 不属字面量）；`austere.tui.prompt` 路径下
+  PROMPT_STYLE 零引用；`style="prompt"` 零残留；adapter 零裸 RGB 元组。
+- 边界检查：`git status` 仅 6 个 `austere/tui/` 源文件（含新增 controls/）、
+  1 个测试文件与本台账，core/app 零改动；/tmp 快照与样式表 dump 产物已
+  删除，无临时脚本、无调试文件。
+- 移动类附加：与 2B 的「原地拆包 + facade 保既有路径」不同，本次是跨文件
+  迁移且旧 import 路径**刻意不保留**——阶段目标即 prompt.py 卸下样式表
+  职责，且 `austere/tui/` 之外零导入方（计划期核实）、公开 SDK 不含该
+  符号，无兼容面需要维持。新路径经 `austere.tui.controls` 包门面再导出，
+  可用性由 3 个消费模块 + 1 个测试文件的实际 import 与全套测试通过验证；
+  旧路径零引用由 grep 复核。未移动测试文件，node ID 守恒不适用。
+- 已处理问题：
+  - 样式表 dump 脚本首版把字符串 key 当元组 `" ".join`，before.json 的键
+    被逐字符拆开——经 `git stash` 回基线以修正脚本重新生成后再比对（快照
+    基线不受影响）。
+  - rich `Theme(inherit=True)` 把 `DEFAULT_STYLES`（自带 `prompt` 等，
+    合并后 190 键）并进 `.styles`，从合并表分不出本仓覆盖了什么——覆盖表
+    提为具名常量 `THEME_STYLES`，不变量 2 守卫与 C1 断言改在覆盖表上做；
+    合并表中裸 `prompt` 回落库默认空样式的事实如实入「快照结果」。
+  - 计划期探查把 `selected` 误判为死样式（本仓无 `class:selected` 发出
+    点）——按阶段 2「库侧消费」判据复核推翻（`HighlightSelectionProcessor`
+    由 BufferControl 默认注入并发出该 class），保留不动。
+  - ruff format 重排 theme.py 注释——格式化后复跑样式 dump 比对并重新生成
+    快照，均维持零差异/预期差异集。
+- 偏差：无——按批准计划执行；`THEME_STYLES` 具名常量是计划「断言针对
+  覆盖表」的实现方式。
+- 遗留风险：
+  - token 层并存两套颜色词汇（truecolor hex 与 pt 具名 ANSI 色），
+    `control_*` 对 rich 不可解析——已注释声明，D17（阶段 5）裁决是否统一；
+    裁决前新增 rich 样式不得引用 `control_*`。
+  - 不变量 1 的颜色部分目前只有 grep 人工复核，无 meta-test 自动守门
+    （阶段 12 补不变量检查时应含「theme.py 外零颜色字面量」）。
+  - adapter 面板行借用 `class:menu.marker`（两处）——命名与用途错位与 C8
+    同族，归阶段 5/10；本阶段值未动。
+  - pygments Syntax 主题 `ansi_dark`（blocks/result、blocks/diff、
+    tools/renderers/execution、markdown/document 共 5 处）的颜色来自库侧
+    主题，不在 PALETTE 覆盖范围——「PALETTE 覆盖全部颜色」的口径是本仓
+    定义的颜色。
+  - menu.\*/wizard.\* 类名双族保留、值同源——若 9D/10 合并类名，wizard
+    测试的样式白名单与 .fragments 快照会一并变化，属该阶段预期改动面。
+- 下一阶段：阶段 5（语义色板归一，外观变更）。开始前需裁决 D8、D9、D17
+  （及 C4、C7–C10 对应的取向），在其基线 commit 现场生成快照；色板值改动
+  应全部经 PALETTE 单点调整。
 
 ### 阶段记录模板
 

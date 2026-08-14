@@ -9,10 +9,8 @@ from austere.app.session import SessionStatus
 from austere.app.views import ContextStatusView
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
 from austere.tui.adapter import TerminalAdapter, _context_status_fragments
-from austere.tui.prompt import (
-    PROMPT_STYLE,
-)
-from austere.tui.theme import PALETTE
+from austere.tui.controls import PROMPT_STYLE
+from austere.tui.theme import PALETTE, THEME_STYLES
 
 
 def _status(**kwargs) -> SessionStatus:
@@ -91,16 +89,30 @@ def test_bottom_toolbar_shows_model_and_reasoning_without_standing_labels():
 
 
 def test_input_arrow_white_history_arrow_dim():
-    from austere.tui.theme import ATELIER_THEME
-
-    # Live input arrow (prompt_toolkit) is white — not accent orange.
+    # Live input arrow (prompt_toolkit) is white — not accent orange. The
+    # bare `prompt` key belongs to this sheet alone: prompt_toolkit wraps the
+    # whole PromptSession message in class:prompt implicitly.
     rules = _style_rules()
     assert "ansiwhite" in rules["prompt"]
     assert PALETTE["accent"] not in rules["prompt"]
-    # The echoed/replayed user-message arrow (Rich) recedes to dim gray.
-    history_arrow = str(ATELIER_THEME.styles["prompt"])
+    # The echoed/replayed user-message arrow (Rich) recedes to dim gray under
+    # its own name — the Rich theme no longer overrides `prompt` (C1).
+    assert "prompt" not in THEME_STYLES
+    history_arrow = THEME_STYLES["user_message.prompt"]
     assert PALETTE["subtle"] in history_arrow
     assert PALETTE["accent"] not in history_arrow
+
+
+def test_style_sheets_share_no_conflicting_key_names():
+    # 不变量 2：两套样式表出现的同名 key 必须指向同一语义。允许的交集是
+    # 白名单，且交集 key 双侧必须派生自同一个 PALETTE token。
+    rules = _style_rules()
+    shared = set(rules) & set(THEME_STYLES)
+    assert shared <= {"muted", "rule"}, shared
+    same_token = {"muted": PALETTE["muted"], "rule": PALETTE["subtle"]}
+    for name in shared:
+        assert same_token[name] in rules[name]
+        assert same_token[name] in THEME_STYLES[name]
 
 
 def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():

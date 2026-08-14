@@ -50,7 +50,8 @@ from prompt_toolkit.layout.menus import CompletionsMenu
 from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_attachment_spec
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.tui.clipboard import EMPTY_CLIPBOARD_HINT, read_clipboard
-from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, create_input_history
+from austere.tui.controls import PROMPT_STYLE
+from austere.tui.prompt import V2CommandCompleter, create_input_history
 from austere.tui.theme import GLYPHS
 
 # Idle Ctrl+C is a two-step exit: the first press clears the line and arms this

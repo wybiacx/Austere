@@ -95,7 +95,7 @@ def print_user_message(text: str, *, label: str = "", trailing_blank: bool = Fal
         for index, line_text in enumerate(text.split("\n")):
             line = CJKText(style="user_message")
             if index == 0:
-                line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+                line.append(f"{GLYPHS['prompt_prefix']} ", style="user_message.prompt")
                 if label:
                     line.append(f"{label} ", style="muted")
             else:
