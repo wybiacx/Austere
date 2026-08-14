@@ -5,9 +5,11 @@ Owns the per-session UI state that used to live in module-level globals:
 - Status fields shown in the bottom toolbar (previously `tui.state.UI_STATUS_V2`)
 - Approval-mode display and shortcuts, routed through AgentSession when bound.
 
-The Rich `Console` and `DisplayManager` remain TUI-internal singletons because
-Rich requires a single Live owner per console; that limit is unrelated to the
-app/tui decoupling and stays out of the app protocol.
+The Rich `Console`, the `DisplayManager` and the event stream's
+`EventStreamState` remain TUI-internal singletons, each owned by its own module
+behind an accessor: Rich requires a single Live owner per console, and the
+stream's batches must survive across the handlers that read them. That limit is
+unrelated to the app/tui decoupling and stays out of the app protocol.
 """
 
 from __future__ import annotations
@@ -70,12 +72,11 @@ from austere.core.tools.implementations.user_question import (
     normalize_ask_user_question_arguments,
 )
 from austere.tui import screens as static_renderer
-from austere.tui.blocks import _ClampedCommand
+from austere.tui.blocks import ClampedCommand
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, AustereConsole, get_console
 from austere.tui.controls import PROMPT_STYLE
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
-    _print_tool_renderable,
     discard_deferred_tool_call,
     flush_deferred_tool_call,
     flush_event_stream_v2,
@@ -83,6 +84,7 @@ from austere.tui.events import (
     hold_deferred_call_note,
     hold_execution_call,
     on_event_v2,
+    print_tool_renderable,
     print_turn_finished,
     reset_event_stream_v2,
     suppress_next_denied_trace,
@@ -101,10 +103,11 @@ from austere.tui.layout import (
 )
 from austere.tui.prompt import (
     V2CommandCompleter,
-    _build_question_wizard_app,
-    _build_select_app,
+    build_question_wizard_app,
+    build_select_app,
     create_input_history,
 )
+from austere.tui.replay import print_run_replay
 from austere.tui.theme import GLYPHS, PALETTE
 from austere.tui.tools import ToolRenderContext, get_renderer
 
@@ -136,7 +139,7 @@ _TASK_PANEL_MAX_ROWS = 4
 _TASK_PANEL_INDENT = "  "
 # Columns the committed transcript reserves around the command text: 2 left +
 # 2 right output margins plus a 2-column Padding indent. The live tail renders
-# the command through the SAME _ClampedCommand at (console width − this), so the
+# the command through the SAME ClampedCommand at (console width − this), so the
 # live and committed command wrap/truncate identically (no reflow on handoff).
 _COMMITTED_COMMAND_INSET = 6
 # 任务面板与 transcript 共用 turn-marker 词汇（D4 已裁决 live region 全
@@ -611,7 +614,7 @@ class TerminalAdapter:
             }
             for spec in specs
         ]
-        app = _build_question_wizard_app(view)
+        app = build_question_wizard_app(view)
         async with self._modal():
             return await app.run_async()
 
@@ -781,7 +784,7 @@ class TerminalAdapter:
         static_renderer.print_summary(view)
 
     def print_run_replay(self, view: ReplayView) -> None:
-        static_renderer.print_run_replay(view)
+        print_run_replay(view)
 
     def print_info(self, message: str) -> None:
         static_renderer.print_info(message)
@@ -1549,7 +1552,7 @@ class TerminalAdapter:
         if not sys.stdin.isatty():
             return await self._select_fallback(title, choices)
 
-        app = _build_select_app(
+        app = build_select_app(
             title,
             choices,
             default_index,
@@ -1731,7 +1734,7 @@ def _tool_count_segments(count: int) -> list[str]:
 
 
 def _clamped_command_lines(command: str, max_lines: int) -> list[str]:
-    # Render the running identifier line through the SAME _ClampedCommand
+    # Render the running identifier line through the SAME ClampedCommand
     # primitive the committed transcript uses, at the SAME available width, with
     # the SAME line budget and via the SAME console — so it wraps and truncates
     # identically, even on a narrow terminal or with wide characters. Extracting
@@ -1740,7 +1743,7 @@ def _clamped_command_lines(command: str, max_lines: int) -> list[str]:
     console = get_console()
     inner = max(1, console.width - _COMMITTED_COMMAND_INSET)
     options = console.options.update(width=inner, max_width=inner)
-    lines = console.render_lines(_ClampedCommand(command, max_lines=max_lines), options, pad=False)
+    lines = console.render_lines(ClampedCommand(command, max_lines=max_lines), options, pad=False)
     return ["".join(segment.text for segment in line).rstrip() for line in lines]
 
 
@@ -1782,7 +1785,7 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
     # gives its own reads. Gated on the tool, never on the line's shape: another
     # tool's stdout may legitimately contain the same glyph.
     subagent_trail = tail.name == SUBAGENT_TOOL_NAME
-    for index, (_stream, line) in enumerate(tail.lines):
+    for index, line in enumerate(tail.lines):
         if subagent_trail:
             line = format_subagent_action(line)
         # Raw output is ONE block: the ⎿ connector at col 4 on its first line,
@@ -1914,7 +1917,7 @@ def _print_approval_decision(
         # one merged line (bare call head, no "accepted" ceremony) instead of
         # two near-identical neighbors. The reviewed detail commits now.
         if not panel_in_scrollback:
-            _print_tool_renderable(panel, bullet_style=panel_bullet_style)
+            print_tool_renderable(panel, bullet_style=panel_bullet_style)
         return
     if approved and hold_execution_call(note):
         # Merged-execution tools (bash/shell): the approval panel is already
@@ -1943,7 +1946,7 @@ def _print_approval_decision(
                 head.append(suffix, style="label.tool")
             head.append(sep, style="muted")
             head.append("canceled", style="warning")
-            _print_tool_renderable(head, bullet_style="danger")
+            print_tool_renderable(head, bullet_style="danger")
         return
     silent_approve = approved and not note.plain and renderer.suppress_call
     # A canceled deferred flush leads with a red ● (the "canceled" note rides
@@ -1967,9 +1970,9 @@ def _print_approval_decision(
         elif note.plain:
             line.append(sep, style="muted")
             line.append_text(note)
-        _print_tool_renderable(line, bullet_style=bullet_style)
+        print_tool_renderable(line, bullet_style=bullet_style)
     if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
-        _print_tool_renderable(panel, bullet_style=panel_bullet_style)
+        print_tool_renderable(panel, bullet_style=panel_bullet_style)
 
 
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:

@@ -15,7 +15,7 @@ from rich.text import Text
 from austere.tui.layout import ELLIPSIS, omitted_earlier_note, omitted_more_note
 
 
-class _ClampedCommand:
+class ClampedCommand:
     """Plain-text command body wrapped and clamped to at most `max_lines`
     visual lines; an over-long command is cropped with a trailing …. The live
     toolbar renders the running command through this same primitive at the same
@@ -51,7 +51,7 @@ class _ClampedCommand:
         yield Segment.line()
 
 
-class _ClampedOutput:
+class ClampedOutput:
     """Command output clamped to `max_lines`, counted after wrapping so a
     single 1000-char line can't blow the block open.
 
@@ -68,7 +68,7 @@ class _ClampedOutput:
 
     Lines are rendered one at a time and the walk stops at the budget, so a
     10k-line output never renders 10k lines to show 4. A line the budget cuts
-    mid-way is cropped with a … (same idiom as `_ClampedCommand`) and counts as
+    mid-way is cropped with a … (same idiom as `ClampedCommand`) and counts as
     shown, so the notice only tallies lines with nothing on screen.
     """
 
@@ -159,17 +159,17 @@ class _ClampedOutput:
             yield Segment.line()
 
 
-class _ClampedRenderable:
+class ClampedRenderable:
     """Any renderable clamped to `max_lines` VISUAL lines (markdown, syntax…).
 
     Source lines are the wrong unit here: one long paragraph is a single source
     line that wraps to dozens on a narrow terminal, so a source-line cap lets an
-    unbounded block through — the same trap `_ClampedOutput` avoids for command
+    unbounded block through — the same trap `ClampedOutput` avoids for command
     output. Rendering before counting also removes any need to slice the input:
     a cut inside a ``` fence would leave the parser swallowing the kept lines,
     and a cut inside highlighted source would drop the lexer's state with it.
 
-    Unlike `_ClampedOutput` this renders the whole body up front, because
+    Unlike `ClampedOutput` this renders the whole body up front, because
     markdown and syntax have no per-line rendering. That is affordable exactly
     because these bodies are one LLM message or one file preview (KB-scale),
     not a command's unbounded stdout — which is why the two coexist.
@@ -179,7 +179,7 @@ class _ClampedRenderable:
         self.body = body
         self.max_lines = max_lines
         # Lines the CALLER cut before building `body` — same contract as
-        # `_ClampedOutput.extra_omitted`: rendering a bounded prefix is what
+        # `ClampedOutput.extra_omitted`: rendering a bounded prefix is what
         # keeps a whole-body renderable affordable, and the footer still has to
         # name the whole remainder, not just the part this walk saw.
         self.extra_omitted = max(0, extra_omitted)

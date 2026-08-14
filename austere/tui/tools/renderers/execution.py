@@ -7,10 +7,10 @@ from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
 
-from austere.tui.blocks import _branch_row, _ClampedCommand, _ClampedOutput, _result_block
+from austere.tui.blocks import ClampedCommand, ClampedOutput, branch_row, result_block
 from austere.tui.layout import LABEL_SEP, format_duration
 from austere.tui.theme import PALETTE
-from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _strip_exit_code, _tool_head
+from austere.tui.tools.base import ToolRenderContext, ToolRenderer, strip_exit_code, tool_head
 from austere.tui.tools.registry import register
 
 # Execution (bash/shell) merged-block output preview. Kept short so a long run's
@@ -48,7 +48,7 @@ class RunBashRenderer(ToolRenderer):
         # Plain text, not syntax-highlighted: the executed command reads as one
         # string in the transcript and live tail (only the approval panel
         # highlights it). Long commands clamp to two lines with a trailing ….
-        return _ClampedCommand(str(ctx.arguments.get("command", "")), max_lines=self.live_context_max_lines)
+        return ClampedCommand(str(ctx.arguments.get("command", "")), max_lines=self.live_context_max_lines)
 
     def execution_ok(self, ctx: ToolRenderContext) -> bool:
         """Whether the call reads as a success: the tool ran AND the command
@@ -59,7 +59,7 @@ class RunBashRenderer(ToolRenderer):
         the preview folds away. Callers that need only the verdict use this
         instead of building a head they throw away.
         """
-        exit_code, _ = _strip_exit_code(ctx.result_text)
+        exit_code, _ = strip_exit_code(ctx.result_text)
         return ctx.status == "ok" and (exit_code is None or exit_code == 0)
 
     def execution_result_head(
@@ -74,7 +74,7 @@ class RunBashRenderer(ToolRenderer):
         The status word only shows on failure (danger, never swallowed); a
         clean run stays silent of it like the rest of the transcript.
         """
-        exit_code, _ = _strip_exit_code(ctx.result_text)
+        exit_code, _ = strip_exit_code(ctx.result_text)
         ok = self.execution_ok(ctx)
         head = self.execution_call_head(ctx)
         sep = LABEL_SEP
@@ -143,21 +143,21 @@ class RunBashRenderer(ToolRenderer):
         + command.
 
         The preview folds away from what matters: a successful run keeps its
-        first lines, a failure keeps its last ones (see `_ClampedOutput`), so a
+        first lines, a failure keeps its last ones (see `ClampedOutput`), so a
         red block always shows the diagnosis instead of a banner.
         """
         head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
-        _, body_text = _strip_exit_code(ctx.result_text)
+        _, body_text = strip_exit_code(ctx.result_text)
         glyph_style = "left_rule.tool" if ok else "left_rule.danger"
         rows: list[RenderableType] = [head, Padding(self.execution_command_body(ctx), (0, 0, 0, 2))]
         if any(line.strip() for line in (body_text or "").splitlines()):
-            body = _ClampedOutput(
+            body = ClampedOutput(
                 body_text,
                 max_lines=_EXEC_RESULT_PREVIEW_LINES,
                 style="body" if ok else "danger",
                 tail=not ok,
             )
-            rows.append(_branch_row(body, rule_style=glyph_style))
+            rows.append(branch_row(body, rule_style=glyph_style))
         return Group(*rows)
 
 
@@ -170,7 +170,7 @@ class ShellRenderer(RunBashRenderer):
     syntax_lang = "powershell"
 
 
-class _BackgroundTaskCompanionRenderer(ToolRenderer):
+class BackgroundTaskCompanionRenderer(ToolRenderer):
     """bash_output/bash_kill 及 shell 变体:一次调用一个块。
 
     call 块与结果块都以 task_id 开头,分开渲染纯属重复——call 块被 hold,
@@ -194,14 +194,14 @@ class _BackgroundTaskCompanionRenderer(ToolRenderer):
         return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
 
     def render_call(self, ctx):
-        return _tool_head(self.name, self._task_id(ctx))
+        return tool_head(self.name, self._task_id(ctx))
 
     def render_result(self, ctx):
         status = ctx.status if ctx.status not in ("", "ok") else "ok"
         kind = "ok" if status == "ok" else "error"
         # Keep it short like the execution tail, but from the HEAD: background
         # task output leads with a `status:` line that must stay visible.
-        return _result_block(
+        return result_block(
             ctx.name,
             status,
             ctx.result_text,
@@ -212,19 +212,19 @@ class _BackgroundTaskCompanionRenderer(ToolRenderer):
         )
 
 
-class BashOutputRenderer(_BackgroundTaskCompanionRenderer):
+class BashOutputRenderer(BackgroundTaskCompanionRenderer):
     name = "bash_output"
 
 
-class ShellOutputRenderer(_BackgroundTaskCompanionRenderer):
+class ShellOutputRenderer(BackgroundTaskCompanionRenderer):
     name = "shell_output"
 
 
-class BashKillRenderer(_BackgroundTaskCompanionRenderer):
+class BashKillRenderer(BackgroundTaskCompanionRenderer):
     name = "bash_kill"
 
 
-class ShellKillRenderer(_BackgroundTaskCompanionRenderer):
+class ShellKillRenderer(BackgroundTaskCompanionRenderer):
     name = "shell_kill"
 
 

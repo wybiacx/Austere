@@ -11,12 +11,10 @@ import os
 
 from rich.text import Text
 
-from austere.tui import screens as tui_renderer
 from austere.tui.adapter import _tool_count_segments
 from austere.tui.console import get_console
 from austere.tui.events import _background_clause, _shorten_display_path
 from austere.tui.layout import (
-    _READ_ONLY_TALLY_TENSE,
     compact,
     display_tool_name,
     format_duration,
@@ -25,6 +23,8 @@ from austere.tui.layout import (
     read_only_tally_verb,
     truncate,
 )
+from austere.tui.layout.counting import _READ_ONLY_TALLY_TENSE
+from austere.tui.screens.notices import _wake_status_text
 from tests.helpers.tui_snapshot.registry import scenario
 
 
@@ -95,7 +95,7 @@ def _path_shortening():
 @scenario("wake-status-text", "sheets")
 def _wake_status_text_sheet():
     for exit_code in (0, 2, -15):
-        _line(f"exit_code={exit_code:>3} -> {tui_renderer._wake_status_text(exit_code)}")
+        _line(f"exit_code={exit_code:>3} -> {_wake_status_text(exit_code)}")
 
 
 @scenario("ellipsis-and-clip", "sheets", covers=("sheet:truncation",))

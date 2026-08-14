@@ -105,7 +105,7 @@ class BranchRuled:
     right edge — the difference from wrapping in `Padding`, which fills. That
     trailing whitespace is invisible on a terminal but makes a block's width
     follow the terminal's, so this is the only route left: every ⎿ branch is
-    built by `blocks.result._branch_row` at a fixed two-cell indent (D20).
+    built by `blocks.result.branch_row` at a fixed two-cell indent (D20).
     """
 
     def __init__(self, body: RenderableType, *, glyph_style: str = "left_rule.tool", indent: int = 0) -> None:

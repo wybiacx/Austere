@@ -14,7 +14,7 @@ from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.base import Size
 
 from austere.tui.prompt import (
-    _build_question_wizard_app,
+    build_question_wizard_app,
 )
 from austere.tui.theme import GLYPHS
 
@@ -30,7 +30,7 @@ _WIZARD_VIEW = [
 async def _drive_wizard(view, keys: str):
     with create_pipe_input() as inp:
         inp.send_text(keys)
-        app = _build_question_wizard_app(view, input=inp, output=DummyOutput())
+        app = build_question_wizard_app(view, input=inp, output=DummyOutput())
         return await asyncio.wait_for(app.run_async(), timeout=5)
 
 
@@ -48,7 +48,7 @@ class _SizedDummyOutput(DummyOutput):
 
 def _build_sized_wizard(view, *, columns: int, rows: int = 40):
     output = _SizedDummyOutput(columns, rows)
-    return _build_question_wizard_app(view, input=DummyInput(), output=output)
+    return build_question_wizard_app(view, input=DummyInput(), output=output)
 
 
 def _render_wizard_app(app, *, columns: int, rows: int, trim_right: bool = True) -> list[str]:
@@ -80,7 +80,7 @@ def _render_wizard_lines(
 
 
 def test_wizard_renders_rule_progress_title_and_neutral_styles():
-    app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
+    app = build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
     styles = {style for style, _text in fragments}
@@ -253,7 +253,7 @@ def test_wizard_long_custom_input_keeps_end_and_cursor_visible():
 
 
 def test_wizard_submit_step_pins_submit_right_and_lists_questions():
-    app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
+    app = build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
     handlers = {binding.handler.__name__: binding.handler for binding in app.key_bindings.bindings}
     ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
     handlers["_next"](ev)
@@ -358,7 +358,7 @@ async def test_wizard_multi_select_keeps_option_and_custom_together():
 
 def test_wizard_inline_editor_stays_on_the_custom_row():
     view = [{"title": "Q", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
-    app = _build_question_wizard_app(view, input=DummyInput(), output=DummyOutput())
+    app = build_question_wizard_app(view, input=DummyInput(), output=DummyOutput())
     kb = {binding.keys: binding for binding in app.key_bindings.bindings}
     ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
     kb[("3",)].handler(ev)  # open the editor on the custom row

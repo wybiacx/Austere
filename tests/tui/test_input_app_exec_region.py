@@ -70,7 +70,7 @@ def test_exec_region_includes_tool_tail_during_turn(recording_console):
     frontend._turn_active = True
     frontend._turn_started = 0.0
     display = v2_display.get_display()
-    display.show_tool_output_lines("bash", [("stdout", "compiling"), ("stderr", "warn")])
+    display.show_tool_output_lines("bash", ["compiling", "warn"])
     try:
         text = "".join(fragment for _style, fragment in frontend._exec_region())
         assert "compiling" in text
@@ -87,7 +87,7 @@ def test_exec_region_tail_head_shows_running_command(recording_console):
     frontend._turn_active = True
     frontend._turn_started = 0.0
     display = v2_display.get_display()
-    display.show_tool_output_lines("bash", [("stdout", "collecting tests")], command="uv run pytest -q")
+    display.show_tool_output_lines("bash", ["collecting tests"], command="uv run pytest -q")
     try:
         text = "".join(fragment for _style, fragment in frontend._exec_region())
         # The command lives on its own line (mirroring the committed block), the
@@ -150,7 +150,7 @@ def test_tool_tail_output_lines_clip_at_the_terminal_edge(recording_console):
     from austere.tui.display import ToolTail
 
     recording_console.width = 40
-    lines = (("stdout", "o" * 200), ("stdout", "p" * 200))
+    lines = ("o" * 200, "p" * 200)
     rows = _tool_tail_rows(ToolTail("bash", lines, command="make"), elapsed=0.0)
     texts = ["".join(text for _style, text in row) for row in rows]
     # 裸 stdout 同样无上限:⎿ 行与续行都收成 …,不靠终端硬切。
@@ -165,7 +165,7 @@ def test_tool_tail_clock_is_the_tools_not_the_turns(recording_console):
     frontend._turn_active = True
     frontend._turn_started = time.monotonic() - 300.0
     display = v2_display.get_display()
-    display.show_tool_output_lines("bash", [("stdout", "…")], command="make")
+    display.show_tool_output_lines("bash", ["…"], command="make")
     try:
         text = "".join(fragment for _style, fragment in frontend._exec_region())
         assert "Bash · 0s" in text  # the tool's clock, on the tail head
@@ -211,7 +211,7 @@ def test_explore_has_no_identifier_line_live_or_committed(recording_console):
     renderer = get_renderer("explore")
     live = [
         "".join(text for _style, text in row)
-        for row in _tool_tail_rows(ToolTail("explore", (("stdout", "→ read_file"),), head_suffix="摸清路径处理"), 3.0)
+        for row in _tool_tail_rows(ToolTail("explore", ("→ read_file",), head_suffix="摸清路径处理"), 3.0)
     ]
     assert live[0].strip() == "● Explore · 摸清路径处理 · 3s"
     assert live[1].strip() == "⎿ → read_file"
@@ -476,8 +476,8 @@ def test_explore_live_box_renders_read_only_calls_like_the_main_agent(recording_
     def last_row(tail: ToolTail) -> str:
         return "".join(text for _style, text in _tool_tail_rows(tail, elapsed=3.0)[-1]).strip()
 
-    assert last_row(ToolTail("explore", (("stdout", action),), head_suffix="摸清路径处理")) == "⎿ Reading · paths.py"
-    assert last_row(ToolTail("bash", (("stdout", action),), command="make")) == f"⎿ {action}"
+    assert last_row(ToolTail("explore", (action,), head_suffix="摸清路径处理")) == "⎿ Reading · paths.py"
+    assert last_row(ToolTail("bash", (action,), command="make")) == f"⎿ {action}"
 
 
 def test_subagent_trail_hangs_every_line_on_its_own_branch(recording_console):
@@ -488,8 +488,8 @@ def test_subagent_trail_hangs_every_line_on_its_own_branch(recording_console):
     from austere.tui.display import ToolTail
 
     lines = (
-        ("stdout", '→ read_file({"file_path": "snapshot.py"})'),
-        ("stdout", '→ read_file({"file_path": "plan_file.py"})'),
+        '→ read_file({"file_path": "snapshot.py"})',
+        '→ read_file({"file_path": "plan_file.py"})',
     )
     explore = [
         "".join(text for _style, text in row)
@@ -499,6 +499,6 @@ def test_subagent_trail_hangs_every_line_on_its_own_branch(recording_console):
 
     bash = [
         "".join(text for _style, text in row)
-        for row in _tool_tail_rows(ToolTail("bash", (("stdout", "one"), ("stdout", "two")), command="make"), 0.0)
+        for row in _tool_tail_rows(ToolTail("bash", ("one", "two"), command="make"), 0.0)
     ]
     assert bash[-2:] == ["    ⎿ one", "      two"]

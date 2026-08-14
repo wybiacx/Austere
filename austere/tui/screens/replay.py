@@ -1,4 +1,9 @@
-"""事件回放与内存回放，以及现场/回放共用的用户消息回显。"""
+"""回放条目的块打印器与内存回放，以及现场/回放共用的用户消息回显。
+
+事件回放的驱动不在这里：它要把录制事件喂回事件流，而事件流又要打这里的
+通知/回显块，两边互为依赖。驱动住在 `austere/tui/replay.py`（编排层），
+本模块只负责「一条回放条目长什么样」，不认识事件流。
+"""
 
 from __future__ import annotations
 
@@ -9,12 +14,10 @@ from rich.text import Text
 
 from austere.app.views import (
     ReplayApprovedPlan,
-    ReplayEvent,
     ReplayEviction,
     ReplayMessage,
     ReplaySummary,
     ReplayToolResult,
-    ReplayUserPrompt,
     ReplayView,
 )
 from austere.tui.console import get_console
@@ -23,49 +26,6 @@ from austere.tui.layout import LABEL_SEP, display_tool_name, section_rule
 from austere.tui.markdown import CJKText, CompactMarkdown
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
-
-
-def print_run_replay(view: ReplayView) -> None:
-    if view.event_backed:
-        _print_event_replay(view)
-        return
-    _print_memory_replay(view)
-
-
-def _print_event_replay(view: ReplayView) -> None:
-    from austere.tui.display import get_display
-    from austere.tui.events import (
-        commit_pending_tool_blocks,
-        flush_event_stream_v2,
-        on_event_v2,
-        reset_event_stream_v2,
-    )
-
-    reset_event_stream_v2()
-
-    for entry in view.entries:
-        if not isinstance(entry, ReplayEvent):
-            # 这些块直接打印、不过事件流,而事件流可能正攥着一个未封口的块
-            # (held call / spawn 折叠 / 读批次)。先封口,否则它会落到这条
-            # 直接打印的下面——跨 turn 时就是落到下一轮的用户提示下面。
-            commit_pending_tool_blocks()
-        if isinstance(entry, ReplayUserPrompt):
-            get_display().hide()
-            _print_replayed_user_prompt(entry.text)
-        elif isinstance(entry, ReplayApprovedPlan):
-            get_display().hide()
-            _print_replayed_approved_plan(entry.text)
-        elif isinstance(entry, ReplayEvent):
-            on_event_v2(entry.event)
-        elif isinstance(entry, ReplaySummary):
-            get_display().hide()
-            _print_replayed_summary(entry.text)
-        elif isinstance(entry, ReplayEviction):
-            get_display().hide()
-            _print_replayed_eviction(entry.text)
-
-    flush_event_stream_v2()
-    get_display().hide()
 
 
 class _UserMessageLine:
@@ -118,14 +78,14 @@ def print_user_message(text: str, *, label: str = "") -> None:
     display.end_screen()
 
 
-def _print_replayed_user_prompt(content: str) -> None:
+def print_replayed_user_prompt(content: str) -> None:
     # Match the live echo: a background-highlighted block (no rule wrapper),
     # separated from the surrounding replay output by the lazy-gap protocol —
     # which `print_user_message` now enters on its own, live and replay alike.
     print_user_message(content)
 
 
-def _print_replayed_approved_plan(plan_text: str) -> None:
+def print_replayed_approved_plan(plan_text: str) -> None:
     console = get_console()
     get_display().begin_screen()
     console.print(section_rule("approved plan"))
@@ -134,7 +94,7 @@ def _print_replayed_approved_plan(plan_text: str) -> None:
     get_display().end_screen()
 
 
-def _print_replayed_summary(summary_text: str) -> None:
+def print_replayed_summary(summary_text: str) -> None:
     console = get_console()
     get_display().begin_screen()
     console.print(Text("summary", style="muted"))
@@ -142,14 +102,14 @@ def _print_replayed_summary(summary_text: str) -> None:
     get_display().end_screen()
 
 
-def _print_replayed_eviction(text: str) -> None:
+def print_replayed_eviction(text: str) -> None:
     console = get_console()
     get_display().begin_screen()
     console.print(Text(text, style="muted"))
     get_display().end_screen()
 
 
-def _print_memory_replay(view: ReplayView) -> None:
+def print_memory_replay(view: ReplayView) -> None:
     console = get_console()
     if not view.entries:
         return
@@ -158,7 +118,7 @@ def _print_memory_replay(view: ReplayView) -> None:
     for entry in view.entries:
         if isinstance(entry, ReplayMessage):
             if entry.role == "user" and entry.text:
-                _print_replayed_user_prompt(entry.text)
+                print_replayed_user_prompt(entry.text)
             elif entry.role == "assistant":
                 if entry.text or entry.tool_names:
                     get_display().begin_screen()
@@ -178,7 +138,7 @@ def _print_memory_replay(view: ReplayView) -> None:
                 if entry.text or entry.tool_names:
                     get_display().end_screen()
         elif isinstance(entry, ReplayApprovedPlan):
-            _print_replayed_approved_plan(entry.text)
+            print_replayed_approved_plan(entry.text)
         elif isinstance(entry, ReplayToolResult):
             status_line = _replay_tool_status_line(entry)
             renderer = get_renderer(entry.tool_name)
@@ -204,9 +164,9 @@ def _print_memory_replay(view: ReplayView) -> None:
                     console.print(Padding(result, (0, 0, 0, 2)))
                 get_display().end_screen()
         elif isinstance(entry, ReplaySummary):
-            _print_replayed_summary(entry.text)
+            print_replayed_summary(entry.text)
         elif isinstance(entry, ReplayEviction):
-            _print_replayed_eviction(entry.text)
+            print_replayed_eviction(entry.text)
     get_display().begin_screen()
     console.print(section_rule())
     get_display().end_screen()

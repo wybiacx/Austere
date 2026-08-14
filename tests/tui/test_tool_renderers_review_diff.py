@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.tui.blocks import _render_review_diff
+from austere.tui.blocks import render_review_diff
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from tests.helpers.tui_tool_renderers import _render_to_text
 
@@ -9,7 +9,7 @@ _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 def test_review_diff_renders_real_line_numbers(recording_console):
     diff = "--- f (before)\n+++ f (after)\n@@ -10,3 +10,3 @@\n ctx\n-    removed\n+    added\n more\n"
-    out = _render_to_text(recording_console, _render_review_diff(diff))
+    out = _render_to_text(recording_console, render_review_diff(diff))
 
     assert "removed" in out
     assert "added" in out
@@ -22,7 +22,7 @@ def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):
     recording_console.width = 32
     diff = "@@ -1 +1 @@\n-" + ("old_" * 20) + "\n+" + ("new_" * 20)
 
-    out = _render_to_text(recording_console, _render_review_diff(diff))
+    out = _render_to_text(recording_console, render_review_diff(diff))
     lines = out.splitlines()
 
     assert lines[0].startswith(f"{_MARGIN}1 - old_")
@@ -37,7 +37,7 @@ def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):
 
 def test_review_diff_styles_full_changed_rows(recording_console):
     recording_console.width = 32
-    rendered = _render_review_diff("@@ -1 +1 @@\n-" + ("old_" * 20) + "\n+" + ("new_" * 20))
+    rendered = render_review_diff("@@ -1 +1 @@\n-" + ("old_" * 20) + "\n+" + ("new_" * 20))
     lines = recording_console.render_lines(rendered, recording_console.options, pad=False)
 
     removed_lines = [line for line in lines if "old_" in "".join(segment.text for segment in line)]
@@ -60,7 +60,7 @@ def test_review_diff_styles_full_changed_rows(recording_console):
 
 
 def test_review_diff_emphasizes_only_changed_inline_spans(recording_console):
-    rendered = _render_review_diff("@@ -1 +1 @@\n-def old_name():\n+def new_name():")
+    rendered = render_review_diff("@@ -1 +1 @@\n-def old_name():\n+def new_name():")
     lines = recording_console.render_lines(rendered, recording_console.options, pad=False)
     segments = [(segment.text, str(segment.style)) for line in lines for segment in line if segment.text]
 
@@ -71,7 +71,7 @@ def test_review_diff_emphasizes_only_changed_inline_spans(recording_console):
 
 
 def test_review_diff_emphasizes_changed_operator_and_number_tokens(recording_console):
-    rendered = _render_review_diff("@@ -1 +1 @@\n-if count == 100:\n+if count != 101:")
+    rendered = render_review_diff("@@ -1 +1 @@\n-if count == 100:\n+if count != 101:")
     lines = recording_console.render_lines(rendered, recording_console.options, pad=False)
     segments = [(segment.text, str(segment.style)) for line in lines for segment in line if segment.text]
 

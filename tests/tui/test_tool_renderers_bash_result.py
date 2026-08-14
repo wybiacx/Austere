@@ -5,7 +5,7 @@ from io import StringIO
 
 from rich.console import Console
 
-from austere.tui.blocks import _ClampedOutput
+from austere.tui.blocks import ClampedOutput
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
@@ -132,8 +132,8 @@ def test_clamped_output_renders_on_a_themeless_console():
     # MissingStyle — and the lookup runs on every render, not just the ones
     # that actually crop.
     console = Console(file=StringIO(), width=20, force_terminal=False)
-    console.print(_ClampedOutput("x" * 100, max_lines=2, style="danger", tail=True))
-    console.print(_ClampedOutput("short", max_lines=2, style="body"))
+    console.print(ClampedOutput("x" * 100, max_lines=2, style="danger", tail=True))
+    console.print(ClampedOutput("short", max_lines=2, style="body"))
 
 
 def test_run_bash_clamp_ellipsis_inherits_the_body_style(recording_console):

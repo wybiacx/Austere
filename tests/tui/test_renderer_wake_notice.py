@@ -5,10 +5,8 @@ from rich.cells import cell_len
 from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import get_display
-from austere.tui.screens import (
-    _wake_style,
-    print_wake_notice,
-)
+from austere.tui.screens import print_wake_notice
+from austere.tui.screens.notices import _wake_style
 from austere.tui.theme import GLYPHS
 
 

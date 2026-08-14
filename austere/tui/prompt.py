@@ -107,7 +107,7 @@ class V2CommandCompleter(Completer):
         yield from completer.get_completions(document, complete_event)
 
 
-def _build_select_app(
+def build_select_app(
     title: str,
     choices: list[tuple[str, str]],
     default_index: int = 0,
@@ -274,7 +274,7 @@ def _build_select_app(
     )
 
 
-def _build_question_wizard_app(
+def build_question_wizard_app(
     questions: list[dict],
     *,
     erase_when_done: bool = True,
@@ -383,7 +383,7 @@ def _build_question_wizard_app(
             return lines
         visible = lines[:max_lines]
         # 纵向省略标记：末行无论长短都缀 …（标记「下面还有行」，不是单行超宽），
-        # 为它让出 1 cell。「wrap 后按视觉行钳制」与 _ClampedCommand 同族（S4），
+        # 为它让出 1 cell。「wrap 后按视觉行钳制」与 ClampedCommand 同族（S4），
         # 阶段 8 合一；单行截断请走 layout.truncate。wrap 已保证行宽 ≤ width，
         # 故这个回退循环至多执行一次（去掉一个 1–2 cell 字符即 ≤ width-1）。
         last = visible[-1]

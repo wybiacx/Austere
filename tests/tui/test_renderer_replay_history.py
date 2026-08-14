@@ -10,9 +10,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.screens import (
-    print_run_replay,
-)
+from austere.tui.replay import print_run_replay
 from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.tui_styles import fg_sgr
 
@@ -284,7 +282,7 @@ def test_replay_tool_status_line_styles_tool_name_with_label_tool():
     # carries the slate-blue `label.tool` hue, separators/metadata stay muted —
     # not a uniformly grey line. Assert the style spans, not just plain text.
     from austere.app.views import ReplayToolResult
-    from austere.tui.screens import _replay_tool_status_line
+    from austere.tui.screens.replay import _replay_tool_status_line
 
     line = _replay_tool_status_line(
         ReplayToolResult(

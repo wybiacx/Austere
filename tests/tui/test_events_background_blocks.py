@@ -222,7 +222,7 @@ def test_explore_streams_progress_live_and_commits_one_merged_block(recording_co
     # shorter tail than the shared default — it must not push the prompt down.
     tail = get_display().tool_tail()
     assert len(tail.lines) == get_renderer("explore").live_output_max_lines
-    assert tail.lines[-1][1].endswith('paths7.py"})')
+    assert tail.lines[-1].endswith('paths7.py"})')
     # The sync path has no registry to pull from, so the live head's running
     # count comes from this stream — tallied at append time, which is why the
     # short tail budget above does not lose the calls it scrolled past.
@@ -262,7 +262,7 @@ def test_live_tool_count_survives_the_raw_line_buffer_rolling_over():
     window = _ToolOutputWindow(name="explore", lines=[])
     total = _TOOL_OUTPUT_RAW_LINE_LIMIT + 20
     for index in range(total):
-        _append_tool_output_line(window, "stdout", f"→ read_file(a{index}.py)")
+        _append_tool_output_line(window, f"→ read_file(a{index}.py)")
     assert len(window.lines) == _TOOL_OUTPUT_RAW_LINE_LIMIT
     assert window.tool_calls == total
 
@@ -288,7 +288,7 @@ def test_live_tool_count_is_gated_on_the_renderers_marker(recording_console):
         )
     tail = get_display().tool_tail()
     assert tail is not None
-    assert tail.lines[-1][1] == "→ linking target 2"
+    assert tail.lines[-1] == "→ linking target 2"
     assert tail.tool_calls == 0
 
 
@@ -476,7 +476,7 @@ def test_replayed_user_prompt_cannot_land_above_a_held_spawn(recording_console):
     # TURN_FINISHED lost to a crash) must still commit before the next turn's
     # prompt, not below it.
     from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
-    from austere.tui.screens import print_run_replay
+    from austere.tui.replay import print_run_replay
 
     spawn = _spawn_events("审查子代理核心", "c761ffdec2f9")[-1]
     print_run_replay(

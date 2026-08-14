@@ -9,14 +9,14 @@ from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
-from austere.tui.blocks import _result_block
+from austere.tui.blocks import result_block
 from austere.tui.layout import LABEL_SEP, compact, info_line, omitted_more_note
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
-    _is_error_result,
-    _safe_error_block,
-    _tool_head,
+    is_error_result,
+    safe_error_block,
+    tool_head,
 )
 from austere.tui.tools.registry import register
 
@@ -26,11 +26,11 @@ class CalculatorRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         expr = str(ctx.arguments.get("expression", ""))
-        return _tool_head(ctx.name or self.name, compact(expr))
+        return tool_head(ctx.name or self.name, compact(expr))
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block(ctx.name or self.name, ctx)
+        if is_error_result(ctx):
+            return safe_error_block(ctx.name or self.name, ctx)
         return info_line(ctx.name or self.name, extra=compact(ctx.result_text.strip() or "(empty)"))
 
 
@@ -45,12 +45,12 @@ class GetCurrentTimeRenderer(ToolRenderer):
     def render_call(self, ctx):
         fmt = ctx.arguments.get("format")
         if fmt:
-            return _tool_head("get_current_time", f"format {compact(str(fmt))}")
-        return _tool_head("get_current_time")
+            return tool_head("get_current_time", f"format {compact(str(fmt))}")
+        return tool_head("get_current_time")
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("get_current_time", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("get_current_time", ctx)
         return info_line("get_current_time", extra=ctx.result_text.strip())
 
 
@@ -63,14 +63,14 @@ class TextCountRenderer(ToolRenderer):
         substring = ctx.arguments.get("substring")
         if isinstance(substring, str) and substring:
             extra = f"{extra}{LABEL_SEP}substring {compact(substring, 32)}"
-        return _tool_head("text_count", extra)
+        return tool_head("text_count", extra)
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("text_count", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("text_count", ctx)
         data = _parse_json_object(ctx.result_text)
         if not isinstance(data, dict):
-            return _result_block("text_count", "ok", ctx.result_text, kind="ok", lang="json")
+            return result_block("text_count", "ok", ctx.result_text, kind="ok", lang="json")
         parts = [
             f"{data.get('characters', 0)} chars",
             f"{data.get('words', 0)} words",
@@ -87,14 +87,14 @@ class DateMathRenderer(ToolRenderer):
     def render_call(self, ctx):
         operation = str(ctx.arguments.get("operation", "") or "")
         date_value = str(ctx.arguments.get("date_value", "") or "")
-        return _tool_head("date_math", f"{operation}{LABEL_SEP}{date_value}".strip())
+        return tool_head("date_math", f"{operation}{LABEL_SEP}{date_value}".strip())
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("date_math", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("date_math", ctx)
         data = _parse_json_object(ctx.result_text)
         if not isinstance(data, dict):
-            return _result_block("date_math", "ok", ctx.result_text, kind="ok", lang="json")
+            return result_block("date_math", "ok", ctx.result_text, kind="ok", lang="json")
         operation = str(data.get("operation", "") or "")
         if operation == "add_days":
             extra = (
@@ -116,14 +116,14 @@ class HashTextRenderer(ToolRenderer):
     def render_call(self, ctx):
         text = str(ctx.arguments.get("text", "") or "")
         algorithm = str(ctx.arguments.get("algorithm", "sha256") or "sha256")
-        return _tool_head("hash_text", f"{algorithm}{LABEL_SEP}{len(text.encode('utf-8'))} bytes")
+        return tool_head("hash_text", f"{algorithm}{LABEL_SEP}{len(text.encode('utf-8'))} bytes")
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("hash_text", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("hash_text", ctx)
         data = _parse_json_object(ctx.result_text)
         if not isinstance(data, dict):
-            return _result_block("hash_text", "ok", ctx.result_text, kind="ok")
+            return result_block("hash_text", "ok", ctx.result_text, kind="ok")
         algorithm = str(data.get("algorithm", "") or "")
         byte_count = data.get("bytes", 0)
         digest = str(data.get("hex", "") or "")
@@ -141,14 +141,14 @@ class JsonParseRenderer(ToolRenderer):
         extra = f"{len(text)} chars"
         if path:
             extra = f"{extra}{LABEL_SEP}path {path}"
-        return _tool_head("json_parse", extra)
+        return tool_head("json_parse", extra)
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("json_parse", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("json_parse", ctx)
         data = _parse_json_object(ctx.result_text)
         if not isinstance(data, dict):
-            return _result_block("json_parse", "ok", ctx.result_text, kind="ok", lang="json")
+            return result_block("json_parse", "ok", ctx.result_text, kind="ok", lang="json")
         json_type = str(data.get("type", "") or "json")
         path = str(data.get("path", "") or "")
         value = data.get("value")
@@ -169,14 +169,14 @@ class RegexMatchRenderer(ToolRenderer):
         extra = f"/{compact(pattern, 48)}/{LABEL_SEP}{len(text)} chars"
         if ctx.arguments.get("ignore_case"):
             extra = f"{extra}{LABEL_SEP}ignore case"
-        return _tool_head("regex_match", extra)
+        return tool_head("regex_match", extra)
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("regex_match", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("regex_match", ctx)
         data = _parse_json_object(ctx.result_text)
         if not isinstance(data, dict):
-            return _result_block("regex_match", "ok", ctx.result_text, kind="ok", lang="json")
+            return result_block("regex_match", "ok", ctx.result_text, kind="ok", lang="json")
         count = int(data.get("match_count_returned", 0) or 0)
         matched = bool(data.get("matched"))
         truncated = bool(data.get("truncated"))
@@ -210,13 +210,13 @@ class SkillRenderer(ToolRenderer):
     name = "skill"
 
     def render_call(self, ctx):
-        return _tool_head("skill", str(ctx.arguments.get("name", "") or "?"))
+        return tool_head("skill", str(ctx.arguments.get("name", "") or "?"))
 
     def render_result(self, ctx):
         # Loading a skill succeeds silently — the call block already named it,
         # and its manual body belongs to the model's context, not the transcript.
-        if _is_error_result(ctx):
-            return _safe_error_block("skill", ctx)
+        if is_error_result(ctx):
+            return safe_error_block("skill", ctx)
         return None
 
 
@@ -227,8 +227,8 @@ class _TaskToolRenderer(ToolRenderer):
     suppress_call = True
 
     def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
-        if _is_error_result(ctx):
-            return _safe_error_block(ctx.name, ctx)
+        if is_error_result(ctx):
+            return safe_error_block(ctx.name, ctx)
         return None
 
 

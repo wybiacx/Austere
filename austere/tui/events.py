@@ -11,8 +11,7 @@ from __future__ import annotations
 
 import json
 import os
-import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from os import path as os_path
 from typing import Any
 from urllib.parse import urlparse
@@ -23,7 +22,7 @@ from rich.text import Text
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
-from austere.tui.blocks import _block, _branch_body_options, _ClampedOutput
+from austere.tui.blocks import ClampedOutput, block, branch_row_body_options
 from austere.tui.console import get_console
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
@@ -37,9 +36,11 @@ from austere.tui.layout import (
     labeled_block,
     read_only_tally_noun,
     read_only_tally_verb,
+    rotate_word,
     section_rule,
     status_line,
 )
+from austere.tui.screens import print_info, print_wake_notice
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import (
     ToolRenderContext,
@@ -88,8 +89,13 @@ class _ReadOnlyTreeItem:
 @dataclass
 class _ToolOutputWindow:
     name: str
-    lines: list[tuple[str, str]]
+    # Completed lines, without the stream they came from: stdout and stderr
+    # render identically (D1), so the tag has no consumer past assembly.
+    lines: list[str]
     omitted: int = 0
+    # The stream of the still-unterminated tail. Load-bearing during assembly:
+    # a chunk continues `pending_text` only when it comes from the SAME stream,
+    # otherwise the pending line is closed first.
     pending_stream: str = "stdout"
     pending_text: str = ""
     # The running command, sourced from the held call block at first delta so
@@ -100,6 +106,55 @@ class _ToolOutputWindow:
     # Tool calls seen in this tool's own output, counted at append time and
     # never decremented — the line buffer drops old lines, the tally must not.
     tool_calls: int = 0
+
+
+@dataclass
+class EventStreamState:
+    """Everything the dispatcher carries BETWEEN events: batches, held call
+    block, suppression sets, output windows.
+
+    An object rather than a set of module-level globals so that this module can
+    later be split into a package without turning process-level globals into
+    cross-module ones — the read/write points would scatter across six modules
+    and the import order would start to matter. The single holder below is this
+    module's, in the same shape as ``get_console()`` / ``get_display()``.
+    """
+
+    # Read-only calls folded into the one-line "2b" summary (see
+    # _flush_read_only_batch).
+    read_only_batch: list[_ReadOnlyToolCall] = field(default_factory=list)
+    # Background explore spawns held for the fold; sealed by the next event that
+    # is not one of theirs (see on_event_v2 / _on_tool_call_completed).
+    explore_spawn_batch: list[ToolRenderContext] = field(default_factory=list)
+    # Call block held between TOOL_CALL_STARTED and the authorization outcome,
+    # plus the decision note attached while a write tool runs to completion.
+    deferred_call_block: ToolRenderContext | None = None
+    deferred_call_note: Text | None = None
+    suppressed_denied_traces: set[str] = field(default_factory=set)
+    tool_output_windows: dict[str, _ToolOutputWindow] = field(default_factory=dict)
+    suppressed_write_result_details: set[str] = field(default_factory=set)
+    # Rotation memory for the turn-done word. Deliberately NOT cleared by
+    # reset_turn(): its whole job is to avoid repeating the previous marker's
+    # word, and turn boundaries are exactly what it has to reach across.
+    last_done_word: str | None = None
+
+    def reset_turn(self) -> None:
+        """Drop what a turn boundary invalidates (see reset_event_stream_v2)."""
+        self.read_only_batch.clear()
+        self.explore_spawn_batch.clear()
+        self.tool_output_windows.clear()
+        self.suppressed_write_result_details.clear()
+        self.deferred_call_block = None
+        self.deferred_call_note = None
+        self.suppressed_denied_traces.clear()
+
+
+_STATE = EventStreamState()
+
+
+def get_event_stream_state() -> EventStreamState:
+    """The event stream's state, owned by this module for the whole session."""
+    return _STATE
 
 
 def on_event_v2(event: Event) -> None:
@@ -114,18 +169,15 @@ def on_event_v2(event: Event) -> None:
     # gets a fresh context and no parent stream sink), so an output delta means a
     # SYNC exploration is running, and waiting out its whole run before committing
     # the spawns that preceded it would strand them for minutes.
-    if _explore_spawn_batch and (event.payload.get("name") != "explore" or event.kind is EventKind.TOOL_OUTPUT_DELTA):
+    if get_event_stream_state().explore_spawn_batch and (
+        event.payload.get("name") != "explore" or event.kind is EventKind.TOOL_OUTPUT_DELTA
+    ):
         _flush_explore_spawn_batch()
     handler(event)
 
 
 def reset_event_stream_v2() -> None:
-    _reset_read_only_batch()
-    _explore_spawn_batch.clear()
-    _reset_tool_output_windows()
-    _reset_suppressed_write_result_details()
-    _reset_deferred_call_block()
-    _suppressed_denied_traces.clear()
+    get_event_stream_state().reset_turn()
     reset_display_for_turn()
 
 
@@ -168,15 +220,15 @@ def flush_event_stream_v2() -> None:
 
 
 def _defer_call_block(ctx: ToolRenderContext) -> None:
-    global _deferred_call_block, _deferred_call_note
-    _deferred_call_block = ctx
-    _deferred_call_note = None
+    state = get_event_stream_state()
+    state.deferred_call_block = ctx
+    state.deferred_call_note = None
 
 
 def _reset_deferred_call_block() -> None:
-    global _deferred_call_block, _deferred_call_note
-    _deferred_call_block = None
-    _deferred_call_note = None
+    state = get_event_stream_state()
+    state.deferred_call_block = None
+    state.deferred_call_note = None
 
 
 def hold_deferred_call_note(note: Text) -> bool:
@@ -187,18 +239,18 @@ def hold_deferred_call_note(note: Text) -> bool:
     completion handler prints one merged line. Returns False when nothing is
     held.
     """
-    global _deferred_call_note
-    if _deferred_call_block is None:
+    state = get_event_stream_state()
+    if state.deferred_call_block is None:
         return False
-    _deferred_call_note = note
+    state.deferred_call_note = note
     return True
 
 
 def _pop_deferred_call() -> tuple[ToolRenderContext | None, Text | None]:
-    global _deferred_call_block, _deferred_call_note
-    ctx, note = _deferred_call_block, _deferred_call_note
-    _deferred_call_block = None
-    _deferred_call_note = None
+    state = get_event_stream_state()
+    ctx, note = state.deferred_call_block, state.deferred_call_note
+    state.deferred_call_block = None
+    state.deferred_call_note = None
     return ctx, note
 
 
@@ -221,7 +273,7 @@ def flush_deferred_tool_call(note: Text | None = None, *, bullet_style: str | No
     renderable = get_renderer(ctx.name).render_call(ctx)
     if note is not None and note.plain:
         renderable = _with_head_note(renderable, note)
-    _print_tool_renderable(renderable, bullet_style=bullet_style)
+    print_tool_renderable(renderable, bullet_style=bullet_style)
     return True
 
 
@@ -240,13 +292,14 @@ def _flush_interrupted_call_block() -> None:
 
     Called only from commit_pending_tool_blocks, which owns the commit order.
     """
-    if _deferred_call_block is None:
+    state = get_event_stream_state()
+    if state.deferred_call_block is None:
         return
     note = Text()
-    if _deferred_call_note is not None and _deferred_call_note.plain:
+    if state.deferred_call_note is not None and state.deferred_call_note.plain:
         # Keep the authorization decision that was already attached (a safety
         # verdict); the interruption is an additional fact, not a replacement.
-        note.append_text(_deferred_call_note)
+        note.append_text(state.deferred_call_note)
         note.append(LABEL_SEP, style="muted")
     note.append("interrupted", style="danger")
     flush_deferred_tool_call(note, bullet_style="danger")
@@ -275,7 +328,7 @@ def hold_execution_call(note: Text | None = None) -> bool:
     and exit code folded in, identifier, output preview. Returns False when the
     held call is not a merged-execution tool — callers flush as before.
     """
-    ctx = _deferred_call_block
+    ctx = get_event_stream_state().deferred_call_block
     if ctx is None:
         return False
     renderer = get_renderer(ctx.name)
@@ -315,16 +368,17 @@ def suppress_next_denied_trace(tool_name: str, arguments: dict[str, Any]) -> Non
     never went through the approval dialog (policy deny, headless port) are
     not registered here and still print.
     """
-    _suppressed_denied_traces.add(_tool_call_key(tool_name, arguments))
+    get_event_stream_state().suppressed_denied_traces.add(_tool_call_key(tool_name, arguments))
 
 
 def _consume_suppressed_denied_trace(name: str, arguments: Any) -> bool:
     if not isinstance(arguments, dict):
         return False
+    suppressed = get_event_stream_state().suppressed_denied_traces
     key = _tool_call_key(name, arguments)
-    if key not in _suppressed_denied_traces:
+    if key not in suppressed:
         return False
-    _suppressed_denied_traces.remove(key)
+    suppressed.remove(key)
     return True
 
 
@@ -337,7 +391,7 @@ def suppress_next_write_result_detail(tool_name: str, arguments: dict[str, Any])
     """
     if tool_name not in _WRITE_RESULT_SUPPRESS_TOOLS:
         return
-    _suppressed_write_result_details.add(_tool_call_key(tool_name, arguments))
+    get_event_stream_state().suppressed_write_result_details.add(_tool_call_key(tool_name, arguments))
 
 
 # ── streaming ────────────────────────────────────────────────────────────────
@@ -395,7 +449,7 @@ def _on_llm_retrying(event: Event) -> None:
     text.append("retry", style="warning")
     text.append(LABEL_SEP, style="muted")
     text.append(f"{detail} {attempt}/{max_retries} ({error_type})", style="muted")
-    _print_tool_renderable(text)
+    print_tool_renderable(text)
 
 
 def _on_llm_stream_interrupted(event: Event) -> None:
@@ -410,7 +464,7 @@ def _on_llm_stream_interrupted(event: Event) -> None:
     text.append(message, style="muted")
     if reason and reason != message:
         text.append(f" ({reason})", style="muted")
-    _print_tool_renderable(text)
+    print_tool_renderable(text)
 
 
 # ── tool lifecycle ───────────────────────────────────────────────────────────
@@ -431,7 +485,7 @@ def _on_tool_call_started(event: Event) -> None:
             arguments=dict(ctx.arguments),
             display_arguments=dict(ctx.arguments_for_display),
         )
-        _read_only_batch.append(entry)
+        get_event_stream_state().read_only_batch.append(entry)
         _refresh_read_batch_overlay()
         return
     _flush_read_only_batch()
@@ -458,14 +512,15 @@ def _on_tool_call_completed(event: Event) -> None:
     if _is_read_only_batch_tool(ctx.name):
         ok = ctx.status == "ok" or ctx.status == ""
         index = _find_read_only_batch_call(ctx)
+        batch = get_event_stream_state().read_only_batch
         if ok:
             if index is not None:
-                _read_only_batch[index].status = "ok"
+                batch[index].status = "ok"
             return
         if index is not None:
-            _read_only_batch.pop(index)
+            batch.pop(index)
         _flush_read_only_batch()
-        _print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
+        print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
         _print_tool_result(ctx)
         return
 
@@ -480,7 +535,7 @@ def _on_tool_call_completed(event: Event) -> None:
         held_ctx, _ = _pop_deferred_call()
         if held_ctx is None:
             path = str(ctx.arguments_for_display.get("file_path", "") or "")
-            _print_tool_renderable(info_line(ctx.name, extra=path))
+            print_tool_renderable(info_line(ctx.name, extra=path))
         return
     renderer = get_renderer(ctx.name)
     duration_ms = event.payload.get("duration_ms")
@@ -499,7 +554,7 @@ def _on_tool_call_completed(event: Event) -> None:
         # both paths (one layout, no streamed/non-streamed drift) and drop the
         # window — still popping it so it cannot leak.
         _consume_streamed_tool_output(event.payload)
-        _print_tool_renderable(
+        print_tool_renderable(
             renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
             bullet_style="success" if renderer.execution_ok(ctx) else "danger",
         )
@@ -535,7 +590,7 @@ def _on_tool_call_completed(event: Event) -> None:
         if duration is not None:
             extra_parts.append(format_duration(duration))
         extra = LABEL_SEP.join(extra_parts)
-        _print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
+        print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
         return
     _print_tool_result(ctx)
 
@@ -554,10 +609,11 @@ def _on_tool_output_delta(event: Event) -> None:
     if stream not in {"stdout", "stderr", "combined"}:
         stream = "combined"
     name = str(payload.get("name") or "tool")
-    window = _tool_output_windows.get(key)
+    state = get_event_stream_state()
+    window = state.tool_output_windows.get(key)
     if window is None:
         window = _ToolOutputWindow(name=name, lines=[])
-        held = _deferred_call_block
+        held = state.deferred_call_block
         if held is not None and held.name == name:
             # Context line for the live box, owned by the renderer: the command
             # for execution tools, the task id for the background companions,
@@ -566,7 +622,7 @@ def _on_tool_output_delta(event: Event) -> None:
             renderer = get_renderer(name)
             window.command = renderer.live_context_line(held)
             window.head_suffix = renderer.live_head_suffix(held)
-        _tool_output_windows[key] = window
+        state.tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
     display.show_tool_output_lines(
@@ -578,15 +634,13 @@ def _on_tool_output_delta(event: Event) -> None:
     )
 
 
-def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
-    """Last N (stream, line) tuples for the live toolbar tail (incl. pending).
+def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[str]:
+    """Last N lines for the live toolbar tail (incl. the unterminated one).
 
     The budget is the renderer's when it declares one — a tool whose progress
     lines are long and low-density keeps a shorter box.
     """
-    lines = list(window.lines)
-    if window.pending_text:
-        lines.append((window.pending_stream, window.pending_text))
+    lines = _tool_output_window_lines(window)
     budget = get_renderer(window.name).live_output_max_lines or _TOOL_OUTPUT_BOX_LINES
     return lines[-budget:]
 
@@ -594,25 +648,26 @@ def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
 def _flush_explore_spawn_batch() -> None:
     """Commit the buffered background spawns: one folded block, or the plain
     head line when the batch turned out to hold a single delegation."""
-    if not _explore_spawn_batch:
+    batch = get_event_stream_state().explore_spawn_batch
+    if not batch:
         return
-    contexts = list(_explore_spawn_batch)
-    _explore_spawn_batch.clear()
+    contexts = list(batch)
+    batch.clear()
     if len(contexts) == 1:
         ctx = contexts[0]
         renderer = get_renderer(ctx.name)
-        _print_tool_renderable(renderer.render_result(ctx), bullet_style=renderer.result_bullet_style(ctx))
+        print_tool_renderable(renderer.render_result(ctx), bullet_style=renderer.result_bullet_style(ctx))
         return
     # A spawn confirmation is in flight, not finished: the machine-view tool hue,
     # the same one a lone spawn's head takes.
-    _print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="tool")
+    print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="tool")
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:
     if is_explore_background_spawn(ctx):
         # Held until the batch seals — the head line cannot say "N explorations"
         # before the batch's last spawn has landed.
-        _explore_spawn_batch.append(ctx)
+        get_event_stream_state().explore_spawn_batch.append(ctx)
         return
     renderer = get_renderer(ctx.name)
     renderable = renderer.render_result(ctx)
@@ -620,7 +675,7 @@ def _print_tool_result(ctx: ToolRenderContext) -> None:
         # quiet success paths are represented by the call line or the read-only
         # batch summary, so they do not need another result block.
         return
-    _print_tool_renderable(renderable, bullet_style=renderer.result_bullet_style(ctx))
+    print_tool_renderable(renderable, bullet_style=renderer.result_bullet_style(ctx))
 
 
 def _on_tool_denied(event: Event) -> None:
@@ -642,14 +697,14 @@ def _on_tool_denied(event: Event) -> None:
     renderer = get_renderer(name)
     denied = renderer.render_denied(ToolRenderContext.from_payload({**payload, "status": "denied"}))
     if denied is not None:
-        _print_tool_renderable(denied, bullet_style="danger")
+        print_tool_renderable(denied, bullet_style="danger")
         return
     # One compact line; the boilerplate "User denied execution of tool …"
     # framing collapses to its Reason tail — the call block above already
     # carries what was denied.
     text = " ".join(str(payload.get("text", "") or "").split())
     _, _, reason = text.rpartition("Reason: ")
-    _print_tool_renderable(status_line("denied", name, extra=reason or text or "(no reason)"))
+    print_tool_renderable(status_line("denied", name, extra=reason or text or "(no reason)"))
 
 
 def _on_tool_invocation_unknown(event: Event) -> None:
@@ -685,10 +740,6 @@ def _on_background_task_notified(event: Event) -> None:
     """后台任务退出通知气泡：live 与回放共用（事件由注入方在通知进入模型
     历史后发射，三条投递通道同一 kind）。payload 防御性解析——事件可能来自
     旧库或异构 scope，畸形条目跳过、绝不抛。"""
-    # 函数级导入，与 screens.replay._print_event_replay 延迟导入 events 对称：
-    # events ↔ screens 之间不建立任何模块级的环边。
-    from austere.tui.screens import print_wake_notice
-
     get_display().hide()
     _flush_read_only_batch()
     # 气泡是独立块：tool tail 与 text tail（回放中 trailing_blank=False 的
@@ -740,12 +791,10 @@ def _on_subagent_task_notified(event: Event) -> None:
                 )
             )
     if not rows:
-        from austere.tui.screens import print_info
-
         print_info("background subagent task finished")
         return
     for row in rows:
-        _print_tool_renderable(
+        print_tool_renderable(
             render_subagent_notice(row),
             bullet_style="success" if row.status == "completed" else "danger",
         )
@@ -790,11 +839,9 @@ def _on_background_task_killed(event: Event) -> None:
                 saved = f"{LABEL_SEP}output saved at " if kind != "subagent" else f"{LABEL_SEP}answer (if any) at "
                 line.append(saved, style="muted")
                 line.append(uri, style="muted")
-            _print_tool_renderable(line, bullet_style="danger")
+            print_tool_renderable(line, bullet_style="danger")
             printed = True
     if not printed:
-        from austere.tui.screens import print_info
-
         print_info("background task killed by user")
 
 
@@ -823,7 +870,7 @@ def _on_policy_decided(event: Event) -> None:
         # completion, still flushed by the safety net if completion never comes.
         if hold_execution_call():
             return
-        held = _deferred_call_block
+        held = get_event_stream_state().deferred_call_block
         if held is not None and get_renderer(held.name).result_supersedes_call:
             return
         flush_deferred_tool_call()
@@ -911,7 +958,7 @@ def _on_safety_reviewed(event: Event) -> None:
         line.append(display_tool_name(name), style="label.tool")
         line.append(sep, style="muted")
         line.append_text(note)
-        _print_tool_renderable(line)
+        print_tool_renderable(line)
 
 
 # ── node lifecycle ───────────────────────────────────────────────────────────
@@ -968,15 +1015,13 @@ def _on_run_completed(_event: Event) -> None:
 
 # Success marker word: rotated so the completion line isn't always "done".
 _DONE_WORDS = ("done", "complete", "finished", "wrapped up", "all set")
-_last_done_word: str | None = None
 
 
 def _choose_done_word() -> str:
     """Pick a completion word, capitalized, avoiding an immediate repeat."""
-    global _last_done_word
-    choices = [word for word in _DONE_WORDS if word != _last_done_word]
-    _last_done_word = random.choice(choices)
-    return _last_done_word.capitalize()
+    state = get_event_stream_state()
+    state.last_done_word = rotate_word(_DONE_WORDS, state.last_done_word)
+    return state.last_done_word.capitalize()
 
 
 def _background_clause(explorations: int, commands: int) -> str:
@@ -1054,23 +1099,12 @@ def _on_turn_finished(event: Event) -> None:
     )
 
 
-_read_only_batch: list[_ReadOnlyToolCall] = []
-# Background explore spawns held for the fold; sealed by the next event that is
-# not one of theirs (see on_event_v2 / _on_tool_call_completed).
-_explore_spawn_batch: list[ToolRenderContext] = []
-# Call block held between TOOL_CALL_STARTED and the authorization outcome,
-# plus the decision note attached while a write tool runs to completion.
-_deferred_call_block: ToolRenderContext | None = None
-_deferred_call_note: Text | None = None
-_suppressed_denied_traces: set[str] = set()
-_tool_output_windows: dict[str, _ToolOutputWindow] = {}
 # Tools whose approval panel already displayed the full change/document, so a
 # human-approved completion collapses to one line instead of repeating it:
 # the write tools' diff panels, and the plan review panel (exit_plan_mode's
 # ok result carries the approved plan on display_metadata["plan_document"]
 # for the unreviewed path).
 _WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file", "exit_plan_mode"})
-_suppressed_write_result_details: set[str] = set()
 
 
 def _tool_call_key(name: str, arguments: dict[str, Any]) -> str:
@@ -1082,17 +1116,14 @@ def _tool_call_key(name: str, arguments: dict[str, Any]) -> str:
     )
 
 
-def _reset_suppressed_write_result_details() -> None:
-    _suppressed_write_result_details.clear()
-
-
 def _consume_suppressed_write_result_detail(ctx: ToolRenderContext) -> bool:
     if ctx.name not in _WRITE_RESULT_SUPPRESS_TOOLS:
         return False
+    suppressed = get_event_stream_state().suppressed_write_result_details
     key = _tool_call_key(ctx.name, ctx.arguments)
-    if key not in _suppressed_write_result_details:
+    if key not in suppressed:
         return False
-    _suppressed_write_result_details.remove(key)
+    suppressed.remove(key)
     return ctx.status == "ok"
 
 
@@ -1119,37 +1150,30 @@ def _web_activity_label(ctx: ToolRenderContext) -> str:
     return f'Searching{sep}"{compact(query, 70)}"'
 
 
-def _reset_read_only_batch() -> None:
-    _read_only_batch.clear()
-
-
-def _reset_tool_output_windows() -> None:
-    _tool_output_windows.clear()
-
-
 def _flush_read_only_batch() -> None:
     # Drop the live overlay first, before the empty-batch guard: a failed/denied
     # lone read pops itself from the batch and THEN flushes, so the batch is
     # already empty here — without clearing first, its stale overlay would
     # linger after the error block is printed. clear_read_batch() is idempotent.
     get_display().clear_read_batch()
-    if not _read_only_batch:
+    batch = get_event_stream_state().read_only_batch
+    if not batch:
         return
-    entries = list(_read_only_batch)
-    _read_only_batch.clear()
+    entries = list(batch)
+    batch.clear()
 
     ok_entries = [entry for entry in entries if entry.status == "ok"]
     pending_entries = [entry for entry in entries if entry.status != "ok"]
 
     if ok_entries:
-        _print_tool_renderable(_render_read_only_batch(ok_entries))
+        print_tool_renderable(_render_read_only_batch(ok_entries))
     for entry in pending_entries:
         ctx = ToolRenderContext(
             name=entry.name,
             arguments=entry.arguments,
             display_arguments=entry.display_arguments,
         )
-        _print_tool_renderable(get_renderer(entry.name).render_call(ctx))
+        print_tool_renderable(get_renderer(entry.name).render_call(ctx))
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
@@ -1262,12 +1286,13 @@ def _refresh_read_batch_overlay() -> None:
     ``recent`` is the last two calls in detail (oldest→newest); ``overflow`` is
     how many earlier calls are only counted in the tally, shown as "+N more".
     """
-    recent = tuple(_read_only_current_line(entry) for entry in _read_only_batch[-READ_BATCH_RECENT_OPS:])
+    batch = get_event_stream_state().read_only_batch
+    recent = tuple(_read_only_current_line(entry) for entry in batch[-READ_BATCH_RECENT_OPS:])
     get_display().show_read_batch(
         ReadBatchView(
-            summary=tuple(_read_only_tally(_read_only_batch)),
+            summary=tuple(_read_only_tally(batch)),
             recent=recent,
-            overflow=max(0, len(_read_only_batch) - len(recent)),
+            overflow=max(0, len(batch) - len(recent)),
         )
     )
 
@@ -1411,8 +1436,9 @@ def _normalize_display_path(path: str) -> str:
 
 
 def _find_read_only_batch_call(ctx: ToolRenderContext) -> int | None:
-    for index in range(len(_read_only_batch) - 1, -1, -1):
-        entry = _read_only_batch[index]
+    batch = get_event_stream_state().read_only_batch
+    for index in range(len(batch) - 1, -1, -1):
+        entry = batch[index]
         if entry.name == ctx.name and entry.arguments == ctx.arguments and entry.status == "started":
             return index
     return None
@@ -1423,7 +1449,7 @@ def _remove_read_only_batch_call(name: str, arguments: Any) -> None:
         arguments = {}
     index = _find_read_only_batch_call(ToolRenderContext(name=name, arguments=arguments))
     if index is not None:
-        _read_only_batch.pop(index)
+        get_event_stream_state().read_only_batch.pop(index)
 
 
 def _tool_output_key(payload: dict[str, Any]) -> str:
@@ -1441,13 +1467,13 @@ def _append_tool_output(window: _ToolOutputWindow, stream: str, text: str) -> No
         if stream == window.pending_stream:
             text = window.pending_text + text
         else:
-            _append_tool_output_line(window, window.pending_stream, window.pending_text)
+            _append_tool_output_line(window, window.pending_text)
         window.pending_text = ""
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     parts = normalized.split("\n")
     for line in parts[:-1]:
-        _append_tool_output_line(window, stream, line)
+        _append_tool_output_line(window, line)
     if normalized.endswith("\n"):
         window.pending_text = ""
         window.pending_stream = stream
@@ -1456,7 +1482,7 @@ def _append_tool_output(window: _ToolOutputWindow, stream: str, text: str) -> No
         window.pending_stream = stream
 
 
-def _append_tool_output_line(window: _ToolOutputWindow, stream: str, line: str) -> None:
+def _append_tool_output_line(window: _ToolOutputWindow, line: str) -> None:
     # The one place complete lines converge, so the one place to tally them.
     # The subagent's sync path has no channel to the frontend other than this
     # stream, so its live head's `N tools` is counted here from the marker the
@@ -1465,7 +1491,7 @@ def _append_tool_output_line(window: _ToolOutputWindow, stream: str, line: str) 
     marker = get_renderer(window.name).live_tool_call_marker
     if marker and line.startswith(marker):
         window.tool_calls += 1
-    window.lines.append((stream, line))
+    window.lines.append(line)
     while len(window.lines) > _TOOL_OUTPUT_RAW_LINE_LIMIT:
         window.lines.pop(0)
         window.omitted += 1
@@ -1501,22 +1527,22 @@ class _ToolOutputRenderable:
         lines = _tool_output_window_lines(self.window)
         if not lines:
             head = _tool_output_head(self.window.name, latest=False, ok=self.ok, status=self.status, extra=self.extra)
-            yield _block(head, Text("(no output yet)", style="muted"), rule_style=glyph_style)
+            yield block(head, Text("(no output yet)", style="muted"), rule_style=glyph_style)
             return
 
         # The running box shows the LAST lines (what just happened), through the
         # same clamp every committed block uses — including its ring-buffer
         # losses, so the footer counts everything the reader cannot see, not
         # just what this render dropped.
-        body = _ClampedOutput(
+        body = ClampedOutput(
             lines,
             max_lines=body_budget,
             tail=True,
             extra_omitted=self.window.omitted,
         )
-        omitted = body.omitted_count(console, _branch_body_options(options))
+        omitted = body.omitted_count(console, branch_row_body_options(options))
         head = _tool_output_head(self.window.name, latest=omitted > 0, ok=self.ok, status=self.status, extra=self.extra)
-        yield _block(head, body, rule_style=glyph_style)
+        yield block(head, body, rule_style=glyph_style)
 
 
 def _tool_output_window_lines(window: _ToolOutputWindow) -> list[str]:
@@ -1524,12 +1550,12 @@ def _tool_output_window_lines(window: _ToolOutputWindow) -> list[str]:
 
     Lines, not one rejoined text: the buffer's line boundaries are the ones the
     stream drew (`\\n` only), and handing them over intact is what keeps the
-    clamp from re-splitting them (see `_ClampedOutput`).
+    clamp from re-splitting them (see `ClampedOutput`).
 
     stdout and stderr render identically — no `[stderr]` marker, no distinct
     colour. The merged (non-streamed) result already shows raw interleaved
     output, so dropping the marker keeps streamed and committed consistent."""
-    lines = [line for _stream, line in window.lines]
+    lines = list(window.lines)
     if window.pending_text:
         lines.append(window.pending_text)
     return lines
@@ -1556,7 +1582,7 @@ def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str =
 
 def _consume_streamed_tool_output(payload: dict[str, Any]) -> _ToolOutputWindow | None:
     key = _tool_output_key(payload)
-    return _tool_output_windows.pop(key, None)
+    return get_event_stream_state().tool_output_windows.pop(key, None)
 
 
 def _exit_code_from_text(text: str) -> int | None:
@@ -1571,7 +1597,7 @@ def _exit_code_from_text(text: str) -> int | None:
     return None
 
 
-def _print_tool_renderable(renderable: RenderableType, *, bullet_style: str | None = None) -> None:
+def print_tool_renderable(renderable: RenderableType, *, bullet_style: str | None = None) -> None:
     console = get_console()
     if get_display().transcript_gap_before_tool(_is_compact_tool_renderable(renderable)):
         console.print()

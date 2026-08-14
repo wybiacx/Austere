@@ -3,7 +3,7 @@
 设施的验收即后续所有阶段验收的前提：
 - 确定性——同进程连跑两遍全部场景逐字节一致（进程间由 CLI 双次生成 +
   ``diff -r`` 验证，见台账阶段记录）；
-- 覆盖守恒——`events._HANDLERS` 的每个 kind、`tools._REGISTRY` 的
+- 覆盖守恒——`events._HANDLERS` 的每个 kind、`tools.registry._REGISTRY` 的
   每个注册名、各原语对照表都必须被场景触达，新增 handler/renderer 时此处
   即红，强制补场景。
 """
@@ -15,7 +15,7 @@ import os
 import pytest
 
 from austere.tui.events import _HANDLERS
-from austere.tui.tools import _REGISTRY
+from austere.tui.tools.registry import _REGISTRY
 from tests.helpers.tui_snapshot import all_scenarios, run_all
 from tests.helpers.tui_snapshot.scenarios.tools import FIXTURES
 

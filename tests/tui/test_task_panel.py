@@ -313,7 +313,7 @@ def test_tool_tail_head_carries_pulsing_bullet(recording_console):
     from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
 
-    rows = _tool_tail_rows(ToolTail("bash", (("stdout", "compiling"),), command="make"), elapsed=0.0)
+    rows = _tool_tail_rows(ToolTail("bash", ("compiling",), command="make"), elapsed=0.0)
     head = "".join(text for _style, text in rows[0])
     command_line = "".join(text for _style, text in rows[1])
     # The head leads with the ● bullet + tool name and closes on the elapsed;
@@ -329,7 +329,7 @@ def test_tool_tail_output_hangs_under_command_at_col_four():
     from austere.tui.display import ToolTail
 
     rows = _tool_tail_rows(
-        ToolTail("bash", (("stdout", "out a"), ("stdout", "out b")), command="make"),
+        ToolTail("bash", ("out a", "out b"), command="make"),
         elapsed=0.0,
     )
     texts = ["".join(t for _s, t in row) for row in rows]
@@ -401,7 +401,7 @@ def test_subagent_panel_columns_match_the_live_tool_tail():
     frontend.subagent_rows_provider = lambda: (_subagent_row(),)
 
     panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
-    tail = ["".join(text for _style, text in row) for row in _tool_tail_rows(ToolTail("bash", (("stdout", "x"),)), 0.0)]
+    tail = ["".join(text for _style, text in row) for row in _tool_tail_rows(ToolTail("bash", ("x",)), 0.0)]
     # 同一套列位,面板整体右移 2 列的选择槽(› 标记落位):● 头与 ⎿ 的相对
     # 缩进与 live tool tail 完全一致。
     assert tail[0].index("●") == 0 and tail[1].index("⎿") == 4
@@ -424,7 +424,7 @@ def test_running_explore_reads_the_same_either_side_of_the_background_flag():
     panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
 
     tail_rows = _tool_tail_rows(
-        ToolTail("explore", (("stdout", action),), head_suffix="摸清路径处理", tool_calls=3),
+        ToolTail("explore", (action,), head_suffix="摸清路径处理", tool_calls=3),
         12.0,
     )
     tail = ["".join(text for _style, text in row) for row in tail_rows]

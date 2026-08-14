@@ -4,7 +4,7 @@ import pytest
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.tui.blocks import _block, _branch_body_options, _branch_row, _capped_code, _result_block
+from austere.tui.blocks import block, branch_row, branch_row_body_options, capped_code, result_block
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.layout import omitted_earlier_note, omitted_more_note
 
@@ -19,7 +19,7 @@ def test_branch_form_hangs_the_body_directly_under_the_head(recording_console):
     # The default block: head, then the body on a ⎿ branch with no blank
     # between them — the command → output grammar. The branch is indented two
     # cells (D20), where a bash block's command line sits.
-    recording_console.print(_block(Text("Bash · echo"), Text("hello\nworld")))
+    recording_console.print(block(Text("Bash · echo"), Text("hello\nworld")))
 
     assert _lines(recording_console) == [
         f"{_MARGIN}Bash · echo",
@@ -29,7 +29,7 @@ def test_branch_form_hangs_the_body_directly_under_the_head(recording_console):
 
 
 def test_rule_form_separates_the_head_with_a_blank_and_a_rail(recording_console):
-    recording_console.print(_block(Text("Read"), Text("path: a.py"), form="rule"))
+    recording_console.print(block(Text("Read"), Text("path: a.py"), form="rule"))
 
     assert _lines(recording_console) == [
         f"{_MARGIN}Read",
@@ -41,19 +41,19 @@ def test_rule_form_separates_the_head_with_a_blank_and_a_rail(recording_console)
 def test_bare_form_keeps_the_blank_but_drops_the_rail(recording_console):
     # Approval detail bodies: the panel already draws the boundary, so the
     # block only owes the separating blank.
-    recording_console.print(_block(Text("new file"), Text("content"), form="bare"))
+    recording_console.print(block(Text("new file"), Text("content"), form="bare"))
 
     assert _lines(recording_console) == [f"{_MARGIN}new file", _MARGIN, f"{_MARGIN}content"]
 
 
 def test_block_without_a_body_is_just_the_head():
     head = Text("Read · a.py")
-    assert _block(head) is head
+    assert block(head) is head
 
 
 def test_block_rejects_an_unknown_form():
     with pytest.raises(ValueError):
-        _block(Text("head"), Text("body"), form="boxed")
+        block(Text("head"), Text("body"), form="boxed")
 
 
 def test_branch_row_indent_is_two_cells_and_leaves_no_trailing_fill(recording_console):
@@ -65,7 +65,7 @@ def test_branch_row_indent_is_two_cells_and_leaves_no_trailing_fill(recording_co
     recording_console.width = 24
 
     with recording_console.capture() as captured:
-        recording_console.print(_branch_row(Text("hello")), margin=False)
+        recording_console.print(branch_row(Text("hello")), margin=False)
 
     assert captured.get() == "  ⎿ hello\n"
 
@@ -83,8 +83,8 @@ def test_branch_body_options_measure_at_the_width_the_branch_renders_at(recordin
             yield Segment("")
 
     recording_console.width = 60
-    recording_console.render_lines(_branch_row(_WidthProbe()), pad=False)
-    measured = _branch_body_options(recording_console.options.update(width=60, max_width=60)).max_width
+    recording_console.render_lines(branch_row(_WidthProbe()), pad=False)
+    measured = branch_row_body_options(recording_console.options.update(width=60, max_width=60)).max_width
 
     assert _WidthProbe.width == measured
 
@@ -94,7 +94,7 @@ def test_capped_code_footer_counts_the_whole_file_not_the_prefix(recording_conso
     # whole-file lex), so the lines cut before `Syntax` ever saw them still have
     # to reach the footer — otherwise a big write would under-report what is
     # hidden.
-    recording_console.print(_capped_code("\n".join(f"row {index}" for index in range(500)), "python", cap=10))
+    recording_console.print(capped_code("\n".join(f"row {index}" for index in range(500)), "python", cap=10))
 
     lines = [line for line in _lines(recording_console) if line.strip()]
     assert len(lines) == 11
@@ -119,7 +119,7 @@ def test_result_block_budget_counts_visual_lines_not_source_lines(recording_cons
     # One 1000-char source line wraps to more rows than the budget; a source-line
     # budget would let all of them through and blow the block open (D18).
     recording_console.width = 40
-    recording_console.print(_result_block("read_file", "ok", "x" * 1000))
+    recording_console.print(result_block("read_file", "ok", "x" * 1000))
 
     body = [line for line in _lines(recording_console)[1:] if line.strip()]
     assert len(body) <= 12

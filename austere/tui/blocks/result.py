@@ -1,6 +1,6 @@
 """「头行 + 截断正文 + 省略脚注」结果块与 capped 代码块。
 
-`_block` / `_branch_row` 是块装配的唯一构造点（阶段 8A）：头行、连接符
+`block` / `branch_row` 是块装配的唯一构造点（阶段 8A）：头行、连接符
 （`│` 竖条 / `⎿` 分支 / 无）、块内空行与缩进只在这里拼一次，工具 renderer、
 screens 与事件流都从这里取，不再各自手写 `Group(head, Text(""), left_ruled(…))`
 或 `Padding(branch_ruled(…), (0,0,0,2))`。
@@ -17,12 +17,12 @@ from rich.console import ConsoleOptions, Group, RenderableType
 from rich.syntax import Syntax
 from rich.text import Text
 
-from austere.tui.blocks.clamp import _ClampedOutput, _ClampedRenderable
+from austere.tui.blocks.clamp import ClampedOutput, ClampedRenderable
 from austere.tui.layout import branch_body_options, branch_ruled, info_line, left_ruled, status_line
 
 _RESULT_PREVIEW_LINES = 12
 
-# How much source `_capped_code` highlights beyond its cap. With `word_wrap`
+# How much source `capped_code` highlights beyond its cap. With `word_wrap`
 # off a source line renders as exactly one visual line, so the cap alone would
 # already fill the budget; the factor is slack for a body that renders taller
 # than its source, bought at a cost that stays a multiple of the cap.
@@ -37,7 +37,7 @@ BlockForm = Literal["branch", "rule", "bare"]
 _BRANCH_INDENT = 2
 
 
-def _branch_row(body: RenderableType, *, rule_style: str = "left_rule.tool") -> RenderableType:
+def branch_row(body: RenderableType, *, rule_style: str = "left_rule.tool") -> RenderableType:
     """`⎿ ` 分支体的唯一构造点：恒 2 列缩进，行尾不补白。
 
     不补白是 `BranchRuled` 自身 indent 的性质（`Padding` 那条路会把每行补到
@@ -46,8 +46,8 @@ def _branch_row(body: RenderableType, *, rule_style: str = "left_rule.tool") -> 
     return branch_ruled(body, glyph_style=rule_style, indent=_BRANCH_INDENT)
 
 
-def _branch_body_options(options: ConsoleOptions) -> ConsoleOptions:
-    """量测 `_branch_row` 的正文将拿到的宽度。
+def branch_row_body_options(options: ConsoleOptions) -> ConsoleOptions:
+    """量测 `branch_row` 的正文将拿到的宽度。
 
     给「渲染前必须先量」的调用方（流式输出窗口要用同一次行走同时决定头行的
     `latest N lines` 与脚注计数）。缩进值与连接符宽度各只有一处来源——自己
@@ -55,7 +55,7 @@ def _branch_body_options(options: ConsoleOptions) -> ConsoleOptions:
     return branch_body_options(options, indent=_BRANCH_INDENT)
 
 
-def _block(
+def block(
     head: RenderableType,
     body: RenderableType | None = None,
     *,
@@ -77,13 +77,13 @@ def _block(
     if body is None:
         return head
     if form == "branch":
-        return Group(head, _branch_row(body, rule_style=rule_style))
+        return Group(head, branch_row(body, rule_style=rule_style))
     if form == "rule":
         return Group(head, Text(""), left_ruled(body, rule_style=rule_style))
     return Group(head, Text(""), body)
 
 
-def _result_block(
+def result_block(
     name: str,
     status: str,
     text: str,
@@ -118,7 +118,7 @@ def _result_block(
     # has to be rendered whole — the lexer's state does not survive a slice —
     # while plain text may be a tool's unbounded dump, so it goes line by line.
     if lang and kind == "ok":
-        body: RenderableType = _ClampedRenderable(
+        body: RenderableType = ClampedRenderable(
             Syntax(
                 body_text,
                 lang,
@@ -130,12 +130,12 @@ def _result_block(
             max_lines=limit,
         )
     else:
-        body = _ClampedOutput(body_text, max_lines=limit, style="body" if kind == "ok" else "danger")
+        body = ClampedOutput(body_text, max_lines=limit, style="body" if kind == "ok" else "danger")
 
-    return _block(head, body, form="branch" if branch else "rule", rule_style=rule_style)
+    return block(head, body, form="branch" if branch else "rule", rule_style=rule_style)
 
 
-def _capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType:
+def capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType:
     """Line-numbered source preview, clamped to `cap` VISUAL lines (D18).
 
     `cap=None` renders the whole thing — the approval panel shows what is about
@@ -163,4 +163,4 @@ def _capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType
     )
     if cap is None:
         return code
-    return _ClampedRenderable(code, max_lines=cap, extra_omitted=len(lines) - len(shown))
+    return ClampedRenderable(code, max_lines=cap, extra_omitted=len(lines) - len(shown))

@@ -8,14 +8,14 @@ from urllib.parse import urlparse
 from rich.console import RenderableType
 from rich.text import Text
 
-from austere.tui.blocks import _block, _result_block
+from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, compact, info_line, key_value_lines, omitted_more_note
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
-    _is_error_result,
-    _safe_error_block,
-    _tool_head,
+    is_error_result,
+    safe_error_block,
+    tool_head,
 )
 from austere.tui.tools.registry import register
 
@@ -57,14 +57,14 @@ class WebSearchRenderer(ToolRenderer):
         extra = f'"{compact(query, 80)}"'
         if max_results is not None:
             extra = f"{extra}{LABEL_SEP}{max_results} results"
-        return _tool_head("web_search", extra)
+        return tool_head("web_search", extra)
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("web_search", ctx, branch=True)
+        if is_error_result(ctx):
+            return safe_error_block("web_search", ctx, branch=True)
         summary = _parse_web_search_result(ctx.result_text)
         if summary is None:
-            return _result_block("web_search", "ok", ctx.result_text, kind="ok", branch=True)
+            return result_block("web_search", "ok", ctx.result_text, kind="ok", branch=True)
         answer, results = summary
         result_count = len(results)
         sep = LABEL_SEP
@@ -89,7 +89,7 @@ class WebSearchRenderer(ToolRenderer):
         if omitted > 0:
             body.append(f"\n{omitted_more_note(omitted, noun='result(s)')}", style="muted")
         if body.plain:
-            return _block(head, body)
+            return block(head, body)
         return head
 
 
@@ -120,14 +120,14 @@ class WebFetchRenderer(ToolRenderer):
         max_chars = ctx.arguments.get("max_chars")
         if max_chars is not None:
             extra = f"{extra}{LABEL_SEP}{max_chars} chars"
-        return _tool_head("web_fetch", extra)
+        return tool_head("web_fetch", extra)
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("web_fetch", ctx, branch=True)
+        if is_error_result(ctx):
+            return safe_error_block("web_fetch", ctx, branch=True)
         summary = _parse_web_fetch_result(ctx.result_text)
         if summary is None:
-            return _result_block("web_fetch", "ok", ctx.result_text, kind="ok", branch=True)
+            return result_block("web_fetch", "ok", ctx.result_text, kind="ok", branch=True)
 
         sep = LABEL_SEP
         status = summary.get("Status", "")
@@ -163,7 +163,7 @@ class WebFetchRenderer(ToolRenderer):
                 body.append("\n")
             body.append(compact(content, 180), style="body")
         if body.plain:
-            return _block(head, body)
+            return block(head, body)
         return head
 
 

@@ -82,7 +82,7 @@ def _capped_diff_rows(
     return shown, len(rows) - head_budget - len(tail)
 
 
-def _render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text") -> RenderableType:
+def render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text") -> RenderableType:
     """Render a unified diff as a line-numbered, color-coded review (git-style).
 
     One gutter column holds the line number; removed lines are red and show the

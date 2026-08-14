@@ -15,7 +15,7 @@ from typing import Any
 from rich.console import RenderableType
 from rich.text import Text
 
-from austere.tui.blocks import _block, _result_block
+from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, display_tool_name, key_value_lines
 
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
@@ -157,19 +157,19 @@ class ToolRenderer:
         head.append(self.label(ctx), style="label.tool")
 
         body = self._format_args(ctx.arguments_for_display)
-        return _block(head, body, form="rule")
+        return block(head, body, form="rule")
 
     def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
         ok = ctx.status == "ok" or ctx.status == ""
         if self.quiet_result_on_ok and ok:
             return None
 
-        exit_code, body_text = _strip_exit_code(ctx.result_text)
+        exit_code, body_text = strip_exit_code(ctx.result_text)
         if not ok:
-            return _result_block(ctx.name, ctx.status, body_text, kind="error")
+            return result_block(ctx.name, ctx.status, body_text, kind="error")
 
         extra = f"exit {exit_code}" if exit_code is not None else ""
-        return _result_block(
+        return result_block(
             ctx.name,
             "ok",
             body_text,
@@ -195,7 +195,7 @@ class ToolRenderer:
         if not ctx.arguments:
             return Text("(no arguments)", style="muted")
         args = ctx.arguments_for_display
-        pairs = [(key, _preview_value(args[key])) for key in args]
+        pairs = [(key, preview_value(args[key])) for key in args]
         return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
 
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
@@ -215,11 +215,11 @@ class ToolRenderer:
     def _format_args(self, arguments: dict[str, Any]) -> RenderableType:
         if not arguments:
             return Text("(no arguments)", style="muted")
-        pairs = [(key, _preview_value(arguments[key])) for key in arguments]
+        pairs = [(key, preview_value(arguments[key])) for key in arguments]
         return key_value_lines(pairs)
 
 
-def _tool_head(name: str, extra: str = "") -> Text:
+def tool_head(name: str, extra: str = "") -> Text:
     head = Text()
     head.append(display_tool_name(name), style="label.tool")
     if extra:
@@ -228,7 +228,7 @@ def _tool_head(name: str, extra: str = "") -> Text:
     return head
 
 
-def _preview_value(value: Any) -> str:
+def preview_value(value: Any) -> str:
     if isinstance(value, str):
         if "\n" in value or len(value) > 120:
             return f"<{len(value)} chars>"
@@ -245,16 +245,16 @@ def _preview_value(value: Any) -> str:
     return str(value)[:120]
 
 
-def _is_error_result(ctx: ToolRenderContext) -> bool:
+def is_error_result(ctx: ToolRenderContext) -> bool:
     return ctx.status != "ok" or (ctx.result_text or "").lstrip().startswith("Error:")
 
 
-def _safe_error_block(name: str, ctx: ToolRenderContext, *, branch: bool = False) -> RenderableType:
+def safe_error_block(name: str, ctx: ToolRenderContext, *, branch: bool = False) -> RenderableType:
     status = ctx.status if ctx.status != "ok" else "error"
-    return _result_block(name, status, ctx.result_text, kind="error", branch=branch)
+    return result_block(name, status, ctx.result_text, kind="error", branch=branch)
 
 
-def _strip_exit_code(text: str) -> tuple[int | None, str]:
+def strip_exit_code(text: str) -> tuple[int | None, str]:
     lines = (text or "").splitlines()
     if not lines:
         return None, text or ""

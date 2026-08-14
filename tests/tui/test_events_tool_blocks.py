@@ -77,7 +77,7 @@ def test_streamed_completion_commits_the_output_head_not_the_streamed_tail(recor
     # Still ONE merged block, and the window did not leak.
     assert out.count("Bash") == 1
     assert "Bash · output" not in out
-    assert "invocation:invocation_9" not in events_module._tool_output_windows
+    assert "invocation:invocation_9" not in events_module.get_event_stream_state().tool_output_windows
 
 
 def test_streamed_completion_of_a_failure_commits_the_diagnosis(recording_console):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-def _guess_lang(path: str) -> str:
+def guess_lang(path: str) -> str:
     name = path.rsplit("/", 1)[-1]
     lowered = name.lower()
     lowered_path = path.lower()

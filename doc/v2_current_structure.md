@@ -80,13 +80,14 @@ austere/
 │   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell PNG·Bitmap）
 │   ├── console.py              # Rich Console singleton
 │   ├── display.py              # streaming/thinking DisplayManager
-│   ├── events.py               # EventKind dispatch handlers
+│   ├── events.py               # EventKind dispatch handlers + EventStreamState（批次/held block/抑制集）
 │   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Alt+V / Ctrl+V 图片粘贴
 │   ├── blocks/                 # 块语法原语：clamp / diff / lang / result
-│   ├── layout/                 # left-rule layout primitives：rules / counting / naming
+│   ├── layout/                 # left-rule layout primitives：rules / counting / naming / text
 │   ├── markdown/               # markdown 渲染族：document / wrap / stream
-│   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / _build_select_app
-│   ├── screens/                # static screens / run replay：banner / listings / replay / notices
+│   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / build_select_app
+│   ├── replay.py               # 回放编排：录制事件喂回事件流，非事件条目交给 screens
+│   ├── screens/                # static screens + 回放条目块：banner / listings / replay / notices
 │   ├── theme.py                # Rich theme and palette
 │   └── tools/                  # tool renderer registry：base / registry / renderers/<域>
 └── logging.py

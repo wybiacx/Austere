@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from austere.tui.tools.base import ToolRenderer, _safe_error_block, _tool_head
+from austere.tui.tools.base import ToolRenderer, safe_error_block, tool_head
 from austere.tui.tools.registry import register
 
 
@@ -13,10 +13,10 @@ class GitStatusRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        return _tool_head("git_status")
+        return tool_head("git_status")
 
     def render_result(self, ctx):
-        return _safe_error_block("git_status", ctx) if ctx.status not in ("ok", "") else None
+        return safe_error_block("git_status", ctx) if ctx.status not in ("ok", "") else None
 
 
 class GitLogRenderer(ToolRenderer):
@@ -37,10 +37,10 @@ class GitLogRenderer(ToolRenderer):
             extra = f"{extra} n={max_count}" if extra else f"n={max_count}"
         if ctx.arguments.get("include_body"):
             extra = f"{extra} include_body" if extra else "include_body"
-        return _tool_head("git_log", extra)
+        return tool_head("git_log", extra)
 
     def render_result(self, ctx):
-        return _safe_error_block("git_log", ctx) if ctx.status not in ("ok", "") else None
+        return safe_error_block("git_log", ctx) if ctx.status not in ("ok", "") else None
 
 
 class GitDiffRenderer(ToolRenderer):
@@ -59,10 +59,10 @@ class GitDiffRenderer(ToolRenderer):
             extra = ""
         if ctx.arguments.get("stat"):
             extra = f"{extra} --stat" if extra else "--stat"
-        return _tool_head("git_diff", extra)
+        return tool_head("git_diff", extra)
 
     def render_result(self, ctx):
-        return _safe_error_block("git_diff", ctx) if ctx.status not in ("ok", "") else None
+        return safe_error_block("git_diff", ctx) if ctx.status not in ("ok", "") else None
 
 
 class GitShowRenderer(ToolRenderer):
@@ -72,10 +72,10 @@ class GitShowRenderer(ToolRenderer):
     def render_call(self, ctx):
         ref = str(ctx.arguments.get("ref", "HEAD"))
         extra = f"{ref} --stat" if ctx.arguments.get("stat") else ref
-        return _tool_head("git_show", extra)
+        return tool_head("git_show", extra)
 
     def render_result(self, ctx):
-        return _safe_error_block("git_show", ctx) if ctx.status not in ("ok", "") else None
+        return safe_error_block("git_show", ctx) if ctx.status not in ("ok", "") else None
 
 
 class GitRefsRenderer(ToolRenderer):
@@ -85,10 +85,10 @@ class GitRefsRenderer(ToolRenderer):
     def render_call(self, ctx):
         ref_type = str(ctx.arguments.get("ref_type", "all"))
         extra = "" if ref_type == "all" else ref_type
-        return _tool_head("git_refs", extra)
+        return tool_head("git_refs", extra)
 
     def render_result(self, ctx):
-        return _safe_error_block("git_refs", ctx) if ctx.status not in ("ok", "") else None
+        return safe_error_block("git_refs", ctx) if ctx.status not in ("ok", "") else None
 
 
 register(GitStatusRenderer())

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from rich.text import Text
 
-from austere.tui.blocks import _block, _capped_code, _guess_lang, _render_review_diff, _result_block
+from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
 from austere.tui.layout import info_line, key_value_lines
-from austere.tui.tools.base import ToolRenderer, _preview_value, _tool_head
+from austere.tui.tools.base import ToolRenderer, preview_value, tool_head
 from austere.tui.tools.registry import register
 
 # write_file result-block transcript caps. A write_file result is whole-file
@@ -27,7 +27,7 @@ class ReadFileRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "."))
-        return _tool_head(self.name, path)
+        return tool_head(self.name, path)
 
 
 class FindFilesRenderer(ToolRenderer):
@@ -40,7 +40,7 @@ class FindFilesRenderer(ToolRenderer):
         include = str(args.get("include", "*"))
         if include != "*":
             path = f"{path} ({include})"
-        return _tool_head(self.name, path)
+        return tool_head(self.name, path)
 
 
 class ListDirectoryRenderer(ToolRenderer):
@@ -53,7 +53,7 @@ class ListDirectoryRenderer(ToolRenderer):
         depth = args.get("depth", 1)
         if depth != 1:
             path = f"{path} (depth {depth})"
-        return _tool_head(self.name, path)
+        return tool_head(self.name, path)
 
 
 class GrepRenderer(ToolRenderer):
@@ -64,7 +64,7 @@ class GrepRenderer(ToolRenderer):
 
     def _format_args(self, arguments):
         pairs = [
-            ("pattern", _preview_value(arguments.get("pattern", ""))),
+            ("pattern", preview_value(arguments.get("pattern", ""))),
             ("path", str(arguments.get("path", "."))),
         ]
         return key_value_lines(pairs)
@@ -79,7 +79,7 @@ class FileInfoRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        return _tool_head(self.name, str(ctx.arguments_for_display.get("file_path", ".")))
+        return tool_head(self.name, str(ctx.arguments_for_display.get("file_path", ".")))
 
 
 class WriteFileRenderer(ToolRenderer):
@@ -88,7 +88,7 @@ class WriteFileRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return _tool_head(self.name, path)
+        return tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -106,12 +106,12 @@ class WriteFileRenderer(ToolRenderer):
                 header = Text("overwrite existing file", style="muted")
                 if not preview.diff:
                     note = preview.error or "(no textual diff)"
-                    return _block(header, Text(note, style="muted"), form="bare")
-                return _block(header, _render_review_diff(preview.diff, lang=_guess_lang(path)), form="bare")
+                    return block(header, Text(note, style="muted"), form="bare")
+                return block(header, render_review_diff(preview.diff, lang=guess_lang(path)), form="bare")
             # kind == "create": fall through to the new-content preview below.
 
         header = Text("new file", style="muted")
-        return _block(header, _capped_code(content, _guess_lang(path)), form="bare")
+        return block(header, capped_code(content, guess_lang(path)), form="bare")
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
@@ -121,16 +121,16 @@ class WriteFileRenderer(ToolRenderer):
         if ctx.status != "ok":
             # Carry the path on failure too: an auto-approved write drops its call
             # block, so this error head is the only place the target file appears.
-            return _result_block("write_file", ctx.status, ctx.result_text, extra=path, kind="error")
+            return result_block("write_file", ctx.status, ctx.result_text, extra=path, kind="error")
         head = info_line("write_file", extra=path)
         # Overwriting an existing file: the completed event carries the execution
         # -time diff (result.display_diff), so show the compact diff instead of
         # the whole new file. A new file has no "before" (empty display_diff), so
         # it falls through to the content preview below.
         if ctx.display_diff:
-            return _block(
+            return block(
                 head,
-                _render_review_diff(ctx.display_diff, cap=_WRITE_RESULT_DIFF_LINES, lang=_guess_lang(path)),
+                render_review_diff(ctx.display_diff, cap=_WRITE_RESULT_DIFF_LINES, lang=guess_lang(path)),
                 form="rule",
             )
         content = ctx.arguments.get("content")
@@ -140,9 +140,9 @@ class WriteFileRenderer(ToolRenderer):
         # capped preview keeps the transcript scannable — the full content is in
         # the journal and the file itself. After a human approval, events
         # suppression prints only the status line.
-        return _block(
+        return block(
             head,
-            _capped_code(content, _guess_lang(path), cap=_WRITE_RESULT_CONTENT_LINES),
+            capped_code(content, guess_lang(path), cap=_WRITE_RESULT_CONTENT_LINES),
             form="rule",
         )
 
@@ -153,7 +153,7 @@ class UpdateFileRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return _tool_head(self.name, path)
+        return tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -172,14 +172,14 @@ class UpdateFileRenderer(ToolRenderer):
             else:
                 header.append("1 occurrence", style="muted")
             preview_path = str(getattr(preview, "path", "") or path)
-            return _block(header, _render_review_diff(preview.diff, lang=_guess_lang(preview_path)), form="bare")
+            return block(header, render_review_diff(preview.diff, lang=guess_lang(preview_path)), form="bare")
 
         header = Text("diff (no file context)", style="muted")
         new_string = ctx.arguments.get("new_string", "")
         if not isinstance(new_string, str):
             new_string = ""
         diff = f"--- {path} (before)\n+++ {path} (after)\n@@ -1,1 +1,1 @@\n-{old_string}\n+{new_string}"
-        return _block(header, _render_review_diff(diff, lang=_guess_lang(path)), form="bare")
+        return block(header, render_review_diff(diff, lang=guess_lang(path)), form="bare")
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
@@ -189,7 +189,7 @@ class UpdateFileRenderer(ToolRenderer):
         if ctx.status != "ok":
             # Carry the path on failure too: an auto-approved update drops its call
             # block, so this error head is the only place the target file appears.
-            return _result_block("update_file", ctx.status, ctx.result_text, extra=path, kind="error")
+            return result_block("update_file", ctx.status, ctx.result_text, extra=path, kind="error")
         # The result text is diff-less now; the execution-time diff rides the
         # completed event as result.display_diff, so live and replay both show
         # it — in full: update_file edits are small and targeted, unlike
@@ -199,7 +199,7 @@ class UpdateFileRenderer(ToolRenderer):
         head = info_line("update_file", extra=path)
         if not ctx.display_diff:
             return head
-        return _block(head, _render_review_diff(ctx.display_diff, lang=_guess_lang(path)), form="rule")
+        return block(head, render_review_diff(ctx.display_diff, lang=guess_lang(path)), form="rule")
 
 
 register(ReadFileRenderer())

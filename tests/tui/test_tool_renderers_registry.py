@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from austere.tui.layout import _TOOL_DISPLAY_NAMES, display_tool_name
+from austere.tui.layout import display_tool_name
+from austere.tui.layout.naming import _TOOL_DISPLAY_NAMES
 from austere.tui.tools import (
-    _REGISTRY,
     ToolRenderContext,
     ToolRenderer,
-    _strip_exit_code,
     get_renderer,
     register,
+    strip_exit_code,
 )
+from austere.tui.tools.registry import _REGISTRY
 from tests.helpers.tui_tool_renderers import _render_to_text
 
 
@@ -61,14 +62,14 @@ def test_render_context_from_payload_full():
 
 
 def test_strip_exit_code_parses_trailing_marker():
-    code, body = _strip_exit_code("line one\nline two\n[exit code: 0]")
+    code, body = strip_exit_code("line one\nline two\n[exit code: 0]")
     assert code == 0
     assert "line one" in body
     assert "[exit code" not in body
 
 
 def test_strip_exit_code_returns_none_when_missing():
-    code, body = _strip_exit_code("just text")
+    code, body = strip_exit_code("just text")
     assert code is None
     assert body == "just text"
 

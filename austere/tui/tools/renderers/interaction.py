@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from rich.text import Text
 
-from austere.tui.blocks import _block
+from austere.tui.blocks import block
 from austere.tui.layout import compact, info_line
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
-    _is_error_result,
-    _safe_error_block,
+    is_error_result,
+    safe_error_block,
 )
 from austere.tui.tools.registry import register
 
@@ -24,8 +24,8 @@ class AskUserQuestionRenderer(ToolRenderer):
     suppress_call = True
 
     def render_result(self, ctx):
-        if _is_error_result(ctx):
-            return _safe_error_block("ask_user_question", ctx, branch=True)
+        if is_error_result(ctx):
+            return safe_error_block("ask_user_question", ctx, branch=True)
         rows = _ask_question_answer_rows(ctx)
         if not rows:
             return info_line("ask_user_question", extra="answered")
@@ -36,16 +36,16 @@ class AskUserQuestionRenderer(ToolRenderer):
             body.append(title, style="muted")
             body.append("：")
             body.append(compact(answer, 120), style="body")
-        return _block(info_line("ask_user_question"), body)
+        return block(info_line("ask_user_question"), body)
 
     def result_bullet_style(self, ctx):
-        return "danger" if _is_error_result(ctx) else "success"
+        return "danger" if is_error_result(ctx) else "success"
 
     def render_denied(self, ctx):
         # Canceled question: same shape as a success/error block — a red ● head
         # with the denial reason on its own ⎿ line.
         text = " ".join((ctx.result_text or "").split()) or "user question canceled"
-        return _block(info_line("ask_user_question"), Text(text, style="danger"), rule_style="left_rule.danger")
+        return block(info_line("ask_user_question"), Text(text, style="danger"), rule_style="left_rule.danger")
 
 
 def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:

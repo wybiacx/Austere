@@ -9,9 +9,9 @@
    的终端探测与 ``COLORTERM``/``TERM``/``NO_COLOR`` 泄漏；env 再钉
    ``COLUMNS``/``LINES``（杀 ``adapter._bottom_toolbar`` 的
    ``shutil.get_terminal_size``）。
-2. ``events.random`` / ``display.random`` 换成取首元素的桩（完成词与流式状态
-   词轮换），并在每个场景前后清 ``events._last_done_word``（它不被
-   ``reset_event_stream_v2`` 清掉，是跨场景耦合源）。
+2. ``layout.text.random`` 换成取首元素的桩（完成词与流式状态词共用同一个
+   ``rotate_word`` 原语），并在每个场景前后清事件流状态的 ``last_done_word``
+   （它不被 ``reset_turn`` 清掉，是跨场景耦合源）。
 3. ``adapter.time`` / ``display.time`` 换成冻结时钟（模块名绑定级替换，不碰
    全局 ``time`` 模块——approval 场景里 asyncio 还要用真时钟）。动画帧一律由
    场景传显式 elapsed 或据冻结值反推 ``_turn_started``。
@@ -49,6 +49,7 @@ from austere.tui import adapter as tui_adapter
 from austere.tui import console as tui_console
 from austere.tui import display as tui_display
 from austere.tui import events as tui_events
+from austere.tui.layout import text as tui_layout_text
 from tests.helpers.tui_snapshot.registry import Scenario, all_scenarios
 
 #: 冻结时钟。场景把 ``_turn_started`` 设为 ``FIXED_MONOTONIC - 期望 elapsed``
@@ -94,8 +95,7 @@ def pinned_tui_environment():
             _time.tzset()
 
         patches = [
-            mock.patch.object(tui_events, "random", _FIRST_CHOICE),
-            mock.patch.object(tui_display, "random", _FIRST_CHOICE),
+            mock.patch.object(tui_layout_text, "random", _FIRST_CHOICE),
             mock.patch.object(tui_adapter, "time", _FROZEN_CLOCK),
             mock.patch.object(tui_display, "time", _FROZEN_CLOCK),
             mock.patch("austere.tui.prompt.create_input_history", lambda path=None: InMemoryHistory()),
@@ -139,7 +139,7 @@ def _snapshot_console(width: int, height: int) -> tui_console.AustereConsole:
 def _reset_stream_state() -> None:
     tui_events.reset_event_stream_v2()
     tui_display.reset_display()
-    tui_events._last_done_word = None
+    tui_events.get_event_stream_state().last_done_word = None
 
 
 def run_scenario(entry: Scenario) -> dict[str, str]:

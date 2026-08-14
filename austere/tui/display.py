@@ -33,13 +33,12 @@ in memory; hide() force-flushes both.
 
 from __future__ import annotations
 
-import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from austere.tui.console import get_console
-from austere.tui.layout import LABEL_SEP, display_tool_name
+from austere.tui.layout import LABEL_SEP, display_tool_name, rotate_word
 from austere.tui.markdown import (
     CompactMarkdown,
     is_structural_block,
@@ -77,7 +76,11 @@ class ToolTail:
     """The rolling tail of a streaming tool's output, shown in the toolbar."""
 
     name: str
-    lines: tuple[tuple[str, str], ...]  # (stream, line)
+    # Plain lines: stdout and stderr render identically (D1 — no marker, no
+    # distinct colour), so the stream a line came from stops mattering once it
+    # IS a line. The stream tag survives only inside the events-side window,
+    # where it decides whether a partial chunk continues the pending line.
+    lines: tuple[str, ...]
     # The running command (merged-execution tools): shown in the tail head so
     # the transcript-side call block can wait for the merged completion.
     command: str = ""
@@ -126,7 +129,7 @@ class DisplayManager:
         self._streaming_started: float | None = None
         self._tool_output_started: float | None = None
         self._tool_output_name: str = "tool"
-        self._tool_output_lines: list[tuple[str, str]] = []
+        self._tool_output_lines: list[str] = []
         self._tool_output_command: str = ""
         self._tool_output_head_suffix: str = ""
         self._tool_output_tool_calls: int = 0
@@ -255,7 +258,7 @@ class DisplayManager:
     def show_tool_output_lines(
         self,
         name: str,
-        lines: list[tuple[str, str]],
+        lines: Sequence[str],
         command: str = "",
         head_suffix: str = "",
         tool_calls: int = 0,
@@ -523,21 +526,16 @@ class DisplayManager:
             self._stream_last_structural = structural
 
     def _reset_stream_status(self, now: float) -> None:
-        self._stream_status_word = _choose_stream_status_word()
+        self._stream_status_word = rotate_word(_STREAM_STATUS_WORDS)
         self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
 
     def _stream_status_label(self, now: float) -> str:
         if not self._stream_status_word:
             self._reset_stream_status(now)
         elif now >= self._stream_status_next_rotate:
-            self._stream_status_word = _choose_stream_status_word(self._stream_status_word)
+            self._stream_status_word = rotate_word(_STREAM_STATUS_WORDS, self._stream_status_word)
             self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
         return self._stream_status_word
-
-
-def _choose_stream_status_word(current: str | None = None) -> str:
-    choices = [word for word in _STREAM_STATUS_WORDS if word != current]
-    return random.choice(choices or list(_STREAM_STATUS_WORDS))
 
 
 _display: DisplayManager | None = None

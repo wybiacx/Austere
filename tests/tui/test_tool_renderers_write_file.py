@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.tui.blocks import _guess_lang
+from austere.tui.blocks import guess_lang
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
 
@@ -110,7 +110,7 @@ def test_guess_lang_covers_common_file_types():
     }
 
     for path, lang in cases.items():
-        assert _guess_lang(path) == lang
+        assert guess_lang(path) == lang
 
 
 def test_write_file_failure_carries_target_path(recording_console):

@@ -7,10 +7,10 @@ from pathlib import PurePath
 from rich.text import Text
 
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
-from austere.tui.blocks import _block, _result_block
+from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, compact, display_tool_name, info_line, status_line
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.tools.base import ToolRenderer, _tool_head
+from austere.tui.tools.base import ToolRenderer, tool_head
 from austere.tui.tools.registry import register
 
 
@@ -26,16 +26,16 @@ class EnterPlanModeRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         task = compact(str(ctx.arguments.get("task", "") or ""), 80)
-        return _tool_head("enter_plan_mode", task)
+        return tool_head("enter_plan_mode", task)
 
     def render_result(self, ctx):
         if ctx.status != "ok":
-            return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+            return result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
         task = compact(str(ctx.arguments.get("task", "") or ""))
         head = info_line("enter_plan_mode")
         if not task:
             return head
-        return _block(head, Text(task, style="muted"))
+        return block(head, Text(task, style="muted"))
 
 
 def _plan_uri_from_result(result_text: str | None) -> str:
@@ -59,11 +59,11 @@ class WritePlanRenderer(ToolRenderer):
         # The call head shows the agent-chosen name when present, else the
         # namespace prefix — the specific URI is not echoed on success.
         name = str(ctx.arguments.get("name", "") or "")
-        return _tool_head(self.name, name or PLAN_URI_PREFIX)
+        return tool_head(self.name, name or PLAN_URI_PREFIX)
 
     def render_result(self, ctx):
         if ctx.status != "ok":
-            return _result_block(self.name, ctx.status or "error", ctx.result_text, kind="error")
+            return result_block(self.name, ctx.status or "error", ctx.result_text, kind="error")
         return None
 
 
@@ -85,7 +85,7 @@ class ExitPlanModeRenderer(ToolRenderer):
     name = "exit_plan_mode"
 
     def render_call(self, ctx):
-        return _tool_head("exit_plan_mode", "plan ready for review")
+        return tool_head("exit_plan_mode", "plan ready for review")
 
     def render_approval_detail(self, ctx):
         preview = ctx.preview
@@ -93,7 +93,7 @@ class ExitPlanModeRenderer(ToolRenderer):
             error = getattr(preview, "error", "") or "plan file preview unavailable"
             return Text(f"{error} — deny and ask for write_plan", style="danger")
         header = Text(f"plan file{LABEL_SEP}{preview.path}", style="muted")
-        return _block(header, CompactMarkdown(preview.content or "(empty plan)"), form="bare")
+        return block(header, CompactMarkdown(preview.content or "(empty plan)"), form="bare")
 
     def render_approval_title(self, ctx):
         # The ● is supplied by the approval panel's far-left gutter so the title
@@ -118,14 +118,14 @@ class ExitPlanModeRenderer(ToolRenderer):
                 return head
             uri = _plan_uri_from_result(ctx.result_text)
             header = Text(f"plan file{LABEL_SEP}{uri}", style="muted")
-            return _block(
+            return block(
                 head,
-                _block(header, CompactMarkdown(plan_document), form="bare"),
+                block(header, CompactMarkdown(plan_document), form="bare"),
                 form="rule",
             )
         if ctx.status == "denied":
             return status_line("denied", "exit_plan_mode", extra="plan not approved")
-        return _result_block("exit_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+        return result_block("exit_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
 
 
 register(EnterPlanModeRenderer())

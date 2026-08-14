@@ -132,7 +132,7 @@ austere/tui/
 ├── blocks/               ③ 块语法原语（跨工具与屏幕共用）
 │   ├── __init__.py
 │   ├── result.py             头行 + 截断正文 + 省略脚注（S4 合一后的唯一实现）
-│   ├── clamp.py              _ClampedCommand / _ClampedOutput / _ClampedMarkdown
+│   ├── clamp.py              ClampedCommand / ClampedOutput / ClampedRenderable
 │   ├── diff.py               review diff 解析、行内强调、渲染
 │   └── lang.py               扩展名 → lexer 的探测表
 ├── tools/                ③ 工具块语法
@@ -147,11 +147,11 @@ austere/tui/
 │       ├── subagent.py       explore、spawn 折叠、完成通知块
 │       ├── interaction.py    ask_user_question
 │       └── utility.py        calculator/hash/json/regex/date/text/skill/task
-├── screens/              ③ 静态屏与回放
+├── screens/              ③ 静态屏与回放条目的块打印器
 │   ├── __init__.py
 │   ├── banner.py             banner 与 help
 │   ├── listings.py           messages/tools/runs/stats/summary
-│   ├── replay.py             事件回放与内存回放
+│   ├── replay.py             内存回放、回放条目块、用户消息回显
 │   └── notices.py            wake notice、info/error 单行
 │         ↓
 ├── stream/               ④ 事件 → 块的编排（原 events.py）
@@ -160,7 +160,8 @@ austere/tui/
 │   ├── read_batch.py         只读批次折叠与 2b 摘要
 │   ├── tool_output.py        输出窗口累积与提交块
 │   ├── notifications.py      后台/子代理/kill 通知块
-│   └── paths.py              展示路径缩短与平台分隔符
+│   ├── paths.py              展示路径缩短与平台分隔符
+│   └── replay.py             事件回放驱动（阶段 9 起先落在 tui/replay.py）
 ├── display.py            ④ 流式状态协调（职责单一，保持文件）
 │         ↓
 ├── live/                 ⑤ live region 渲染
@@ -388,7 +389,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 已完成 | `without_output_margin` + 手动重包的 9 处清零 |
 | 8A | 块装配层合一：头行/连接符/块内空行/缩进/省略脚注收进 `blocks/result.py` 的单一构造器与 `layout/counting.py` 的单一文案点（S4 结构段、S5 块内间距段） | 纯重构 | 已完成 | 快照零差异；装配写法与脚注生成各只剩一处 |
 | 8B | 块语法值收敛：钳制预算单位与脚注措辞统一、屏级空行并入惰性协议、slash 屏语法归属落地（S4 值段、S5 屏级段、S7、D10、D18–D21） | 外观变更 | 已完成 | 钳制实现→一份；间距只剩惰性协议；差异逐条对应决策 |
-| 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 待开始 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
+| 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 已完成 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
 | 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 待开始 | 全仓只剩一种复数写法；差异逐条对应决策 |
 | 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 待规划 | 快照零差异；渲染层不再持有用户可见字面量 |
 | 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 待规划 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
@@ -2054,6 +2055,229 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   变化（本阶段删除了 `_rendered_tool_output_tail` 等函数，但未触碰全局），
   以及 `blocks/` 与 `layout/` 新增的下划线私有名（`_block`、`_branch_row`、
   `_ClampedRenderable`）在私有名提升时的落点。
+
+### 阶段 9：事件流状态对象化、破环、私有名提升
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：纯重构。
+- 范围：S3 事件流 8 个模块级可变全局收进 `EventStreamState`；S1 事件回放驱动
+  上移至新建的 `austere/tui/replay.py`，`events` ↔ `screens` 的 4 处函数内
+  import 清零；S2 全量私有名提升（19 个跨模块符号 + 三处包门面私有段清空）；
+  台账指派给本阶段的两个顺路项——D8 轮换实现统一到 `layout/text.rotate_word`、
+  阶段 2 遗留的 `(stream, line)` 死元组清理；新增结构 meta-test
+  `tests/tui/test_tui_structure.py`。明确不做（相邻但刻意未碰）：`events.py`
+  与 `adapter.py` 的物理拆包（9D）；`prompt.py`/`input_app.py` 进 `controls/`
+  （9D）；T10 复数写法与 `_READ_ONLY_TALLY_TENSE` 时态表的搬迁（9B）；文案
+  外置（9C）；仅测试消费的内部符号（`adapter._tool_tail_rows`、
+  `display._TOOL_TAIL_LINES`、`events._HANDLERS` 等）保持私有——不变量 5 管的
+  是生产代码的跨模块契约，把测试用的内部量一并公开等于把实现细节钉成 API；
+  `display.py` 三个记账方法收敛成显式状态类型（8B 登记的条件是「若再加第四
+  个」，本阶段没有第四个）；core/app 一切。
+- 执行基线：提交 `b57ee6c1`，分支 `feat/sub_agent`，开始时工作区干净。涉及
+  源文件 25 个（`events.py` 1621、`adapter.py` 2103、`display.py` 582、
+  `screens/replay.py` 240、`layout/text.py` 54、`blocks/` 4 个、`tools/` 11 个、
+  三处包门面）+ 新增 `replay.py`。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-9-A` → 153 场景 /
+  303 产物。pytest collected：全仓 2626、`tests/tui` 738。
+- 依赖决策：D8（2026-08-14 已裁决保留轮换，两份实现的统一归本阶段）。本阶段
+  的四项范围裁决于计划期（2026-08-14）由用户作出：S2 取全量；S1 破环落点取
+  「新建 `austere/tui/replay.py`」（另两个选项为「驱动并入 events.py」与
+  「notices 下移」）；两个顺路项都做；一个 commit。无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/replay.py` 73；`tests/tui/test_tui_structure.py` 172。
+  - 修改：25 个源文件 + 24 个测试/设施文件（清单见 git 记录）+
+    `doc/v2_current_structure.md`（结构树补 `replay.py`、改名后的
+    `build_select_app`、screens 与 events 的职责描述；复审修补，见「已处理
+    问题」）。历史台账类文档按 2B 的先例保持原文——`test_suite_migration.md`
+    第 599 行仍写 `_build_select_app`，那是它记录当时事实的原句。
+  - 删除：`events.py` 的 `_reset_read_only_batch` / `_reset_tool_output_windows`
+    / `_reset_suppressed_write_result_details`（三个单调用点的清空函数并入
+    `EventStreamState.reset_turn`）；`display._choose_stream_status_word`
+    （随 D8 折入 `rotate_word`）；`screens/replay.py` 的 `print_run_replay` /
+    `_print_event_replay`（移入 `tui/replay.py`）。
+  - 移动：事件回放驱动 `screens/replay.py` → `austere/tui/replay.py`。未移动
+    任何测试文件，故无 node ID 守恒记录之需。
+- 消除的问题条目：
+  - S1：`events.py` 的 3 处 `from austere.tui.screens import …` 与
+    `screens/replay.py` 的 1 处 `from austere.tui.events import …`（另有一处对
+    已在模块级导入的 `get_display` 的冗余重复导入）全部消失。依赖恢复单向：
+    `replay → events → screens`。破环后该环由 Python 自身兜底——实测把边加
+    回去（`from austere.tui.events import on_event_v2` 写进 `screens/replay.py`
+    模块级）直接在 collection 期 `ImportError: partially initialized module`。
+  - S2：19 个跨模块私有名提升（`blocks/` 10：`block`/`result_block`/
+    `branch_row`/`branch_row_body_options`/`capped_code`/`ClampedCommand`/
+    `ClampedOutput`/`ClampedRenderable`/`render_review_diff`/`guess_lang`；
+    `tools/base` 5：`tool_head`/`strip_exit_code`/`safe_error_block`/
+    `is_error_result`/`preview_value`；`execution` 1：
+    `BackgroundTaskCompanionRenderer`；`events` 1：`print_tool_renderable`；
+    `prompt` 2：`build_select_app`/`build_question_wizard_app`）。
+    `_branch_body_options` 改名带前缀是为避免与 `layout.branch_body_options`
+    同名不同义（前者绑定 `_BRANCH_INDENT`，后者收 indent 形参）。三处包门面
+    （`blocks`/`tools`/`screens`）与 `layout` 门面的私有再导出段清空，7 个
+    仅测试消费的符号改由测试从属主模块直接 import。AST 复核：生产侧跨包私有
+    import 归零。
+  - S3：8 个模块级可变全局收进 `EventStreamState`，7 处 `global` 语句清零；
+    模块级只剩 `_STATE` 持有者与常量表。`adapter.py` docstring 里「per-session
+    状态迁移」的过时声明（S3 指出它只覆盖了 adapter 自身）按现状改写。
+  - T9 余项（阶段 2 遗留风险指派）：`(stream, line)` 元组的 stream 半边从
+    `_ToolOutputWindow.lines`、`_append_tool_output_line` 形参、
+    `_tool_output_tail_lines` 返回值、`display.ToolTail.lines`、
+    `show_tool_output_lines` 形参一路清到 `adapter._tool_tail_rows` 的
+    `(_stream, line)` 解包。`pending_stream` 保留——它决定分片续接还是断行，
+    删了会改行为，字段注释写明这条分工。
+  - D8 落地：`events._choose_done_word` 与 `display._choose_stream_status_word`
+    两份「避开上一次的词」折成 `layout/text.rotate_word`；词表与「上一次是
+    什么」的记忆仍归各自消费方（规则共享、记忆不共享）。
+- 建立的不变量：
+  - 不变量 4「依赖单向无环」：由 `test_no_function_level_tui_imports` 与
+    `test_module_level_import_graph_is_acyclic` 守（后者同时收
+    `from x import y` 与 `import x` 两种语句——后者才是 Python 自己容得下的
+    环形式）。
+  - 不变量 5「无跨模块私有名导入」：由
+    `test_no_cross_package_private_name_imports` 守（同包内私有互读放行，
+    跨包必须公开）。
+  - 不变量 6「状态归属对象」：由 `test_event_stream_state_lives_on_the_state_object`
+    守（events.py 模块级可变量白名单 `["_STATE", "_HANDLERS"]`）。
+  - 不变量 3「单一实现」在轮换与截断标记两处延伸：`rotate_word` 是唯一实现，
+    无自动守卫，靠 `layout` 门面唯一导出点 + 评审。
+  - 五条断言全部经红测：① 在 `screens/replay.py` 加函数内 import →
+    `function-level austere.tui imports`；② 加 `import austere.tui.events` →
+    `import cycles: events -> screens -> screens.replay -> events`；③ events 加
+    跨包私有 import → `cross-package private imports`；④ events 加
+    `_stray_batch` → `unexpected module-level mutable state`；⑤ `reset_turn`
+    加 `last_done_word = None` → 轮换记忆断言红。逐条还原后全绿。复审修补后
+    补做三条：同包兄弟私有导入（`renderers/subagent` → `renderers/execution`
+    的私有常量）确认放行；门面再导出私有名 + 外部消费确认在**消费方**一侧
+    报红；`_stray: dict = dict()` 确认被新的工厂调用判据抓住。
+- 快照结果：纯重构，**零差异**。153 场景 / 303 产物，`diff -r /tmp/tui-9-A
+  /tmp/tui-9-B` 无输出；再生成一次 `/tmp/tui-9-B2` 与 B 逐字节一致（进程间
+  稳定）。阶段内另做了三次中途对账（S3+D8 后、S1 后、死元组清理后），均零
+  差异，因此任何一步引入的差异都能定位到那一步。
+- 文件规模：新增文件最大 `tests/tui/test_tui_structure.py` 190、
+  `austere/tui/replay.py` 73，均远低于阈值。既有超阈值文件两个：`events.py`
+  1621 → 1647（+26：状态类 47 行、删掉三个清空函数与散落的全局声明 −21），
+  `adapter.py` 2103 → 2106（+3：docstring 改写 +4、`(_stream, line)` 解包 −1）。
+  两者的拆分归 9D（`events.py` → `stream/`、`adapter.py` 渲染职责 → `live/`），
+  本阶段是那次拆分的前置条件而非它本身。无已拆分文件回长。
+- 测试变更（本阶段无外观变更，测试改动全部是符号/路径跟随，唯一的行为性新增
+  是结构守卫）：
+  - 新增 `tests/tui/test_tui_structure.py` 5 项，覆盖不变量 4/5/6 与
+    `last_done_word` 不进 reset 的约束（复审修补后其中「同包放行」按目录
+    判定、状态归属按工厂调用识别并排序比较，改状态的那条走 fixture 归还）。
+  - `test_display.py`：`_choose_stream_status_word` 随实现消亡，两条测试改为
+    经 `DisplayManager` 的公开路径驱动（`_stream_status_label`），patch 目标
+    从 `austere.tui.display.random.choice` 改为 `austere.tui.layout.text.random.choice`；
+    `ToolTail` 用例的 `("stdout", x)` 元组改纯行。
+  - `test_layout_text.py`：新增 `rotate_word` 的两条守卫（剔除 current、
+    单词表回落）。
+  - `test_events_tool_stream.py` / `test_events_tool_blocks.py`：窗口断言改走
+    `get_event_stream_state().tool_output_windows`；`window.lines` 断言从元组
+    改纯行。
+  - `test_events_background_blocks.py` / `test_task_panel.py` /
+    `test_input_app_exec_region.py`：`ToolTail` 构造与 `tail.lines[-1][1]`
+    索引随元组消亡改写。
+  - 9 个测试文件随改名更新符号；6 个测试/设施文件更新 import 路径
+    （`print_run_replay` → `austere.tui.replay`；`_replay_tool_status_line`、
+    `_wake_style`、`_wake_status_text`、`_REGISTRY`、
+    `_EXPLORE_RESULT_PREVIEW_LINES`、`_TOOL_DISPLAY_NAMES`、
+    `_READ_ONLY_TALLY_TENSE` 改从属主模块取）。
+  - `tests/helpers/tui_snapshot/harness.py`：两处 `random` patch
+    （`tui_events` / `tui_display`）合并为一处（`layout.text`）；
+    `_last_done_word` 的清零改走状态对象；钉扎清单第 2 条按现状改写。
+- 验证：`uv run pytest tests/tui` → 742 passed, 3 skipped；`uv run pytest` →
+  2630 passed, 3 skipped（collected 2626 → 2633：新增 5 条结构守卫 + 2 条
+  `rotate_word` 守卫）；`uv run ruff check .` → All checks passed；
+  `uv run ruff format --check .` → 586 files already formatted。快照对账见
+  「快照结果」。
+- 边界检查：`git status` 仅 `austere/tui/` 25 个源文件 + 1 个新增源文件、
+  24 个测试/设施文件 + 1 个新增测试文件与两份文档（本台账、
+  `v2_current_structure.md`）；`austere/core`、`austere/app`、`austere/api`
+  零改动（grep 确认）。/tmp 下的快照产物已删除，仓库内无产物、无临时脚本、
+  无调试文件。复审修补后全部重跑一遍，数字与上面一致（2630 passed /
+  3 skipped、快照 `diff -r` 零差异、ruff 两项通过）。
+- 已处理问题：
+  - `test_module_level_import_graph_is_acyclic` 的第一次红测没红：把
+    `from austere.tui.events import on_event_v2` 加回 `screens/replay.py` 时，
+    Python 在 collection 期就以 `ImportError`（partially initialized module）
+    先失败了，断言根本没跑到。这暴露了守卫的一个真缺口——它当时只收
+    `ImportFrom`，而那正是 Python 自己拒绝的形式；真正能悄悄成环的是
+    `import austere.tui.events` 这种「调用期才解名」的写法，守卫看不见。
+    修法是让静态收集同时认 `ast.Import`，改后红测得到预期的
+    `import cycles: … -> …` 断言失败。
+  - `_last_done_word` 是本阶段最接近踩雷的一处：它今天不被
+    `reset_event_stream_v2` 清（快照 harness 靠手动置 `None` 钉扎），若顺手
+    写进 `reset_turn()`，同一场景里两个 turn 标记会选到同一个词、快照必红。
+    计划期即识别并写进字段注释，另加一条守卫钉住。
+  - 改名扫描一次覆盖 austere + tests 全仓（含注释与 docstring 里的符号引用），
+    随后 `ruff check --fix` 整理了 6 处 import 顺序。`_block` → `block` 的
+    正则用负向边界避开了 `_result_block`/`_capped_code`，事后 AST 复核确认无
+    误伤；`block` 作为公开名与 `display.py` 里的同名局部变量不冲突（该文件
+    不导入 blocks）。
+  - 复审修补（提交前，用户代码复审）四条，均先复现再修：
+    - 结构守卫的「同包放行」判据与它自己的声明相反。放行条件写的是
+      `target == owner or target.startswith(module + ".")`，而 owner 取的是
+      点名父级——`renderers/subagent.py` 读 `renderers/execution.py` 的私有名
+      时 owner ≠ target，会被判为违规，与守卫 docstring 的「包内（同一目录）
+      互读私有名是内部实现细节」以及本记录登记的遗留风险直接矛盾。今天全仓
+      没有这种导入，所以测试是绿的——这类「声称不拦、实际会拦」的守卫会在
+      9D 之后第一次合法的同包导入上炸，且台账里那条残余风险实际不成立。
+      根因是判据按**点名**比而不是按**目录**比：`austere.tui.events` 与
+      `austere.tui.screens` 的点名父级都是 `austere.tui`，但一个是
+      `tui/events.py`、一个是 `tui/screens/__init__.py`，中间隔着包边界。
+      改为按源文件所在目录比较（`_modules()` 随之带上路径）。副产品是判据
+      变得更准：门面把子模块私有名再导出这件事本身现在放行，但**消费方**
+      那一侧仍然报红——边界该在的地方还在。
+    - 状态归属守卫可绕过且依赖源码顺序：只认 list/dict/set 字面量，
+      `_x: dict = dict()` 看不见；断言 `mutable == ["_STATE", "_HANDLERS"]`
+      在两个模块级赋值调换顺序时就红。改为识别 list/dict/set/defaultdict/
+      deque/Counter/EventStreamState 的工厂调用（外加推导式），断言改排序
+      比较——这条不变量管的是「有哪些」，不是「先写哪个」。
+    - 新增结构测试直接改进程级单例且没有 try/finally：`last_done_word` 按
+      设计不被 `reset_event_stream_v2` 清除（conftest 的 autouse 复位走的
+      正是它），所以断言一旦失败，手写的收尾行不执行，值会跨测试泄漏，与
+      AGENTS.md 的「no shared mutable state across tests」相抵。改为
+      `scratch_stream_state` fixture 在 finally 里原样放回；同处塞进
+      `list[_ReadOnlyToolCall]` 的 `object()` 哨兵换成真实条目。
+    - 改名扫描漏了 `doc/`：`v2_current_structure.md` 仍写 `_build_select_app`、
+      仍把 run replay 记在 `screens/`，结构树里也没有新增的 `replay.py`。
+      三处按现状改写。历史台账类文档（`test_suite_migration.md`）按 2B 的
+      先例保持原文。
+- 偏差：与批准计划有两处出入。① 计划写「新增结构 meta-test 三条断言」，实际
+  五条——`rotate_word` 的两条守卫落在 `test_layout_text.py`，结构文件里则多出
+  `last_done_word` 不进 reset 这一条（它是本阶段最容易被后人「修好」的约束，
+  只靠注释不够）。② 计划的结构守卫只收 `from x import y`，实施中经红测发现
+  必须同时收 `import x`（见「已处理问题」），范围相应扩大。两处都不改变阶段
+  类别与验收结论。
+- 遗留风险：
+  - 层级表与实际依赖仍有一处不符（**登记观察，本阶段不动代码**）：
+    `screens/*`、`blocks/`、`tools/` 都 import `display`，而层级表把 `display`
+    记在 ④、`screens` 记在 ③，方向与实际相反。实情是 `display` 与 `console`
+    是全层可用的单例服务（`adapter.py` docstring 已如此声明），不是第 ④ 层的
+    普通成员。建议阶段 12 文档收尾时按「服务层」修订层级表，而不是为了迁就
+    表格去搬 `display`。
+  - `austere/tui/replay.py` 是层级表之外新增的一行（已在目标结构里登记为 9D
+    时并入 `stream/replay.py`）。在并入之前，「回放」这一个关注点分布在两个
+    文件：驱动在 `tui/replay.py`，条目块打印器在 `screens/replay.py`。这是
+    破环的代价，不是理想终局。
+  - 结构守卫只覆盖 `austere/tui/`。跨包私有名的判据是「同一目录放行」（复审
+    修补后按源文件目录比较，与守卫自己的声明一致），因此 `tools/renderers/*`
+    之间互读私有名（如 `subagent` 继承 execution 的基类，本阶段已公开化）
+    不会被拦；同包内新加的私有依赖仍只靠评审。
+  - 仅测试消费的内部符号（`adapter._tool_tail_rows` 等 20 余个）保持私有并从
+    属主模块直接 import。好处是不把实现细节钉成 API，代价是 9D 搬动
+    `adapter.py`/`events.py` 时这些 import 路径会集中失效——届时是机械修复，
+    但数量不小（`_tool_tail_rows` 一个就有 13 处）。
+  - `EventStreamState` 现在是一个进程级单例（`_STATE`）。它满足「状态归属
+    对象」，但仍不是 per-session：真要跑两个并发会话，`get_event_stream_state()`
+    得先有会话上下文。本次不引入，因为 `console`/`display` 同样是单例，单独
+    改一个不解决问题。
+- 下一阶段：按台账顺序是阶段 9B（计数与时态格式化器统一，外观变更，依赖
+  D14 未裁决——开始前必须先裁决 ICU 风格完整规则还是「单复数两栏 + 计数
+  格式化器」）。9B 的找齐清单在阶段 2B 记录里（T10 九处 `(s)` 复数散在五个
+  文件），另需把 `layout/counting.py` 的 `_READ_ONLY_TALLY_TENSE` 与
+  `blocks/` 的省略脚注 `(s)` 一并纳入。若先做 9D（物理分解），则本阶段建立的
+  `EventStreamState` 与 `tui/replay.py` 是它的两个直接输入。
 
 ### 阶段记录模板
 

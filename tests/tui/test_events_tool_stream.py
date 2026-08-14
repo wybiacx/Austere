@@ -114,9 +114,9 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
     out = recording_console.export_text()
     assert out == ""
     assert v2_display.get_display().mode == "tool_output"
-    window = events_module._tool_output_windows["invocation:invocation_1"]
+    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
     assert window.omitted == 0
-    assert [line for _stream, line in window.lines] == [f"line {index}" for index in range(1, 13)]
+    assert window.lines == [f"line {index}" for index in range(1, 13)]
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
@@ -152,7 +152,7 @@ def test_tool_output_window_branch_is_indented_and_unfilled(recording_console):
             sequence=1,
         )
     )
-    window = events_module._tool_output_windows["invocation:invocation_1"]
+    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window), pad=False)
     rows = ["".join(segment.text for segment in line) for line in lines]
@@ -175,8 +175,8 @@ def test_tool_output_delta_marks_stderr(recording_console):
 
     out = recording_console.export_text()
     assert out == ""
-    window = events_module._tool_output_windows["invocation:invocation_1"]
-    assert window.lines == [("stderr", "warning")]
+    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    assert window.lines == ["warning"]
 
 
 def test_streamed_tool_completion_does_not_repeat_full_output(recording_console):
@@ -218,7 +218,7 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     assert out.count("Bash") == 1
     # Command and streamed tail each show once (the command contains "hello" too).
     assert out.count("hello") == 2
-    assert "invocation:invocation_1" not in events_module._tool_output_windows
+    assert "invocation:invocation_1" not in events_module.get_event_stream_state().tool_output_windows
 
 
 def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_console):
@@ -257,7 +257,7 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
 
 
 def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
-    window = events_module._ToolOutputWindow(name="bash", lines=[("stdout", "x" * 1000)])
+    window = events_module._ToolOutputWindow(name="bash", lines=["x" * 1000])
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
@@ -282,7 +282,7 @@ def test_tool_output_window_keeps_the_streams_own_line_boundaries(recording_cons
     # where the buffer only ever dropped 1.
     window = events_module._ToolOutputWindow(
         name="bash",
-        lines=[("stdout", line) for line in ("one", "two\fthree", "four", "five", "six")],
+        lines=[line for line in ("one", "two\fthree", "four", "five", "six")],
     )
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
@@ -296,7 +296,7 @@ def test_tool_output_window_keeps_the_streams_own_line_boundaries(recording_cons
 def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
     window = events_module._ToolOutputWindow(
         name="bash",
-        lines=[("stdout", f"line {index}") for index in range(500)],
+        lines=[f"line {index}" for index in range(500)],
     )
     original_render_lines = recording_console.render_lines
     calls = 0
@@ -339,5 +339,5 @@ def test_tool_output_delta_updates_live_without_scrollback_blocks(recording_cons
 
     assert recording_console.export_text() == ""
     assert v2_display.get_display().mode == "tool_output"
-    window = events_module._tool_output_windows["invocation:invocation_1"]
-    assert window.lines == [("stdout", "one"), ("stdout", "two")]
+    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    assert window.lines == ["one", "two"]

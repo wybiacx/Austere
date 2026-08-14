@@ -7,7 +7,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.text import Text
 
 from austere.app.views import WakeNoticeView, WakeTaskRow
-from austere.tui.blocks import _branch_row
+from austere.tui.blocks import branch_row
 from austere.tui.console import get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, truncate
@@ -71,7 +71,7 @@ def print_wake_notice(view: WakeNoticeView) -> None:
         marker_style = _wake_style(task.exit_code)
     else:
         rows = [
-            _branch_row(_WakeLine(task, prefix="task"), rule_style=_wake_style(task.exit_code)) for task in view.tasks
+            branch_row(_WakeLine(task, prefix="task"), rule_style=_wake_style(task.exit_code)) for task in view.tasks
         ]
         head = Text(f"{len(view.tasks)} background tasks finished", style="muted", no_wrap=True, overflow="ellipsis")
         body = Group(head, *rows)

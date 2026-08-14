@@ -46,7 +46,7 @@ def test_web_search_merges_query_into_head_and_uses_branch(recording_console):
 def test_web_approval_uses_bash_form_with_full_args(recording_console):
     # Borrow bash's approval form: no │ rail (approval_detail_ruled False), a
     # concise title, but the body keeps the FULL query and every param — even a
-    # long query that _preview_value would truncate to "<N chars>".
+    # long query that preview_value would truncate to "<N chars>".
     r = get_renderer("web_search")
     assert r.approval_detail_ruled is False
     long_query = "最新发布的大语言模型 2026年7月 完整对比与评测 " * 4  # > 120 chars

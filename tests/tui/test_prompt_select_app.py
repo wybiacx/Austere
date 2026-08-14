@@ -7,12 +7,12 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
 from austere.tui.prompt import (
-    _build_select_app,
+    build_select_app,
 )
 
 
 def test_select_prompt_can_start_with_leading_blank():
-    app = _build_select_app(
+    app = build_select_app(
         "answer drink",
         [("coffee", "1 Coffee"), ("tea", "2 Tea")],
         leading_blank=True,
@@ -26,7 +26,7 @@ def test_select_prompt_can_start_with_leading_blank():
 
 
 def test_select_prompt_app_window_uses_menu_style():
-    app = _build_select_app(
+    app = build_select_app(
         "select an action",
         [
             ("approve", "approve · execute the tool"),
@@ -40,7 +40,7 @@ def test_select_prompt_app_window_uses_menu_style():
 
 
 def test_select_prompt_binds_escape_to_cancel():
-    app = _build_select_app(
+    app = build_select_app(
         "select an action",
         [
             ("approve", "approve · execute the tool"),
@@ -55,7 +55,7 @@ def test_select_prompt_binds_escape_to_cancel():
 
 
 def test_select_prompt_can_customize_cancel_hint():
-    app = _build_select_app(
+    app = build_select_app(
         "review plan",
         [("defer", "defer · pause review")],
         cancel_hint="defer",
@@ -71,7 +71,7 @@ def test_select_prompt_can_customize_cancel_hint():
 
 
 def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
-    app = _build_select_app(
+    app = build_select_app(
         "review plan",
         [
             ("approve", "approve · execute the approved plan"),
@@ -87,7 +87,7 @@ def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
 
 
 def test_select_prompt_binds_digit_shortcuts_for_each_choice():
-    app = _build_select_app(
+    app = build_select_app(
         "answer drink",
         [("coffee", "1 Coffee"), ("tea", "2 Tea")],
         input=DummyInput(),
@@ -105,7 +105,7 @@ def test_select_prompt_binds_digit_shortcuts_for_each_choice():
 
 
 def test_select_prompt_digit_confirms_choice_directly():
-    app = _build_select_app(
+    app = build_select_app(
         "answer drink",
         [("coffee", "1 Coffee"), ("tea", "2 Tea")],
         input=DummyInput(),
@@ -120,7 +120,7 @@ def test_select_prompt_digit_confirms_choice_directly():
 
 
 def test_select_prompt_can_hide_hint_text():
-    app = _build_select_app(
+    app = build_select_app(
         "answer color",
         [("red", "1 Red"), ("custom", "2 输入你的看法")],
         show_hint=False,
@@ -134,7 +134,7 @@ def test_select_prompt_can_hide_hint_text():
 
 
 def test_select_prompt_pages_choices_with_left_right_keys():
-    app = _build_select_app(
+    app = build_select_app(
         "select run",
         [(f"run-{index}", f"Run {index}") for index in range(7)],
         page_size=5,
@@ -164,7 +164,7 @@ def test_select_prompt_pages_choices_with_left_right_keys():
 
 
 def test_select_prompt_digit_shortcuts_apply_to_current_page():
-    app = _build_select_app(
+    app = build_select_app(
         "select run",
         [(f"run-{index}", f"Run {index}") for index in range(7)],
         page_size=5,
@@ -183,7 +183,7 @@ def test_select_prompt_digit_shortcuts_apply_to_current_page():
 
 
 def test_select_prompt_without_paging_keeps_original_hint():
-    app = _build_select_app(
+    app = build_select_app(
         "answer drink",
         [("coffee", "1 Coffee"), ("tea", "2 Tea")],
         input=DummyInput(),
@@ -203,7 +203,7 @@ def _select_binding(app, *keys):
 def test_select_prompt_renders_header_above_title():
     from prompt_toolkit.formatted_text import ANSI
 
-    app = _build_select_app(
+    app = build_select_app(
         "select an action",
         [("approve", "1 approve")],
         header=ANSI("  panel line 1\n  panel line 2"),

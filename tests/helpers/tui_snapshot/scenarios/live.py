@@ -13,7 +13,7 @@ from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.display import ReadBatchView, WebActivityView, get_display
-from austere.tui.prompt import _build_question_wizard_app, _build_select_app
+from austere.tui.prompt import build_question_wizard_app, build_select_app
 from tests.helpers.tui_input_app import _expand_chip
 from tests.helpers.tui_snapshot.harness import FIXED_MONOTONIC, SizedDummyOutput, render_app_grid
 from tests.helpers.tui_snapshot.registry import scenario
@@ -70,7 +70,7 @@ def _exec_streaming_status():
 def _exec_tool_tail_bash():
     get_display().show_tool_output_lines(
         "bash",
-        [("stdout", "collected 42 items"), ("stderr", "warning: slow test"), ("stdout", "42 passed in 3.21s")],
+        ["collected 42 items", "warning: slow test", "42 passed in 3.21s"],
         command="uv run pytest -q",
         head_suffix="确认没回归",
     )
@@ -82,8 +82,8 @@ def _exec_subagent_tail():
     get_display().show_tool_output_lines(
         "explore",
         [
-            ("stdout", '→ read_file({"file_path": "src/api/handler.py"})'),
-            ("stdout", '→ grep({"pattern": "foo", "path": "src"})'),
+            '→ read_file({"file_path": "src/api/handler.py"})',
+            '→ grep({"pattern": "foo", "path": "src"})',
         ],
         command="查 foo() 调用点",
         head_suffix="查 foo() 调用点",
@@ -182,7 +182,7 @@ def _toolbar_chips_panel_hint():
 
 @scenario("select-menu-approval", "live", kind="fragments")
 def _select_menu_approval():
-    app = _build_select_app(
+    app = build_select_app(
         "select an action",
         [("approve", "approve · execute the tool"), ("cancel_to_human", "cancel · return to user")],
         default_index=1,
@@ -196,7 +196,7 @@ def _select_menu_approval():
 @scenario("select-menu-paged", "live", kind="fragments")
 def _select_menu_paged():
     choices = [(f"run_{index}", f"run_{index:02d} · paused · 2023-11-14 22:13") for index in range(12)]
-    app = _build_select_app(
+    app = build_select_app(
         "select run to load/resume",
         choices,
         default_index=0,
@@ -232,7 +232,7 @@ _WIZARD_MULTI = [
 
 
 def _wizard_grid(view: list[dict], columns: int) -> list[str]:
-    app = _build_question_wizard_app(view, input=DummyInput(), output=SizedDummyOutput(columns, 24))
+    app = build_question_wizard_app(view, input=DummyInput(), output=SizedDummyOutput(columns, 24))
     return render_app_grid(app, columns=columns, rows=24)
 
 

@@ -1,7 +1,7 @@
 """subagent 域：explore 合并块、后台 spawn 折叠、完成通知与成本条。
 
 `SubagentKillRenderer` 复用 execution 域的私有基类
-`_BackgroundTaskCompanionRenderer`（两者严格同构，见类 docstring）——这是一处
+`BackgroundTaskCompanionRenderer`（两者严格同构，见类 docstring）——这是一处
 有意的跨模块私有名导入，阶段 9 的私有名提升一并收敛。
 """
 
@@ -16,12 +16,12 @@ from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_CALL_MARKER,
     TASK_BRIEF_LIMIT,
 )
-from austere.tui.blocks import _branch_row, _ClampedOutput, _ClampedRenderable
+from austere.tui.blocks import ClampedOutput, ClampedRenderable, branch_row
 from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, format_turn_duration
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _tool_head
+from austere.tui.tools.base import ToolRenderContext, ToolRenderer, tool_head
 from austere.tui.tools.registry import get_renderer, register
-from austere.tui.tools.renderers.execution import _BackgroundTaskCompanionRenderer
+from austere.tui.tools.renderers.execution import BackgroundTaskCompanionRenderer
 
 # Exploration subagent merged-block conclusion preview, matched to the live
 # progress box's budget so the block keeps the same footprint before and after
@@ -135,7 +135,7 @@ class ExploreRenderer(ToolRenderer):
     def _head(self, ctx: ToolRenderContext) -> Text:
         # `Explore · <summary>`, the same position and style bash gives its
         # explanation (execution_call_head) — one grammar for both.
-        head = _tool_head(self.name)
+        head = tool_head(self.name)
         label = self._label(ctx)
         if label:
             head.append(LABEL_SEP, style="muted")
@@ -192,7 +192,7 @@ class ExploreRenderer(ToolRenderer):
         body = self._conclusion_body(ctx, ok=ok)
         if body is not None:
             glyph_style = "left_rule.tool" if ok else "left_rule.danger"
-            rows.append(_branch_row(body, rule_style=glyph_style))
+            rows.append(branch_row(body, rule_style=glyph_style))
         # 同步落盘的答案 URI(austere://subagent/…)——与后台完成通知的 URI 行
         # 同款式;replay 经持久化的 display_metadata 自动生效。
         meta = ctx.display_metadata.get("subagent")
@@ -210,8 +210,8 @@ class ExploreRenderer(ToolRenderer):
             # Head-first, never tail: a partial/timeout reflux LEADS with its
             # reason ("[subagent did not finish: …]"), the opposite of a failed
             # command's trailing traceback.
-            return _ClampedOutput(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
-        return _ClampedRenderable(CompactMarkdown(text), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
+            return ClampedOutput(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
+        return ClampedRenderable(CompactMarkdown(text), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
 
     @staticmethod
     def _cost_summary(ctx: ToolRenderContext, *, duration_ms: int | None = None) -> str:
@@ -219,7 +219,7 @@ class ExploreRenderer(ToolRenderer):
         return subagent_cost_summary(meta, fallback_duration_ms=duration_ms)
 
 
-class SubagentKillRenderer(_BackgroundTaskCompanionRenderer):
+class SubagentKillRenderer(BackgroundTaskCompanionRenderer):
     """停止后台探索子 agent —— bash_kill 的同族,共用后台伴生工具的块语法。
 
     两者严格同构:同一个 `task_id` 参数、同一条「一行状态消息」结果,所以共用
@@ -256,7 +256,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
     """
     renderer = get_renderer("explore")
     sep = LABEL_SEP
-    head = _tool_head("explore")
+    head = tool_head("explore")
     head.append(sep, style="muted")
     head.append(f"{len(contexts)} explorations", style="muted")
     head.append(sep, style="muted")
@@ -272,7 +272,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
         if task_id:
             row.append(sep, style="muted")
             row.append(f"task {task_id}", style="muted")
-        rows.append(_branch_row(row))
+        rows.append(branch_row(row))
     return Group(*rows)
 
 
@@ -280,7 +280,7 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
     """后台子代理完成通知块:与同步合并块同语法(头行摘要 + 成本条 +
     ⎿ 结论摘要),外加一行 austere://subagent/ URI 指向全文。"""
     ok = task.status == "completed"
-    head = _tool_head("explore")
+    head = tool_head("explore")
     sep = LABEL_SEP
     if task.task:
         # 与同步块同位同样式:摘要紧跟工具名。`task` 字段装的一直是注册表
@@ -302,12 +302,12 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
     if summary:
         glyph_style = "left_rule.tool" if ok else "left_rule.danger"
         body: RenderableType = (
-            _ClampedRenderable(CompactMarkdown(summary), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
+            ClampedRenderable(CompactMarkdown(summary), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
             if ok
             # 失败摘要以 reason 开头,head-first 与同步路径一致。
-            else _ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
+            else ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
         )
-        rows.append(_branch_row(body, rule_style=glyph_style))
+        rows.append(branch_row(body, rule_style=glyph_style))
     if task.uri:
         rows.append(Padding(Text(task.uri, style="muted"), (0, 0, 0, 4)))
     return Group(*rows)

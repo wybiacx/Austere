@@ -9,7 +9,15 @@ from __future__ import annotations
 
 from rich.cells import cell_len
 
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, compact, format_duration, format_turn_duration, truncate
+from austere.tui.layout import (
+    ELLIPSIS,
+    LABEL_SEP,
+    compact,
+    format_duration,
+    format_turn_duration,
+    rotate_word,
+    truncate,
+)
 from austere.tui.theme import GLYPHS
 
 
@@ -78,3 +86,23 @@ def test_format_turn_duration_feeds_whole_seconds():
     assert format_turn_duration(0.95) == "0s"
     assert format_turn_duration(41.5) == "41s"
     assert format_turn_duration(87.45) == "1m 27s"
+
+
+def test_rotate_word_never_offers_the_current_word(monkeypatch):
+    # D8 的两个消费者（turn 完成词、流式状态词）共用这一份实现：候选集必须
+    # 先剔除上一次的词，随机只在剩下的里选。
+    captured: list[str] = []
+
+    def fake_choice(choices):
+        captured.extend(choices)
+        return choices[0]
+
+    monkeypatch.setattr("austere.tui.layout.text.random.choice", fake_choice)
+
+    assert rotate_word(("a", "b", "c"), "b") == "a"
+    assert "b" not in captured
+
+
+def test_rotate_word_falls_back_when_the_vocabulary_is_exhausted():
+    # 单词表：剔除 current 后候选为空，回落到全表而不是抛 IndexError。
+    assert rotate_word(("only",), "only") == "only"
