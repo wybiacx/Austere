@@ -61,6 +61,22 @@ class LeftRuled:
             yield Segment.line()
 
 
+BRANCH_PREFIX_WIDTH = 2
+"""Columns the `⎿ ` connector occupies (and the matching continuation indent)."""
+
+
+def branch_body_options(options: ConsoleOptions, *, indent: int = 0) -> ConsoleOptions:
+    """The options a `BranchRuled` body is rendered at.
+
+    `BranchRuled` uses this itself, so a caller that has to MEASURE a branch
+    body before rendering it (the streamed output box decides its head from the
+    same walk that produces its footer) gets the width from one source instead
+    of re-deriving `- prefix - indent` on its own.
+    """
+    width = max(1, options.max_width - BRANCH_PREFIX_WIDTH - indent)
+    return options.update(width=width, max_width=width)
+
+
 def branch_ruled(
     body: RenderableType | str,
     *,
@@ -86,10 +102,10 @@ class BranchRuled:
     line above it (a command's output, a result's detail).
 
     `indent` shifts the whole branch right without padding the lines out to the
-    right edge — the difference from wrapping in `Padding`, which fills. The two
-    indent routes coexist for now because that trailing whitespace is what the
-    committed blocks and the streamed output window respectively already emit;
-    see `blocks.result._branch_row`.
+    right edge — the difference from wrapping in `Padding`, which fills. That
+    trailing whitespace is invisible on a terminal but makes a block's width
+    follow the terminal's, so this is the only route left: every ⎿ branch is
+    built by `blocks.result._branch_row` at a fixed two-cell indent (D20).
     """
 
     def __init__(self, body: RenderableType, *, glyph_style: str = "left_rule.tool", indent: int = 0) -> None:
@@ -98,9 +114,7 @@ class BranchRuled:
         self.indent = max(0, indent)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        prefix_width = 2  # "⎿ "
-        body_width = max(1, options.max_width - prefix_width - self.indent)
-        body_options = options.update(width=body_width, max_width=body_width)
+        body_options = branch_body_options(options, indent=self.indent)
         lines = console.render_lines(self.body, body_options, pad=False)
         if not lines:
             lines = [[]]
@@ -108,7 +122,7 @@ class BranchRuled:
         glyph_style = console.get_style(self.glyph_style)
         indent = Segment(" " * self.indent) if self.indent else None
         first_prefix = Segment(GLYPHS["sub_item"] + " ", glyph_style)
-        rest_prefix = Segment(" " * prefix_width)
+        rest_prefix = Segment(" " * BRANCH_PREFIX_WIDTH)
         for index, line in enumerate(lines):
             if indent is not None:
                 yield indent

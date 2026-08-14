@@ -9,6 +9,7 @@ from rich.text import Text
 from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.tui.blocks import _branch_row
 from austere.tui.console import get_console
+from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
@@ -19,10 +20,27 @@ def print_error(message: str) -> None:
     line.append("error  ", style="danger")
     line.append(message, style="body")
     console.print(line, margin=False)
+    _note_notice_printed()
 
 
 def print_info(message: str) -> None:
     get_console().print(Text(message, style="muted"), margin=False)
+    _note_notice_printed()
+
+
+def _note_notice_printed() -> None:
+    """Book the blank a one-line notice owes to whatever prints next.
+
+    These lines are direct prints outside the block/stream protocols, so without
+    this the transcript state would still claim it ends on a blank — and the
+    next renderer that settles its debt lazily (a screen's `begin_screen`, the
+    user echo) would glue onto the notice. That is what put the startup banner
+    right under the `sandbox mode unavailable` warning.
+
+    Only the trailing side is booked, never a leading flush: consecutive notice
+    lines are meant to pack together.
+    """
+    get_display().note_transcript_text()
 
 
 _WAKE_COMMAND_LIMIT = 48
@@ -36,13 +54,15 @@ def print_wake_notice(view: WakeNoticeView) -> None:
     ⎿ row per task, each row carrying its own exit colour.
 
     Rendered by the BACKGROUND_TASK_NOTIFIED event handler (live and replay
-    alike); the leading gap comes from the handler's transcript-gap flush.
-    Always ends on a blank line so the following block never glues onto it.
+    alike). Asymmetric on purpose: the leading gap comes from the handler's own
+    transcript-gap flush (it flushes before parsing the payload, which may yield
+    no rows at all), so this only closes the block — ending blank-less and owing
+    the separating blank to whatever prints next.
     """
     console = get_console()
     if not view.tasks:
         print_info("background task finished")
-        console.print()
+        get_display().end_screen()
         return
 
     if len(view.tasks) == 1:
@@ -58,7 +78,7 @@ def print_wake_notice(view: WakeNoticeView) -> None:
         marker_style = "tool"
 
     console.print(body, marker=GLYPHS["response_prefix"], marker_style=marker_style)
-    console.print()
+    get_display().end_screen()
 
 
 class _WakeLine:
@@ -116,4 +136,12 @@ def _wake_style(exit_code: int) -> str:
 
 
 def print_blank() -> None:
-    get_console().print()
+    """Separating blank between REPL steps — through the lazy-gap protocol.
+
+    The REPL calls this to close a step (`/approval`, a usage error, the line
+    before a turn's output). Printing unconditionally would double the blank a
+    screen already owes, and leaving the tail state untouched would make the
+    next renderer print a second one — so the debt is settled here, not stacked.
+    Nothing is printed when the transcript already ends on a blank.
+    """
+    get_display().flush_transcript_gap(include_text=True)

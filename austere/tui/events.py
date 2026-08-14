@@ -18,13 +18,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
-from rich.segment import Segment
 from rich.text import Text
 
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
-from austere.tui.blocks import _block
+from austere.tui.blocks import _block, _branch_body_options, _ClampedOutput
 from austere.tui.console import get_console
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
@@ -36,7 +35,6 @@ from austere.tui.layout import (
     format_turn_duration,
     info_line,
     labeled_block,
-    omitted_earlier_note,
     read_only_tally_noun,
     read_only_tally_verb,
     section_rule,
@@ -931,9 +929,8 @@ def _on_node_started(event: Event) -> None:
         return
     _flush_read_only_batch()
     get_display().hide()
-    console = get_console()
-    console.print()
-    console.print(section_rule(f"compact{LABEL_SEP}summarizing"))
+    get_display().begin_screen()
+    get_console().print(section_rule(f"compact{LABEL_SEP}summarizing"))
 
 
 def _on_node_completed(event: Event) -> None:
@@ -941,9 +938,8 @@ def _on_node_completed(event: Event) -> None:
         return
     _flush_read_only_batch()
     get_display().hide()
-    console = get_console()
-    console.print(section_rule(f"compact{LABEL_SEP}done"))
-    console.print()
+    get_console().print(section_rule(f"compact{LABEL_SEP}done"))
+    get_display().end_screen()
 
 
 def _on_node_failed(event: Event) -> None:
@@ -1485,24 +1481,6 @@ def _render_tool_output_window(
     return _ToolOutputRenderable(window, ok=ok, status=status, extra=extra)
 
 
-class _PrerenderedLines:
-    """Already-rendered Segment lines as a renderable.
-
-    The output window picks its tail by rendering line by line and walking
-    backwards to a visual-line budget, so what it has to hand the block
-    constructor is segments, not a renderable. Wrapping them keeps the ⎿ branch
-    coming from the one place every other block gets it from.
-    """
-
-    def __init__(self, lines: list[list[Segment]]) -> None:
-        self.lines = lines
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        for line in self.lines:
-            yield from line
-            yield Segment.line()
-
-
 class _ToolOutputRenderable:
     def __init__(
         self,
@@ -1519,37 +1497,42 @@ class _ToolOutputRenderable:
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         body_budget = max(1, _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES)
-        body_options = _tool_output_body_options(options)
-        rendered = _rendered_tool_output_tail(
-            self.window,
-            console,
-            body_options,
-            limit=body_budget,
-        )
-        omitted = rendered.omitted
-        # Show the full output budget; the "… earlier output omitted" notice is
-        # extra chrome above the tail, not one of the promised body_budget lines.
-        # Keeping the notice out of the budget is what makes the head's
-        # "latest N lines" match the count actually rendered.
-        shown = rendered.lines
-
         glyph_style = "left_rule.tool" if self.ok else "left_rule.danger"
-        head = _tool_output_head(self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra)
-        # Everything below the head reads as one ⎿ branch: the omitted notice
-        # (if any) leads, then the output tail — or "(no output yet)" when empty.
-        branch_lines: list[list[Segment]] = []
-        if omitted:
-            branch_lines.extend(
-                console.render_lines(Text(omitted_earlier_note(), style="muted"), body_options, pad=False)
-            )
-        if shown:
-            branch_lines.extend(shown)
-        else:
-            branch_lines.extend(console.render_lines(Text("(no output yet)", style="muted"), body_options, pad=False))
-        # The branch sits under the 2-space command indent, unfilled: this box
-        # redraws in the live region, where padding every line to the right edge
-        # would repaint cells that hold nothing.
-        yield _block(head, _PrerenderedLines(branch_lines), rule_style=glyph_style, indent=2, fill=False)
+        lines = _tool_output_window_lines(self.window)
+        if not lines:
+            head = _tool_output_head(self.window.name, latest=False, ok=self.ok, status=self.status, extra=self.extra)
+            yield _block(head, Text("(no output yet)", style="muted"), rule_style=glyph_style)
+            return
+
+        # The running box shows the LAST lines (what just happened), through the
+        # same clamp every committed block uses — including its ring-buffer
+        # losses, so the footer counts everything the reader cannot see, not
+        # just what this render dropped.
+        body = _ClampedOutput(
+            lines,
+            max_lines=body_budget,
+            tail=True,
+            extra_omitted=self.window.omitted,
+        )
+        omitted = body.omitted_count(console, _branch_body_options(options))
+        head = _tool_output_head(self.window.name, latest=omitted > 0, ok=self.ok, status=self.status, extra=self.extra)
+        yield _block(head, body, rule_style=glyph_style)
+
+
+def _tool_output_window_lines(window: _ToolOutputWindow) -> list[str]:
+    """The window's buffered lines, incl. the unterminated tail.
+
+    Lines, not one rejoined text: the buffer's line boundaries are the ones the
+    stream drew (`\\n` only), and handing them over intact is what keeps the
+    clamp from re-splitting them (see `_ClampedOutput`).
+
+    stdout and stderr render identically — no `[stderr]` marker, no distinct
+    colour. The merged (non-streamed) result already shows raw interleaved
+    output, so dropping the marker keeps streamed and committed consistent."""
+    lines = [line for _stream, line in window.lines]
+    if window.pending_text:
+        lines.append(window.pending_text)
+    return lines
 
 
 def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
@@ -1569,60 +1552,6 @@ def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str =
         head.append(sep, style="muted")
         head.append(extra, style="muted")
     return head
-
-
-@dataclass
-class _RenderedToolOutputTail:
-    lines: list[list[Segment]]
-    omitted: bool
-
-
-def _rendered_tool_output_tail(
-    window: _ToolOutputWindow,
-    console: Console,
-    body_options: ConsoleOptions,
-    *,
-    limit: int,
-) -> _RenderedToolOutputTail:
-    display_lines = list(window.lines)
-    if window.pending_text:
-        display_lines.append((window.pending_stream, window.pending_text))
-
-    if not display_lines:
-        return _RenderedToolOutputTail(lines=[], omitted=window.omitted > 0)
-
-    rendered_tail: list[list[Segment]] = []
-    omitted = window.omitted > 0
-    for index in range(len(display_lines) - 1, -1, -1):
-        stream, line = display_lines[index]
-        wrapped = console.render_lines(_tool_output_line_text(stream, line), body_options, pad=False)
-        remaining = limit - len(rendered_tail)
-        if remaining <= 0:
-            omitted = True
-            break
-        if len(wrapped) > remaining:
-            rendered_tail = wrapped[-remaining:] + rendered_tail
-            omitted = True
-            break
-        rendered_tail = wrapped + rendered_tail
-        if index > 0 and len(rendered_tail) >= limit:
-            omitted = True
-            break
-    return _RenderedToolOutputTail(lines=rendered_tail, omitted=omitted)
-
-
-def _tool_output_body_options(options: ConsoleOptions) -> ConsoleOptions:
-    # Width for the ⎿ output branch only: reserve the 2-space indent plus the
-    # 2-cell "⎿ " prefix.
-    body_width = max(1, options.max_width - 4)
-    return options.update(width=body_width, max_width=body_width)
-
-
-def _tool_output_line_text(stream: str, line: str) -> Text:
-    # stdout and stderr render identically — no "[stderr]" marker, no distinct
-    # color. The merged (non-streamed) result already shows raw interleaved
-    # output, so dropping the marker keeps streamed and committed consistent.
-    return Text(line, style="body")
 
 
 def _consume_streamed_tool_output(payload: dict[str, Any]) -> _ToolOutputWindow | None:

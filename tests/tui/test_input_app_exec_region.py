@@ -17,6 +17,16 @@ def test_exec_region_empty_while_idle():
     assert frontend._exec_region() == []
 
 
+def test_exec_region_supplies_the_owed_blank_when_it_has_nothing_else(recording_console):
+    # With no spinner, overlay or panel the region is empty — but the input box
+    # renders right below it, and a screen that just printed owes a separating
+    # blank. The region is that debt's only settler (D21).
+    frontend = TerminalAdapter(PolicySet())
+    v2_display.get_display().note_transcript_text()
+
+    assert frontend._exec_region() == [("", "")]
+
+
 def test_exec_region_empty_when_turn_inactive_even_if_streaming(recording_console):
     frontend = TerminalAdapter(PolicySet())
     v2_display.get_display().feed_markdown("hi")

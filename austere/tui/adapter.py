@@ -346,7 +346,7 @@ class TerminalAdapter:
             key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
             prompt_continuation=_prompt_continuation,
         )
-        static_renderer.print_user_message(text, label=label, trailing_blank=True)
+        static_renderer.print_user_message(text, label=label)
         return text
 
     async def wait_for_stop_signal(self) -> StopSignal:
@@ -497,9 +497,9 @@ class TerminalAdapter:
         panel_in_scrollback = header is None
         if panel_in_scrollback:
             console = get_console()
-            console.print()
+            get_display().begin_screen()
             _print_approval_panel(console, panel, panel_bullet_style)
-            console.print()
+            get_display().end_screen()
 
         # With the panel in the dynamic header the menu needs no title of its
         # own; only the scrollback-panel fallback keeps one to anchor the menu.
@@ -1160,7 +1160,12 @@ class TerminalAdapter:
                 rows.append([])
             rows.extend(task_rows)
         if not rows:
-            return []
+            # Nothing to show, but the input box below is still "the next
+            # renderer" in the lazy-gap protocol: when scrollback ends
+            # blank-less (a screen just printed, a tool line just landed), an
+            # empty region would glue the prompt onto it. One blank row is the
+            # region's whole contribution then.
+            return [] if not get_display().owes_transcript_gap() else [("", "")]
         fragments: list[tuple[str, str]] = []
         for index, row in enumerate(rows):
             if index:

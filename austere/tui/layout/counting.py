@@ -83,18 +83,16 @@ def omitted_more_note(count: int, *, noun: str = "line(s)", locale: str | None =
     return f"{ELLIPSIS} {count} more {noun}"
 
 
-def omitted_earlier_note(count: int | None = None, *, locale: str | None = None) -> str:
+def omitted_earlier_note(count: int, *, locale: str | None = None) -> str:
     """从尾部读时的「上方已丢弃」脚注：`… 3 earlier line(s) omitted`。
 
     与 `omitted_more_note` 反向——失败命令的输出与运行中的输出窗口都从尾部
-    保留，被丢的在上方，脚注也就领在前面。`count=None` 用于丢弃数已不可知的
-    流式窗口（滚动窗口把最早的行扔了，只知道「有」）：`… earlier output
-    omitted`——这一支没有名词槽位，所以本函数不像 `omitted_more_note` 那样
-    取 `noun`（两支现有消费点都只丢行）。两族措辞的统一归阶段 8B。
+    保留，被丢的在上方，脚注也就领在前面。两族措辞按方向对称，各自都带精确
+    计数（D19）：流式窗口曾经报的无计数变体已消亡，它的滚动窗口一直在数被
+    丢弃的行，只是没把数报出来。本函数不像 `omitted_more_note` 那样取
+    `noun`——两个消费点都只丢行。
     """
     del locale
-    if count is None:
-        return f"{ELLIPSIS} earlier output omitted"
     return f"{ELLIPSIS} {count} earlier line(s) omitted"
 
 

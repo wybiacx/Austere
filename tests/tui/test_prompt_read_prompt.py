@@ -73,8 +73,10 @@ async def test_read_prompt_one_shot_echoes_without_rules(recording_console, monk
     assert ("escape", "escape") not in captured_keys[-1]
     assert await frontend.read_prompt(allow_rollback_shortcut=True) == "hello"
     assert ("escape", "escape") in captured_keys[-1]
-    lines = [line for line in recording_console.export_text().splitlines() if line]
-    assert lines
+    # Blank-aware filter: the second echo settles the blank the first one left
+    # owing (D21), so the two are separated by a whitespace-only line.
+    lines = [line for line in recording_console.export_text().splitlines() if line.strip()]
+    assert len(lines) == 2
     assert not any(line.startswith("─") for line in lines)
     assert all("› hello" in line for line in lines)
 
@@ -100,7 +102,8 @@ async def test_one_shot_prompt_echoes_as_user_message_without_rules(recording_co
     assert captured["erase_when_done"] is True
     assert captured["prompt_text"] == [("class:prompt", "› "), ("class:muted", "your view  ")]
     lines = recording_console.export_text().splitlines()
-    assert len(lines) == 2
+    # The echo ends blank-less and owes the separating blank to whatever renders
+    # next (D21) — the live region, or the input box below it.
+    assert len(lines) == 1
     assert "› your view  hello" in lines[0]
-    assert lines[1] == ""
     assert not lines[0].startswith("─")

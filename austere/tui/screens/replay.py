@@ -18,6 +18,7 @@ from austere.app.views import (
     ReplayView,
 )
 from austere.tui.console import get_console
+from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, display_tool_name, section_rule
 from austere.tui.markdown import CJKText, CompactMarkdown
 from austere.tui.theme import GLYPHS
@@ -84,12 +85,22 @@ class _UserMessageLine:
             yield Segment.line()
 
 
-def print_user_message(text: str, *, label: str = "", trailing_blank: bool = False) -> None:
+def print_user_message(text: str, *, label: str = "") -> None:
     """Echo a user message into the transcript with the full-width highlight.
 
     Shared by the live prompt echo (adapter) and resume/replay so both render
     identically — a background-highlighted block, never rule-wrapped.
+
+    The echo is a screen-level block in the lazy-gap protocol: it settles the
+    blank the transcript owes on the way in and hands a new debt back on the way
+    out. Taking the gap here is load-bearing — the debt a slash screen or the
+    banner leaves behind is settled by the NEXT committed print, and the echo is
+    it. The live region's blank cannot stand in: it is drawn inside the
+    prompt_toolkit application, which `patch_stdout` erases before writing to
+    scrollback, so it never lands there.
     """
+    display = get_display()
+    display.begin_screen()
     console = get_console()
     for index, line_text in enumerate(text.split("\n")):
         line = CJKText(style="user_message")
@@ -104,48 +115,45 @@ def print_user_message(text: str, *, label: str = "", trailing_blank: bool = Fal
         line.append(line_text, style="user_input")
         # 顶格：整行背景高亮要覆盖到左 gutter，margin 列必须在高亮 span 内。
         console.print(_UserMessageLine(line), margin=False)
-    if trailing_blank:
-        console.print()
-    else:
-        # Direct print outside the display protocols: mark the blank-less
-        # end so the live region supplies its leading gap.
-        from austere.tui.display import get_display
-
-        get_display().note_transcript_text()
+    display.end_screen()
 
 
 def _print_replayed_user_prompt(content: str) -> None:
-    # Match the live echo: a background-highlighted block (no rule wrapper), with
-    # a blank line above and below for separation from surrounding replay output.
-    get_console().print()
-    print_user_message(content, trailing_blank=True)
+    # Match the live echo: a background-highlighted block (no rule wrapper),
+    # separated from the surrounding replay output by the lazy-gap protocol —
+    # which `print_user_message` now enters on its own, live and replay alike.
+    print_user_message(content)
 
 
 def _print_replayed_approved_plan(plan_text: str) -> None:
     console = get_console()
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule("approved plan"))
-    console.print(Padding(CompactMarkdown(plan_text or "(empty plan)"), (0, 0, 1, 2)))
+    console.print(Padding(CompactMarkdown(plan_text or "(empty plan)"), (0, 0, 0, 2)))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def _print_replayed_summary(summary_text: str) -> None:
     console = get_console()
+    get_display().begin_screen()
     console.print(Text("summary", style="muted"))
-    console.print(Padding(CompactMarkdown(summary_text), (0, 0, 1, 2)))
+    console.print(Padding(CompactMarkdown(summary_text), (0, 0, 0, 2)))
+    get_display().end_screen()
 
 
 def _print_replayed_eviction(text: str) -> None:
     console = get_console()
-    console.print(Padding(Text(text, style="muted"), (0, 0, 1, 0)))
+    get_display().begin_screen()
+    console.print(Text(text, style="muted"))
+    get_display().end_screen()
 
 
 def _print_memory_replay(view: ReplayView) -> None:
     console = get_console()
     if not view.entries:
         return
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule("replay"))
     for entry in view.entries:
         if isinstance(entry, ReplayMessage):
@@ -153,9 +161,10 @@ def _print_memory_replay(view: ReplayView) -> None:
                 _print_replayed_user_prompt(entry.text)
             elif entry.role == "assistant":
                 if entry.text or entry.tool_names:
+                    get_display().begin_screen()
                     console.print(Text("assistant", style="body"))
                 if entry.text:
-                    console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
+                    console.print(Padding(CompactMarkdown(entry.text), (0, 0, 0, 2)))
                 if entry.tool_names:
                     console.print(
                         Padding(
@@ -163,15 +172,15 @@ def _print_memory_replay(view: ReplayView) -> None:
                                 f"tool calls: {', '.join(display_tool_name(n) for n in entry.tool_names)}",
                                 style="muted",
                             ),
-                            (0, 0, 1, 2),
+                            (0, 0, 0, 2),
                         )
                     )
+                if entry.text or entry.tool_names:
+                    get_display().end_screen()
         elif isinstance(entry, ReplayApprovedPlan):
             _print_replayed_approved_plan(entry.text)
         elif isinstance(entry, ReplayToolResult):
             status_line = _replay_tool_status_line(entry)
-            if status_line:
-                console.print(Padding(status_line, (0, 0, 0, 2)))
             renderer = get_renderer(entry.tool_name)
             result = renderer.render_result(
                 ToolRenderContext(
@@ -184,14 +193,23 @@ def _print_memory_replay(view: ReplayView) -> None:
                     display_metadata=entry.display_metadata,
                 )
             )
-            if result is not None:
-                console.print(Padding(result, (0, 0, 1, 2)))
+            # Render first, open the entry only if it has something to show: a
+            # quiet success (read_file & co. return None) must not book a
+            # separating blank for a block that never prints.
+            if status_line or result is not None:
+                get_display().begin_screen()
+                if status_line:
+                    console.print(Padding(status_line, (0, 0, 0, 2)))
+                if result is not None:
+                    console.print(Padding(result, (0, 0, 0, 2)))
+                get_display().end_screen()
         elif isinstance(entry, ReplaySummary):
             _print_replayed_summary(entry.text)
         elif isinstance(entry, ReplayEviction):
             _print_replayed_eviction(entry.text)
+    get_display().begin_screen()
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:

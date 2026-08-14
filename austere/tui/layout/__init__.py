@@ -29,6 +29,7 @@ from austere.tui.layout.naming import (
     status_line,
 )
 from austere.tui.layout.rules import (
+    branch_body_options,
     branch_ruled,
     key_value_lines,
     labeled_block,
@@ -46,6 +47,7 @@ __all__ = [
     "ELLIPSIS",
     "LABEL_SEP",
     "READ_BATCH_RECENT_OPS",
+    "branch_body_options",
     "branch_ruled",
     "compact",
     "display_tool_name",

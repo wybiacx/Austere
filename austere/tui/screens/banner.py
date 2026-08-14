@@ -6,6 +6,7 @@ from rich.console import Group
 from rich.text import Text
 
 from austere.tui.console import get_console
+from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, key_value_lines, left_ruled, section_rule
 
 
@@ -43,11 +44,11 @@ def print_banner(
         style="muted",
     )
 
-    console.print()
+    get_display().begin_screen()
     console.print(left_ruled(Group(title, meta), rule_style="left_rule.accent"), margin=False)
     console.print()
     console.print(hint, margin=False)
-    console.print()
+    get_display().end_screen()
 
 
 def print_help() -> None:
@@ -73,8 +74,8 @@ def print_help() -> None:
         ("/prune-runs --done", "delete completed run snapshots"),
         ("/approval", "cycle approval mode: manual / auto edits / auto (shift+tab)"),
     ]
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule("commands"))
     console.print(key_value_lines(rows, key_style="accent", val_style="muted"))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()

@@ -157,7 +157,7 @@ class RunBashRenderer(ToolRenderer):
                 style="body" if ok else "danger",
                 tail=not ok,
             )
-            rows.append(_branch_row(body, rule_style=glyph_style, indent=2))
+            rows.append(_branch_row(body, rule_style=glyph_style))
         return Group(*rows)
 
 

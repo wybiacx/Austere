@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import pytest
+from rich.segment import Segment
 from rich.text import Text
 
-from austere.tui.blocks import _block, _branch_row
+from austere.tui.blocks import _block, _branch_body_options, _branch_row, _capped_code, _result_block
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.layout import omitted_earlier_note, omitted_more_note
 
@@ -16,13 +17,14 @@ def _lines(console) -> list[str]:
 
 def test_branch_form_hangs_the_body_directly_under_the_head(recording_console):
     # The default block: head, then the body on a ⎿ branch with no blank
-    # between them — the command → output grammar.
+    # between them — the command → output grammar. The branch is indented two
+    # cells (D20), where a bash block's command line sits.
     recording_console.print(_block(Text("Bash · echo"), Text("hello\nworld")))
 
     assert _lines(recording_console) == [
         f"{_MARGIN}Bash · echo",
-        f"{_MARGIN}⎿ hello",
-        f"{_MARGIN}  world",
+        f"{_MARGIN}  ⎿ hello",
+        f"{_MARGIN}    world",
     ]
 
 
@@ -54,40 +56,49 @@ def test_block_rejects_an_unknown_form():
         _block(Text("head"), Text("body"), form="boxed")
 
 
-@pytest.mark.parametrize("form", ["rule", "bare"])
-@pytest.mark.parametrize("kwargs", [{"indent": 2}, {"fill": False}])
-def test_block_rejects_branch_only_arguments_on_other_forms(form, kwargs):
-    # indent/fill steer the ⎿ branch and do nothing to a │ rail or a bare body.
-    # Accepting them silently would let a caller believe it set an indent it
-    # never got.
-    with pytest.raises(ValueError):
-        _block(Text("head"), Text("body"), form=form, **kwargs)
-
-
-def test_branch_row_indent_aligns_under_a_two_space_body(recording_console):
-    # `indent` shifts the connector right so it lines up with an indented body
-    # above it (the bash block's command line). Trailing fill is the next test's
-    # subject; here only the leading shape matters.
-    recording_console.print(_branch_row(Text("hello"), indent=2))
-
-    assert [line.rstrip() for line in _lines(recording_console)] == [f"{_MARGIN}  ⎿ hello"]
-
-
-def test_branch_row_fill_decides_only_the_trailing_whitespace(recording_console):
-    # The two indent routes differ in ONE way: Padding fills each line out to
-    # the right edge, BranchRuled's own indent does not. Committed blocks take
-    # the filled route, the live output window the unfilled one — a value
-    # difference the 8B pass is meant to settle, recorded here so a change to
-    # either route cannot pass unnoticed.
+def test_branch_row_indent_is_two_cells_and_leaves_no_trailing_fill(recording_console):
+    # One indent route, one value (D20): the connector always sits two cells in
+    # — where a bash block's command line starts — and the row is never padded
+    # out to the right edge. Trailing fill is invisible on a terminal but makes
+    # the block's width follow the terminal's, and a byte-for-byte comparison
+    # then reads whitespace instead of content.
     recording_console.width = 24
 
-    with recording_console.capture() as filled:
-        recording_console.print(_branch_row(Text("hello"), indent=2), margin=False)
-    with recording_console.capture() as unfilled:
-        recording_console.print(_branch_row(Text("hello"), indent=2, fill=False), margin=False)
+    with recording_console.capture() as captured:
+        recording_console.print(_branch_row(Text("hello")), margin=False)
 
-    assert filled.get() == "  ⎿ hello               \n"
-    assert unfilled.get() == "  ⎿ hello\n"
+    assert captured.get() == "  ⎿ hello\n"
+
+
+def test_branch_body_options_measure_at_the_width_the_branch_renders_at(recording_console):
+    # The streamed output box measures its body BEFORE rendering it (the head's
+    # "latest N lines" and the footer must agree), so the measuring width and
+    # the rendering width need one source: the connector column plus the branch
+    # indent. Moving the indent must move both.
+    class _WidthProbe:
+        width = 0
+
+        def __rich_console__(self, console, options):
+            _WidthProbe.width = options.max_width
+            yield Segment("")
+
+    recording_console.width = 60
+    recording_console.render_lines(_branch_row(_WidthProbe()), pad=False)
+    measured = _branch_body_options(recording_console.options.update(width=60, max_width=60)).max_width
+
+    assert _WidthProbe.width == measured
+
+
+def test_capped_code_footer_counts_the_whole_file_not_the_prefix(recording_console):
+    # Only a bounded prefix is highlighted (a 10-line preview must not cost a
+    # whole-file lex), so the lines cut before `Syntax` ever saw them still have
+    # to reach the footer — otherwise a big write would under-report what is
+    # hidden.
+    recording_console.print(_capped_code("\n".join(f"row {index}" for index in range(500)), "python", cap=10))
+
+    lines = [line for line in _lines(recording_console) if line.strip()]
+    assert len(lines) == 11
+    assert lines[-1].endswith(omitted_more_note(490))
 
 
 def test_omitted_more_note_counts_what_is_below():
@@ -96,7 +107,20 @@ def test_omitted_more_note_counts_what_is_below():
 
 
 def test_omitted_earlier_note_leads_when_reading_from_the_tail():
+    # Both footer families carry a count (D19): the count-less variant the
+    # streamed window used to print is gone — its ring buffer was tallying the
+    # dropped lines all along.
     assert omitted_earlier_note(4) == "… 4 earlier line(s) omitted"
-    # A scrolling window has thrown its earliest lines away and can only say
-    # that something is gone.
-    assert omitted_earlier_note() == "… earlier output omitted"
+    with pytest.raises(TypeError):
+        omitted_earlier_note()
+
+
+def test_result_block_budget_counts_visual_lines_not_source_lines(recording_console):
+    # One 1000-char source line wraps to more rows than the budget; a source-line
+    # budget would let all of them through and blow the block open (D18).
+    recording_console.width = 40
+    recording_console.print(_result_block("read_file", "ok", "x" * 1000))
+
+    body = [line for line in _lines(recording_console)[1:] if line.strip()]
+    assert len(body) <= 12
+    assert body[-1].rstrip().endswith("…")

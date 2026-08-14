@@ -3,8 +3,10 @@ from __future__ import annotations
 from rich.cells import cell_len
 
 from austere.app.views import HistoryItemView, MessagesView, StatsView
+from austere.tui.display import get_display
 from austere.tui.screens import (
     print_banner,
+    print_blank,
     print_help,
     print_info,
     print_messages,
@@ -96,3 +98,80 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
     assert "hit=80" in output
     assert "miss=20" in output
     assert "write=5" in output
+
+
+def test_consecutive_screens_are_separated_by_exactly_one_blank(recording_console):
+    # Screens no longer print their own leading and trailing blanks: they take
+    # the owed one on the way in and hand a new debt back on the way out (D21),
+    # so two in a row cannot double-space and the first cannot lead with a blank.
+    print_help()
+    print_help()
+
+    lines = recording_console.export_text().splitlines()
+    assert lines[0].strip() != ""
+    blanks = [index for index, line in enumerate(lines) if not line.strip()]
+    assert len(blanks) == 1
+    # The debt outlives the screen: whatever renders next settles it.
+    assert get_display().owes_transcript_gap()
+
+
+def test_user_echo_settles_the_blank_a_screen_left_owing(recording_console):
+    # The echo is the first COMMITTED print after a slash screen, so it is what
+    # settles the screen's debt (D21). The live region cannot stand in for it:
+    # its blank is drawn inside the prompt_toolkit app, which patch_stdout
+    # erases before anything reaches scrollback.
+    print_help()
+    print_user_message("hello")
+
+    lines = recording_console.export_text().splitlines()
+    assert "hello" in lines[-1]
+    assert lines[-2].strip() == ""
+    assert lines[-3].strip() != ""
+    # And the echo hands the debt straight back on.
+    assert get_display().owes_transcript_gap()
+
+
+def test_print_blank_settles_the_debt_instead_of_stacking_on_it(recording_console):
+    # The REPL's step separator is in the protocol too: one blank after a screen
+    # (not two), and the debt is cleared so the next renderer adds none.
+    print_help()
+    print_blank()
+    print_user_message("hello")
+
+    lines = recording_console.export_text().splitlines()
+    assert "hello" in lines[-1]
+    assert lines[-2].strip() == ""
+    assert lines[-3].strip() != ""
+
+
+def test_notice_line_books_the_blank_for_the_screen_below_it(recording_console):
+    # Startup order: a warning line, then the banner. The notice is a direct
+    # print outside the block/stream protocols, so it has to book its own debt
+    # — otherwise the banner's begin_screen finds nothing owed and glues onto
+    # the warning (which is exactly what happened to `--tool-mode` fallbacks).
+    print_info("sandbox mode unavailable; using host mode")
+    print_banner("deepseek", "deepseek-chat")
+
+    lines = recording_console.export_text().splitlines()
+    assert "sandbox mode unavailable" in lines[0]
+    assert lines[1].strip() == ""
+    assert lines[2].strip() != ""
+
+
+def test_messages_metadata_reads_as_key_value_fields(recording_console):
+    # D10 landing: one metadata grammar across the slash screens — no arrow, no
+    # Python list repr, no tool name glued to the kind.
+    print_messages(
+        MessagesView(
+            items=(
+                HistoryItemView(index=0, kind="message", role="assistant", tool_names=("read_file", "grep")),
+                HistoryItemView(index=1, kind="tool_result", tool_name="read_file", tool_status="ok", text="def main"),
+            )
+        )
+    )
+
+    output = recording_console.export_text()
+    assert "[0] assistant  tools=read_file,grep" in output
+    assert "[1] tool  name=read_file  status=ok  def main" in output
+    assert "→" not in output
+    assert "['read_file'" not in output

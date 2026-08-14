@@ -215,5 +215,5 @@ def _info_error_lines():
 
 @scenario("user-message-echo", "screens")
 def _user_message_echo():
-    renderer.print_user_message("帮我看看这个报错\n第二行是堆栈", trailing_blank=True)
-    renderer.print_user_message("单行反馈", label="feedback", trailing_blank=True)
+    renderer.print_user_message("帮我看看这个报错\n第二行是堆栈")
+    renderer.print_user_message("单行反馈", label="feedback")

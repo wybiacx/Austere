@@ -122,10 +122,11 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
     # head + ⎿ branch (omitted notice + 4 output lines); no blank line, no │ rail.
     # The omitted notice is extra chrome, not one of the 4 body lines: the head
-    # promises "latest 4 lines" and exactly 4 output lines are shown.
+    # promises "latest 4 lines" and exactly 4 output lines are shown. The notice
+    # carries the exact count now (D19) — 12 buffered lines, 4 on screen.
     assert len(lines) == 6
     assert "Bash · output · latest 4 lines" in rendered
-    assert "⎿ … earlier output omitted" in rendered
+    assert "⎿ … 8 earlier line(s) omitted" in rendered
     assert "│" not in rendered
     assert "line 8" not in rendered
     assert "line 9" in rendered
@@ -261,11 +262,35 @@ def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
-    # head + ⎿ omitted notice + 4 wrapped body lines = 6 total (no blank, no │).
-    assert len(lines) == 6
-    assert "Bash · output · latest 4 lines" in rendered
-    assert "⎿ … earlier output omitted" in rendered
+    # head + 4 wrapped body lines = 5 (no blank, no │). One 1000-char source
+    # line cannot blow the box open — the budget counts VISUAL lines (D18).
+    # No footer: the line IS on screen, just cropped, and the … at the cut says
+    # so. The footer counts lines with nothing on screen, which is the shared
+    # clamp's rule now rather than the window's own "anything was cut" verdict.
+    assert len(lines) == 5
+    assert "Bash · output" in rendered
+    assert "latest 4 lines" not in rendered
+    assert "omitted" not in rendered
+    assert "⎿ …" in rendered
     assert "│" not in rendered
+
+
+def test_tool_output_window_keeps_the_streams_own_line_boundaries(recording_console):
+    # The buffer's line ends are the ones the stream drew (\n only), while
+    # `str.splitlines` also breaks on \f: re-splitting would cut "two\fthree"
+    # in two, push "two" off the 4-line tail window, and report 2 omitted lines
+    # where the buffer only ever dropped 1.
+    window = events_module._ToolOutputWindow(
+        name="bash",
+        lines=[("stdout", line) for line in ("one", "two\fthree", "four", "five", "six")],
+    )
+
+    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
+
+    assert "… 1 earlier line(s) omitted" in rendered
+    assert "two" in rendered
+    assert "one" not in rendered
 
 
 def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):

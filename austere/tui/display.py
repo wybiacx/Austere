@@ -443,6 +443,29 @@ class DisplayManager:
         """
         self._transcript_tail = "text"
 
+    def begin_screen(self) -> None:
+        """Open a screen-level print (slash screens, banner, replay, notices).
+
+        Screens used to lead and trail with an unconditional blank of their own,
+        which double-spaced whenever the transcript already owed one and left
+        the tail state stale afterwards. They join the lazy-gap protocol here
+        instead: take the owed blank on the way in, hand a new debt back on the
+        way out (`end_screen`), and let whoever prints next settle it — the live
+        region, the input box, or the following screen.
+
+        The debt is taken on immediately, not at `end_screen`: a screen prints
+        content right after this call, so from here on the transcript ends
+        blank-less. Screens that nest (replay opens one, each entry inside opens
+        its own) depend on that — otherwise the first entry would read the state
+        as "already on a blank" and glue itself to the section rule above it.
+        """
+        self.flush_transcript_gap(include_text=True)
+        self._transcript_tail = "text"
+
+    def end_screen(self) -> None:
+        """Close a screen-level print: owe the trailing blank, don't print it."""
+        self._transcript_tail = "text"
+
     def flush_deferred_markdown(self, *, force: bool = False, now: float | None = None) -> bool:
         """Flush stable streaming markdown at a bounded cadence.
 

@@ -5,46 +5,54 @@
 screens 与事件流都从这里取，不再各自手写 `Group(head, Text(""), left_ruled(…))`
 或 `Padding(branch_ruled(…), (0,0,0,2))`。
 
-台账 S4 的另一半——正文钳制的预算单位（12 源行 / 4 视觉行 / 6−2 视觉行）与
-脚注措辞——是值差异，合一必然改外观，归阶段 8B；本文件的 `_result_block`
-与 `_capped_code` 暂各自保留其源行预算。
+正文钳制交给 `blocks/clamp.py` 的两个渲染体，预算单位一律视觉行（阶段 8B /
+D18）；`⎿` 分支恒为 2 列缩进且不补行尾空白（D20）。
 """
 
 from __future__ import annotations
 
 from typing import Literal, get_args
 
-from rich.console import Group, RenderableType
-from rich.padding import Padding
+from rich.console import ConsoleOptions, Group, RenderableType
 from rich.syntax import Syntax
 from rich.text import Text
 
-from austere.tui.layout import branch_ruled, info_line, left_ruled, omitted_more_note, status_line
+from austere.tui.blocks.clamp import _ClampedOutput, _ClampedRenderable
+from austere.tui.layout import branch_body_options, branch_ruled, info_line, left_ruled, status_line
 
 _RESULT_PREVIEW_LINES = 12
+
+# How much source `_capped_code` highlights beyond its cap. With `word_wrap`
+# off a source line renders as exactly one visual line, so the cap alone would
+# already fill the budget; the factor is slack for a body that renders taller
+# than its source, bought at a cost that stays a multiple of the cap.
+_SYNTAX_PREFIX_HEADROOM = 4
 
 BlockForm = Literal["branch", "rule", "bare"]
 
 
-def _branch_row(
-    body: RenderableType,
-    *,
-    rule_style: str = "left_rule.tool",
-    indent: int = 0,
-    fill: bool = True,
-) -> RenderableType:
-    """`⎿ ` 分支体的唯一构造点。
+# `⎿` 分支的缩进（D20）：两列，与 bash 块命令行的缩进同宽，所以连接符落在
+# 命令的首字符下方。没有命令行的块（web/plan/子代理通知）同样缩进——分支挂在
+# 头行之下这件事，不该因为块里恰好有没有命令而换个形状。
+_BRANCH_INDENT = 2
 
-    `indent` 把整条分支右移，让 `⎿` 与上一行的缩进正文（bash 块的命令行）对
-    齐。`fill=True` 经 `Padding` 实现，副作用是每行补空格到右边界；
-    `fill=False` 走 `BranchRuled` 自身的 indent，不补。两条路线并存是因为
-    committed 块与流式输出窗口现在分别是这两种行尾形态，逐字节等价不能二选
-    一——统一归阶段 8B。
-    """
-    if indent and not fill:
-        return branch_ruled(body, glyph_style=rule_style, indent=indent)
-    row = branch_ruled(body, glyph_style=rule_style)
-    return Padding(row, (0, 0, 0, indent)) if indent else row
+
+def _branch_row(body: RenderableType, *, rule_style: str = "left_rule.tool") -> RenderableType:
+    """`⎿ ` 分支体的唯一构造点：恒 2 列缩进，行尾不补白。
+
+    不补白是 `BranchRuled` 自身 indent 的性质（`Padding` 那条路会把每行补到
+    右边界）；行尾空白在终端上不可见，却让「块的宽度」随终端宽度变化，也让
+    逐字节比对读不出真实内容。"""
+    return branch_ruled(body, glyph_style=rule_style, indent=_BRANCH_INDENT)
+
+
+def _branch_body_options(options: ConsoleOptions) -> ConsoleOptions:
+    """量测 `_branch_row` 的正文将拿到的宽度。
+
+    给「渲染前必须先量」的调用方（流式输出窗口要用同一次行走同时决定头行的
+    `latest N lines` 与脚注计数）。缩进值与连接符宽度各只有一处来源——自己
+    抄一份 `- 4` 的话，D20 改缩进时头行与脚注会静默错位。"""
+    return branch_body_options(options, indent=_BRANCH_INDENT)
 
 
 def _block(
@@ -53,8 +61,6 @@ def _block(
     *,
     form: BlockForm = "branch",
     rule_style: str = "left_rule.tool",
-    indent: int = 0,
-    fill: bool = True,
 ) -> RenderableType:
     """头行 + 可选正文体的唯一装配点。
 
@@ -63,17 +69,15 @@ def _block(
     空行但不加竖条（审批面板的细节体——面板自己已经是边界）。`body=None`
     时块退化成一行头。
 
-    `indent` / `fill` 只对 `branch` 成立（它们是分支体的缩进路线），另两种
-    形态传入即报错——静默接受一个不生效的参数，调用方会以为自己控制了缩进。
+    `branch` 与 `rule` 两种形态并存是裁决（D20）：`│` 是附属于块的结构体，
+    `⎿` 是从头行长出来的输出，两者语义不同，不并轨。
     """
     if form not in get_args(BlockForm):
         raise ValueError(f"unknown block form: {form!r}")
-    if form != "branch" and (indent or not fill):
-        raise ValueError(f"indent/fill only apply to the branch form, not {form!r}")
     if body is None:
         return head
     if form == "branch":
-        return Group(head, _branch_row(body, rule_style=rule_style, indent=indent, fill=fill))
+        return Group(head, _branch_row(body, rule_style=rule_style))
     if form == "rule":
         return Group(head, Text(""), left_ruled(body, rule_style=rule_style))
     return Group(head, Text(""), body)
@@ -97,54 +101,66 @@ def _result_block(
     tool's command → output grammar. `max_lines` overrides the default preview
     budget (background task output stays short like the execution preview)."""
     head = info_line(name, extra=extra) if kind == "ok" else status_line(status, name, extra=extra)
-    body_lines = (text or "").splitlines() or [""]
+    body_text = text or ""
     limit = max_lines if max_lines is not None else _RESULT_PREVIEW_LINES
-    preview = body_lines[:limit]
-    omitted = len(body_lines) - len(preview)
 
     rule_style = {
         "ok": "left_rule.tool",
         "error": "left_rule.danger",
     }.get(kind, "left_rule.tool")
 
-    if not preview or all(not line.strip() for line in preview):
+    if not any(line.strip() for line in body_text.splitlines()):
         # Success with no output is silent (like a shell); an error head still
         # shows so a failure is never swallowed.
         return None if kind == "ok" else head
 
-    body_text = "\n".join(preview)
+    # Two clamp routes, one budget unit (D18, visual lines). Highlighted output
+    # has to be rendered whole — the lexer's state does not survive a slice —
+    # while plain text may be a tool's unbounded dump, so it goes line by line.
     if lang and kind == "ok":
-        body: RenderableType = Syntax(
-            body_text,
-            lang,
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=False,
+        body: RenderableType = _ClampedRenderable(
+            Syntax(
+                body_text,
+                lang,
+                theme="ansi_dark",
+                background_color="default",
+                line_numbers=False,
+                word_wrap=False,
+            ),
+            max_lines=limit,
         )
     else:
-        text_style = "body" if kind == "ok" else "danger"
-        body = Text(body_text, style=text_style)
+        body = _ClampedOutput(body_text, max_lines=limit, style="body" if kind == "ok" else "danger")
 
-    parts: list[RenderableType] = [body]
-    if omitted > 0:
-        parts.append(Text(omitted_more_note(omitted), style="muted"))
-
-    return _block(head, Group(*parts), form="branch" if branch else "rule", rule_style=rule_style)
+    return _block(head, body, form="branch" if branch else "rule", rule_style=rule_style)
 
 
 def _capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType:
+    """Line-numbered source preview, clamped to `cap` VISUAL lines (D18).
+
+    `cap=None` renders the whole thing — the approval panel shows what is about
+    to be written in full.
+
+    With a cap, only a bounded PREFIX is highlighted. The clamp still counts
+    visual lines, but handing the whole body to `Syntax` first made the cost of
+    a 10-line preview scale with the file: an auto-approved `write_file` carries
+    the model's entire content, and 5k lines cost ~200ms of lexing to show 10.
+    The prefix keeps headroom above the cap (a body may render taller than its
+    source), and the source lines cut here stay in the footer's count.
+    """
+    # Normalize away a trailing newline: Syntax would render it as one more
+    # numbered (blank) line, and the visual-line clamp cannot drop it — the line
+    # carries a line NUMBER, so it does not read as empty.
     lines = text.splitlines()
-    shown_lines = lines if cap is None else lines[:cap]
+    shown = lines if cap is None else lines[: cap * _SYNTAX_PREFIX_HEADROOM]
     code = Syntax(
-        "\n".join(shown_lines),
+        "\n".join(shown),
         lang,
         theme="ansi_dark",
         background_color="default",
         line_numbers=True,
         word_wrap=False,
     )
-    omitted = len(lines) - len(shown_lines)
-    if omitted > 0:
-        return Group(code, Text(omitted_more_note(omitted), style="muted"))
-    return code
+    if cap is None:
+        return code
+    return _ClampedRenderable(code, max_lines=cap, extra_omitted=len(lines) - len(shown))

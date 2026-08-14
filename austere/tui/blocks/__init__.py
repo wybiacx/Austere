@@ -8,15 +8,18 @@ from austere.tui.blocks.clamp import (
     _ClampedCommand as _ClampedCommand,
 )
 from austere.tui.blocks.clamp import (
-    _ClampedMarkdown as _ClampedMarkdown,
+    _ClampedOutput as _ClampedOutput,
 )
 from austere.tui.blocks.clamp import (
-    _ClampedOutput as _ClampedOutput,
+    _ClampedRenderable as _ClampedRenderable,
 )
 from austere.tui.blocks.diff import _render_review_diff as _render_review_diff
 from austere.tui.blocks.lang import _guess_lang as _guess_lang
 from austere.tui.blocks.result import (
     _block as _block,
+)
+from austere.tui.blocks.result import (
+    _branch_body_options as _branch_body_options,
 )
 from austere.tui.blocks.result import (
     _branch_row as _branch_row,

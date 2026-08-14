@@ -1,16 +1,18 @@
-"""行数钳制的可渲染体：命令行、命令输出、markdown 正文各一份。
+"""行数钳制的可渲染体：命令行、命令输出、任意 renderable 各一份。
 
-三者互不引用；预算单位与折叠方向的取舍见各自 docstring。
+预算单位一律是**视觉行**（阶段 8B / D18）——源行拦不住单行 1000 字符撑开的
+块。三者互不引用；折叠方向与「逐行渲染 vs 整体渲染」的取舍见各自 docstring。
 """
 
 from __future__ import annotations
 
-from rich.console import Console, ConsoleOptions, RenderResult
+from collections.abc import Sequence
+
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.segment import Segment
 from rich.text import Text
 
 from austere.tui.layout import ELLIPSIS, omitted_earlier_note, omitted_more_note
-from austere.tui.markdown import CompactMarkdown
 
 
 class _ClampedCommand:
@@ -70,13 +72,42 @@ class _ClampedOutput:
     shown, so the notice only tallies lines with nothing on screen.
     """
 
-    def __init__(self, text: str, *, max_lines: int, style: str = "body", tail: bool = False) -> None:
-        self.lines = (text or "").splitlines()
+    def __init__(
+        self,
+        text: str | Sequence[str],
+        *,
+        max_lines: int,
+        style: str = "body",
+        tail: bool = False,
+        extra_omitted: int = 0,
+    ) -> None:
+        # A caller that already HAS its lines (the streamed output window's ring
+        # buffer) passes the sequence instead of rejoined text: `str.splitlines`
+        # also breaks on \f, \v, \x85 and U+2028, which the stream normalizer
+        # (\r\n → \n only) never treats as line ends. Re-splitting would cut a
+        # buffered line in two — dropping its head off the tail window — and
+        # make the footer count lines the buffer never held.
+        self.lines = (text or "").splitlines() if isinstance(text, str) else list(text)
         self.max_lines = max_lines
         self.style = style
         self.tail = tail
+        # Lines the CALLER already dropped before handing the text over — the
+        # streamed output window keeps a bounded ring buffer, so its earliest
+        # lines are gone by the time this renders. They belong in the footer's
+        # count: what the reader is told is missing must be everything missing,
+        # not just the part this renderable happened to see.
+        self.extra_omitted = max(0, extra_omitted)
 
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+    def omitted_count(self, console: Console, options: ConsoleOptions) -> int:
+        """How many lines this clamp would drop at `options`' width.
+
+        The streamed output window's head says whether it is showing everything,
+        and that verdict must match the footer below it — so both come from this
+        one walk instead of two estimates. Cheap: the walk stops at the budget,
+        so it renders a handful of lines, not the whole buffer."""
+        return self._clamp(console, options)[1]
+
+    def _clamp(self, console: Console, options: ConsoleOptions) -> tuple[list[list[Segment]], int]:
         # The marker carries the body's own style: in a failed command's block
         # the text is `danger`, and a default-colored … would read as unrelated.
         # `default` keeps a themeless Console (an embedder's, a bare test one)
@@ -111,7 +142,10 @@ class _ClampedOutput:
                 break
             shown = wrapped + shown if self.tail else shown + wrapped
 
-        omitted = len(self.lines) - consumed
+        return shown, len(self.lines) - consumed + self.extra_omitted
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        shown, omitted = self._clamp(console, options)
         # The notice is extra chrome outside the body, not one of the max_lines
         # the caller budgeted — the promised count still renders. It leads when
         # reading from the tail (what was dropped is above) and trails otherwise.
@@ -125,31 +159,38 @@ class _ClampedOutput:
             yield Segment.line()
 
 
-class _ClampedMarkdown:
-    """Model-authored markdown clamped to `max_lines` VISUAL lines.
+class _ClampedRenderable:
+    """Any renderable clamped to `max_lines` VISUAL lines (markdown, syntax…).
 
     Source lines are the wrong unit here: one long paragraph is a single source
     line that wraps to dozens on a narrow terminal, so a source-line cap lets an
     unbounded block through — the same trap `_ClampedOutput` avoids for command
-    output. Rendering before counting also removes any need to slice the markup:
-    a cut inside a ``` fence would leave the parser swallowing the kept lines.
+    output. Rendering before counting also removes any need to slice the input:
+    a cut inside a ``` fence would leave the parser swallowing the kept lines,
+    and a cut inside highlighted source would drop the lexer's state with it.
 
-    Unlike `_ClampedOutput` this renders the whole document up front, because
-    markdown has no per-line rendering. That is affordable exactly because the
-    body is one LLM message (KB-scale), not a command's unbounded stdout.
+    Unlike `_ClampedOutput` this renders the whole body up front, because
+    markdown and syntax have no per-line rendering. That is affordable exactly
+    because these bodies are one LLM message or one file preview (KB-scale),
+    not a command's unbounded stdout — which is why the two coexist.
     """
 
-    def __init__(self, text: str, *, max_lines: int) -> None:
-        self.text = text
+    def __init__(self, body: RenderableType, *, max_lines: int, extra_omitted: int = 0) -> None:
+        self.body = body
         self.max_lines = max_lines
+        # Lines the CALLER cut before building `body` — same contract as
+        # `_ClampedOutput.extra_omitted`: rendering a bounded prefix is what
+        # keeps a whole-body renderable affordable, and the footer still has to
+        # name the whole remainder, not just the part this walk saw.
+        self.extra_omitted = max(0, extra_omitted)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        lines = console.render_lines(CompactMarkdown(self.text), options, pad=False)
-        # Markdown blocks trail a blank line; counting it would spend budget on
-        # nothing and report a phantom omitted line.
+        lines = console.render_lines(self.body, options, pad=False)
+        # Markdown blocks trail a blank line (syntax bodies can too); counting
+        # it would spend budget on nothing and report a phantom omitted line.
         while lines and not any(segment.text.strip() for segment in lines[-1]):
             lines.pop()
-        omitted = len(lines) - self.max_lines
+        omitted = len(lines) - self.max_lines + self.extra_omitted
         for line in lines[: self.max_lines]:
             yield from line
             yield Segment.line()

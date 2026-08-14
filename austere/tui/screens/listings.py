@@ -15,13 +15,14 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.tui.console import get_console
+from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, format_duration, key_value_lines, section_rule
 from austere.tui.markdown import CompactMarkdown
 
 
 def print_messages(view: MessagesView) -> None:
     console = get_console()
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule(f"history{LABEL_SEP}{len(view.items)} items"))
 
     for item in view.items:
@@ -30,8 +31,13 @@ def print_messages(view: MessagesView) -> None:
             body = Text(item.text, style="body")
             console.print(prefix + Text("summary", style="muted") + Text("  ") + body)
         elif item.kind == "tool_result":
+            # Metadata reads as key=value throughout the slash screens (D10):
+            # the tool's identity is a field like its status, not a word glued
+            # to the kind.
             line = Text()
-            line.append(f"tool {item.tool_name}", style="tool")
+            line.append("tool", style="tool")
+            line.append("  ")
+            line.append(f"name={item.tool_name}", style="muted")
             line.append("  ")
             line.append(f"status={item.tool_status}", style="muted")
             line.append("  ")
@@ -43,32 +49,37 @@ def print_messages(view: MessagesView) -> None:
             console.print(prefix + Text(item.text, style="muted"))
         elif item.kind == "message":
             if item.tool_names:
+                # `tools=a,b` rather than an arrow plus a Python list repr: the
+                # quotes and brackets were the language's, not this screen's.
                 console.print(
-                    prefix + Text("assistant → tools  ", style="tool") + Text(str(list(item.tool_names)), style="muted")
+                    prefix
+                    + Text("assistant", style="tool")
+                    + Text("  ")
+                    + Text(f"tools={','.join(item.tool_names)}", style="muted")
                 )
             else:
                 role_style = "accent" if item.role == "user" else "body"
                 console.print(prefix + Text(f"{item.role}  ", style=role_style) + Text(item.text, style="body"))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def print_summary(view: SummaryView) -> None:
     console = get_console()
+    get_display().begin_screen()
     if not view.has_summary:
         console.print(Text("no summary yet.", style="muted"))
-        console.print()
+        get_display().end_screen()
         return
-    console.print()
     console.print(section_rule(f"summary{LABEL_SEP}id={view.summary_id}"))
     console.print(CompactMarkdown(view.text))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def print_tools(view: ToolsView) -> None:
     console = get_console()
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule(f"tools{LABEL_SEP}{len(view.tools)}"))
     for tool in view.tools:
         line = Text()
@@ -80,12 +91,12 @@ def print_tools(view: ToolsView) -> None:
         console.print(line)
         console.print(Padding(Text(tool.description, style="body"), (0, 0, 0, 2)))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def print_runs(view: RunsView) -> None:
     console = get_console()
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule(f"runs{LABEL_SEP}{len(view.runs)}"))
     if not view.runs:
         console.print(Text("no saved runs.", style="muted"))
@@ -107,7 +118,7 @@ def print_runs(view: RunsView) -> None:
             pairs.append(("error", run.error))
         console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def print_stats(view: StatsView) -> None:
@@ -150,11 +161,11 @@ def print_stats(view: StatsView) -> None:
     elif view.steps_by_node:
         pairs.append(("steps by node", str(view.steps_by_node)))
 
-    console.print()
+    get_display().begin_screen()
     console.print(section_rule("stats"))
     console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
-    console.print()
+    get_display().end_screen()
 
 
 def _format_cache_hit_rate(view: StatsView) -> str:
