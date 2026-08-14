@@ -99,7 +99,9 @@ THEME_STYLES = {
     "approval.head": f"{PALETTE['tool']} bold",
     "approval.key": PALETTE["muted"],
     "approval.value": "bold",
-    "markdown.h1": "bold",
+    # 标题两级口径（D2 已裁决）：h1 下划线标章级，h2–h6 维持 bold 同貌的
+    # 节级——终端样式轴有限，不为深层级引入颜色阶梯。
+    "markdown.h1": "bold underline",
     "markdown.h2": "bold",
     "markdown.h3": "bold",
     "markdown.h4": "bold",
@@ -108,17 +110,33 @@ THEME_STYLES = {
     "markdown.item": "default",
     "markdown.item.bullet": "default",
     "markdown.item.number": "default",
-    "markdown.link": "default",
-    "markdown.link_url": "default",
+    # 链接可见标记（D3 已裁决）：hyperlinks=True（本仓全部消费点）下 rich
+    # 用 link_url 给链接文字着装，link 仅 hyperlinks=False 时消费——两 key
+    # 同值只为词汇一致。
+    "markdown.link": "underline",
+    "markdown.link_url": "underline",
     "markdown.code": f"{PALETTE['inline_code']} bold",
     "markdown.code_block": f"default on {PALETTE['code_bg']}",
     "markdown.block_quote": "default",
     "markdown.hr": "default",
     "markdown.table.border": "default",
     "markdown.table.header": "bold",
+    # *斜体* 维持与正文同貌（D3 已裁决保留压平：CJK 斜体在终端字体下不可
+    # 靠）；emph 是 rich 默认表里的旧别名，本版本零消费，仅同步覆盖。
     "markdown.em": "default",
     "markdown.emph": "default",
     "markdown.strong": "bold",
+    # C11 闭合：钉住其余可达的 rich 默认。kbd 是键位字面量，归行内代码族
+    # （不再泄漏 rich 的 bold bright_yellow）；s/paragraph 钉默认值，零外观
+    # 变化。rich 默认表里剩下的 markdown.{h1.border,h7,list,text} 是本版本
+    # rich 零消费的死默认，不 cargo-cult 覆盖——由 test_markdown.py 的闭合
+    # 守卫两层钉住：默认表 key 集合相等抓 rich 升级新增的默认；渲染证据抓
+    # h7 类会现形的复活（list 因 item 层 default 钉扎恒无视觉影响）。
+    "markdown.kbd": f"{PALETTE['inline_code']} bold",
+    "markdown.s": "strike",
+    # paragraph 钉 rich 默认的空样式原值："none" 不发任何 SGR；写 "default"
+    # 会给每个段落包一层显式前景重置（SGR 39），字节层面就不再是零变化。
+    "markdown.paragraph": "none",
 }
 
 ATELIER_THEME = Theme(THEME_STYLES)

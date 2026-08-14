@@ -329,8 +329,8 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 编号 | 决策 | 阻塞阶段 | 状态 |
 |---|---|---|---|
 | D1 | live tail 中 stderr 是否着色（删 `toolbar.tool.stderr`，还是恢复渲染层的区分） | 2 / 5 | 已裁决（2026-08-13）：删除 key，stderr 不单独着色，认可渲染层统一渲染现状；阶段 5 不再回访 |
-| D2 | markdown 标题 h1–h6 是否恢复层级差异 | 6 | 待裁决 |
-| D3 | `*斜体*` 与链接是否恢复可辨识样式 | 6 | 待裁决 |
+| D2 | markdown 标题 h1–h6 是否恢复层级差异 | 6 | 已裁决（2026-08-14）：两级口径——h1 = bold underline（章级），h2–h6 维持 bold 同貌（节级）；不引入颜色阶梯，未选语法前缀显层级方案 |
+| D3 | `*斜体*` 与链接是否恢复可辨识样式 | 6 | 已裁决（2026-08-14）：只恢复链接——链接文字（hyperlinks=True 下活 key 是 `markdown.link_url`）加 underline；`*斜体*` 维持与正文同貌（CJK 斜体在终端字体下不可靠），em 维度以「裁决保留压平」关闭 |
 | D4 | live region 字形规则：全 ASCII，还是全 Unicode 并放弃 `_TASK_PANEL_GLYPHS` 的理由 | 7 | 待裁决 |
 | D5 | 默认 locale 是什么；wizard 现有中文文案是并入默认 locale、还是作为 `zh-CN` 的首批条目而默认 locale 补英文 | 9C / 11 | 待裁决 |
 | D6 | `/messages` 与 `/tools` 是否继续显示原始工具名；若是，如何在屏幕上标明这是 debug 视图 | 10 | 待裁决 |
@@ -379,7 +379,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 3B | 文本原语收敛（外观段）：字符计数翻转为 cell、省略号统一 `…`、时长单一策略（T1–T3 其余部分；D15、D16），时长格式化器预留 locale 形参 | 外观变更 | 已完成 | 单行截断/时长各只剩一份实现；差异逐条对应决策 |
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 已完成 | 快照零差异；两套样式表无同名不同义 key |
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 已完成 | "进行中"单一颜色；差异逐条对应决策 |
-| 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 待开始 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
+| 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 已完成 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
 | 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 待开始 | `without_output_margin` + 手动重包的 9 处清零 |
 | 8 | 块语法层收敛：三份块实现合入 `blocks/result.py`、间距单一协议、slash 屏语法归属（S4、S5、S7、D10） | 混合，需拆为 8A 纯重构 / 8B 外观变更 | 待规划 | 三份块实现→一份；间距只剩惰性协议 |
 | 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 待开始 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
@@ -1343,6 +1343,146 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：阶段 6（markdown 主题闭合，外观变更）。开始前需裁决 D2
   （h1–h6 层级）与 D3（斜体/链接样式），在其基线 commit 现场生成快照；
   C11 的 rich 遗留默认（`s`/`kbd`/`list`/`h7` 等）需在计划期重新精确摸底。
+
+### 阶段 6：markdown 主题闭合（C11、D2、D3）
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：markdown 主题的层级、强调、链接与 rich 遗留默认闭合。D2——h1 加
+  下划线成两级标题口径。D3——链接文字加 underline，斜体裁决保留压平。
+  C11 收尾——`markdown.kbd` 归行内代码族（消除 rich 默认 bold
+  bright_yellow 的 ANSI 具名色泄漏）、`markdown.s`/`markdown.paragraph` 钉
+  rich 默认原值（零外观变化）、`markdown.link` 与 link_url 同值只为词汇
+  一致（hyperlinks=False 路径本仓无消费点）；四个不可达死默认不 cargo-cult
+  覆盖，由闭合守卫按集合相等钉住。明确不做：em 恢复 italic（D3 裁决保留
+  压平）；标题语法前缀显层级方案（D2 未选）；新增快照场景（`<kbd>` 无见证
+  如实登记，保 A/B 可比）；pygments `code_theme="ansi_dark"`（既有口径在
+  PALETTE 层之外）；block_quote/hr/table 现状（已覆盖、非泄漏、无裁决
+  要求）；core/app 一切。
+- 执行基线：提交 `6cb253a3`，分支 `feat/sub_agent`，开始时工作区干净。涉及
+  源文件：theme.py 147。快照基线 153 场景 303 产物 +
+  `THEME_STYLES`（57 键）dump JSON（本阶段改动全在 rich 侧，`.ansi` 对
+  颜色/属性可见，无阶段 5 的 pt 盲区；dump 作双证据）。pytest items：
+  全仓 2598。依赖版本：rich 15.0.0、markdown-it-py 4.2.0（不可达结论以
+  此版本源码为据）。
+- 依赖决策：D2、D3 与 kbd 归宿均经用户裁决（2026-08-14；D2/D3 见决策表；
+  kbd = 行内代码族，与 `markdown.code` 同值——键位是字面输入串，未单独
+  编号）。
+- 修改文件：austere/tui/theme.py（147→164）、tests/tui/test_markdown.py
+  （245→286）；修改本台账。无删除/移动文件。
+- 消除的问题条目：
+  - C11（计划期重新摸底修正原登记后闭合）：可达泄漏实为 `kbd`（`<kbd>`
+    字面 HTML → bold bright_yellow，实测复现 `\x1b[1;93m`）、`s`
+    （`~~删除线~~` → strike，parser 已 enable strikethrough）、`paragraph`
+    （none，无害）三项；原登记的 `list`（cyan）与 `h7` 是本版本 rich 零
+    消费的死默认（`h7`：markdown-it 把 7 个 `#` 解析为普通段落，实测
+    验证；`list`/`text`/`h1.border`：rich 源码 grep 零消费）。可达三项
+    全部钉入 THEME_STYLES，kbd 按裁决归行内代码族；不可达四项入闭合守卫
+    的例外清单。
+  - D2 维度：h1 `bold` → `bold underline`，h2–h6 维持 bold——两级口径
+    （章级/节级）写入 theme.py 注释。
+  - D3 维度：`markdown.link_url` `default` → `underline`（活 key）、
+    `markdown.link` 同步；`markdown.em`/`emph` 维持 `default`，em 维度以
+    「裁决保留压平」关闭并在 theme.py 注释登记理由（CJK 斜体不可靠）。
+- 建立的不变量：markdown 主题闭合由
+  `test_rich_markdown_defaults_have_no_uncovered_leak` 两层守住——集合
+  相等（rich 默认表的 markdown.* 键与 THEME_STYLES 覆盖面的差集恒等于四
+  个不可达死默认 `h1.border`/`h7`/`list`/`text`）抓「rich 升级给默认表
+  新增 key」；渲染证据（无序列表 + 7 个 `#` 的文档无色、无 dim/italic）
+  抓「rich 恢复消费既有死默认」中会现形的一类——`h7`（dim italic）复活
+  即红；`list`（cyan）被 `markdown.item`/`item.bullet` 的 default 钉扎
+  中和，复活与否均无视觉影响（守卫抓不到也无需抓）；`text`/`h1.border`
+  默认 none 复活也无泄漏（两层结构与此处口径系提交前评审两轮修正，见
+  「已处理问题」）；h1 两级口径由
+  `test_markdown_headings_are_two_tier_h1_underlined` 守住；kbd 代码族 +
+  s strike 由 `test_markdown_kbd_joins_inline_code_family_and_strike_is_pinned`
+  守住（值断言 + 渲染断言）；「下划线恰好出现在 h1 与链接」的行内全貌由
+  改写后的 `test_compact_markdown_inline_styles_match_adjudicated_theme`
+  守住。三条新守卫经红测验证（临时回退 h1/kbd/link_url 值 → 3 failed，
+  恢复 → 全绿）。
+- 快照结果：外观变更。8 个场景各 1 件 `.ansi` 差异（其余 145 场景零差异；
+  `.txt` 栅格与 `.fragments` 全程零差异——纯样式无字符变化），逐条对应
+  2 项裁决，无账外差异：
+  - D2（7 件）：`markdown/headings-h1-h6`（`标题层级 h1` SGR `1`→`1;4`，
+    h2–h6 行原样）、`markdown/stream-chunk-step3`、`stream-chunk-whole`
+    （`# 阶段结论`）、`approval/exit-plan-mode-approve`、
+    `tools/tool-exit-plan-mode`、`replay/event-backed-notice-and-plan`
+    （PLAN_DOCUMENT 的 `# 计划`）、`screens/summary`（摘要文本首行
+    `# 会话摘要`——计划期预期集漏列，实测差异精确对应 D2，补入对应表）。
+  - D3（1 件）：`markdown/emphasis-and-links`（`链接文字` SGR `39`→`4`；
+    同一行内斜体 39、删除线 9、行内代码原样，佐证 em 压平与 s 钉扎零
+    变化）。
+  - 双证据：`THEME_STYLES` dump 差异恰为 6 条——h1、link、link_url 值变 +
+    kbd/s/paragraph 新增，与裁决一一对应，无账外键。
+  - kbd 无快照见证（登记）：303 件产物无 `<kbd>` 场景，守卫落在单元测试
+    的渲染断言；本阶段不新增场景保 A/B 可比。
+- 文件规模：theme.py 164、test_markdown.py 286，均远低于阈值；无已拆分
+  文件回长。
+- 测试变更：
+  - `test_compact_markdown_uses_plain_inline_styles` 改写为
+    `test_compact_markdown_inline_styles_match_adjudicated_theme`：原
+    「全程无 underline」断言随 D2/D3 失效，升级为正断言「underline 恰好
+    出现在 {Heading, link} 两个片段」；无 italic、仅行内代码有色、无
+    bgcolor 三条口径保留（「仅行内代码有色」从计数宽断言收紧为逐片段
+    精确断言）。
+  - 新增 3 项守卫（见「建立的不变量」）。
+  - 其余零改动而绿：`preserves_link_style_across_cjk_wrap` 只断言 .link
+    属性，兼容新增 underline；fenced-code / table 测试的文档不含 h1 与
+    链接。
+- 验证：`uv run pytest` → 2598 passed, 3 skipped（collected 2598→2601，
+  +3 为新增守卫）；`uv run ruff check .` → All checks passed；
+  `uv run ruff format --check .` → 583 files already formatted。grep
+  复核：`bright_yellow` 样式值全仓零引用（仅 theme.py 与测试的注释提及
+  这段来历）；快照 A/B `diff -r` 与 THEME_STYLES dump 对账如上。
+- 边界检查：`git status` 仅 theme.py、test_markdown.py 与本台账；core/app
+  零改动。/tmp 快照与 dump 产物已删除，无临时脚本、无调试文件。
+- 已处理问题：
+  - `markdown.paragraph` 首版钉了 `"default"`，快照 B 多出 11 件账外
+    `.ansi` 差异——rich 里 `"default"` 是显式默认前景（每个段落包一层
+    SGR 39），与 `"none"`（空样式、零 SGR）不同；改钉与 rich 默认逐字
+    相同的 `"none"` 后账外差异清零，theme.py 注释登记这一区别。
+  - 计划期预期差异集漏列 `screens/summary`（/summary 屏的摘要文本以
+    `# 会话摘要` 开头）——实测差异精确对应 D2，补入对应表，无账外内容。
+  - 提交前评审（commit 被拦下）四项发现，逐条实测确认后处置：① minor
+    「闭合守卫抓不到恢复消费类回归」成立——守卫三个输入全为 key 存在性
+    信息，模拟恢复消费 `markdown.list` 时差集不变、守卫照绿——补第二层
+    渲染证据（见「建立的不变量」），并收窄测试注释/theme.py 注释/本记录
+    三处「恢复消费时守卫失败」的过度宣称；② nit「`not unreachable &
+    ours` 无独立失败路径」成立（unreachable ⊆ rich_defaults 实测为真，
+    交集非空时相等断言先挂）——删除该行；③ nit「kbd 测试 by_text 字典
+    同文本片段互相覆盖」成立（当前 fixture 无重复文本、断言力完整，属
+    健壮性隐患）——改 (text, style) 列表；④ nit「markdown.link 零消费」
+    属实且注释已如实登记，无需改动——实测 hyperlinks=False 形态为
+    `文字 (URL)` 且括号内 URL 同带下划线，补入「遗留风险」备忘。
+  - 评审残留轮（① 的修正本身被复核出措辞仍过强）：渲染证据宣称 `list`
+    （cyan）复活「在此现形」不成立——列表文本上 `markdown.item`/
+    `item.bullet` 已钉 default（显式默认前景），实测以样式相加与
+    `rich.styled.Styled` 外层包裹（rich 施加外层样式的常规路径）两种
+    方式模拟复活，片段均维持 default、无色断言照过；即 list 复活守卫
+    抓不到、但也被 item 层钉扎中和为无视觉泄漏，属措辞过强而非外观
+    风险，三处口径（测试注释、theme.py 注释、本记录）收窄为「渲染证据
+    抓 h7 类会现形的复活」。`h7` 一腿实测成立：`####### 深层标题` 当前
+    渲染为样式 None 的普通段落片段（被过滤器丢弃、非空断言由列表半句
+    独自承担，已在测试注释注明），一旦变成 dim italic 标题即刻红。
+- 偏差：无——按批准计划执行；paragraph 钉值的口径修正与预期集漏列均在
+  计划内置的「实施后逐条核对」步骤中消化，未产生计划外改动。
+- 遗留风险：
+  - `<kbd>` 与 `~~删除线~~` 无快照场景（仅单元守卫兜底）；后续扩场景时
+    emphasis 族可补 `<kbd>` fixture。
+  - `markdown.link` 本仓无消费点（hyperlinks=True 恒成立），同步 underline
+    只为词汇一致；未来引入 hyperlinks=False 调用时其「链接文字 +
+    括号 URL」形态需按 D3 重新审视（实测该形态下括号内 URL 也带下划线）。
+  - h1 下划线依赖终端 underline 支持（主流终端均支持，CJK 下划线渲染
+    正常）；h2–h6 仍同貌是 D2 两级口径的既定取向，翻案须经新决策。
+  - 闭合守卫的不可达例外清单以 rich 15.0.0 源码为据；rich 升级新增默认
+    key 由集合相等抓住，恢复消费由渲染证据抓 `h7` 类会现形的复活——
+    `list` 被 item 层 default 钉扎中和、恒无视觉影响（设计如此，非风险，
+    登记备忘）。
+- 下一阶段：阶段 7（字形与 gutter 语法统一，外观变更——T7、T8、S6、D4）。
+  开始前需裁决 D4（live region 全 ASCII 还是全 Unicode）；
+  `without_output_margin` + 手动重包的 9 处清零是其验收，计划期需摸底
+  该 9 处清单的现状。
 
 ### 阶段记录模板
 
