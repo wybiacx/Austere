@@ -24,10 +24,10 @@ from rich.text import Text
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
+from austere.tui.blocks import _block
 from austere.tui.console import get_console
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display_for_turn
 from austere.tui.layout import (
-    ELLIPSIS,
     LABEL_SEP,
     READ_BATCH_RECENT_OPS,
     compact,
@@ -36,6 +36,7 @@ from austere.tui.layout import (
     format_turn_duration,
     info_line,
     labeled_block,
+    omitted_earlier_note,
     read_only_tally_noun,
     read_only_tally_verb,
     section_rule,
@@ -1484,6 +1485,24 @@ def _render_tool_output_window(
     return _ToolOutputRenderable(window, ok=ok, status=status, extra=extra)
 
 
+class _PrerenderedLines:
+    """Already-rendered Segment lines as a renderable.
+
+    The output window picks its tail by rendering line by line and walking
+    backwards to a visual-line budget, so what it has to hand the block
+    constructor is segments, not a renderable. Wrapping them keeps the ⎿ branch
+    coming from the one place every other block gets it from.
+    """
+
+    def __init__(self, lines: list[list[Segment]]) -> None:
+        self.lines = lines
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        for line in self.lines:
+            yield from line
+            yield Segment.line()
+
+
 class _ToolOutputRenderable:
     def __init__(
         self,
@@ -1516,21 +1535,21 @@ class _ToolOutputRenderable:
 
         glyph_style = "left_rule.tool" if self.ok else "left_rule.danger"
         head = _tool_output_head(self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra)
-        for line in console.render_lines(head, options, pad=False):
-            yield from line
-            yield Segment.line()
         # Everything below the head reads as one ⎿ branch: the omitted notice
         # (if any) leads, then the output tail — or "(no output yet)" when empty.
         branch_lines: list[list[Segment]] = []
         if omitted:
             branch_lines.extend(
-                console.render_lines(Text(f"{ELLIPSIS} earlier output omitted", style="muted"), body_options, pad=False)
+                console.render_lines(Text(omitted_earlier_note(), style="muted"), body_options, pad=False)
             )
         if shown:
             branch_lines.extend(shown)
         else:
             branch_lines.extend(console.render_lines(Text("(no output yet)", style="muted"), body_options, pad=False))
-        yield from _render_branch_segments(console, branch_lines, glyph_style)
+        # The branch sits under the 2-space command indent, unfilled: this box
+        # redraws in the live region, where padding every line to the right edge
+        # would repaint cells that hold nothing.
+        yield _block(head, _PrerenderedLines(branch_lines), rule_style=glyph_style, indent=2, fill=False)
 
 
 def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
@@ -1604,23 +1623,6 @@ def _tool_output_line_text(stream: str, line: str) -> Text:
     # color. The merged (non-streamed) result already shows raw interleaved
     # output, so dropping the marker keeps streamed and committed consistent.
     return Text(line, style="body")
-
-
-def _render_branch_segments(
-    console: Console, lines: list[list[Segment]], glyph_style: str = "left_rule.tool"
-) -> RenderResult:
-    # The whole branch sits under the 2-space command indent so the ⎿ connector
-    # lines up with the command's first character; the first line carries the
-    # glyph, continuation lines align two more cells in.
-    style = console.get_style(glyph_style)
-    indent = Segment("  ")
-    first_prefix = Segment(GLYPHS["sub_item"] + " ", style)
-    rest_prefix = Segment("  ")
-    for index, line in enumerate(lines):
-        yield indent
-        yield first_prefix if index == 0 else rest_prefix
-        yield from line
-        yield Segment.line()
 
 
 def _consume_streamed_tool_output(payload: dict[str, Any]) -> _ToolOutputWindow | None:

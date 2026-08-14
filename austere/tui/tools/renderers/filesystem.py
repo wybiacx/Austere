@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from rich.console import Group
 from rich.text import Text
 
-from austere.tui.blocks import _capped_code, _guess_lang, _render_review_diff, _result_block
-from austere.tui.layout import info_line, key_value_lines, left_ruled
+from austere.tui.blocks import _block, _capped_code, _guess_lang, _render_review_diff, _result_block
+from austere.tui.layout import info_line, key_value_lines
 from austere.tui.tools.base import ToolRenderer, _preview_value, _tool_head
 from austere.tui.tools.registry import register
 
@@ -107,12 +106,12 @@ class WriteFileRenderer(ToolRenderer):
                 header = Text("overwrite existing file", style="muted")
                 if not preview.diff:
                     note = preview.error or "(no textual diff)"
-                    return Group(header, Text(""), Text(note, style="muted"))
-                return Group(header, Text(""), _render_review_diff(preview.diff, lang=_guess_lang(path)))
+                    return _block(header, Text(note, style="muted"), form="bare")
+                return _block(header, _render_review_diff(preview.diff, lang=_guess_lang(path)), form="bare")
             # kind == "create": fall through to the new-content preview below.
 
         header = Text("new file", style="muted")
-        return Group(header, Text(""), _capped_code(content, _guess_lang(path)))
+        return _block(header, _capped_code(content, _guess_lang(path)), form="bare")
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
@@ -129,13 +128,10 @@ class WriteFileRenderer(ToolRenderer):
         # the whole new file. A new file has no "before" (empty display_diff), so
         # it falls through to the content preview below.
         if ctx.display_diff:
-            return Group(
+            return _block(
                 head,
-                Text(""),
-                left_ruled(
-                    _render_review_diff(ctx.display_diff, cap=_WRITE_RESULT_DIFF_LINES, lang=_guess_lang(path)),
-                    rule_style="left_rule.tool",
-                ),
+                _render_review_diff(ctx.display_diff, cap=_WRITE_RESULT_DIFF_LINES, lang=_guess_lang(path)),
+                form="rule",
             )
         content = ctx.arguments.get("content")
         if not isinstance(content, str) or not content.strip():
@@ -144,13 +140,10 @@ class WriteFileRenderer(ToolRenderer):
         # capped preview keeps the transcript scannable — the full content is in
         # the journal and the file itself. After a human approval, events
         # suppression prints only the status line.
-        return Group(
+        return _block(
             head,
-            Text(""),
-            left_ruled(
-                _capped_code(content, _guess_lang(path), cap=_WRITE_RESULT_CONTENT_LINES),
-                rule_style="left_rule.tool",
-            ),
+            _capped_code(content, _guess_lang(path), cap=_WRITE_RESULT_CONTENT_LINES),
+            form="rule",
         )
 
 
@@ -179,14 +172,14 @@ class UpdateFileRenderer(ToolRenderer):
             else:
                 header.append("1 occurrence", style="muted")
             preview_path = str(getattr(preview, "path", "") or path)
-            return Group(header, Text(""), _render_review_diff(preview.diff, lang=_guess_lang(preview_path)))
+            return _block(header, _render_review_diff(preview.diff, lang=_guess_lang(preview_path)), form="bare")
 
         header = Text("diff (no file context)", style="muted")
         new_string = ctx.arguments.get("new_string", "")
         if not isinstance(new_string, str):
             new_string = ""
         diff = f"--- {path} (before)\n+++ {path} (after)\n@@ -1,1 +1,1 @@\n-{old_string}\n+{new_string}"
-        return Group(header, Text(""), _render_review_diff(diff, lang=_guess_lang(path)))
+        return _block(header, _render_review_diff(diff, lang=_guess_lang(path)), form="bare")
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
@@ -206,11 +199,7 @@ class UpdateFileRenderer(ToolRenderer):
         head = info_line("update_file", extra=path)
         if not ctx.display_diff:
             return head
-        return Group(
-            head,
-            Text(""),
-            left_ruled(_render_review_diff(ctx.display_diff, lang=_guess_lang(path)), rule_style="left_rule.tool"),
-        )
+        return _block(head, _render_review_diff(ctx.display_diff, lang=_guess_lang(path)), form="rule")
 
 
 register(ReadFileRenderer())

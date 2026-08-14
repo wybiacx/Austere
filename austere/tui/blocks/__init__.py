@@ -16,6 +16,12 @@ from austere.tui.blocks.clamp import (
 from austere.tui.blocks.diff import _render_review_diff as _render_review_diff
 from austere.tui.blocks.lang import _guess_lang as _guess_lang
 from austere.tui.blocks.result import (
+    _block as _block,
+)
+from austere.tui.blocks.result import (
+    _branch_row as _branch_row,
+)
+from austere.tui.blocks.result import (
     _capped_code as _capped_code,
 )
 from austere.tui.blocks.result import (

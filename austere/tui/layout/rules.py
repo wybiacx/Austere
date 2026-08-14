@@ -65,6 +65,7 @@ def branch_ruled(
     body: RenderableType | str,
     *,
     glyph_style: str = "left_rule.tool",
+    indent: int = 0,
 ) -> RenderableType:
     """命令→输出的树枝式分组:首行挂 `⎿ `，后续行 2 空格对齐。
 
@@ -74,7 +75,7 @@ def branch_ruled(
     """
     if isinstance(body, str):
         body = Text.from_markup(body) if "[" in body else Text(body)
-    return BranchRuled(body, glyph_style=glyph_style)
+    return BranchRuled(body, glyph_style=glyph_style, indent=indent)
 
 
 class BranchRuled:
@@ -83,24 +84,34 @@ class BranchRuled:
     The first rendered line gets the `⎿ ` glyph; every later line gets a
     matching two-cell indent so the whole block reads as one branch off the
     line above it (a command's output, a result's detail).
+
+    `indent` shifts the whole branch right without padding the lines out to the
+    right edge — the difference from wrapping in `Padding`, which fills. The two
+    indent routes coexist for now because that trailing whitespace is what the
+    committed blocks and the streamed output window respectively already emit;
+    see `blocks.result._branch_row`.
     """
 
-    def __init__(self, body: RenderableType, *, glyph_style: str = "left_rule.tool") -> None:
+    def __init__(self, body: RenderableType, *, glyph_style: str = "left_rule.tool", indent: int = 0) -> None:
         self.body = body
         self.glyph_style = glyph_style
+        self.indent = max(0, indent)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         prefix_width = 2  # "⎿ "
-        body_width = max(1, options.max_width - prefix_width)
+        body_width = max(1, options.max_width - prefix_width - self.indent)
         body_options = options.update(width=body_width, max_width=body_width)
         lines = console.render_lines(self.body, body_options, pad=False)
         if not lines:
             lines = [[]]
 
         glyph_style = console.get_style(self.glyph_style)
+        indent = Segment(" " * self.indent) if self.indent else None
         first_prefix = Segment(GLYPHS["sub_item"] + " ", glyph_style)
         rest_prefix = Segment(" " * prefix_width)
         for index, line in enumerate(lines):
+            if indent is not None:
+                yield indent
             yield first_prefix if index == 0 else rest_prefix
             yield from line
             yield Segment.line()

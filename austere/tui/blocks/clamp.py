@@ -9,7 +9,7 @@ from rich.console import Console, ConsoleOptions, RenderResult
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.tui.layout import ELLIPSIS
+from austere.tui.layout import ELLIPSIS, omitted_earlier_note, omitted_more_note
 from austere.tui.markdown import CompactMarkdown
 
 
@@ -117,10 +117,7 @@ class _ClampedOutput:
         # reading from the tail (what was dropped is above) and trails otherwise.
         notice: list[list[Segment]] = []
         if omitted > 0:
-            if self.tail:
-                label = f"{ELLIPSIS} {omitted} earlier line(s) omitted"
-            else:
-                label = f"{ELLIPSIS} {omitted} more line(s)"
+            label = omitted_earlier_note(omitted) if self.tail else omitted_more_note(omitted)
             notice = console.render_lines(Text(label, style="muted"), options, pad=False)
 
         for segments in [*notice, *shown] if self.tail else [*shown, *notice]:
@@ -160,6 +157,6 @@ class _ClampedMarkdown:
             return
         # Same footer wording as every other capped preview; the full text stays
         # in the tool journal and in the model's context.
-        for line in console.render_lines(Text(f"{ELLIPSIS} {omitted} more line(s)", style="muted"), options, pad=False):
+        for line in console.render_lines(Text(omitted_more_note(omitted), style="muted"), options, pad=False):
             yield from line
             yield Segment.line()

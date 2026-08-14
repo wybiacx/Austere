@@ -16,8 +16,8 @@ from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_CALL_MARKER,
     TASK_BRIEF_LIMIT,
 )
-from austere.tui.blocks import _ClampedMarkdown, _ClampedOutput
-from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, branch_ruled, compact, format_turn_duration
+from austere.tui.blocks import _branch_row, _ClampedMarkdown, _ClampedOutput
+from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, format_turn_duration
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _tool_head
 from austere.tui.tools.registry import get_renderer, register
 from austere.tui.tools.renderers.execution import _BackgroundTaskCompanionRenderer
@@ -191,7 +191,7 @@ class ExploreRenderer(ToolRenderer):
         body = self._conclusion_body(ctx, ok=ok)
         if body is not None:
             glyph_style = "left_rule.tool" if ok else "left_rule.danger"
-            rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+            rows.append(_branch_row(body, rule_style=glyph_style, indent=2))
         # 同步落盘的答案 URI(austere://subagent/…)——与后台完成通知的 URI 行
         # 同款式;replay 经持久化的 display_metadata 自动生效。
         meta = ctx.display_metadata.get("subagent")
@@ -271,7 +271,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
         if task_id:
             row.append(sep, style="muted")
             row.append(f"task {task_id}", style="muted")
-        rows.append(Padding(branch_ruled(row, glyph_style="left_rule.tool"), (0, 0, 0, 2)))
+        rows.append(_branch_row(row, indent=2))
     return Group(*rows)
 
 
@@ -306,7 +306,7 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
             # 失败摘要以 reason 开头,head-first 与同步路径一致。
             else _ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
         )
-        rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+        rows.append(_branch_row(body, rule_style=glyph_style, indent=2))
     if task.uri:
         rows.append(Padding(Text(task.uri, style="muted"), (0, 0, 0, 4)))
     return Group(*rows)

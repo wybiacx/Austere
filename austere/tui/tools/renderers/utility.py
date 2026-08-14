@@ -10,7 +10,7 @@ from rich.text import Text
 
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.blocks import _result_block
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, compact, info_line
+from austere.tui.layout import LABEL_SEP, compact, info_line, omitted_more_note
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -199,7 +199,7 @@ class RegexMatchRenderer(ToolRenderer):
             body.append(compact(str(snippet), 80), style="body")
         omitted = len(matches) - 5
         if omitted > 0:
-            body.append(f"\n  {ELLIPSIS} {omitted} more match(es)", style="muted")
+            body.append(f"\n  {omitted_more_note(omitted, noun='match(es)')}", style="muted")
         return Group(head, body)
 
 

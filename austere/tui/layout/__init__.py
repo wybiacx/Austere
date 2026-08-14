@@ -15,6 +15,8 @@ from austere.tui.layout.counting import (
     READ_BATCH_RECENT_OPS,
     format_duration,
     format_turn_duration,
+    omitted_earlier_note,
+    omitted_more_note,
     read_only_tally_noun,
     read_only_tally_verb,
 )
@@ -53,6 +55,8 @@ __all__ = [
     "key_value_lines",
     "labeled_block",
     "left_ruled",
+    "omitted_earlier_note",
+    "omitted_more_note",
     "read_only_tally_noun",
     "read_only_tally_verb",
     "section_rule",

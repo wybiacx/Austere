@@ -12,11 +12,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from rich.console import Group, RenderableType
+from rich.console import RenderableType
 from rich.text import Text
 
-from austere.tui.blocks import _result_block
-from austere.tui.layout import LABEL_SEP, display_tool_name, key_value_lines, left_ruled
+from austere.tui.blocks import _block, _result_block
+from austere.tui.layout import LABEL_SEP, display_tool_name, key_value_lines
 
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
@@ -157,7 +157,7 @@ class ToolRenderer:
         head.append(self.label(ctx), style="label.tool")
 
         body = self._format_args(ctx.arguments_for_display)
-        return Group(head, Text(""), left_ruled(body, rule_style="left_rule.tool"))
+        return _block(head, body, form="rule")
 
     def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
         ok = ctx.status == "ok" or ctx.status == ""

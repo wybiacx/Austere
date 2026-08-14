@@ -7,8 +7,8 @@ from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
 
-from austere.tui.blocks import _ClampedCommand, _ClampedOutput, _result_block
-from austere.tui.layout import LABEL_SEP, branch_ruled, format_duration
+from austere.tui.blocks import _branch_row, _ClampedCommand, _ClampedOutput, _result_block
+from austere.tui.layout import LABEL_SEP, format_duration
 from austere.tui.theme import PALETTE
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, _strip_exit_code, _tool_head
 from austere.tui.tools.registry import register
@@ -157,7 +157,7 @@ class RunBashRenderer(ToolRenderer):
                 style="body" if ok else "danger",
                 tail=not ok,
             )
-            rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+            rows.append(_branch_row(body, rule_style=glyph_style, indent=2))
         return Group(*rows)
 
 

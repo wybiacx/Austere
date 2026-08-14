@@ -1,6 +1,9 @@
-"""计数短语与时长：只读批次的名词/时态词表、批次展示数量策略、时长单一策略（turn 级表面、工具脚注与 /stats 共用）。"""
+"""计数短语与时长：只读批次的名词/时态词表、批次展示数量策略、省略脚注文案、
+时长单一策略（turn 级表面、工具脚注与 /stats 共用）。"""
 
 from __future__ import annotations
+
+from austere.tui.layout.text import ELLIPSIS
 
 # Operand/action noun per read-only tally chip, so the 2b summary reads as what
 # was done (`Read 3 files`, `Search 1 pattern`, `GitLog 2 commands`) rather than a
@@ -65,6 +68,34 @@ def read_only_tally_verb(label: str, *, past: bool) -> str:
 # what makes the region say "still reading, here" without turning a long burst
 # into a wall — the running total lives in the line above either way.
 READ_BATCH_RECENT_OPS = 2
+
+
+def omitted_more_note(count: int, *, noun: str = "line(s)", locale: str | None = None) -> str:
+    """截断预览的「下方还有多少没显示」脚注：`… 3 more line(s)`。
+
+    每个「头行 + 截断正文 + 省略脚注」块都在正文尾部（或行内）挂这一句，
+    名词随被截的东西变（行 / diff 行 / 搜索结果 / 匹配项）。文案在这里成句，
+    调用方只负责它的样式与位置——块语法与文案分属两层。`locale` 是 i18n
+    接口预留（阶段 9C 定来源），当前不参与分支；`(s)` 括号式复数是 T10 的
+    既有写法，归阶段 9B 的计数格式化器统一。
+    """
+    del locale
+    return f"{ELLIPSIS} {count} more {noun}"
+
+
+def omitted_earlier_note(count: int | None = None, *, locale: str | None = None) -> str:
+    """从尾部读时的「上方已丢弃」脚注：`… 3 earlier line(s) omitted`。
+
+    与 `omitted_more_note` 反向——失败命令的输出与运行中的输出窗口都从尾部
+    保留，被丢的在上方，脚注也就领在前面。`count=None` 用于丢弃数已不可知的
+    流式窗口（滚动窗口把最早的行扔了，只知道「有」）：`… earlier output
+    omitted`——这一支没有名词槽位，所以本函数不像 `omitted_more_note` 那样
+    取 `noun`（两支现有消费点都只丢行）。两族措辞的统一归阶段 8B。
+    """
+    del locale
+    if count is None:
+        return f"{ELLIPSIS} earlier output omitted"
+    return f"{ELLIPSIS} {count} earlier line(s) omitted"
 
 
 def format_duration(ms: int, *, locale: str | None = None) -> str:

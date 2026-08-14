@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from pathlib import PurePath
 
-from rich.console import Group
 from rich.text import Text
 
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
-from austere.tui.blocks import _result_block
-from austere.tui.layout import LABEL_SEP, branch_ruled, compact, display_tool_name, info_line, left_ruled, status_line
+from austere.tui.blocks import _block, _result_block
+from austere.tui.layout import LABEL_SEP, compact, display_tool_name, info_line, status_line
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.tools.base import ToolRenderer, _tool_head
 from austere.tui.tools.registry import register
@@ -36,7 +35,7 @@ class EnterPlanModeRenderer(ToolRenderer):
         head = info_line("enter_plan_mode")
         if not task:
             return head
-        return Group(head, branch_ruled(Text(task, style="muted"), glyph_style="left_rule.tool"))
+        return _block(head, Text(task, style="muted"))
 
 
 def _plan_uri_from_result(result_text: str | None) -> str:
@@ -94,7 +93,7 @@ class ExitPlanModeRenderer(ToolRenderer):
             error = getattr(preview, "error", "") or "plan file preview unavailable"
             return Text(f"{error} — deny and ask for write_plan", style="danger")
         header = Text(f"plan file{LABEL_SEP}{preview.path}", style="muted")
-        return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
+        return _block(header, CompactMarkdown(preview.content or "(empty plan)"), form="bare")
 
     def render_approval_title(self, ctx):
         # The ● is supplied by the approval panel's far-left gutter so the title
@@ -119,13 +118,10 @@ class ExitPlanModeRenderer(ToolRenderer):
                 return head
             uri = _plan_uri_from_result(ctx.result_text)
             header = Text(f"plan file{LABEL_SEP}{uri}", style="muted")
-            return Group(
+            return _block(
                 head,
-                Text(""),
-                left_ruled(
-                    Group(header, Text(""), CompactMarkdown(plan_document)),
-                    rule_style="left_rule.tool",
-                ),
+                _block(header, CompactMarkdown(plan_document), form="bare"),
+                form="rule",
             )
         if ctx.status == "denied":
             return status_line("denied", "exit_plan_mode", extra="plan not approved")

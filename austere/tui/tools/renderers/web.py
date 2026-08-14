@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
-from rich.console import Group, RenderableType
+from rich.console import RenderableType
 from rich.text import Text
 
-from austere.tui.blocks import _result_block
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, branch_ruled, compact, info_line, key_value_lines
+from austere.tui.blocks import _block, _result_block
+from austere.tui.layout import LABEL_SEP, compact, info_line, key_value_lines, omitted_more_note
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -87,9 +87,9 @@ class WebSearchRenderer(ToolRenderer):
                 body.append(f"{sep}{domain}", style="muted")
         omitted = result_count - 5
         if omitted > 0:
-            body.append(f"\n{ELLIPSIS} {omitted} more result(s)", style="muted")
+            body.append(f"\n{omitted_more_note(omitted, noun='result(s)')}", style="muted")
         if body.plain:
-            return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
+            return _block(head, body)
         return head
 
 
@@ -163,7 +163,7 @@ class WebFetchRenderer(ToolRenderer):
                 body.append("\n")
             body.append(compact(content, 180), style="body")
         if body.plain:
-            return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
+            return _block(head, body)
         return head
 
 

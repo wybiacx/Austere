@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from rich.console import Group
 from rich.text import Text
 
-from austere.tui.layout import branch_ruled, compact, info_line
+from austere.tui.blocks import _block
+from austere.tui.layout import compact, info_line
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -36,7 +36,7 @@ class AskUserQuestionRenderer(ToolRenderer):
             body.append(title, style="muted")
             body.append("：")
             body.append(compact(answer, 120), style="body")
-        return Group(info_line("ask_user_question"), branch_ruled(body, glyph_style="left_rule.tool"))
+        return _block(info_line("ask_user_question"), body)
 
     def result_bullet_style(self, ctx):
         return "danger" if _is_error_result(ctx) else "success"
@@ -45,10 +45,7 @@ class AskUserQuestionRenderer(ToolRenderer):
         # Canceled question: same shape as a success/error block — a red ● head
         # with the denial reason on its own ⎿ line.
         text = " ".join((ctx.result_text or "").split()) or "user question canceled"
-        return Group(
-            info_line("ask_user_question"),
-            branch_ruled(Text(text, style="danger"), glyph_style="left_rule.danger"),
-        )
+        return _block(info_line("ask_user_question"), Text(text, style="danger"), rule_style="left_rule.danger")
 
 
 def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:

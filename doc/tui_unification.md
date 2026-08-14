@@ -76,10 +76,10 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | S1 | `events.py` ↔ `renderer.py` 循环依赖，靠 5 处函数内 import 掩盖 | `renderer.py:144` / `events.py:692,745,798` |
 | S2 | `adapter.py` 从三个模块导入私有名 | `adapter.py:75,99-100,104` |
 | S3 | `events.py` 保留 8 个模块级可变全局；`adapter.py` docstring 声称的"per-session 状态"迁移只覆盖了 adapter 自身 | `events.py:975,1061-1077` / `adapter.py:3-6` |
-| S4 | 「头行 + 截断正文 + 省略脚注」有三份实现，三种预算单位（12 源行 / 4 视觉行 / 6−2 视觉行）与三种脚注文案。（阶段 2B 补充：`_capped_code` 为逃过盘点的第四份「截断+脚注」实现，拆包后与 `_result_block` 同落 `blocks/result.py`，阶段 8 合一范围应含它） | `tool_renderers.py:1944,725` / `events.py:1492` |
-| S5 | 间距三套机制：`_transcript_tail` 惰性协议、散落的 `console.print()`、`Padding(...)` | `display.py:414-451` / `renderer.py` 多处 |
+| S4 | 「头行 + 截断正文 + 省略脚注」有三份实现，三种预算单位（12 源行 / 4 视觉行 / 6−2 视觉行）与三种脚注文案。（阶段 2B 补充：`_capped_code` 为逃过盘点的第四份「截断+脚注」实现，拆包后与 `_result_block` 同落 `blocks/result.py`，阶段 8 合一范围应含它）（阶段 8A 核实更正：本条实为两层——**装配层**的重复是 4 种写法共 23 处加 `events.py` Segment 级手写的第五种（合计 24 处），值相同、已在 8A 折成 `blocks/result.py` 的 `_block`/`_branch_row`，省略脚注文案 9 处已折成 `layout/counting.py` 的两个函数；**钳制层**的三种预算单位与三套措辞是值差异，另有流式窗口硬切无标记 vs `_ClampedOutput` crop 补 `…` 的行为差异，归 8B；见阶段 8A 记录） | `tool_renderers.py:1944,725` / `events.py:1492` |
+| S5 | 间距三套机制：`_transcript_tail` 惰性协议、散落的 `console.print()`、`Padding(...)`（阶段 8A 核实更正：`Padding` 有两种用途——`(0,0,0,N)` 的块内缩进与 `(0,0,1,N)` 的屏级底部空行，前者已随装配合一收进块构造器，后者与 screens/ 的 27 处硬编码 `console.print()` 空行同归 8B；另确认 slash 屏与 banner/notices 完全不参与惰性协议，屏打印后 `_transcript_tail` 不更新，是 8B 要处理的实质问题而非风格问题） | `display.py:414-451` / `renderer.py` 多处 |
 | S6 | margin 两套机制：`AustereConsole.print` 自动包 `OutputMargin`，9 处用 `without_output_margin()` 逃出后手动重包带 marker 的版本。（阶段 7 核实更正：9 = 8 处逃逸 + 1 处 adapter 直接构造 `OutputMargin`（审批面板作为「值」被测量/capture/scrollback/决策后重打四用，无逃逸）；8 处逃逸中仅 3 处重包带 marker，5 处为纯顶格；见阶段 7 记录） | `console.py:32-43` / 全仓 9 处 |
-| S7 | 三套视觉语法并存：transcript 的 `●`/`│`/`⎿`、slash 屏的 `section_rule` + 表格、`/messages` 的第三套 | `layout.py:1` / `renderer.py:72-134` |
+| S7 | 三套视觉语法并存：transcript 的 `●`/`│`/`⎿`、slash 屏的 `section_rule` + 表格、`/messages` 的第三套。（阶段 8A 核实更正：`/messages` 与其余 slash 屏共享 `section_rule` 首尾包裹，差异只在行语法（`[i] role  text` 索引前缀 vs key-value 表格/字段行）；transcript 内部另有两种块体形态（`│` 隔空行 vs `⎿` 紧贴，且 `⎿` 有 0/2 两种缩进约定），不在原条目口径内，随 D10 落地在 8B 一并裁量） | `layout.py:1` / `renderer.py:72-134` |
 | S8 | `menu.*` 与 `wizard.*` 两套样式族，对应 key 的值完全相同 | `prompt.py:112-123` |
 | S9 | `_format_time` 在两个文件中逐字重复 | `adapter.py:2028` / `renderer.py:581` |
 | S10 | 三个文件超出 800 行审查阈值且各自装着多个互不相干的关注点：`tool_renderers.py` 2315（38 个 renderer + diff 算法 + 语言探测表）、`adapter.py` 2110（协议实现 + live region 渲染 + 状态栏 + 动画 + 问答装配）、`events.py` 1703（分发 + 只读批次 + 输出窗口 + 通知 + 路径工具）。`input_app.py` 903 亦超阈值 | 全仓行数统计 |
@@ -337,7 +337,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D7 | 列表导航越界：统一为循环还是统一为钳位 | 10 | 待裁决 |
 | D8 | turn 完成词与流式状态词的随机轮换是否保留 | 5 | 已裁决（2026-08-14）：保留轮换，登记为有意设计，I6 以「保留」关闭；events/display 两套避重复实现的统一归阶段 9 |
 | D9 | accent 橙的角色边界：是否允许用作数据高亮 | 5 | 已裁决（2026-08-14）：禁止。accent 收紧为「人类视角 + 非交互静态标记」（横幅、/help key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
-| D10 | slash 屏与 `/messages` 是否并入 transcript 的块语法 | 8 | 待裁决 |
+| D10 | slash 屏与 `/messages` 是否并入 transcript 的块语法 | 8B（阶段 8 拆分后由 8A 让出，8A 是纯重构、不触屏语法） | 已裁决（2026-08-14）：不并入——transcript 是事件流（一块=一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同，保留两套语法并把边界写进台账与不变量 7 的同族条款；`/messages` 的 `[i] role  text` 索引前缀行并轨 slash 屏的字段行语法，S7 以「三→二 + 边界成文」在 8B 关闭 |
 | D11 | 文案目录的承载形式：模块内常量表 / 数据类 / JSON 资源 / `gettext`。影响是否引入外部依赖与提取工具链 | 9C | 待裁决 |
 | D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 待裁决 |
 | D13 | 工具显示名（`Read`/`Bash`/`GitLog`）是否可翻译。它们同时喂给审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化 | 9C | 待裁决 |
@@ -381,7 +381,8 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 已完成 | "进行中"单一颜色；差异逐条对应决策 |
 | 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 已完成 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
 | 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 已完成 | `without_output_margin` + 手动重包的 9 处清零 |
-| 8 | 块语法层收敛：三份块实现合入 `blocks/result.py`、间距单一协议、slash 屏语法归属（S4、S5、S7、D10） | 混合，需拆为 8A 纯重构 / 8B 外观变更 | 待规划 | 三份块实现→一份；间距只剩惰性协议 |
+| 8A | 块装配层合一：头行/连接符/块内空行/缩进/省略脚注收进 `blocks/result.py` 的单一构造器与 `layout/counting.py` 的单一文案点（S4 结构段、S5 块内间距段） | 纯重构 | 已完成 | 快照零差异；装配写法与脚注生成各只剩一处 |
+| 8B | 块语法值收敛：钳制预算单位与脚注措辞统一、屏级空行并入惰性协议、slash 屏语法归属落地（S4 值段、S5 屏级段、S7、D10） | 外观变更 | 待规划 | 钳制实现→一份；间距只剩惰性协议；差异逐条对应决策 |
 | 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 待开始 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
 | 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 待开始 | 全仓只剩一种复数写法；差异逐条对应决策 |
 | 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 待规划 | 快照零差异；渲染层不再持有用户可见字面量 |
@@ -396,6 +397,18 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 保持各自现有预算与文案）是值不变的搬迁，而间距协议统一与 slash 屏语法归属会改变可见
 输出。按「一个阶段不得同时包含搬迁与决策」的约束，它必须在其计划期拆为 8A / 8B，具体
 边界由该阶段的计划确定。
+
+阶段 8 在其计划期（2026-08-14）按上述约束拆为 8A / 8B 两行，边界与阶段 0 的设想有一处
+出入，原因记录如下：计划期摸底发现「三份实现」这个说法混了两层——**装配层**（头行、
+`│`/`⎿`/无 连接符、块内空行、缩进）与**钳制层**（预算单位与省略脚注措辞）。装配层的重复
+远不止三份：4 种写法共 23 处，外加 `events.py` 在 Segment 层手写的第五种，而它们的值完全
+相同，折成一个构造器是逐字节等价的搬迁。钳制层则相反：预算单位是 12 源行 / 4 视觉行 /
+6−2 视觉行三种，脚注措辞三套，且流式输出窗口在预算切断处硬切无标记而 `_ClampedOutput`
+会 crop 补 `…`——合一必然改值。因此 8A 只取装配层（含脚注文案的生成点合一，措辞不动），
+8B 取钳制层的值统一、屏级间距与 slash 屏语法归属。同一计划期的实测还确认了一条约束：
+`Padding(branch_ruled(x), (0,0,0,2))` 会把每行补空格到右边界，而 events 的手写版不补，
+两者只差行尾空白——8A 因此只能把两条缩进路线收进同一构造点并以 `fill` 参数保留，二选一
+归 8B。阶段 9 及以后的编号和范围不变。
 
 阶段 2B、9D 是在阶段 0 期间因引入文件粒度判据（不变量 14）而新增的两行，物理分解被拆成
 前后两段而不是一次做完，原因记录如下：**`events.py` 在其 8 个模块级可变全局被收进状态
@@ -1653,6 +1666,164 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   裁决 D10（slash 屏与 `/messages` 是否并入 transcript 块语法），核心是
   三份「头行 + 截断正文 + 省略脚注」块实现（含 2B 补记的 `_capped_code`
   第四份）合一与间距单一协议。
+
+### 阶段 8A：块装配层合一
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：纯重构。
+- 范围：把「头行 + 可选正文体」的装配（连接符、块内空行、缩进）与省略脚注
+  的文案生成各收成一处——`blocks/result.py` 的 `_block`/`_branch_row` 与
+  `layout/counting.py` 的 `omitted_more_note`/`omitted_earlier_note`——各
+  调用点逐处保留现有参数值。明确不做（相邻但刻意未碰）：钳制层的预算单位
+  （12 源行 / 4 视觉行 / 6−2 视觉行）与脚注措辞统一、流式窗口硬切与
+  `_ClampedOutput` 补 `…` 的行为归一、`_result_block` 的源行预算改视觉行、
+  screens/ 的屏级空行并入惰性协议、slash 屏与 `/messages` 的语法落地（D10
+  已裁决方向但落地属 8B）、`│` 与 `⎿` 两种块体形态及 `⎿` 的 0/2 两种缩进
+  是否并轨、`Padding(Text(uri), (0,0,0,4))` 两处附属行、`adapter.py` 审批
+  面板与 `banner.py` 的 `left_ruled`（非块语法消费点）、T10 复数写法、
+  core/app 一切。
+- 执行基线：提交 `c007d925`，分支 `feat/sub_agent`，工作区干净。涉及源文件
+  17 个（`blocks/{__init__,result,clamp,diff}.py`、`layout/{__init__,counting,
+  rules}.py`、`tools/base.py`、`tools/renderers/{execution,filesystem,
+  interaction,plan,subagent,utility,web}.py`、`screens/notices.py`、
+  `events.py`）；改动前行数：events.py 1690、tools/base.py 264、
+  subagent.py 352、utility.py 264、web.py 213、filesystem.py 223、
+  execution.py 237、plan.py 138、interaction.py 76、notices.py 118、
+  result.py 90、clamp.py 165、diff.py 223、rules.py 150、counting.py 95。
+  快照基线：`uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-8a-A`
+  → 153 场景 / 303 产物。pytest collected：全仓 2607、`tests/tui` 719。
+- 依赖决策：D10（slash 屏与 `/messages` 是否并入 transcript 块语法）已裁决
+  2026-08-14「不并入，两套边界成文」——本阶段不消费该裁决（8A 不触屏语法），
+  裁决在计划期做出是因为它决定块构造器是否需要服务 screens；结论是不需要，
+  构造器只面向 transcript 块。裁决的落地在 8B，D10 的阻塞阶段随之由 8 改
+  为 8B。
+- 修改文件：
+  - 新增：`tests/tui/test_blocks_result.py`（102 行，10 个测试函数 /
+    13 items）。
+  - 修改：上列 17 个源文件。
+  - 删除：`events.py` 的 `_render_branch_segments`（Segment 级手写 `⎿` 分支，
+    功能并入 `_branch_row(fill=False)`）。
+  - 移动：无。
+- 消除的问题条目：
+  - S4（装配层部分）：4 种装配写法共 23 处 + events 的 Segment 级第五种（合计 24 个
+    调用点），
+    折成 `_block`（`branch`/`rule`/`bare` 三形态）与 `_branch_row`；9 处
+    省略脚注文案生成折成 `layout/counting.py` 的两个函数（`… N more
+    <noun>` 族与 `… N earlier … omitted` 族，含无计数的流式窗口变体）。
+    **未消除、去向 8B**：钳制层的三种预算单位、三套措辞、以及窗口硬切与
+    `_ClampedOutput` 补 `…` 的行为差异——都是值改变，纯重构段做不了。
+  - S5（块内间距部分）：块内的 `Text("")` 空行（13 处）与
+    `Padding(…, (0,0,0,2))` 缩进（4 处）不再由各渲染点手写，改由构造器
+    统一提供。**未消除、去向 8B**：screens/ 的 27 处屏级
+    `console.print()` 空行与 `Padding(…, (0,0,1,N))` 底部空行、以及 slash
+    屏不参与惰性协议这一事实。
+  - S7：本阶段不处理（D10 已裁决方向，落地在 8B）。
+- 建立的不变量：
+  - 不变量 3「单一实现」在装配与脚注两处成立：`_block`/`_branch_row` 是
+    块装配的唯一构造点，`omitted_more_note`/`omitted_earlier_note` 是省略
+    脚注文案的唯一生成点。由 `tests/tui/test_blocks_result.py` 的 10 条用例
+    （三形态、`body=None` 退化、未知 form 与 branch 专属参数的 ValueError、
+    `indent`、`fill` 的行尾差异、两个文案函数）+ `tests/tui/
+    test_events_tool_stream.py` 的
+    `test_tool_output_window_branch_is_indented_and_unfilled`（把流式窗口
+    「用哪条缩进路线」这条接线钉在集成层）+ 验收 grep（旧四种写法在
+    austere/ 内零命中，`branch_ruled(`/`left_ruled(` 的直接调用只剩
+    `blocks/result.py`、`layout/rules.py` 定义处、`adapter.py` 审批面板、
+    `banner.py` 横幅）守住。grep 部分无自动守卫，登记遗留风险。
+  - 四条守卫经红测验证（临时删 `fill=False` 分支 / 删 `rule` 形态的空行 /
+    删 events 接线的 `indent=2, fill=False` / 删 branch 专属参数的
+    ValueError → 分别 1/1/1/4 failed，恢复 → 全绿）。
+- 快照结果：纯重构，**零差异**。`diff -r /tmp/tui-8a-A /tmp/tui-8a-B` 无
+  输出，153 场景 / 303 产物逐字节相同（含 approval / tools / replay /
+  markdown / screens / transcript / live 全部产物）。红测回滚后重生成 B2
+  再次对账，仍零差异。events 输出窗口从 Segment 级手写改走
+  `_block(..., fill=False)` + `_PrerenderedLines` 包装这一处风险最高的迁移，
+  由 `transcript/streamed-window-generic`、`transcript/streamed-window-live-only`
+  与 `live/exec-tool-tail-bash` 等场景的零差异确认逐字节等价。评审轮修复后
+  再以 stash 重做 A/B 对账（A2 在暂存前的 `c007d925` 现场、B3 在修复后），
+  仍零差异——四项修复全部渲染中性的机器验证。
+- 文件规模：最大文件 events.py 1692（既有超阈值文件，本阶段 +2 行，拆分归
+  阶段 9D）；其余全部低于阈值（subagent.py 352、tools/base.py 264、
+  utility.py 264、diff.py 223、web.py 213、filesystem.py 212、
+  execution.py 237、rules.py 161、clamp.py 162、result.py 150、
+  counting.py 126、notices.py 119、plan.py 134、interaction.py 73、
+  测试 102）。无已拆分文件回长。
+- 测试变更：
+  - 新增 `tests/tui/test_blocks_result.py`（10 条 / 13 items，含一条
+    parametrize 出 4 个 case 的约束用例）：覆盖上列不变量。其中
+    `test_branch_row_fill_decides_only_the_trailing_whitespace` 是把「两条
+    缩进路线只差行尾空白」这一 8B 待收敛事实钉成机器检查——两条路线中任何
+    一条被悄悄改成另一条，它会红。
+  - `tests/tui/test_events_tool_stream.py` 增
+    `test_tool_output_window_branch_is_indented_and_unfilled`（评审轮 ①）：
+    断言窗口分支行首是 `"  ⎿ "`、所有行不以空格结尾。
+  - 既有测试断言零改动（纯重构，全部沿用原断言）。
+- 验证：`uv run pytest tests/tui` → 730 passed, 3 skipped；`uv run pytest`
+  → 2618 passed, 3 skipped（collected 2607→2621：新块测试 13 items + 流式
+  窗口接线守卫 1）；`uv run ruff check .` → All checks passed；
+  `uv run ruff format --check .` → 584 files already formatted。快照对账
+  如上。验收 grep：`Text(""), left_ruled(` / `Padding(branch_ruled(` /
+  `Group(head, branch_ruled(` / `_render_branch_segments` 在 austere/ 内
+  仅剩 `blocks/result.py` 的 1 处实现与 2 行 docstring 说明；脚注文案字面量
+  在 austere/ 内只剩两处描述性注释/docstring，无第二个生成点。
+- 边界检查：`git status` 仅 17 个 austere/tui 源文件、2 个测试文件（1 新增、
+  1 补守卫）与本台账；core/app 零改动。/tmp 快照产物已删除（含阶段 7 评审轮
+  遗留的 7 个旧快照目录），无临时脚本、无调试文件。
+- 已处理问题：
+  - 计划期实测发现 `Padding` 会把行补白到右边界而 events 手写版不补，两者
+    不能压成同一实现——`_branch_row` 因此带 `fill` 参数，两条路线并存并在
+    测试中钉住，统一归 8B。这个事实在摸底阶段就写进了计划，未造成返工。
+  - 新测试首轮 3 条失败，全是断言写法与真实渲染的细节差、非行为问题：
+    `rule`/`bare` 形态的空行行在 margin 包裹下是 `"  "` 而非空串（改断言为
+    `_MARGIN`）；`indent` 用例受 Padding 右补白影响（改为 `rstrip` 后比对，
+    补白事实由专门的 `fill` 用例承担）。
+  - ruff 两轮 I001（新 import 未排序）与一处 E501（counting.py 的模块
+    docstring 首行过长），`--fix` + 手工折行处理；随后重生成快照复核仍零
+    差异（import 排序与折行渲染中性）。
+  - 提交前评审四项发现，逐条实测确认后处置：① minor「流式窗口的缩进/不补白
+    在集成层无断言」成立且比描述更彻底——把 `events.py` 接线的
+    `indent=2, fill=False` 删成默认值后全套 2613 全绿（`test_events_tool_
+    stream.py` 的断言链是子串与行数匹配，行首缩进与行尾空白都不进断言），
+    只有快照能抓到（实测差异为分支列从 4 列变 2 列）；构造器层钉住了两条
+    路线各自的形态，缺的是「窗口用哪一条」这句接线——新增
+    `test_tool_output_window_branch_is_indented_and_unfilled` 以 `pad=False`
+    渲染后断言行首 `"  ⎿ "` 与全行无尾随空格。② nit「`_block` 在
+    `rule`/`bare` 分支静默丢弃 `indent`/`fill`、`omitted_earlier_note`
+    静默忽略 `noun`」成立——前者改为显式 ValueError（与阶段 7 marker 三条
+    约束同一口径：静默接受一个不生效的参数会让调用方以为自己控制了缩进），
+    并加 parametrize 守卫；后者的无计数支本就没有名词槽位，且两个现有消费点
+    都只丢行，直接删掉未被消费的 `noun` 形参而不是加约束（8B 若需要再引入）。
+    ③ nit「`form: str` 宜为 Literal」成立，先例比所述更足——`austere/tui/`
+    内 `ClipboardKind` 是唯一一处，但全仓 34 处 Literal 是既有约定；新增
+    `BlockForm = Literal["branch", "rule", "bare"]`，运行期 ValueError 保留
+    （TUI 渲染路径的异常代价高于编辑器报错，两道都要）。④ nit「两个文案
+    测试声明了未使用的 `recording_console`」成立（纯函数用例不需要装 console
+    单例）——删形参。修复轮后以 stash 重做 A/B 快照对账，仍零差异。
+- 偏差：无——按批准计划执行。计划中「若 `render_lines` 的二次渲染带来差异
+  就退回自绘」的备选未触发：`_PrerenderedLines` 路线实测逐字节等价。
+- 遗留风险：
+  - 「装配与脚注各只剩一个构造点」的边界靠验收 grep 兜底，无结构检查守卫；
+    若新增渲染点直接手写 `Group(head, Text(""), left_ruled(…))`，测试不会
+    红。阶段 12 的 meta-test 是它的归宿。
+  - `_branch_row` 的两条缩进路线（`fill=True` 补行尾空白 / `fill=False`
+    不补）并存，是 8B 必须二选一的账；在此之前 committed 块与流式输出窗口
+    的行尾形态不同，任何依赖行尾空白的比对都要注意这一点。
+  - `blocks/result.py` 的 `_result_block` 仍持源行预算、`_capped_code` 仍
+    持带行号 Syntax 的独立截断，两者与 `blocks/clamp.py` 的三个视觉行钳制
+    体并存——S4 的钳制层在 8B 才合一。
+  - 观察登记（未在本阶段范围）：`execution.py` 的命令体
+    `Padding(…, (0,0,0,2))` 两处与 subagent 的 URI 行
+    `Padding(…, (0,0,0,4))` 两处仍是手写缩进行（非块体，无连接符）；
+    `screens/replay.py` 的 `Padding(…, (0,0,1,N))` 8 处把底部空行与左缩进
+    混在一个原语里。
+- 下一阶段：阶段 8B（块语法值收敛——S4 值段、S5 屏级段、S7，D10 已裁决）。
+  开始前需登记并裁决三项新决策：① 钳制预算的统一单位与数字（视觉行为唯一
+  单位、各表面的预算值）；② 省略脚注的统一措辞（`… N more line(s)` /
+  `… N earlier line(s) omitted` / 无计数变体三者合一的形态）；③ `│` 与
+  `⎿` 两种块体形态是否并轨、`⎿` 的 0/2 缩进与 `fill` 二选一。D10 的落地
+  （`/messages` 行语法并轨 slash 屏字段语法、两套语法边界写进不变量 7 的
+  同族条款）随 8B 一并执行。
 
 ### 阶段记录模板
 

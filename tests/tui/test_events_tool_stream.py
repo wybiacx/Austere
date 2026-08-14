@@ -132,6 +132,33 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
     assert "line 12" in rendered
 
 
+def test_tool_output_window_branch_is_indented_and_unfilled(recording_console):
+    # The window's branch takes the block constructor's OTHER indent route:
+    # shifted two cells under the command column, and NOT padded out to the
+    # right edge (the box redraws in the live region, where filling would
+    # repaint empty cells). Neither end shows up in a substring assertion, and
+    # both are values the 8B pass has to settle — so they are asserted on the
+    # wiring, not only on the constructor.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            stream="stdout",
+            text="short\n",
+            sequence=1,
+        )
+    )
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+
+    lines = recording_console.render_lines(events_module._render_tool_output_window(window), pad=False)
+    rows = ["".join(segment.text for segment in line) for line in lines]
+    assert rows[1].startswith("  ⎿ ")
+    assert not any(row.endswith(" ") for row in rows)
+
+
 def test_tool_output_delta_marks_stderr(recording_console):
     on_event_v2(
         _event(
