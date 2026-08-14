@@ -83,8 +83,9 @@ austere/
 │   ├── events.py               # EventKind dispatch handlers + EventStreamState（批次/held block/抑制集）
 │   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Alt+V / Ctrl+V 图片粘贴
 │   ├── blocks/                 # 块语法原语：clamp / diff / lang / result
-│   ├── layout/                 # left-rule layout primitives：rules / counting / naming / text
+│   ├── layout/                 # left-rule layout primitives：rules / counting / naming / text（counting 持唯一的计数短语与时长格式化器）
 │   ├── markdown/               # markdown 渲染族：document / wrap / stream
+│   ├── messages/               # 文案目录（与 theme 平级）：locale 解析 + 词形数据（复数形式 / 时态词对）；用户可见文案由阶段 9C 迁入
 │   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / build_select_app
 │   ├── replay.py               # 回放编排：录制事件喂回事件流，非事件条目交给 screens
 │   ├── screens/                # static screens + 回放条目块：banner / listings / replay / notices

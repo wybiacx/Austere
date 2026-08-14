@@ -10,7 +10,7 @@ from rich.text import Text
 
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.blocks import result_block
-from austere.tui.layout import LABEL_SEP, compact, info_line, omitted_more_note
+from austere.tui.layout import LABEL_SEP, compact, count_phrase, info_line, omitted_more_note
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -59,7 +59,7 @@ class TextCountRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         text = str(ctx.arguments.get("text", "") or "")
-        extra = f"{len(text)} chars"
+        extra = count_phrase(len(text), "char")
         substring = ctx.arguments.get("substring")
         if isinstance(substring, str) and substring:
             extra = f"{extra}{LABEL_SEP}substring {compact(substring, 32)}"
@@ -72,9 +72,9 @@ class TextCountRenderer(ToolRenderer):
         if not isinstance(data, dict):
             return result_block("text_count", "ok", ctx.result_text, kind="ok", lang="json")
         parts = [
-            f"{data.get('characters', 0)} chars",
-            f"{data.get('words', 0)} words",
-            f"{data.get('lines', 0)} lines",
+            count_phrase(data.get("characters", 0), "char"),
+            count_phrase(data.get("words", 0), "word"),
+            count_phrase(data.get("lines", 0), "line"),
         ]
         if "substring_occurrences" in data:
             parts.append(f"substring {data.get('substring_occurrences', 0)}")
@@ -102,7 +102,8 @@ class DateMathRenderer(ToolRenderer):
                 f"{LABEL_SEP}{data.get('weekday', '')}"
             )
         elif operation == "diff_days":
-            extra = f"{data.get('date_value', '')} to {data.get('other_date', '')} = {data.get('days', 0)} days"
+            days = count_phrase(data.get("days", 0), "day")
+            extra = f"{data.get('date_value', '')} to {data.get('other_date', '')} = {days}"
         elif operation == "weekday":
             extra = f"{data.get('date', '')}{LABEL_SEP}{data.get('weekday', '')}"
         else:
@@ -116,7 +117,8 @@ class HashTextRenderer(ToolRenderer):
     def render_call(self, ctx):
         text = str(ctx.arguments.get("text", "") or "")
         algorithm = str(ctx.arguments.get("algorithm", "sha256") or "sha256")
-        return tool_head("hash_text", f"{algorithm}{LABEL_SEP}{len(text.encode('utf-8'))} bytes")
+        byte_count = count_phrase(len(text.encode("utf-8")), "byte")
+        return tool_head("hash_text", f"{algorithm}{LABEL_SEP}{byte_count}")
 
     def render_result(self, ctx):
         if is_error_result(ctx):
@@ -125,9 +127,9 @@ class HashTextRenderer(ToolRenderer):
         if not isinstance(data, dict):
             return result_block("hash_text", "ok", ctx.result_text, kind="ok")
         algorithm = str(data.get("algorithm", "") or "")
-        byte_count = data.get("bytes", 0)
+        byte_count = count_phrase(data.get("bytes", 0), "byte")
         digest = str(data.get("hex", "") or "")
-        head = info_line("hash_text", extra=f"{algorithm}{LABEL_SEP}{byte_count} bytes")
+        head = info_line("hash_text", extra=f"{algorithm}{LABEL_SEP}{byte_count}")
         body = Text(f"  {digest}", style="body") if digest else Text("")
         return Group(head, body) if digest else head
 
@@ -138,7 +140,7 @@ class JsonParseRenderer(ToolRenderer):
     def render_call(self, ctx):
         text = str(ctx.arguments.get("text", "") or "")
         path = str(ctx.arguments.get("path", "") or "")
-        extra = f"{len(text)} chars"
+        extra = count_phrase(len(text), "char")
         if path:
             extra = f"{extra}{LABEL_SEP}path {path}"
         return tool_head("json_parse", extra)
@@ -166,7 +168,7 @@ class RegexMatchRenderer(ToolRenderer):
     def render_call(self, ctx):
         pattern = str(ctx.arguments.get("pattern", "") or "")
         text = str(ctx.arguments.get("text", "") or "")
-        extra = f"/{compact(pattern, 48)}/{LABEL_SEP}{len(text)} chars"
+        extra = f"/{compact(pattern, 48)}/{LABEL_SEP}{count_phrase(len(text), 'char')}"
         if ctx.arguments.get("ignore_case"):
             extra = f"{extra}{LABEL_SEP}ignore case"
         return tool_head("regex_match", extra)
@@ -180,7 +182,7 @@ class RegexMatchRenderer(ToolRenderer):
         count = int(data.get("match_count_returned", 0) or 0)
         matched = bool(data.get("matched"))
         truncated = bool(data.get("truncated"))
-        extra = "no matches" if not matched else f"{count} match{'es' if count != 1 else ''}"
+        extra = "no matches" if not matched else count_phrase(count, "match")
         if truncated:
             extra = f"{extra}{LABEL_SEP}truncated"
         head = info_line("regex_match", extra=extra)
@@ -199,7 +201,7 @@ class RegexMatchRenderer(ToolRenderer):
             body.append(compact(str(snippet), 80), style="body")
         omitted = len(matches) - 5
         if omitted > 0:
-            body.append(f"\n  {omitted_more_note(omitted, noun='match(es)')}", style="muted")
+            body.append(f"\n  {omitted_more_note(omitted, noun='match')}", style="muted")
         return Group(head, body)
 
 

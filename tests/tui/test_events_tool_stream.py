@@ -126,7 +126,7 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
     # carries the exact count now (D19) — 12 buffered lines, 4 on screen.
     assert len(lines) == 6
     assert "Bash · output · latest 4 lines" in rendered
-    assert "⎿ … 8 earlier line(s) omitted" in rendered
+    assert "⎿ … 8 earlier lines omitted" in rendered
     assert "│" not in rendered
     assert "line 8" not in rendered
     assert "line 9" in rendered
@@ -288,7 +288,7 @@ def test_tool_output_window_keeps_the_streams_own_line_boundaries(recording_cons
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
-    assert "… 1 earlier line(s) omitted" in rendered
+    assert "… 1 earlier line omitted" in rendered
     assert "two" in rendered
     assert "one" not in rendered
 

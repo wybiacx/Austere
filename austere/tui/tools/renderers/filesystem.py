@@ -5,7 +5,7 @@ from __future__ import annotations
 from rich.text import Text
 
 from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
-from austere.tui.layout import info_line, key_value_lines
+from austere.tui.layout import count_phrase, info_line, key_value_lines
 from austere.tui.tools.base import ToolRenderer, preview_value, tool_head
 from austere.tui.tools.registry import register
 
@@ -167,10 +167,9 @@ class UpdateFileRenderer(ToolRenderer):
                 return Text(f"will not apply: {preview.error}", style="danger")
             header = Text()
             count = preview.match_count
-            if count > 1:
-                header.append(f"{count} occurrences", style="warning")
-            else:
-                header.append("1 occurrence", style="muted")
+            # 多处命中是 update_file 最常见的意外，所以计数本身着 warning；
+            # 单处是正常路径，muted。措辞两分支共用同一个计数格式化器。
+            header.append(count_phrase(count, "occurrence"), style="warning" if count > 1 else "muted")
             preview_path = str(getattr(preview, "path", "") or path)
             return block(header, render_review_diff(preview.diff, lang=guess_lang(preview_path)), form="bare")
 

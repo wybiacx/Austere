@@ -29,12 +29,13 @@ from austere.tui.layout import (
     LABEL_SEP,
     READ_BATCH_RECENT_OPS,
     compact,
+    count_phrase,
     display_tool_name,
     format_duration,
     format_turn_duration,
     info_line,
     labeled_block,
-    read_only_tally_noun,
+    read_only_tally_noun_key,
     read_only_tally_verb,
     rotate_word,
     section_rule,
@@ -1028,9 +1029,7 @@ def _background_clause(explorations: int, commands: int) -> str:
     """`2 explorations · 1 command in background`; empty when nothing runs."""
     sep = LABEL_SEP
     parts = [
-        f"{count} {noun}" if count == 1 else f"{count} {noun}s"
-        for count, noun in ((explorations, "exploration"), (commands, "command"))
-        if count > 0
+        count_phrase(count, noun) for count, noun in ((explorations, "exploration"), (commands, "command")) if count > 0
     ]
     return f"{sep.join(parts)} in background" if parts else ""
 
@@ -1190,7 +1189,7 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
         if index:
             line.append(sep, style="muted")
         phrase = read_only_tally_verb(label, past=True)
-        line.append(f"{phrase} {count}{read_only_tally_noun(label, count)}", style="muted")
+        line.append(f"{phrase} {count_phrase(count, read_only_tally_noun_key(label))}", style="muted")
     return line
 
 
@@ -1569,7 +1568,8 @@ def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str =
     head.append("output", style="label.tool")
     if latest:
         head.append(sep, style="muted")
-        head.append(f"latest {_TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES} lines", style="muted")
+        shown = _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES
+        head.append(f"latest {count_phrase(shown, 'line')}", style="muted")
     if not ok:
         # Failure stays loud even folded into the output head.
         head.append(sep, style="muted")

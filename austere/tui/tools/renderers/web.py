@@ -9,7 +9,7 @@ from rich.console import RenderableType
 from rich.text import Text
 
 from austere.tui.blocks import block, result_block
-from austere.tui.layout import LABEL_SEP, compact, info_line, key_value_lines, omitted_more_note
+from austere.tui.layout import LABEL_SEP, compact, count_phrase, info_line, key_value_lines, omitted_more_note
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -56,7 +56,7 @@ class WebSearchRenderer(ToolRenderer):
         max_results = ctx.arguments.get("max_results")
         extra = f'"{compact(query, 80)}"'
         if max_results is not None:
-            extra = f"{extra}{LABEL_SEP}{max_results} results"
+            extra = f"{extra}{LABEL_SEP}{count_phrase(max_results, 'result')}"
         return tool_head("web_search", extra)
 
     def render_result(self, ctx):
@@ -70,7 +70,7 @@ class WebSearchRenderer(ToolRenderer):
         sep = LABEL_SEP
         query = str(ctx.arguments.get("query", "") or "")
         extra_parts = [f'"{compact(query, 80)}"'] if query else []
-        extra_parts.append(f"{result_count} result{'s' if result_count != 1 else ''}")
+        extra_parts.append(count_phrase(result_count, "result"))
         head = info_line("web_search", extra=sep.join(extra_parts))
         body = Text()
         if answer:
@@ -87,7 +87,7 @@ class WebSearchRenderer(ToolRenderer):
                 body.append(f"{sep}{domain}", style="muted")
         omitted = result_count - 5
         if omitted > 0:
-            body.append(f"\n{omitted_more_note(omitted, noun='result(s)')}", style="muted")
+            body.append(f"\n{omitted_more_note(omitted, noun='result')}", style="muted")
         if body.plain:
             return block(head, body)
         return head
@@ -119,7 +119,7 @@ class WebFetchRenderer(ToolRenderer):
         extra = compact(domain, 80)
         max_chars = ctx.arguments.get("max_chars")
         if max_chars is not None:
-            extra = f"{extra}{LABEL_SEP}{max_chars} chars"
+            extra = f"{extra}{LABEL_SEP}{count_phrase(max_chars, 'char')}"
         return tool_head("web_fetch", extra)
 
     def render_result(self, ctx):
@@ -140,7 +140,7 @@ class WebFetchRenderer(ToolRenderer):
         # Domain lives in the head now (no duplicate "source" body line).
         extra_parts = [part for part in (compact(domain, 80) if domain else "", status) if part]
         if characters:
-            extra_parts.append(f"extracted {characters} chars")
+            extra_parts.append(f"extracted {count_phrase(characters, 'char')}")
         if content_truncated:
             extra_parts.append("content truncated")
         head = info_line("web_fetch", extra=sep.join(extra_parts))

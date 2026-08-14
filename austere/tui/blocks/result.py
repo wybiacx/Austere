@@ -94,7 +94,7 @@ def result_block(
     branch: bool = False,
     max_lines: int | None = None,
 ) -> RenderableType | None:
-    """Keeps the FIRST preview lines, with a `… N more line(s)` footer below.
+    """Keeps the FIRST preview lines, with a `… N more lines` footer below.
 
     `branch=True` hangs the body under a single ⎿ connector (no │ rail, no
     blank line) so the bash-family background companions match the execution

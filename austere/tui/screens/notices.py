@@ -10,7 +10,7 @@ from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.tui.blocks import branch_row
 from austere.tui.console import get_console
 from austere.tui.display import get_display
-from austere.tui.layout import LABEL_SEP, truncate
+from austere.tui.layout import LABEL_SEP, count_phrase, truncate
 from austere.tui.theme import GLYPHS
 
 
@@ -73,7 +73,8 @@ def print_wake_notice(view: WakeNoticeView) -> None:
         rows = [
             branch_row(_WakeLine(task, prefix="task"), rule_style=_wake_style(task.exit_code)) for task in view.tasks
         ]
-        head = Text(f"{len(view.tasks)} background tasks finished", style="muted", no_wrap=True, overflow="ellipsis")
+        head_text = f"{count_phrase(len(view.tasks), 'background task')} finished"
+        head = Text(head_text, style="muted", no_wrap=True, overflow="ellipsis")
         body = Group(head, *rows)
         marker_style = "tool"
 

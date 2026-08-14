@@ -220,6 +220,11 @@ def _result_ctx(name: str, arguments: dict[str, Any], **fields: Any) -> ToolRend
     return ToolRenderContext(name=name, arguments=arguments, **fields)
 
 
+def _ok_ctx(name: str, arguments: dict[str, Any], text: str) -> ToolRenderContext:
+    """ok 结果的常用形状；计数场景大多只需要「参数 + 结果文本」两样。"""
+    return _result_ctx(name, arguments, status="ok", result_text=text)
+
+
 def _bash_failure_tail() -> None:
     arguments = {"command": "uv run pytest tests/broken -q", "explanation": "复现失败"}
     lines = [f"collected item {index}" for index in range(1, 9)]
@@ -388,3 +393,162 @@ def _syntax_highlight_python_write() -> None:
 
 
 register(Scenario(name="special-write-file-python-content", family="tools", run=_syntax_highlight_python_write))
+
+
+# ── 专项：计数短语的单数分支（阶段 9B 的差异枚举面）─────────────────────────
+#
+# 每个场景把一条计数短语钉在 n=1（或恰好溢出 1 条）上——单数分支是「一种复数
+# 写法」这条不变量最容易破的地方，恒复数写法在别的 n 上都看不出毛病。渲染级而非
+# 原语级：场景源码不随格式化器的签名变化，所以 9B 的对账里这些文件的每一行差异
+# 都是**行为**差异，不掺源码改动。恒 ≥2 的分支（explore 折叠头、多任务 wake
+# notice）另有既存场景守着，它们走格式化器后输出纹丝不动。
+
+
+def _generic_preview_one_more_line() -> None:
+    # _RESULT_PREVIEW_LINES = 12，13 行正好溢出 1 条 → `… 1 more line`。
+    text = "\n".join(f"line {index}" for index in range(1, 14))
+    print_renderable(get_renderer("mcp_lookup").render_result(_ok_ctx("mcp_lookup", {"query": "x"}, text)))
+
+
+register(Scenario(name="special-plural-generic-one-more-line", family="tools", run=_generic_preview_one_more_line))
+
+
+def _bash_failure_one_earlier_line() -> None:
+    # _EXEC_RESULT_PREVIEW_LINES = 4 且失败块从尾部读，5 行正好丢 1 条 →
+    # `… 1 earlier line omitted`。
+    lines = [f"stderr line {index}" for index in range(1, 5)]
+    text = "\n".join([*lines, "AssertionError: boom", "[exit code: 1]"])
+    ctx = _result_ctx(
+        "bash", {"command": "uv run pytest -q", "explanation": "只溢出一行"}, status="ok", result_text=text
+    )
+    print_renderable(get_renderer("bash").render_merged_result(ctx, duration_ms=310))
+
+
+register(Scenario(name="special-plural-bash-one-earlier-line", family="tools", run=_bash_failure_one_earlier_line))
+
+
+def _write_diff_one_more_line() -> None:
+    # _WRITE_RESULT_DIFF_LINES = 20；21 行且前 20 行内含 `+`（走简单前缀分支，
+    # 不触发 head/gap/tail 拆分）→ `… 1 more diff line`。
+    rows = "\n".join(f"-old {index}\n+new {index}" for index in range(1, 11)) + "\n-old 11"
+    diff = f"--- src/big.py\n+++ src/big.py\n@@ -1,21 +1,20 @@\n{rows}\n"
+    ctx = _result_ctx("write_file", {"file_path": "src/big.py", "content": "…"}, status="ok", display_diff=diff)
+    print_renderable(get_renderer("write_file").render_result(ctx))
+
+
+register(Scenario(name="special-plural-write-diff-one-more-line", family="tools", run=_write_diff_one_more_line))
+
+
+def _regex_one_match_and_one_more() -> None:
+    # 两个分支一屏：头行的 `1 match` / `6 matches` 与正文的 `… 1 more match`。
+    # 前者曾是内联 `{'es' if}`、后者曾是括号式 `match(es)`，9B 后同出一个
+    # 格式化器——这一屏就是"两套写法并轨后仍各自读对"的证据。
+    single = json.dumps(
+        {
+            "matched": True,
+            "match_count_returned": 1,
+            "truncated": False,
+            "matches": [{"span": [2, 4], "match": "ll"}],
+        }
+    )
+    print_renderable(get_renderer("regex_match").render_result(_ok_ctx("regex_match", {"pattern": "l+"}, single)))
+    print_marker("six matches")
+    six = json.dumps(
+        {
+            "matched": True,
+            "match_count_returned": 6,
+            "truncated": False,
+            "matches": [{"span": [index, index + 2], "match": "ll"} for index in range(6)],
+        }
+    )
+    print_renderable(get_renderer("regex_match").render_result(_ok_ctx("regex_match", {"pattern": "l+"}, six)))
+
+
+register(Scenario(name="special-plural-regex-match-counts", family="tools", run=_regex_one_match_and_one_more))
+
+
+def _web_search_singular_counts() -> None:
+    # 三处曾各写各的：调用行 `max_results` 是恒复数（n=1 读作 `1 results`）、
+    # 结果头是内联条件、正文脚注是括号式。9B 后三处都读 `1 result` /
+    # `2 more results`，一屏看全。
+    arguments = {"query": "rust async runtime", "max_results": 1}
+    print_renderable(get_renderer("web_search").render_call(ToolRenderContext(name="web_search", arguments=arguments)))
+    print_marker("one result")
+    one = "[Results]\n1. Tokio\nURL: https://tokio.rs/"
+    print_renderable(get_renderer("web_search").render_result(_ok_ctx("web_search", arguments, one)))
+    print_marker("six results")
+    six = "[Results]\n" + "\n".join(
+        f"{index}. Result {index}\nURL: https://s{index}.example.com/" for index in range(1, 7)
+    )
+    print_renderable(get_renderer("web_search").render_result(_ok_ctx("web_search", arguments, six)))
+
+
+register(Scenario(name="special-plural-web-search-counts", family="tools", run=_web_search_singular_counts))
+
+
+def _web_fetch_single_char() -> None:
+    arguments = {"url": "https://example.com/docs", "max_chars": 1}
+    print_renderable(get_renderer("web_fetch").render_call(ToolRenderContext(name="web_fetch", arguments=arguments)))
+    print_marker("result")
+    text = (
+        "[Fetch]\nStatus: 200\nContent-Type: text/plain\nExtracted-Characters: 1\n"
+        "Content-Truncated: true\nFinal URL: https://example.com/docs\n[Content]\nx"
+    )
+    print_renderable(get_renderer("web_fetch").render_result(_ok_ctx("web_fetch", arguments, text)))
+
+
+register(Scenario(name="special-plural-web-fetch-single-char", family="tools", run=_web_fetch_single_char))
+
+
+def _text_count_singular() -> None:
+    arguments = {"text": "x"}
+    print_renderable(get_renderer("text_count").render_call(ToolRenderContext(name="text_count", arguments=arguments)))
+    print_marker("result")
+    text = json.dumps({"characters": 1, "words": 1, "lines": 1})
+    print_renderable(get_renderer("text_count").render_result(_ok_ctx("text_count", arguments, text)))
+
+
+register(Scenario(name="special-plural-text-count-singular", family="tools", run=_text_count_singular))
+
+
+def _hash_single_byte() -> None:
+    arguments = {"text": "x", "algorithm": "sha256"}
+    print_renderable(get_renderer("hash_text").render_call(ToolRenderContext(name="hash_text", arguments=arguments)))
+    print_marker("result")
+    text = json.dumps({"algorithm": "sha256", "bytes": 1, "hex": SHA256_HELLO})
+    print_renderable(get_renderer("hash_text").render_result(_ok_ctx("hash_text", arguments, text)))
+
+
+register(Scenario(name="special-plural-hash-single-byte", family="tools", run=_hash_single_byte))
+
+
+def _date_math_one_day() -> None:
+    text = json.dumps({"operation": "diff_days", "date_value": "2026-01-01", "other_date": "2026-01-02", "days": 1})
+    print_renderable(get_renderer("date_math").render_result(_ok_ctx("date_math", {"operation": "diff_days"}, text)))
+
+
+register(Scenario(name="special-plural-date-math-one-day", family="tools", run=_date_math_one_day))
+
+
+def _explore_cost_singular() -> None:
+    # 成本条的 steps / tools / tokens 三个恒复数同时落在 1；千位分隔符那一档由
+    # 既存的 tool-explore 场景（15234 tokens）守着。
+    ctx = _result_ctx(
+        "explore",
+        {"task": "确认一处调用", "task_summary": "确认一处调用"},
+        status="ok",
+        result_text="只有一处调用点：`src/api/a.py:12`。",
+        display_metadata={
+            "subagent": {
+                "model": "deepseek-chat",
+                "steps": 1,
+                "tool_calls": 1,
+                "duration_ms": 3000,
+                "usage": {"total_tokens": 1, "cache_hit_rate": 0.0},
+            }
+        },
+    )
+    print_renderable(get_renderer("explore").render_merged_result(ctx))
+
+
+register(Scenario(name="special-plural-explore-cost-singular", family="tools", run=_explore_cost_singular))

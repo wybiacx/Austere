@@ -102,15 +102,22 @@ def test_capped_code_footer_counts_the_whole_file_not_the_prefix(recording_conso
 
 
 def test_omitted_more_note_counts_what_is_below():
-    assert omitted_more_note(3) == "… 3 more line(s)"
-    assert omitted_more_note(12, noun="diff line(s)") == "… 12 more diff line(s)"
+    # 名词是目录键，脚注两族都经计数格式化器造词形（阶段 9B）：`(s)` 括号式
+    # 已消亡，单数分支必须真的读成单数。
+    assert omitted_more_note(3) == "… 3 more lines"
+    assert omitted_more_note(1) == "… 1 more line"
+    assert omitted_more_note(12, noun="diff line") == "… 12 more diff lines"
+    assert omitted_more_note(1, noun="diff line") == "… 1 more diff line"
+    assert omitted_more_note(1, noun="match") == "… 1 more match"
+    assert omitted_more_note(2, noun="match") == "… 2 more matches"
 
 
 def test_omitted_earlier_note_leads_when_reading_from_the_tail():
     # Both footer families carry a count (D19): the count-less variant the
     # streamed window used to print is gone — its ring buffer was tallying the
     # dropped lines all along.
-    assert omitted_earlier_note(4) == "… 4 earlier line(s) omitted"
+    assert omitted_earlier_note(4) == "… 4 earlier lines omitted"
+    assert omitted_earlier_note(1) == "… 1 earlier line omitted"
     with pytest.raises(TypeError):
         omitted_earlier_note()
 

@@ -143,7 +143,7 @@ def test_write_file_result_without_approval_caps_content(recording_console):
     assert "row 0" in out
     assert "row 9" in out
     assert "row 10" not in out
-    assert "50 more line(s)" in out
+    assert "50 more lines" in out
 
 
 def test_write_file_result_rewrite_diff_shows_both_sides(recording_console):
@@ -216,7 +216,7 @@ def test_write_file_approval_content_is_not_truncated(recording_console):
 
     assert "row 0" in out
     assert "row 59" in out
-    assert "more line(s)" not in out
+    assert "more lines" not in out
 
 
 def test_write_file_approval_shows_overwrite_diff(recording_console):

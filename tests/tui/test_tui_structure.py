@@ -1,6 +1,7 @@
-"""结构守卫 — `austere/tui/` 的依赖方向与状态归属（doc/tui_unification.md 阶段 9）。
+"""结构守卫 — `austere/tui/` 的依赖方向、状态归属与计数写法
+（doc/tui_unification.md 阶段 9 / 9B）。
 
-守的是三条设计不变量里可自动化的部分：
+守的是四条设计不变量里可自动化的部分：
 
 - 不变量 4「依赖单向无环」：模块级 import 图无环，且不存在为破环而写的函数内
   import（`events` ↔ `screens` 曾靠 4 处延迟 import 藏着一条环边）。
@@ -8,6 +9,9 @@
   可以读内部符号，但只能从属主模块直接取，不能靠包门面再导出。
 - 不变量 6「状态归属对象」：事件流的可变状态住在 `EventStreamState` 里，模块级
   只留一个持有者。
+- 不变量 11「形态不硬编码」：计数短语只能由 `layout/counting.count_phrase` 生成，
+  名词词形只能来自 `austere/tui/messages`——渲染层不得出现第二种复数写法
+  （阶段 9B）。
 
 阶段 12「补齐不变量 meta-test」在此文件上扩展。
 """
@@ -15,12 +19,14 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
 
 import austere.tui
 from austere.tui.events import EventStreamState, _ReadOnlyToolCall, get_event_stream_state
+from austere.tui.messages import en
 
 _TUI_ROOT = Path(austere.tui.__file__).parent
 _PREFIX = "austere.tui"
@@ -158,6 +164,91 @@ def test_event_stream_state_lives_on_the_state_object():
     assert sorted(mutable) == ["_HANDLERS", "_STATE"], f"unexpected module-level mutable state in events.py: {mutable}"
     assert isinstance(get_event_stream_state(), EventStreamState)
     assert get_event_stream_state() is get_event_stream_state()
+
+
+# 计数格式化器的入口名。`omitted_more_note` 也收 `noun`，它是脚注那一族的成句点。
+_COUNT_CALLS = frozenset({"count_phrase", "omitted_more_note"})
+
+#: 词形规则与词形数据自己的家：它们必须能写出这些词，守卫不看它们。
+_WORDFORM_MODULES = (f"{_PREFIX}.layout.counting", f"{_PREFIX}.messages")
+
+
+def _in_wordform_modules(module: str) -> bool:
+    return any(module == owner or module.startswith(f"{owner}.") for owner in _WORDFORM_MODULES)
+
+
+def _noun_arguments(tree: ast.Module) -> list[tuple[str, int]]:
+    """传给计数入口的字面量名词键：`(键, 行号)`。变量实参跳过（静态判不了）。"""
+    found: list[tuple[str, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+        if name not in _COUNT_CALLS:
+            continue
+        candidates = list(node.args[1:2]) + [kw.value for kw in node.keywords if kw.arg == "noun"]
+        found.extend(
+            (arg.value, arg.lineno)
+            for arg in candidates
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+        )
+    return found
+
+
+def test_count_phrase_nouns_are_all_in_the_catalog():
+    # 目录里没有的键会被 `_plural_form` 原样返回——渲染不崩，但那一处就永远
+    # 是单一形态，等于悄悄绕过了不变量 11。静态收齐字面量键是唯一能在改动当场
+    # 报红的办法。
+    offenders = [
+        f"{module}:{lineno} count noun {noun!r}"
+        for module, (_path, tree) in _modules().items()
+        for noun, lineno in _noun_arguments(tree)
+        if noun not in en.PLURALS
+    ]
+    assert offenders == [], f"count nouns missing from messages.en.PLURALS: {offenders}"
+
+
+def test_no_bracketed_plural_forms():
+    # `line(s)` / `match(es)` 是 T10 的括号式写法：一个字符串同时装单复数，读者
+    # 得自己挑。阶段 9B 后它在渲染路径上不该再出现（含 docstring 里的示例——
+    # 示例写着旧形态，下一个人就会照抄）。
+    pattern = re.compile(r"\((?:s|es)\)")
+    offenders = []
+    for module, (_path, tree) in _modules().items():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and pattern.search(node.value):
+                offenders.append(f"{module}:{node.lineno}")
+    assert offenders == [], f"bracketed plural forms (route them through count_phrase): {sorted(set(offenders))}"
+
+
+def _fstring_text(node: ast.JoinedStr) -> str:
+    """f-string 的粗略还原：字面量段原样，插值段折成 `{}`。"""
+    parts = []
+    for value in node.values:
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            parts.append(value.value)
+        else:
+            parts.append("{}")
+    return "".join(parts)
+
+
+def test_no_bare_counted_nouns_outside_the_formatter():
+    # 「插值 + 空格 + 词形表里的名词」就是手写计数短语——`f"{n} chars"` 这种
+    # 「恒复数」写法在 n=1 时读作 `1 chars`，正是本阶段消灭的第五套写法。判据只
+    # 认词形表里的词，所以 `n={max_count}`、`{ms}ms`、`+{n} more` 这些 key=value
+    # 与单位读数不会误伤。
+    vocabulary = {form for forms in en.PLURALS.values() for form in forms.values()}
+    pattern = re.compile(r"\}\s*(" + "|".join(sorted(map(re.escape, vocabulary), key=len, reverse=True)) + r")\b")
+    offenders = []
+    for module, (_path, tree) in _modules().items():
+        if _in_wordform_modules(module):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.JoinedStr):
+                match = pattern.search(_fstring_text(node))
+                if match is not None:
+                    offenders.append(f"{module}:{node.lineno} -> {match.group(1)!r}")
+    assert offenders == [], f"hand-written count phrases (use count_phrase): {offenders}"
 
 
 @pytest.fixture

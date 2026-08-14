@@ -120,7 +120,7 @@ def render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text
             style=row_style,
         )
     if omitted > 0:
-        return Group(table, Text(omitted_more_note(omitted, noun="diff line(s)"), style="muted"))
+        return Group(table, Text(omitted_more_note(omitted, noun="diff line"), style="muted"))
     return table
 
 

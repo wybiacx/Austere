@@ -16,14 +16,14 @@ from austere.app.views import (
 )
 from austere.tui.console import get_console
 from austere.tui.display import get_display
-from austere.tui.layout import LABEL_SEP, format_duration, key_value_lines, section_rule
+from austere.tui.layout import LABEL_SEP, count_phrase, format_duration, key_value_lines, section_rule
 from austere.tui.markdown import CompactMarkdown
 
 
 def print_messages(view: MessagesView) -> None:
     console = get_console()
     get_display().begin_screen()
-    console.print(section_rule(f"history{LABEL_SEP}{len(view.items)} items"))
+    console.print(section_rule(f"history{LABEL_SEP}{count_phrase(len(view.items), 'item')}"))
 
     for item in view.items:
         prefix = Text(f"[{item.index}] ", style="muted")

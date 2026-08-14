@@ -51,6 +51,7 @@ from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_a
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.tui.clipboard import EMPTY_CLIPBOARD_HINT, read_clipboard
 from austere.tui.controls import PROMPT_STYLE
+from austere.tui.layout import count_phrase
 from austere.tui.prompt import V2CommandCompleter, create_input_history
 from austere.tui.theme import GLYPHS
 
@@ -393,7 +394,7 @@ class ReplInputController:
                 return
             if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
                 self._notify(
-                    f"clipboard image exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes",
+                    f"clipboard image exceeds maximum size of {count_phrase(MAX_IMAGE_ATTACHMENT_BYTES, 'byte')}",
                     True,
                 )
                 return

@@ -80,7 +80,7 @@ def test_generic_result_still_truncates_from_the_tail(recording_console):
     out = _render_to_text(recording_console, get_renderer("mystery_tool").render_result(ctx))
     assert "row 0" in out
     assert "row 19" not in out
-    assert "more line(s)" in out
+    assert "more lines" in out
 
 
 def test_safe_renderer_error_paths_use_error_blocks(recording_console):

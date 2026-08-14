@@ -94,10 +94,11 @@ from austere.tui.input_app import PanelNavState, ReplInputController
 from austere.tui.layout import (
     ELLIPSIS,
     LABEL_SEP,
+    count_phrase,
     display_tool_name,
     format_turn_duration,
     left_ruled,
-    read_only_tally_noun,
+    read_only_tally_noun_key,
     read_only_tally_verb,
     truncate,
 )
@@ -1477,7 +1478,7 @@ class TerminalAdapter:
         panel_state = self._panel_state()
         for key, count in self._background_chips():
             style = "class:toolbar.chip.focused" if key == panel_state.focused_chip else "class:toolbar.chip"
-            toolbar += [sep, (style, f"{count} {key}" if count == 1 else f"{count} {key}s")]
+            toolbar += [sep, (style, count_phrase(count, key))]
         if panel_state.expanded_chip is not None:
             # The modal panel replaced the input box, so the status row is the
             # one place left to say how to drive it.
@@ -1672,7 +1673,7 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     sep = LABEL_SEP
     branch = GLYPHS["sub_item"]
     tally = sep.join(
-        f"{read_only_tally_verb(label, past=False)} {count}{read_only_tally_noun(label, count)}"
+        f"{read_only_tally_verb(label, past=False)} {count_phrase(count, read_only_tally_noun_key(label))}"
         for label, count in view.summary
     )
     head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
@@ -1730,7 +1731,7 @@ def _tool_count_segments(count: int) -> list[str]:
     surfaces sharing a shape. 0 is the beat before the subagent's first tool
     call and says nothing worth a segment.
     """
-    return [f"{count} tools"] if count > 0 else []
+    return [count_phrase(count, "tool")] if count > 0 else []
 
 
 def _clamped_command_lines(command: str, max_lines: int) -> list[str]:

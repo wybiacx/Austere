@@ -37,9 +37,9 @@ def test_run_bash_result_truncates_from_the_tail_keeping_the_head(recording_cons
     out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
     assert "output line 0" in out
     assert "output line 19" not in out
-    assert "16 more line(s)" in out
+    assert "16 more lines" in out
     # The footer sits BELOW the kept lines, not above them.
-    assert out.index("output line 3") < out.index("16 more line(s)")
+    assert out.index("output line 3") < out.index("16 more lines")
 
 
 def test_run_bash_failure_keeps_the_tail_so_the_diagnosis_survives(recording_console):
@@ -61,8 +61,8 @@ def test_run_bash_failure_keeps_the_tail_so_the_diagnosis_survives(recording_con
     assert "E   AssertionError: expected 4 got 5" in out
     assert "=== test session starts ===" not in out
     # The notice LEADS here — what was dropped is above the kept lines.
-    assert "21 earlier line(s) omitted" in out
-    assert out.index("21 earlier line(s) omitted") < out.index("RuntimeError")
+    assert "21 earlier lines omitted" in out
+    assert out.index("21 earlier lines omitted") < out.index("RuntimeError")
 
 
 def test_run_bash_failure_short_output_is_not_folded(recording_console):
@@ -77,7 +77,7 @@ def test_run_bash_failure_short_output_is_not_folded(recording_console):
     assert "boom" in out
     assert "not found" in out
     assert "omitted" not in out
-    assert "more line(s)" not in out
+    assert "more lines" not in out
 
 
 def test_run_bash_result_clamps_a_single_long_line_to_the_visual_budget(recording_console):
@@ -95,7 +95,7 @@ def test_run_bash_result_clamps_a_single_long_line_to_the_visual_budget(recordin
     # head + command + 4 wrapped body lines.
     assert len([line for line in out.splitlines() if line.strip()]) == 6
     assert "…" in out
-    assert "more line(s)" not in out
+    assert "more lines" not in out
 
 
 def test_run_bash_failure_clamps_a_single_long_line_from_the_tail(recording_console):
@@ -262,12 +262,12 @@ def test_bash_output_companion_caps_head_lines_keeping_status(recording_console)
     ctx = ToolRenderContext(name="bash_output", status="ok", result_text=body, arguments={"task_id": "abc123"})
     out = _render_to_text(recording_console, get_renderer("bash_output").render_result(ctx))
     lines = [line for line in out.splitlines() if line.strip()]
-    # Head + ⎿ branch capped at 4 output lines + a "more line(s)" footer.
+    # Head + ⎿ branch capped at 4 output lines + a "more lines" footer.
     assert "⎿ status: running" in out
     assert "line 0" in out
     assert "line 1" in out
     assert "line 2" not in out  # 4-line cap: status, output:, line 0, line 1
-    assert "more line(s)" in out
+    assert "more lines" in out
     assert "│" not in out
     # head + 4 body lines + footer = 6 rows.
     assert len(lines) == 6

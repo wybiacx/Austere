@@ -54,8 +54,8 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | T7 | `●` 一符两义：transcript 中表示"块头/状态"，wizard 中表示"当前第几题" | `theme.py:114` / `prompt.py:515` |
 | T8 | `_TASK_PANEL_GLYPHS` 声明了 live region 的 ASCII-only 规则并给出理由，但同一 region 的其余五处渲染全部输出 `●`/`⎿`/`›`。（阶段 7 核实更正：违规点实为 6 处 `●`/`⎿`/`›`（2×`›`、3×`⎿`、1×`●`），另有盲文 spinner 帧与 `…` 截断标记同在该区域；规则事实上唯一的遵守者就是面板自身；见阶段 7 记录） | `adapter.py:138-149` vs `:1322,1374,1385,1644,1670,1811` |
 | T9 | 死代码：`layout.microlabel()` 全仓零调用（"禁止 UPPERCASE"这条设计规则就写在它的 docstring 里），`display._stream_status_text()` 只被测试引用，`_DEFAULT_STATUS["mode"]` 持续更新但从不渲染 | `layout.py:272` / `display.py:531` / `adapter.py:122` |
-| T10 | 英文复数规则有三套并存的写法：条件 `-s`、内联 `{'es' if count != 1}`、括号式 `(s)` / `(es)`；同一份"省略脚注"文案在不同实现里分属两套 | `layout.py:130` / `adapter.py:1470` / `events.py:990` / `tool_renderers.py:571,611,987,1006,1060,1077,1993,2107,2223` |
-| T11 | 英文时态作为数据表硬编码在原语层：`_READ_ONLY_TALLY_TENSE` 为每个工具维护现在分词/过去式词对，`read_only_tally_verb` 另有 `Ran`/`Running` 前缀分支 | `layout.py:138-159` |
+| T10 | 英文复数规则有三套并存的写法：条件 `-s`、内联 `{'es' if count != 1}`、括号式 `(s)` / `(es)`；同一份"省略脚注"文案在不同实现里分属两套。（阶段 9B 核实更正：实为 **5 套**——原三套之外另有 if/else 双串（`filesystem.py` 的 `N occurrences` / `1 occurrence`）与一整族**恒复数**约 17 处（`f"{n} chars"` 这类永远带 `s` 的写法，`adapter._tool_count_segments` 的 `1 tools` 就是阶段 1 明确挂账不修的那个）。恒复数在原盘点里没被算作"一套写法"，但它同样是 n=1 时读错的复数规则，且 9C 若原样搬进目录会把错误固化；见阶段 9B 记录）（阶段 9B 关闭：全部计数短语经 `layout/counting.count_phrase`，词形数据入 `messages/en.PLURALS`） | `layout.py:130` / `adapter.py:1470` / `events.py:990` / `tool_renderers.py:571,611,987,1006,1060,1077,1993,2107,2223` |
+| T11 | 英文时态作为数据表硬编码在原语层：`_READ_ONLY_TALLY_TENSE` 为每个工具维护现在分词/过去式词对，`read_only_tally_verb` 另有 `Ran`/`Running` 前缀分支。（阶段 9B 关闭：词对入 `messages/en.TENSES`，键从展示标签改为**动作**（`Ran`/`Running` 收编为 `run` 这一条词对，不再是散在代码里的分支）；`layout/counting.py` 只留「标签 → (动作, 名词)」的路由规则） | `layout.py:138-159` |
 | T12 | 用户可见字符串全部内联在渲染代码中，无文案目录；启发式统计约 171 处，分布在 9 个文件 | 见「已确认的初始基线」 |
 
 ### 交互
@@ -340,10 +340,10 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D9 | accent 橙的角色边界：是否允许用作数据高亮 | 5 | 已裁决（2026-08-14）：禁止。accent 收紧为「人类视角 + 非交互静态标记」（横幅、/help key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
 | D10 | slash 屏与 `/messages` 是否并入 transcript 的块语法 | 8B（阶段 8 拆分后由 8A 让出，8A 是纯重构、不触屏语法） | 已裁决（2026-08-14）：不并入——transcript 是事件流（一块=一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同，保留两套语法并把边界写进台账与不变量 7 的同族条款；`/messages` 的 `[i] role  text` 索引前缀行并轨 slash 屏的字段行语法，S7 以「三→二 + 边界成文」在 8B 关闭 |
 | D10 落地形态 | `/messages` 行语法怎么并轨 | 8B | 已裁决（2026-08-14）：元数据一律 `key=value`（`tool read_file` → `tool  name=read_file`；`assistant → tools  ['read_file', 'grep']` → `assistant  tools=read_file,grep`，去 Python repr），序号前缀 `[i]` 作为列表语法保留 |
-| D11 | 文案目录的承载形式：模块内常量表 / 数据类 / JSON 资源 / `gettext`。影响是否引入外部依赖与提取工具链 | 9C | 待裁决 |
+| D11 | 文案目录的承载形式：模块内常量表 / 数据类 / JSON 资源 / `gettext`。影响是否引入外部依赖与提取工具链 | 9C | 部分预定（2026-08-14，阶段 9B）：D14 的词形数据必须在 9B 就有家，用户裁决把它落在新建的 `austere/tui/messages/`，形式是**模块内常量表**（`en.PLURALS` / `en.TENSES` + `plural_category`）。理由：本仓发 Cython wheel，JSON 资源要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲。9C 只剩「用户可见文案条目是否与词形数据同形」这半个问题——若届时仍想换 JSON/gettext，成本已明显高于 9B 之前 |
 | D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 待裁决 |
 | D13 | 工具显示名（`Read`/`Bash`/`GitLog`）是否可翻译。它们同时喂给审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化 | 9C | 待裁决 |
-| D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 待裁决 |
+| D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 已裁决（2026-08-14）：CLDR 类别键 + per-locale 规则函数——目录条目写成 `{"one": …, "other": …}`，每个 locale 模块自带 `plural_category(n)`。不引入 babel/ICU 解析器（本仓发 Cython wheel，多一个运行期依赖要进打包链路，且本次不交付第二种语言、能力当下无处验证），但数据形状与 CLDR 兼容：将来加俄语只需该 locale 补 `few`/`many` 键并换自己的规则函数，**调用点一行不动**。这一条正是为化解阶段 0 登记的「简化方案一旦选定，后续要支持多复数形式语言需要重做全部计数短语的调用点」而选的中间路线；前例是 gettext 的 `Plural-Forms:` 头本身就是翻译者提供的规则表达式 |
 | D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整（阶段 7 已裁决 D4 全 Unicode，该预案不触发） |
 | D16 | 时长格式的单一策略：3 种实现（turn 级 `1m 27s`、裸 `{ms}ms` 脚注、/stats 的 `_format_duration_ms`）折成一个格式化器 | 3B | 已裁决（2026-08-13）：整秒制——`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns`。turn 级表面（spinner/turn 标记/subagent 成本）按整秒喂入保持现状粒度；策略差异体现在工具脚注（`1234ms→1s`）与 /stats |
 | D17 | prompt_toolkit 具名 ANSI 色（`ansiwhite`/`ansiyellow`/`ansibrightblack`，阶段 4 原值收进 `PALETTE` 的 `control_*` token）是否统一为 truecolor。登记背景：阶段 4 是纯重构、不可动值，token 化后色板并存两套颜色词汇（truecolor hex 与终端调色板具名色），后者的实际颜色随终端主题浮动、rich 不可解析 | 5 | 已裁决（2026-08-14）：统一 truecolor——control_bright→#eae4d6、control_completion_accent→#dcb870、control_ghost→#6a655d（与 shimmer_peak/warning/subtle 同值不同角色，token 独立保留） |
@@ -390,9 +390,9 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 8A | 块装配层合一：头行/连接符/块内空行/缩进/省略脚注收进 `blocks/result.py` 的单一构造器与 `layout/counting.py` 的单一文案点（S4 结构段、S5 块内间距段） | 纯重构 | 已完成 | 快照零差异；装配写法与脚注生成各只剩一处 |
 | 8B | 块语法值收敛：钳制预算单位与脚注措辞统一、屏级空行并入惰性协议、slash 屏语法归属落地（S4 值段、S5 屏级段、S7、D10、D18–D21） | 外观变更 | 已完成 | 钳制实现→一份；间距只剩惰性协议；差异逐条对应决策 |
 | 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 已完成 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
-| 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 待开始 | 全仓只剩一种复数写法；差异逐条对应决策 |
-| 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 待规划 | 快照零差异；渲染层不再持有用户可见字面量 |
+| 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 已完成 | 全仓只剩一种复数写法；差异逐条对应决策 |
 | 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 待规划 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
+| 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 待规划 | 快照零差异；渲染层不再持有用户可见字面量 |
 | 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7） | 外观变更 | 待开始 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
 | 11 | wizard 输入能力对齐与文案归属（I3、T6、D5） | 外观变更 | 待开始 | 编辑器能力与主输入框对齐；粘贴不再静默失败；wizard 文案按 D5 落位 |
 | 12 | 结构、命名与文档收尾：更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约，补齐不变量的 meta-test | 设施 | 待开始 | 全部不变量可自动检查的部分已被守住 |
@@ -437,6 +437,15 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 `renderer.py`(24)、`prompt.py`(22)，单阶段覆盖五个大文件会削弱回归定位能力，实际边界
 由该阶段的计划确定。两行插在阶段 9 之后、10 之前，使阶段 10、11 的文案改动直接落在
 目录上而不是先改代码再搬迁。阶段 10–12 的编号和范围不变。
+
+阶段 9C 与 9D 的先后在 9B 的计划期（2026-08-14）经用户裁决对调，表中两行随之换位，
+原因记录如下：两者同为纯重构、互不构成前置（9D 搬的是整函数，不关心字面量；9C 搬的是
+字面量，不关心函数住哪），因此顺序可选。选 9D 在前是因为它直接消解 9C 自己的那条顾虑
+——本表原注「9C 可能需按模块拆分，因为 171 处字面量集中在 `adapter.py`(40)、
+`events.py`(27)、`prompt.py`(22) 等五个大文件，单阶段覆盖五个大文件会削弱回归定位
+能力」。9D 之后这五个文件已拆成约 20 个小文件，9C 可以按包一包一 commit，作业面与回归
+定位同时改善；文案 key 的命名空间也直接按最终模块布局组织，不必先按旧布局起名再随 9D
+改一遍。原表的两行文字与完成条件均未改动，只调换了顺序。阶段 10–12 的编号和范围不变。
 
 阶段 3 排在阶段 4 之前而不是相反，原因记录如下：截断与时长的多份实现分布在四个文件，
 其中两份（`prompt._clip`、`tool_renderers._compact_text`）按字符计数，收敛时必然改变
@@ -2278,6 +2287,259 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   文件），另需把 `layout/counting.py` 的 `_READ_ONLY_TALLY_TENSE` 与
   `blocks/` 的省略脚注 `(s)` 一并纳入。若先做 9D（物理分解），则本阶段建立的
   `EventStreamState` 与 `tui/replay.py` 是它的两个直接输入。
+
+### 阶段 9B：计数与时态格式化器统一（T10、T11、D14）
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：新建 `austere/tui/messages/`（层 ①，与 `theme.py` 平级）承载词形数据
+  ——名词的 CLDR 复数形式表、动作的时态词对表、各 locale 自己的
+  `plural_category`；`layout/counting.py` 新增全 TUI 唯一的计数短语生成点
+  `count_phrase`，5 套复数写法（括号式 `(s)`/`(es)`、条件 `-s`、内联
+  `{'s' if}`、if/else 双串、恒复数）全部收口到它；`_READ_ONLY_TALLY_TENSE`
+  移出原语层，`Ran`/`Running` 前缀分支收编为 `run` 这一条词对，原语层只留
+  「展示标签 → (动作, 名词)」的路由表；补齐 12 个快照场景把此前无对照的计数
+  分支钉进基线。明确不做（相邻但刻意未碰）：用户可见文案外置（9C——本阶段只
+  建了 `messages/` 的词形段，整句条目一条未迁）；locale 的**来源**（D12 未
+  裁决，`resolve_locale(None)` 恒返回默认，不读环境变量、不读
+  `setting.json`）；第二种语言的实际翻译；`key=value` 与带单位符号的读数
+  （`87s`、`1234ms`、`n=5`、`timeout=30s`、`{days}d`、`keys=3`、
+  `/stats` 的字段行）——它们不是计数短语，判据写进 `count_phrase` docstring；
+  T5 大小写约定（未被任何阶段认领，见 T5 行注）；物理拆包（9D）；core/app 一切。
+- 执行基线：提交 `82995ea5`，分支 `feat/sub_agent`，开始时工作区干净。涉及
+  源文件 14 个（`adapter.py` 2106、`events.py` 1647、`layout/counting.py` 124、
+  `layout/__init__.py`、`blocks/diff.py`、`blocks/result.py`、`input_app.py`、
+  `screens/listings.py`、`screens/notices.py`、`tools/base.py`、
+  `tools/renderers/` 四个）+ 新增 `messages/` 2 个。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-9b-A` → 165 场景 /
+  327 产物；基线在「只加了本阶段的快照场景、`git status austere/` 为空」的
+  工作区上生成，即产品源码与 `82995ea5` 逐字节一致（新增场景是设施改动，先
+  入基线才能让它们的差异也进入对账）。pytest collected：全仓 2633、
+  `tests/tui` 745。
+- 依赖决策：D14（本阶段计划期 2026-08-14 裁决，见决策表）。同期由用户作出的
+  另三项范围裁决：收口范围取**全量**（含台账原盘点未列的恒复数一族）；词形
+  数据落点取「9B 就建 `messages/`」，因而 D11 被部分预定为「模块内常量表」
+  （已在决策表 D11 行登记）；9C 与 9D 顺序对调（原因记录见总体阶段表后）。
+  无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/messages/__init__.py` 88、`austere/tui/messages/en.py`
+    62；`tests/tui/test_layout_counting.py` 165。
+  - 修改：14 个源文件 + 12 个测试/设施文件 + `doc/v2_current_structure.md`
+    （结构树补 `messages/`，`layout/` 一行补注 counting 的职责）。
+  - 删除：`layout/counting.read_only_tally_noun`（返回带前导空格的名词串，是
+    条件 `-s` 那一套的载体）与 `_READ_ONLY_TALLY_NOUNS` / `_READ_ONLY_TALLY_TENSE`
+    两张表（合并为一张路由表 `_READ_ONLY_TALLY` + 目录里的词形）。
+  - 移动：时态词对 `layout/counting.py` → `messages/en.TENSES`。未移动任何
+    测试文件，故无 node ID 守恒记录之需。
+- 消除的问题条目：
+  - T10：5 套复数写法归一。① 括号式 5 处（`ClampedOutput` 的两族脚注、
+    review diff、`regex_match`、`web_search`）；② 条件 `-s` 3 处
+    （read-only tally 名词、`_background_clause`、状态栏 chip）；③ 内联
+    `{'s'/'es' if}` 2 处（`web_search` 结果数、`regex_match` 命中数）；
+    ④ if/else 双串 1 处（`update_file` 的 `N occurrences`/`1 occurrence`）；
+    ⑤ 恒复数 17 处（`_tool_count_segments`、子代理成本条的 steps/tools/tokens、
+    `explore` 折叠头、`/messages` 标题、wake notice 多任务头、`text_count`
+    的 chars/words/lines、`date_math` 的 days、`hash_text` 的 bytes、
+    `json_parse`/`regex_match`/`web_fetch` 的 chars、`web_search` 的
+    max_results、`tools/base` 的预览 `<N chars>`、流式窗口头的
+    `latest N lines`、剪贴板图片大小的 bytes）。
+  - T11：时态词对入 `messages/en.TENSES`，键由展示标签改为**动作**——`Read`
+    与 `FileInfo` 是两个工具两个动作，`git_log`/`git_diff` 是两个工具同一个
+    动作，原表把这三件事压在一个维度里，所以 `Ran`/`Running` 只能作为代码
+    分支存在。改后它就是 `run` 这一条普通词对。
+  - 阶段 1 挂账的 `1 tools` 复数错（当时的原话是「现状如实入快照」）随
+    `_tool_count_segments` 走格式化器消失。
+- 建立的不变量：
+  - 不变量 11「形态不硬编码」由三条 AST 守卫守（`tests/tui/test_tui_structure.py`，
+    阶段 9 建立该文件时即写明由后续阶段扩展）：
+    ① `test_count_phrase_nouns_are_all_in_the_catalog`——所有传给
+    `count_phrase`/`omitted_more_note` 的字面量名词键必须在 `en.PLURALS` 里
+    （目录缺键时 `_plural_form` 原样返回 key，渲染不崩但那一处就永远单形态，
+    静态收齐是唯一能当场报红的办法）；② `test_no_bracketed_plural_forms`
+    ——渲染路径的字符串常量（含 docstring）不得再出现 `(s)`/`(es)`；
+    ③ `test_no_bare_counted_nouns_outside_the_formatter`——f-string 里不得
+    出现「插值 + 空格 + 词形表中的名词」。判据只认词形表里的词，所以
+    `n={max_count}`、`{ms}ms`、`+{n} more` 这类 key=value 与单位读数不会误伤
+    （现存 f-string 已逐个核对，零误报）。
+  - 三条均经红测：在 `tools/renderers/git.py` 分别造出未登记键
+    `count_phrase(max_count, "commit")` → `count nouns missing from
+    messages.en.PLURALS`；`f"{extra} body line(s)"` → `bracketed plural
+    forms`；`f"{max_count} commands"` → `hand-written count phrases`。逐条
+    还原后全绿。
+  - 不变量 3「单一实现」在计数短语上延伸：`count_phrase` 是唯一生成点，由守卫
+    ③ 兜住；`_plural_form` 保持私有，不给第二个入口。
+  - i18n 接口的**缺 key 回退**首次被真正执行：`test_layout_counting.py` 注入
+    一份只覆盖 `file` 且把 2 也算 `one` 的伪 locale，断言词形回退默认 locale
+    而**类别仍由伪 locale 的规则选**。这直接兑现阶段 0 登记的「避免接口在只有
+    一份目录的条件下被设计成事实上的常量表」。
+- 快照结果：外观变更，差异逐条对应决策。比对 165（A）/166（B）场景，
+  `diff -r /tmp/tui-9b-A /tmp/tui-9b-B` 命中 45 个文件（22 个场景 × .txt/.ansi
+  + manifest），差异行去重后共 32 条，全部落在下面三组之内，无第四类：
+  - **A 组｜括号式消亡（每个 count 都变）→ D14 + T10**，5 条句式：
+    `… N more line(s)` → `… N more lines` / `… 1 more line`；
+    `… N earlier line(s) omitted` → `… N earlier lines omitted` /
+    `… 1 earlier line omitted`；`… N more diff line(s)` → `… 10 more diff
+    lines` / `… 1 more diff line`；`… N more match(es)` → `… 1 more match`；
+    `… N more result(s)` → `… 1 more result` / `… 2 more results`。
+  - **B 组｜恒复数在 n=1 时变 → D14 + T10**，12 条：`1 tools`→`1 tool`
+    （live `N tools` 段与子代理成本条各一）、`1 steps`→`1 step`、
+    `1 tokens`→`1 token`、`history · 1 items`→`1 item`、
+    `1 chars`→`1 char`（TextCount 调用行/结果行、WebFetch 调用行/结果行）、
+    `1 words`→`1 word`、`1 lines`→`1 line`（含既有 `tool-text-count` 场景里
+    n=1 的 lines 位）、`= 1 days`→`= 1 day`、`1 bytes`→`1 byte`、
+    `1 results`→`1 result`。
+  - **C 组｜输出不变、仅实现并轨（零差异，点名备查）**：read-only tally 的
+    名词与时态（`counting-tense-matrix` 逐字节不变）、`_background_clause`
+    （`background-clause` 不变）、状态栏 chip（`chip-and-tool-counts` 只有
+    `tool-count n=1` 一行变，chip 四行不变）、`update_file` 的
+    `N occurrences`/`1 occurrence`、`web_search`/`regex_match` 的内联条件
+    复数、`explore` 折叠头与多任务 wake notice（恒 ≥2）、流式窗口头的
+    `latest 8 lines`、剪贴板图片大小的 bytes。
+  - 另有 `sheets/plural-forms-matrix` 为 B 独有（`Only in B`），是本阶段新增
+    的词形全矩阵，基线无对照物，不属差异。
+  - 差异条目数 ↔ 决策条目数的对应关系：17 条差异句式 → 1 项决策（D14）+
+    1 个问题条目（T10），多对一。T11 的搬迁零可见差异。
+  - 进程间稳定性：重新生成 `/tmp/tui-9b-B2` 与 B 逐字节一致。
+- 文件规模：新增文件最大 `tests/tui/test_layout_counting.py` 165、
+  `austere/tui/messages/__init__.py` 88、`en.py` 62，均远低于阈值。
+  `layout/counting.py` 124 → 169（+45：`count_phrase`/`_as_count`/`_plural_form`
+  三个函数与它们的注释，减去两张表合一省下的行）。
+  `tests/tui/test_tui_structure.py` 190 → 281。既有超阈值文件两个未变：
+  `events.py` 1647（±0）、`adapter.py` 2106 → 2107（+1，流式窗口头拆成两行）；
+  两者的拆分归 9D。无已拆分文件回长。
+- 测试变更：
+  - 因外观有意变更而更新：7 个测试文件里 `more line(s)` → `more lines`、
+    `earlier line(s) omitted` → `earlier lines omitted` 的断言
+    （`test_events_tool_stream` / `test_events_tool_blocks` /
+    `test_events_result_suppression` / `test_tool_renderers_bash_result` /
+    `test_tool_renderers_registry` / `test_tool_renderers_write_file` /
+    `test_tool_renderers_explore`），其中 `test_events_tool_stream` 的
+    n=1 那条改为断言真单数 `… 1 earlier line omitted`——那正是本阶段要证明
+    的分支。`test_blocks_result.py` 的两条脚注断言扩为覆盖单/复数与
+    `diff line`/`match` 两个名词键。
+  - 新增 `tests/tui/test_layout_counting.py` 14 项：类别选择、`grouped`
+    千位分隔、无名词、未知键原样返回、JSON 数字字符串归一、脚注两族、
+    tally 路由，两张源表的词条穷尽断言（补守卫覆盖不到的变量 noun 实参，
+    见「已处理问题」复审第 1 条），以及 locale 解析、伪 locale 回退与
+    「只翻了一半」的 locale 不崩。
+  - 新增 3 条结构守卫（见「建立的不变量」）。
+  - 快照设施：新增 12 个场景（`tools` 10、`screens` 1、`sheets` 1）进基线 A，
+    改动后再加 `sheets/plural-forms-matrix` 1 个；`sheets/counting-tense-matrix`
+    与 `chip-and-tool-counts` 的源码随 API 改写为调用生产路径，两者输出均逐字节
+    不变（`chip-and-tool-counts` 只有 `tool-count n=1` 一行因 B 组差异而变）。
+  - `tests/helpers/tui_snapshot/scenarios/tools.py` 新增 `_ok_ctx` 辅助：计数
+    场景大多只需要「参数 + 结果文本」，避免每处重复三个关键字实参。
+- 验证：`uv run pytest tests/tui` → 759 passed, 3 skipped；`uv run pytest` →
+  2647 passed, 3 skipped（collected 2633 → 2650：+14 计数测试 +3 结构守卫）；
+  `uv run ruff check .` → All checks passed；`uv run ruff format --check .` →
+  589 files already formatted。快照对账见「快照结果」。复审修补后全部重跑，
+  数字即上述值。
+- 边界检查：`git status` 仅 `austere/tui/` 14 个源文件 + 新增 `messages/` 包、
+  12 个测试/设施文件 + 1 个新增测试文件与两份文档（本台账、
+  `v2_current_structure.md`）；`austere/core`、`austere/app`、`austere/api`
+  零改动（`git status` 对三个目录确认为空）。打包无需改动：`setup.py` 的
+  `austere/tui/**/*.py` glob 自动收新子包，`__init__.py` 按既有规则保持纯
+  Python。/tmp 下的快照产物已删除，仓库内无产物、无临时脚本、无调试文件。
+- 已处理问题：
+  - 计划期把复数写法数错了。台账原记 3 套，实测 5 套——多出 if/else 双串与
+    「恒复数」一整族。恒复数是最容易漏的一类：它没有任何"复数逻辑"的形状，
+    就是一个普通字面量，grep 复数写法的正则永远抓不到它。找齐靠的是 AST 扫
+    全部 f-string 再按「插值 + 空格 + 英文名词」筛，这个判据后来直接变成了
+    守卫 ③。
+  - JSON 喂入的计数会绕过单数分支。`text_count` 等工具的结果是外部 JSON，
+    `data.get("characters", 0)` 可能是 `"7"` 这样的数字字符串，而 `"1" == 1`
+    在 Python 里是假——不归一的话 `1 chars` 会从这一侧原封不动漏回来。
+    `count_phrase` 因此带一个 `_as_count`：int 直用，纯数字字符串转 int，
+    其余（`None`、非数字串）原样渲染并按 `other` 走，与本阶段之前逐字一致。
+  - `web_fetch` 的 `Extracted-Characters` 一度写成 `int(characters)`。它是从
+    响应头文本里 split 出来的，非数字时 `int()` 会抛，把整块渲染炸掉——今天
+    的行为是原样打印。改回交给 `_as_count` 容错。
+  - 守卫 ② 第一次运行就抓到一处真陈旧：`blocks/result.py` 的
+    `result_block` docstring 仍以 `… N more line(s)` 举例。docstring 里的旧
+    形态不是无害的——下一个人照着抄就复活了一套写法，所以守卫不给 docstring
+    开口子。
+  - `plural-forms-matrix` 初版按 0/1/2/5 四档打印，`background task` 与
+    `exploration` 两行超过 100 列被折行，diff 会跨行错位。收为 0/1/2 三档
+    （英语 one/other 两栏，三档已穷尽分支），并在场景注释里写明：接入带
+    `few`/`many` 的语言时要按该 locale 的临界值补计数，否则新栏进不了快照。
+  - 复审修补（提交前，用户代码复审）四条，均先复现再修：
+    - 本记录「遗留风险」原写「目前全仓的 noun 实参都是字面量」——**不成立**，
+      本阶段自己就引入了三处变量实参（状态栏 chip 的分组名、两处
+      `read_only_tally_noun_key(label)`），它们全在守卫 ① 的静态收集之外，而
+      `_READ_ONLY_TALLY` 里的名词键也没有任何断言管它们在不在目录里。今天七个
+      键碰巧都在表内所以无可见错误，但照这条记录去判断「加一个 chip 分组或一个
+      只读工具是否安全」会判错。选了「加断言」而不是只改措辞：
+      `test_layout_counting.py` 新增两条——源表 `_READ_ONLY_TALLY` + `_GIT_TALLY`
+      的名词/动作键对 `en.PLURALS`/`en.TENSES` 穷尽（真推导），chip 那条是手抄
+      镜像并在注释里说明为什么只能手抄。风险条目按事实重写。
+    - 新增快照场景的注释描述的是**改动前**的输出（`… 1 more line(s)`、
+      `1 results`、「内联 `{'es' if}` 写法」等）。这些场景是在基线 A 上写的，
+      合入后注释与实际渲染相反——而快照场景的注释正是下一个人判断「这一屏该
+      长什么样」的依据，留着旧形态等于把被消灭的写法写进说明。7 处按现状改写。
+    - 同族：`sheets/chip-and-tool-counts` 仍在本地手写 `f"{count} {key}s"` 并
+      自称是「adapter 内联规则的对照」，但 adapter 已改走 `count_phrase`——手抄
+      的对照不会跟着生产路径变，读起来却像在跟踪它。改为直接调
+      `count_phrase`，四行 chip 输出逐字节不变（stash 出改动前源码重跑对账确认），
+      表重新跟踪生产路径；`N tools 段现状：没有单数形式` 那句已过期，一并改写。
+    - `count_phrase(grouped=True)` 对签名允许的 `str` 会抛 `ValueError: Cannot
+      specify ',' with 's'`。签名写 `int | str` 且 `_as_count` 就是为外部 JSON
+      的数字字符串而存在，`f"{count:,}"` 却只吃 int——当前唯一的 grouped 调用点
+      有 `isinstance(total, int)` 守卫所以不可达，但第二个 grouped 调用点（同样
+      来自 provider JSON）会炸掉整块渲染。改为只在 `_as_count` 读得出数时施加
+      分隔，读不出数的东西本来也没有千位可分。
+    - `messages/__init__.py` 对 locale 模块的健壮性不一致：`plural_category` 有
+      `getattr` 兜底，`PLURALS`/`TENSES` 是直接属性访问。一份只提供部分表的
+      locale 模块（**翻译进行到一半的常态形状**，也正是伪 locale 演示的形状）
+      会在渲染期 `AttributeError`——而回退路径存在的理由就是这种形状。三者统一
+      走 `getattr(..., {})` 并回退默认 locale，契约写进 `_LOCALES` 的注释，
+      另加一条「只翻了一半的 locale 不崩」的测试。
+- 偏差：与批准计划有三处出入。① 计划的 `sheets` 新表叫
+  `count-phrase-matrix` 且要在基线 A 就位，实施中拆成两个——基线 A 只放
+  `omitted-note-counts`（只喂默认名词，源码不随 API 变，所以它的差异一定是
+  行为差异），全词形矩阵作为改动后新增的 `plural-forms-matrix` 单独出现
+  （`Only in B`，无基线对照，不掺进逐条对账）。这比原方案更干净：原方案里
+  同一个文件的 diff 会混着源码改动与行为改动。② 计划说渲染级新场景约 8 个，
+  实际 12 个（`web_search` 与 `regex_match` 各把三种写法放进同一屏，
+  `date_math`、`explore` 成本条另开）。③ 计划的 meta-test 落点写的是「三条
+  断言」，实际结构守卫三条 + `test_layout_counting.py` 11 条；后者是行为测试
+  不是结构守卫，独立成文件。三处都不改变阶段类别与验收结论。
+- 遗留风险：
+  - **守卫 ③ 的词汇表是「已登记的名词」**，所以一个全新的、不在
+    `en.PLURALS` 里的名词（比如将来某个工具写 `f"{n} widgets"`）不会被拦。
+    守卫 ① 只覆盖走了格式化器的那一侧。两条合起来的实际保证是「不会退回旧
+    写法」，不是「不会出现新写法」——后者仍靠评审。
+  - **`_plural_form` 缺键时原样返回 key**，运行期不报错。这是有意的（渲染
+    层不该因为一个词条而崩），代价是缺键的那一处会永远单形态而不报错。守卫 ①
+    只静态收**字面量** noun，全仓有三处是变量实参：状态栏 chip
+    （`adapter._bottom_toolbar` 传分组名）与两处 read-only tally
+    （`adapter`/`events` 传 `read_only_tally_noun_key(label)`）。这三条路径改由
+    `tests/tui/test_layout_counting.py` 的两条源表断言补上：
+    `_READ_ONLY_TALLY` + `_GIT_TALLY` 的名词/动作键分别对 `en.PLURALS` /
+    `en.TENSES` 穷尽（真推导，加一个只读工具忘补词条即红）；chip 那条是**手抄
+    镜像**（分组名在 adapter 里是五处内联字面量，没有可迭代的源表），加分组时
+    要手动同步——去掉这份手抄要先把分组名提成 adapter 的一张表，属于 9D 拆
+    `live/` 时的活。仍然没有守卫的是「变量 noun 来自这两张表之外的新来源」。
+  - **D11 已被部分预定**。见决策表 D11 行：9C 若要改 JSON/gettext，词形数据
+    也得跟着搬。
+  - **`plural_category` 住在 locale 模块里**，形式上违反「目录存值、代码存
+    规则」的字面表述。这是有意的：一个名词在 n=2 时用哪一栏是语言语法而非
+    排版取舍，gettext 的 `Plural-Forms:` 头同样把它交给翻译者。已写进
+    `messages/en.py` 的模块 docstring，阶段 12 修订层级表时应把这条一并写进
+    正文的分工描述。
+  - **千位分隔恒用 `,`**。按 locale 变化的数字分隔符明确在本次 i18n 范围之外
+    （见「i18n 的范围边界」），但这意味着 `messages` 里已经有一处
+    locale-sensitive 而不随 locale 变的输出。将来接入第二种语言时，
+    `count_phrase(grouped=True)` 是第一个要回访的点。
+- 下一阶段：按对调后的顺序是阶段 9D（有状态层物理分解，纯重构，快照零差异）。
+  它的两个直接输入已就位：阶段 9 的 `EventStreamState` 与 `tui/replay.py`。
+  开始前要先定三件事：① 三个包（`stream/`、`live/`、`controls/`）是分三个
+  commit 还是三个子阶段；② `adapter.py` 渲染职责下沉需要的视图结构体长什么样
+  （现有行构建方法直接读 `self`，这是台账早就登记的难点）；③ 测试是否跟随
+  镜像目录——按 `doc/test_suite_migration.md` 裁量，若移动测试文件必须记
+  node ID 守恒。另需知道：阶段 9 遗留的「20 余个仅测试消费的私有符号」
+  import 路径会在 9D 集中失效（`_tool_tail_rows` 一个就有 13 处）。9C 的前置
+  裁决 D5、D12、D13 仍未裁决，且它现在排在 9D 之后。
 
 ### 阶段记录模板
 

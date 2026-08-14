@@ -16,7 +16,7 @@ from rich.console import RenderableType
 from rich.text import Text
 
 from austere.tui.blocks import block, result_block
-from austere.tui.layout import LABEL_SEP, display_tool_name, key_value_lines
+from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, key_value_lines
 
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
@@ -231,7 +231,7 @@ def tool_head(name: str, extra: str = "") -> Text:
 def preview_value(value: Any) -> str:
     if isinstance(value, str):
         if "\n" in value or len(value) > 120:
-            return f"<{len(value)} chars>"
+            return f"<{count_phrase(len(value), 'char')}>"
         return value
     if isinstance(value, (int, float, bool)) or value is None:
         return repr(value)

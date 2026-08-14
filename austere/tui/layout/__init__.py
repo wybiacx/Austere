@@ -3,17 +3,19 @@
 所有 events / tool renderer 通过这里取布局原语，禁止在调用方手画 `╭─` `▎` 等。
 包门面只做再导出（不变量 14），且只导出公开 API——需要内部符号（数据表等）的
 测试从属主模块直接 import（阶段 9 私有名提升）。`text.py` 持截断、分隔符与词
-轮换的单一实现（阶段 3A / 9）；其大小写槽位留空——T5 未被本阶段认领，去向见
-台账 T5 行注。
+轮换的单一实现（阶段 3A / 9），`counting.py` 持计数短语与时长的单一实现
+（阶段 3B / 9B）——复数与时态的词形不在这里，它们是 `austere/tui/messages` 的
+数据；其大小写槽位留空——T5 未被本阶段认领，去向见台账 T5 行注。
 """
 
 from austere.tui.layout.counting import (
     READ_BATCH_RECENT_OPS,
+    count_phrase,
     format_duration,
     format_turn_duration,
     omitted_earlier_note,
     omitted_more_note,
-    read_only_tally_noun,
+    read_only_tally_noun_key,
     read_only_tally_verb,
 )
 from austere.tui.layout.naming import (
@@ -44,6 +46,7 @@ __all__ = [
     "branch_body_options",
     "branch_ruled",
     "compact",
+    "count_phrase",
     "display_tool_name",
     "format_duration",
     "format_turn_duration",
@@ -53,7 +56,7 @@ __all__ = [
     "left_ruled",
     "omitted_earlier_note",
     "omitted_more_note",
-    "read_only_tally_noun",
+    "read_only_tally_noun_key",
     "read_only_tally_verb",
     "rotate_word",
     "section_rule",

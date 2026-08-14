@@ -79,7 +79,7 @@ def test_write_file_completed_without_approval_caps_content(recording_console):
     assert "row 0" in out
     assert "row 9" in out
     assert "row 10" not in out
-    assert "50 more line(s)" in out
+    assert "50 more lines" in out
 
 
 def test_exit_plan_mode_completed_suppresses_plan_after_approval(recording_console):

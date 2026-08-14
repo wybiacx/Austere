@@ -17,7 +17,7 @@ from austere.core.tools.implementations.subagent import (
     TASK_BRIEF_LIMIT,
 )
 from austere.tui.blocks import ClampedOutput, ClampedRenderable, branch_row
-from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, format_turn_duration
+from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, count_phrase, format_turn_duration
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, tool_head
 from austere.tui.tools.registry import get_renderer, register
@@ -258,7 +258,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
     sep = LABEL_SEP
     head = tool_head("explore")
     head.append(sep, style="muted")
-    head.append(f"{len(contexts)} explorations", style="muted")
+    head.append(count_phrase(len(contexts), "exploration"), style="muted")
     head.append(sep, style="muted")
     head.append("background", style="muted")
     rows: list[RenderableType] = [head]
@@ -324,15 +324,15 @@ def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = No
         parts.append(model)
     steps = meta.get("steps")
     if isinstance(steps, int) and steps > 0:
-        parts.append(f"{steps} steps")
+        parts.append(count_phrase(steps, "step"))
     tool_calls = meta.get("tool_calls")
     if isinstance(tool_calls, int) and tool_calls > 0:
-        parts.append(f"{tool_calls} tools")
+        parts.append(count_phrase(tool_calls, "tool"))
     usage = meta.get("usage")
     if isinstance(usage, dict):
         total = usage.get("total_tokens")
         if isinstance(total, int) and total > 0:
-            parts.append(f"{total:,} tokens")
+            parts.append(count_phrase(total, "token", grouped=True))
         rate = usage.get("cache_hit_rate")
         if isinstance(rate, (int, float)):
             parts.append(f"cache {rate:.0%}")

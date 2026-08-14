@@ -72,8 +72,8 @@ def test_streamed_completion_commits_the_output_head_not_the_streamed_tail(recor
     out = recording_console.export_text()
     assert "line 0" in out
     assert "line 19" not in out
-    assert "16 more line(s)" in out
-    assert out.index("line 3") < out.index("16 more line(s)")
+    assert "16 more lines" in out
+    assert out.index("line 3") < out.index("16 more lines")
     # Still ONE merged block, and the window did not leak.
     assert out.count("Bash") == 1
     assert "Bash · output" not in out
@@ -94,7 +94,7 @@ def test_streamed_completion_of_a_failure_commits_the_diagnosis(recording_consol
     assert "Bash · error · exit 1" in out
     assert "RuntimeError: teardown exploded" in out
     assert "=== test session starts ===" not in out
-    assert out.index("21 earlier line(s) omitted") < out.index("RuntimeError")
+    assert out.index("21 earlier lines omitted") < out.index("RuntimeError")
 
 
 def test_streamed_completion_clamps_a_single_long_line_to_the_visual_budget(recording_console):

@@ -126,7 +126,7 @@ def test_explore_long_answer_is_capped_with_a_footer(recording_console):
     out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text=answer)))
     assert "- finding 0" in out
     assert "- finding 29" not in out
-    assert "more line(s)" in out
+    assert "more lines" in out
 
 
 def test_explore_answer_renders_as_markdown(recording_console):
@@ -150,7 +150,7 @@ def test_explore_cap_counts_wrapped_lines_not_source_lines():
     branch = next(index for index, line in enumerate(lines) if GLYPHS["sub_item"] in line)
     # The conclusion body: the capped lines plus the one footer, nothing more.
     assert len(lines) - branch == _EXPLORE_RESULT_PREVIEW_LINES + 1
-    assert "more line(s)" in out
+    assert "more lines" in out
 
 
 def test_explore_cap_survives_an_unclosed_code_fence(recording_console):
@@ -160,7 +160,7 @@ def test_explore_cap_survives_an_unclosed_code_fence(recording_console):
     out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text=answer)))
     assert "intro line" in out
     assert "line_0 = 0" in out
-    assert "more line(s)" in out
+    assert "more lines" in out
 
 
 def test_explore_result_without_metadata_stays_plain(recording_console):

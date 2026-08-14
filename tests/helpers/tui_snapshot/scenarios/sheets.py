@@ -2,7 +2,8 @@
 
 这些「表」让阶段 3（文本原语收敛）与阶段 9B（计数/时态统一）的差异一眼可读：
 矩阵逐行列出输入 → 输出，收敛后 diff 直接显示哪个分支的输出变了。矩阵由源表
-（`_READ_ONLY_TALLY_TENSE` 等）迭代生成，源表加词条时快照自动扩行。
+（`_READ_ONLY_TALLY`、`messages.en.PLURALS` 等）迭代生成，源表加词条时快照自动
+扩行。
 """
 
 from __future__ import annotations
@@ -16,14 +17,18 @@ from austere.tui.console import get_console
 from austere.tui.events import _background_clause, _shorten_display_path
 from austere.tui.layout import (
     compact,
+    count_phrase,
     display_tool_name,
     format_duration,
     format_turn_duration,
-    read_only_tally_noun,
+    omitted_earlier_note,
+    omitted_more_note,
+    read_only_tally_noun_key,
     read_only_tally_verb,
     truncate,
 )
-from austere.tui.layout.counting import _READ_ONLY_TALLY_TENSE
+from austere.tui.layout.counting import _READ_ONLY_TALLY
+from austere.tui.messages import en
 from austere.tui.screens.notices import _wake_status_text
 from tests.helpers.tui_snapshot.registry import scenario
 
@@ -34,12 +39,29 @@ def _line(text: str) -> None:
 
 @scenario("counting-tense-matrix", "sheets", covers=("sheet:counting",))
 def _counting_tense_matrix():
-    labels = [*_READ_ONLY_TALLY_TENSE, "GitLog", "GitDiff", "SomeMcpTool"]
+    labels = [*_READ_ONLY_TALLY, "GitLog", "GitDiff", "SomeMcpTool"]
     for label in labels:
         for past in (False, True):
             for count in (1, 3):
-                phrase = f"{read_only_tally_verb(label, past=past)} {count}{read_only_tally_noun(label, count)}"
+                verb = read_only_tally_verb(label, past=past)
+                phrase = f"{verb} {count_phrase(count, read_only_tally_noun_key(label))}"
                 _line(f"{label:<12} past={int(past)} n={count} -> {phrase}")
+
+
+@scenario("plural-forms-matrix", "sheets", covers=("sheet:counting",))
+def _plural_forms_matrix():
+    # 词形表的全条目 × 计数分支。阶段 9B 新增，基线 A 里没有对照物——它是本阶段
+    # 建立的那个「唯一计数写法」的证据面，往后加名词时自动扩行。
+    #
+    # 英语只有 one/other 两栏，0/1/2 就穷尽了分支；接入带 few/many 的语言时这里
+    # 要按该 locale 的临界值补计数，否则新栏进不了快照。行宽也是有意控制的——
+    # 一行一个词条不换行，diff 才逐词条可读。
+    for key in sorted(en.PLURALS):
+        row = " | ".join(count_phrase(count, key) for count in (0, 1, 2))
+        _line(f"{key:<16} -> {row}")
+    _line(f"grouped          -> {count_phrase(15234, 'token', grouped=True)}")
+    _line(f"no noun          -> {count_phrase(3)}")
+    _line(f"unknown key      -> {count_phrase(2, 'widget')}")
 
 
 @scenario("background-clause", "sheets", covers=("sheet:counting",))
@@ -51,13 +73,24 @@ def _background_clause_sheet():
 
 @scenario("chip-and-tool-counts", "sheets", covers=("sheet:counting",))
 def _chip_and_tool_counts():
-    # 状态栏 chip 的单复数写法（adapter._bottom_toolbar 内联规则的对照）。
+    # 状态栏 chip 的单复数分支。走 `count_phrase` 与 `adapter._bottom_toolbar`
+    # 同一条路径（9B 之前它在 adapter 里是内联的 `if count == 1`，本表当时手抄
+    # 了一份对照）——手抄的对照不会跟着生产路径变，读起来却像在跟踪它。
     for count, key in ((1, "shell"), (2, "shell"), (1, "subagent"), (3, "subagent")):
-        chip = f"{count} {key}" if count == 1 else f"{count} {key}s"
-        _line(f"chip  n={count} {key:<9} -> {chip}")
-    # `N tools` 段现状：没有单数形式（1 tools）。
+        _line(f"chip  n={count} {key:<9} -> {count_phrase(count, key)}")
+    # live 区的 `N tools` 段：0 不出段，1 与 2 各占一栏。
     for count in (0, 1, 2):
         _line(f"tool-count n={count} -> {_tool_count_segments(count) or ['(empty)']}")
+
+
+@scenario("omitted-note-counts", "sheets", covers=("sheet:counting",))
+def _omitted_note_counts():
+    # 两族省略脚注在 0/1/2/5 上的全分支。只喂默认名词——其余名词（diff line /
+    # match / result）由渲染级场景覆盖，这样本表的源码不随格式化器签名变化，
+    # 表里出现的差异一定是行为差异。
+    for count in (0, 1, 2, 5):
+        _line(f"more   n={count} -> {omitted_more_note(count)}")
+        _line(f"earlier n={count} -> {omitted_earlier_note(count)}")
 
 
 @scenario("duration-formats", "sheets", covers=("sheet:duration",))
