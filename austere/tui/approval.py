@@ -254,7 +254,7 @@ async def _request_exit_plan_approval_choice(
             return choice, ""
         try:
             hint = LABEL_SEP.join(
-                messages.text(f"approval.feedback.hint.{name}") for name in ("newline", "submit", "back")
+                messages.hint(f"approval.feedback.hint.{name}") for name in ("newline", "submit", "back")
             )
             feedback = (await ui.read_prompt(f"{messages.text('approval.feedback.prompt')} ", hint=hint)).strip()
         except (EOFError, KeyboardInterrupt):
@@ -422,7 +422,9 @@ def _menu_row(name: str) -> str:
     """选单一行：`<label> · <hint>`。两半各是一条目录条目——同一行里它们各带
     各的样式，合成一条带占位符的整句就没地方安放样式了。"""
     label = messages.text(f"approval.menu.{name}.label")
-    hint = messages.text(f"approval.menu.{name}.hint")
+    # hint 走 `messages.hint`：plan 的 revise 一条提到 Ctrl+J，键位名只有
+    # `keys.py` 一个来源（D22）。其余条目没有键位占位符，注入对它们是空操作。
+    hint = messages.hint(f"approval.menu.{name}.hint")
     return f"{label}{LABEL_SEP}{hint}"
 
 

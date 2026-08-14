@@ -17,6 +17,7 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 
 from austere.tui import messages
 from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.keys import KEY_ALTERNATIVE_SEP, digit_range, key
 from austere.tui.layout import LABEL_SEP
 from austere.tui.theme import GLYPHS
 
@@ -102,36 +103,43 @@ def build_select_app(
         if show_hint:
             fragments.append(("", "\n"))
             digit_count = min(len(visible_choices), 9)
-            confirm_keys = f"1-{digit_count} / Enter" if digit_count > 1 else "Enter"
-            parts = [messages.text("controls.select.hint.confirm", keys=confirm_keys)]
+            enter = key("enter")
+            # 数字范围的写法与「任选其一」的连接符都取自 `keys.py`：这一行与
+            # /help 键位节写的是同一套排版，不能各拼各的。
+            confirm_keys = f"{digit_range(digit_count)}{KEY_ALTERNATIVE_SEP}{enter}" if digit_count > 1 else enter
+            parts = [messages.hint("controls.select.hint.confirm", keys=confirm_keys)]
             if effective_page_size is not None:
-                parts.append(messages.text("controls.select.hint.page", current=_page_index() + 1, total=_page_count()))
+                parts.append(messages.hint("controls.select.hint.page", current=_page_index() + 1, total=_page_count()))
             if on_cycle_approval_mode is not None:
-                parts.append(messages.text("controls.select.hint.mode"))
+                parts.append(messages.hint("controls.select.hint.mode"))
             hint = cancel_hint or messages.text("controls.select.cancel")
-            parts.append(messages.text("controls.select.hint.cancel", hint=hint))
+            parts.append(messages.hint("controls.select.hint.cancel", hint=hint))
             fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
         return fragments
 
     control = FormattedTextControl(get_fragments, focusable=True)
 
+    # 共享导航约定（阶段 10，I1/D7）：hjkl 与方向键等价，越界一律钳位。
+    # 钳位而不是环绕，是因为这个菜单的首尾常常是「批准」与「取消」——一次
+    # 越界的 ↑ 环绕过去就是最危险的相邻。
     @kb.add("up")
     @kb.add("k")
     def _up(event):
         nonlocal selected
-        start, end = _visible_range()
-        selected = end - 1 if selected <= start else selected - 1
+        start, _end = _visible_range()
+        selected = max(start, selected - 1)
         event.app.invalidate()
 
     @kb.add("down")
     @kb.add("j")
     def _down(event):
         nonlocal selected
-        start, end = _visible_range()
-        selected = start if selected >= end - 1 else selected + 1
+        _start, end = _visible_range()
+        selected = min(end - 1, selected + 1)
         event.app.invalidate()
 
     @kb.add("left")
+    @kb.add("h")
     def _previous_page(event):
         nonlocal selected
         if effective_page_size is None or _page_index() == 0:
@@ -141,6 +149,7 @@ def build_select_app(
         event.app.invalidate()
 
     @kb.add("right")
+    @kb.add("l")
     def _next_page(event):
         nonlocal selected
         if effective_page_size is None or _page_index() >= _page_count() - 1:

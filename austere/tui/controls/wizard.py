@@ -123,8 +123,11 @@ async def run_question_wizard_fallback(
 
 
 def _hint(names: tuple[str, ...]) -> str:
-    """底部键位图例：每个片段一条目录条目，`LABEL_SEP` 是排版原语不进目录。"""
-    return LABEL_SEP.join(messages.text(f"controls.wizard.hint.{name}") for name in names)
+    """底部键位图例：每个片段一条目录条目，`LABEL_SEP` 是排版原语不进目录。
+
+    走 `messages.hint` 而不是 `text`——键位名住在 `keys.py`，条目里只有占位符。
+    """
+    return LABEL_SEP.join(messages.hint(f"controls.wizard.hint.{name}") for name in names)
 
 
 def build_question_wizard_app(
@@ -196,7 +199,9 @@ def build_question_wizard_app(
         return result
 
     def goto(qi: int) -> None:
-        st["q"] = qi % (total + 1)  # wrap across questions + the submit step
+        # 钳位而不是环绕（D7）：题目与提交步是有序的一条流水线，从第一题左键
+        # 直接落到「提交」会把「回去改上一题」变成「跳到交卷」。
+        st["q"] = max(0, min(total, qi))
         st["warn"] = False
 
     def try_submit(event) -> None:
@@ -318,7 +323,7 @@ def build_question_wizard_app(
                 gap = first_unanswered()
                 frags.append(("[SetCursorPosition]", ""))
                 unanswered = messages.text("controls.wizard.unanswered", index=gap + 1)
-                goto = messages.text("controls.wizard.goto_gap")
+                goto = messages.hint("controls.wizard.goto_gap")
                 frags.append(("class:wizard.active", f"  {unanswered}{LABEL_SEP}{goto}"))
                 return frags
             frags.append(("class:wizard.hint", "  " + _hint(("submit", "back", "cancel"))))
@@ -397,13 +402,14 @@ def build_question_wizard_app(
     is_editing = Condition(lambda: st["editing"])
     kb = KeyBindings()
 
+    # 共享导航约定（阶段 10，I1/D7）：hjkl 与方向键等价，越界一律钳位。
     @kb.add("up", filter=not_editing)
     @kb.add("k", filter=not_editing)
     def _up(event):
         qi = st["q"]
         if qi == submit_step:
             return
-        cursors[qi] = (cursors[qi] - 1) % row_count(qi)
+        cursors[qi] = max(0, cursors[qi] - 1)
         event.app.invalidate()
 
     @kb.add("down", filter=not_editing)
@@ -412,7 +418,7 @@ def build_question_wizard_app(
         qi = st["q"]
         if qi == submit_step:
             return
-        cursors[qi] = (cursors[qi] + 1) % row_count(qi)
+        cursors[qi] = min(row_count(qi) - 1, cursors[qi] + 1)
         event.app.invalidate()
 
     @kb.add("left", filter=not_editing)
@@ -448,12 +454,25 @@ def build_question_wizard_app(
         event.app.invalidate()
 
     @kb.add("enter", filter=not_editing)
-    @kb.add(" ", filter=not_editing)
     def _confirm(event):
         if st["q"] == submit_step:
             try_submit(event)
         else:
             _activate(event, st["q"])
+
+    @kb.add(" ", filter=not_editing)
+    def _toggle(event):
+        # 共享 Space 约定（阶段 10，I1）：只在多选题的选项行切换勾选。单选题、
+        # 自定义输入行、「下一题」行与提交步都不给它动作——空格是滚屏的肌肉
+        # 记忆键，在那些位置上等同 Enter 会把一次误触变成一次提交。
+        qi = st["q"]
+        if qi == submit_step or not questions[qi]["multiple"]:
+            return
+        cur = cursors[qi]
+        if cur >= len(questions[qi]["options"]):
+            return
+        checkeds[qi] ^= {questions[qi]["options"][cur][0]}
+        event.app.invalidate()
 
     for digit in range(1, 10):
 

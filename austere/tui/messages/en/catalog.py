@@ -9,8 +9,9 @@
 字形（`GLYPHS`）是排版原语不进条目；同一行内 style 不同的相邻片段各自成条，
 否则样式无处安放。
 
-不进本目录的东西同样是裁决：工具显示名（D13，留 `layout/naming.py`）、样式
-token 与字形值、slash 命令名 / 工具名 / 事件 kind / `austere://` scheme、
+不进本目录的东西同样是裁决：工具显示名（D13，留 `layout/naming.py`）、键位名
+（D22，留 `keys.py`；提示条目以 `{esc}` 这类占位符引用它，由 `messages.hint()`
+注入）、样式 token 与字形值、slash 命令名 / 工具名 / 事件 kind / `austere://` scheme、
 `key=value` 元数据的字段名、计数短语的名词键与时态键（9B 已入 `wordforms.py`）、
 时长单位这类数字格式符号、正则 / 子进程实参 / 外部脚本载荷、以及 `raise` 的
 异常消息（面向开发者，不进渲染路径）。
@@ -37,8 +38,8 @@ MESSAGES: dict[str, str] = {
     # label 与 hint 各自成条，因为它们在同一行里各带各的样式。
     "approval.feedback.empty": "empty feedback — returning to the menu",
     "approval.feedback.hint.back": "empty to go back",
-    "approval.feedback.hint.newline": "Ctrl+J newline",
-    "approval.feedback.hint.submit": "Enter submit",
+    "approval.feedback.hint.newline": "{ctrl_j} newline",
+    "approval.feedback.hint.submit": "{enter} submit",
     "approval.feedback.prompt": "feedback",
     "approval.menu.accept.hint": "run once",
     "approval.menu.accept.label": "accept",
@@ -52,7 +53,7 @@ MESSAGES: dict[str, str] = {
     "approval.menu.plan.auto_edits.label": "approve + auto edits",
     "approval.menu.plan.cancel.hint": "stay in plan mode",
     "approval.menu.plan.cancel.label": "return to user",
-    "approval.menu.plan.revise.hint": "give feedback (multi-line: Ctrl+J)",
+    "approval.menu.plan.revise.hint": "give feedback (multi-line: {ctrl_j})",
     "approval.menu.plan.revise.label": "revise",
     "approval.menu.remember.hint": "allow `{pattern} {ellipsis}` without asking",
     "approval.menu.remember.label": "remember",
@@ -72,16 +73,16 @@ MESSAGES: dict[str, str] = {
     # ── controls / 输入框 ──────────────────────────────────────────────
     "controls.input.clipboard_empty": "clipboard has no image, file, or text",
     "controls.input.clipboard_too_large": "clipboard image exceeds maximum size of {limit}",
-    "controls.input.exit_confirm": "press Ctrl+C again to exit",
+    "controls.input.exit_confirm": "press {ctrl_c} again to exit",
     "controls.input.paste_discarded": (
-        "clipboard paste discarded — input changed while reading; press Alt+V or Ctrl+V again"
+        "clipboard paste discarded — input changed while reading; press {alt_v} or {ctrl_v} again"
     ),
     # ── controls / 选单 ────────────────────────────────────────────────
     "controls.select.cancel": "cancel",
-    "controls.select.hint.cancel": "Esc {hint}",
+    "controls.select.hint.cancel": "{esc} {hint}",
     "controls.select.hint.confirm": "{keys} confirm",
-    "controls.select.hint.mode": "Shift+Tab mode",
-    "controls.select.hint.page": "←/→ page {current}/{total}",
+    "controls.select.hint.mode": "{shift_tab} mode",
+    "controls.select.hint.page": "{left_right} page {current}/{total}",
     # ── controls / 问答 wizard ─────────────────────────────────────────
     # **本批为中文**：D5 裁决 9C 是纯重构，现有中文条目逐字节先入默认目录，
     # 由阶段 11（外观变更）连同 T6 一并归位到 `zh-CN`、默认目录补英文。
@@ -91,18 +92,18 @@ MESSAGES: dict[str, str] = {
     "controls.wizard.custom_row.editing": "输入你的看法：",
     "controls.wizard.fallback.custom_prompt": "your view",
     "controls.wizard.fallback.prompt": "{index}/{total} {title} {labels} [{key}]输入你的看法",
-    "controls.wizard.goto_gap": "←→ 去补全",
-    "controls.wizard.hint.back": "←→ 返回修改",
-    "controls.wizard.hint.cancel": "Esc 取消",
-    "controls.wizard.hint.confirm_input": "Enter 确认输入",
-    "controls.wizard.hint.discard": "Esc 放弃",
-    "controls.wizard.hint.move": "←→ 移动",
+    "controls.wizard.goto_gap": "{left_right} 去补全",
+    "controls.wizard.hint.back": "{left_right} 返回修改",
+    "controls.wizard.hint.cancel": "{esc} 取消",
+    "controls.wizard.hint.confirm_input": "{enter} 确认输入",
+    "controls.wizard.hint.discard": "{esc} 放弃",
+    "controls.wizard.hint.move": "{left_right} 移动",
     "controls.wizard.hint.next": "next 下一题",
-    "controls.wizard.hint.options": "↑↓ 选项",
-    "controls.wizard.hint.pick_next": "Enter 选择并下一题",
-    "controls.wizard.hint.submit": "Enter 提交",
-    "controls.wizard.hint.switch": "←→ 切题",
-    "controls.wizard.hint.toggle": "Space/Enter 勾选",
+    "controls.wizard.hint.options": "{up_down} 选项",
+    "controls.wizard.hint.pick_next": "{enter} 选择并下一题",
+    "controls.wizard.hint.submit": "{enter} 提交",
+    "controls.wizard.hint.switch": "{left_right} 切题",
+    "controls.wizard.hint.toggle": "{space}/{enter} 勾选",
     "controls.wizard.multiple": "多选",
     "controls.wizard.next_row": "下一题 next",
     "controls.wizard.submit": "提交 submit",
@@ -125,25 +126,28 @@ MESSAGES: dict[str, str] = {
     "layout.omitted.earlier": "{ellipsis} {count} earlier {noun} omitted",
     "layout.omitted.more": "{ellipsis} {count} more {noun}",
     # ── live region：执行行、面板与状态栏 ──────────────────────────────
-    "live.exec.stop_hint": "Esc stop",
+    "live.exec.stop_hint": "{esc} stop",
     "live.more": "+{count} more",
-    "live.panel.keys.close": "esc close",
-    "live.panel.keys.kill": "x kill",
-    "live.panel.keys.select": "↑↓ select",
-    "live.panel.keys.switch": "←→ switch",
-    "live.panel.kill_hint": "press x again to kill",
+    "live.panel.keys.close": "{esc} close",
+    "live.panel.keys.kill": "{kill} kill",
+    "live.panel.keys.select": "{up_down} select",
+    "live.panel.keys.switch": "{left_right} switch",
+    "live.panel.kill_hint": "press {kill} again to kill",
     "live.status.plan": "plan",
-    # ── screens / banner + help ────────────────────────────────────────
-    # 横幅的常驻提示与 /help 的说明列。键列（`/exit, /quit`、`Alt+V / Ctrl+V`）
-    # 是命令与键位写法，不进目录。
-    "screens.banner.hint.approval": "shift+tab approval",
-    "screens.banner.hint.clear_input": "ctrl+l clears input",
+    # ── screens / banner + help 命令节 ─────────────────────────────────
+    # 横幅的常驻提示与 /help 命令节的说明列。命令写法（`/exit, /quit`）是标识
+    # 符，不进目录；键位名住在 `keys.py`，条目以 `{esc}` 这类具名占位符引用它
+    # （D22/D23），由 `messages.hint()` 注入。
+    "screens.banner.hint.approval": "{shift_tab} approval",
+    "screens.banner.hint.clear_input": "{ctrl_l} clears input",
     "screens.banner.hint.exit": "/exit to quit",
     "screens.banner.hint.help": "/help for commands",
-    "screens.banner.hint.newline": "ctrl+j newline",
-    "screens.banner.hint.retract": "esc retract",
-    "screens.banner.hint.stop": "esc/ctrl+c stop",
-    "screens.help.approval": "cycle approval mode: manual / auto edits / auto (shift+tab)",
+    "screens.banner.hint.newline": "{ctrl_j} newline",
+    "screens.banner.hint.paste": "{alt_v}{key_alt_sep}{ctrl_v} paste",
+    "screens.banner.hint.retract": "{esc} retract",
+    "screens.banner.hint.rollback": "{esc_esc} rollback",
+    "screens.banner.hint.stop": "{esc}{key_alt_sep}{ctrl_c} stop",
+    "screens.help.approval": "cycle approval mode: manual / auto edits / auto",
     "screens.help.attach": "attach an image to the next prompt",
     "screens.help.checkpoints": "list conversation rollback points",
     "screens.help.clear": "clear conversation",
@@ -151,7 +155,6 @@ MESSAGES: dict[str, str] = {
     "screens.help.delete_run": "delete a saved run snapshot",
     "screens.help.exit": "exit the repl",
     "screens.help.messages": "print history items",
-    "screens.help.paste": "paste the system clipboard (use Alt+V in Windows Terminal)",
     "screens.help.plan": "enter plan mode (persists across turns); bare /plan exits",
     "screens.help.prune_runs": "delete completed run snapshots",
     "screens.help.resume": "load a run; continue if executable",
@@ -162,10 +165,32 @@ MESSAGES: dict[str, str] = {
     "screens.help.stats": "run / step / token stats",
     "screens.help.summary": "print latest summary",
     "screens.help.tools": "list available tools",
+    # ── screens / help 键位节 ──────────────────────────────────────────
+    # D23：banner 保持精选一行，/help 列全每一个绑定。左列的键位写法由
+    # `keys.key_syntax()` 拼（标识符，不进目录），这里只有说明列。
+    "screens.help.key.approval": "cycle approval mode",
+    "screens.help.key.chips": "focus the background-task chips on the status row",
+    "screens.help.key.clear_input": "clear the input",
+    # 说明要按不变量 9 的口径写：数字是「跳到第 N 行并触发它」，面板是那条规则
+    # 的**例外**（没有行级主动作，只落到选中）。反过来写最危险——用户会以为在
+    # 审批菜单里按 2 只是移光标，实际是一次确认。
+    "screens.help.key.digits": "jump to the Nth row and take it (the task panel only moves the selection)",
+    "screens.help.key.eof": "exit the repl",
+    "screens.help.key.interrupt": "stop the turn; on an idle prompt clear the line, press again to exit",
+    "screens.help.key.newline": "insert a newline",
+    "screens.help.key.panel_kill": "task panel: kill the selected task (press twice)",
+    "screens.help.key.panel_select": "task panel: select a row",
+    "screens.help.key.panel_switch": "task panel: switch groups",
+    "screens.help.key.paste": "paste the system clipboard (use {alt_v} in Windows Terminal)",
+    "screens.help.key.rollback": "open /rollback",
+    "screens.help.key.send": "send the message; open the panel on a focused chip",
+    "screens.help.key.stop": "stop the turn, or retract a queued line",
+    "screens.help.key.vim": "aliases for the arrow keys in menus, the wizard and the task panel",
     # ── screens / 屏级标题 ─────────────────────────────────────────────
     "screens.title.approved_plan": "approved plan",
     "screens.title.help": "commands",
     "screens.title.history": "history",
+    "screens.title.keys": "keys",
     "screens.title.replay": "replay",
     "screens.title.runs": "runs",
     "screens.title.stats": "stats",
@@ -197,6 +222,9 @@ MESSAGES: dict[str, str] = {
     "screens.stats.timing.max": "max {value}",
     "screens.stats.timing.total": "total {value}",
     # ── screens / 空态与单行通知 ───────────────────────────────────────
+    # D6：/messages 与 /tools 按注册名显示（原始名就是工具身份，喂审批标题、
+    # 安全审查与审计记录的也是它），屏上加一行说明把这件事讲明白。
+    "screens.listing.raw_tool_names": "tool names on this screen are the registered names, not display labels",
     "screens.notice.error_prefix": "error",
     "screens.replay.tool_calls": "tool calls: {names}",
     "screens.runs.empty": "no saved runs.",

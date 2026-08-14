@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from types import ModuleType
 
+from austere.tui.keys import hint_tokens
 from austere.tui.messages import en
 
 DEFAULT_LOCALE = "en"
@@ -137,8 +138,23 @@ def text(key: str, /, *, locale: str | None = None, **params: object) -> str:
     return template.format_map(_LenientParams(params))
 
 
+def hint(key: str, /, *, locale: str | None = None, **params: object) -> str:
+    """键位提示条目：`keys.hint_tokens()` 自动注入，调用方只传自己的变量。
+
+    提示条目写成 `"{esc} {hint}"` 而不是 `"Esc {hint}"`，键位名才有唯一来源
+    （不变量 13）；自动注入是为了让二十来个渲染点不必逐个把整张键位表当实参
+    抄一遍。与目录既有的 `{ellipsis}` 注入是同一模式——token 值以具名占位符
+    进条目，条目本身仍然成句。
+
+    调用方的 `params` 压过键位名：同名时是调用方在说话，且键位表加一个名字
+    不该悄悄改变某个已有条目的填充结果。
+    """
+    return text(key, locale=locale, **{**hint_tokens(), **params})
+
+
 __all__ = [
     "DEFAULT_LOCALE",
+    "hint",
     "plural_category",
     "plural_forms",
     "resolve_locale",

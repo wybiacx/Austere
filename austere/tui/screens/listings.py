@@ -26,6 +26,7 @@ def print_messages(view: MessagesView) -> None:
     get_display().begin_screen()
     title = messages.text("screens.title.history")
     console.print(section_rule(f"{title}{LABEL_SEP}{count_phrase(len(view.items), 'item')}"))
+    _print_raw_tool_names_note(console)
 
     for item in view.items:
         prefix = Text(f"[{item.index}] ", style="muted")
@@ -85,6 +86,7 @@ def print_tools(view: ToolsView) -> None:
     get_display().begin_screen()
     title = messages.text("screens.title.tools")
     console.print(section_rule(f"{title}{LABEL_SEP}{len(view.tools)}"))
+    _print_raw_tool_names_note(console)
     for tool in view.tools:
         line = Text()
         line.append(tool.name, style="tool.name")
@@ -173,6 +175,17 @@ def print_stats(view: StatsView) -> None:
     console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     get_display().end_screen()
+
+
+def _print_raw_tool_names_note(console) -> None:
+    """D6：这两屏按注册名显示工具，屏上说一句。
+
+    只有 `/messages` 与 `/tools` 需要它——其余表面（transcript 块、审批标题、
+    回放条目）走 `display_tool_name` 的 curated 名。原始名留着是因为它就是
+    工具的身份：MCP 配置、模型看到的名字、审计记录里的名字都是它，curated
+    表只是终端显示层的转换（见 layout/naming.py）。
+    """
+    console.print(Text(messages.text("screens.listing.raw_tool_names"), style="muted"))
 
 
 def _field(name: str) -> str:

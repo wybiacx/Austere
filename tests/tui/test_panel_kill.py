@@ -316,3 +316,122 @@ async def test_request_kill_is_fire_and_forget():
     # No session (headless): a no-op, never a crash.
     frontend.session = None
     frontend._request_kill("shell", "abc")
+
+
+# ── 共享导航约定（doc/tui_unification.md 阶段 10，I1/D7） ─────────────────────
+
+
+def _feed(controller, key: str) -> None:
+    """把一次按键交给**真实的** `KeyProcessor` 裁决。
+
+    `_press` 用的 `_active` 按 keys 元组精确相等筛选，`<any>` 吞噬层根本不进
+    候选——那些用例只证明 handler 被调用时做对了事，证明不了它会被选中。这里
+    不自己复刻库的选择规则（排序 → filter → eager 独占 → 取最后一个）：复刻一
+    份就是第二处实现，库改规则时守卫会跟着一起判绿，正与
+    `test_tui_structure._normalized_key_sequence`「归一化借库自己的 API」的
+    纪律相反。范围是 app 级绑定——`<any>` 吞噬层与那些精确绑定都住在这里。
+    """
+    from prompt_toolkit.application.current import set_app
+    from prompt_toolkit.key_binding.key_processor import KeyPress, KeyProcessor
+
+    processor = KeyProcessor(controller._app.key_bindings)
+    with set_app(controller._app):
+        processor.feed(KeyPress(key))
+        processor.process_keys()
+
+
+@pytest.mark.asyncio
+async def test_panel_keys_outrank_the_any_swallow_layer():
+    # 面板的输入框是隐藏但仍持有焦点的，所以 `<any>` 层把一切按键吃掉。新绑的
+    # hjkl 与 1-9 靠「精确绑定排在 <any> 之后、处理器取最后一个匹配」活着——
+    # 那是库的实现细节，所以这里用真实处理器喂键、按可观察状态断言：给吞噬层
+    # 加 eager 或库改排序规则时会当场报红，而不是静默吞键。
+    # 异步：`x` 武装确认要挂 `call_later` 超时，需要运行中的事件循环。
+    controller = _panel_controller({"shell": ["s0", "s1", "s2"], "subagent": ["a0"]})
+    _open_panel(controller)
+
+    _feed(controller, "j")
+    assert _selection(controller) == 1
+    _feed(controller, "k")
+    assert _selection(controller) == 0
+    _feed(controller, "3")
+    assert _selection(controller) == 2
+    _feed(controller, "l")
+    assert controller.panel_state().expanded_chip == "subagent"
+    _feed(controller, "h")
+    assert controller.panel_state().expanded_chip == "shell"
+
+    _feed(controller, "3")
+    _feed(controller, "x")
+    assert _confirm(controller) == "s2"
+
+    # 普通字母仍归吞噬层：面板期间没有第二个「打字」出口，隐藏的 buffer 必须
+    # 保持空的（否则面板一关，用户就会看见自己「打」进去的那些导航键）。
+    _feed(controller, "z")
+    assert _selection(controller) == 2
+    assert controller._buffer.text == ""
+
+
+def test_panel_vim_keys_move_rows_and_switch_groups():
+    controller = _panel_controller({"shell": ["s0", "s1"], "subagent": ["a0"]})
+    _open_panel(controller)
+
+    _press(controller, "j")
+    assert _selection(controller) == 1
+    _press(controller, "k")
+    assert _selection(controller) == 0
+
+    _press(controller, "l")
+    assert controller.panel_state().expanded_chip == "subagent"
+    _press(controller, "h")
+    assert controller.panel_state().expanded_chip == "shell"
+
+
+def test_panel_digits_jump_straight_to_a_row():
+    controller = _panel_controller({"shell": ["s0", "s1", "s2"]})
+    _open_panel(controller)
+
+    _press(controller, "3")
+
+    assert _selection(controller) == 2
+    # 数字只落到选中：面板没有行级主动作（Enter 是面板级的关闭，kill 要 x×2），
+    # 所以一个数字键永远离「杀掉一个任务」有两次按键之远。
+    assert _confirm(controller) is None
+
+
+def test_panel_digits_past_the_last_row_are_ignored():
+    controller = _panel_controller({"shell": ["s0"]})
+    _open_panel(controller)
+
+    _press(controller, "5")
+
+    assert _selection(controller) == 0
+
+
+@pytest.mark.asyncio
+async def test_panel_digit_retracts_an_armed_kill_like_any_other_move():
+    # 已武装的确认是给「刚才那一行」的：数字跳行同 ↑↓ 一样把它收回。
+    # 异步：武装确认要挂一个 `call_later` 超时，需要运行中的事件循环。
+    controller = _panel_controller({"shell": ["s0", "s1"]})
+    _open_panel(controller)
+    _press(controller, "x")
+    assert _confirm(controller) == "s0"
+
+    _press(controller, "2")
+
+    assert _confirm(controller) is None
+    assert _selection(controller) == 1
+
+
+def test_panel_group_switch_clamps_at_both_ends():
+    # D7：面板的分组切换与状态栏芯片走同一份 chips 列表，两边都钳位，否则同
+    # 一次 ←/→ 在开面板前后表现不同。
+    controller = _panel_controller({"shell": ["s0"], "subagent": ["a0"]})
+    _open_panel(controller)
+
+    _press(controller, "left")  # already on the first group
+    assert controller.panel_state().expanded_chip == "shell"
+
+    _press(controller, "right")
+    _press(controller, "right")  # clamped on the last group
+    assert controller.panel_state().expanded_chip == "subagent"

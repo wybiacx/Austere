@@ -25,13 +25,17 @@ _PANEL_KEY_HINT_KEYS = ("select", "kill", "switch", "close")
 
 
 def _kill_confirm_hint() -> str:
-    return f"{LABEL_SEP}{messages.text('live.panel.kill_hint')}"
+    return f"{LABEL_SEP}{messages.hint('live.panel.kill_hint')}"
 
 
 def _panel_keys_hint() -> str:
     """状态栏尾部的面板键位图例。不做模块级常量：那会把 locale 固化在 import
-    期，D12 的来源接线一落地就失效。"""
-    return LABEL_SEP.join(messages.text(f"live.panel.keys.{name}") for name in _PANEL_KEY_HINT_KEYS)
+    期，D12 的来源接线一落地就失效。
+
+    只列方向键与 `x`——图例挤在 context 量表旁边，列的是最短路径而不是全部
+    绑定。共享导航约定的 hjkl 与 1-9 在 `/help` 的键位节里（D23）。
+    """
+    return LABEL_SEP.join(messages.hint(f"live.panel.keys.{name}") for name in _PANEL_KEY_HINT_KEYS)
 
 
 _TASK_PANEL_MAX_ROWS = 4

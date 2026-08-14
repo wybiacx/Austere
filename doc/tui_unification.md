@@ -49,7 +49,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | T2 | 截断有 5 份实现，3 份按 cell、2 份按字符；wizard 的自定义答案回显走字符版。（阶段 3A 核实更正：单行「截断+省略号」实为 6 份——另有 events 的 `clip` 闭包与 subagent 标签内联截断两处漏网；原清单中 prompt 的 `_clip_cells`+`_clamp_visual_lines` 经核实是「wrap 后钳制 + 无条件尾 `…`」的纵向省略标记，与 `blocks/clamp.py` 两份 Segment 级实现同归 S4 族由阶段 8 合一；另有 3 处无标记硬切（events `_unknown_call_identifier`、adapter `/resume` 摘要、`_preview_value`）不属本义，不动；见阶段 3A 记录） | `tool_renderers.py:1859` / `prompt.py:445,448,606` / `adapter.py:1686` / `renderer.py:546` |
 | T3 | 时长有 4 种格式：`1m 27s`、`1234ms`、`12.3s`、`1.2s`；同一次 bash 调用在 transcript 与 spinner 中格式不同 | `layout.py:171` / `tool_renderers.py:687` / `renderer.py:438` / `display.py:534` |
 | T4 | `GLYPHS["label_sep"]` 在 `prompt.py`、`input_app.py` 零使用，`adapter.py` 另有约 12 处字面量 `" · "`。（阶段 3A 核实更正：字面量渲染点合计约 42 处——adapter 23、prompt 5、events 6、listings 6、plan 1、banner 跨行拼接 1 组，原估偏低；见阶段 3A 记录） | `adapter.py:118,417,523,677,728,1444,1825,1995` 等 |
-| T5 | 大小写无统一约定：工具标签 PascalCase、section rule 与状态词小写、`DANGEROUS` 全大写（直接违反 `layout.py:280` 声明的规则）；首字母大写逻辑实现两遍。（阶段 3 计划期核实（2026-08-13）：本条未被任何阶段认领；用户裁决不纳入阶段 3，`layout/text.py` 的大小写槽位留空，建议由阶段 10 认领——I2 的提示排版（esc/Esc）同属大小写约定，两份不等价的首字母大写实现（`adapter._execution_row` 只改首字符 vs `events._choose_done_word` 的 `str.capitalize()` 连带小写化其余）随其收敛） | `adapter.py:1590,1998` / `events.py:983` / `layout.py:280` |
+| T5 | 大小写无统一约定：工具标签 PascalCase、section rule 与状态词小写、`DANGEROUS` 全大写（直接违反 `layout.py:280` 声明的规则）；首字母大写逻辑实现两遍。（阶段 3 计划期核实（2026-08-13）：本条未被任何阶段认领；用户裁决不纳入阶段 3，`layout/text.py` 的大小写槽位留空，建议由阶段 10 认领——I2 的提示排版（esc/Esc）同属大小写约定，两份不等价的首字母大写实现（`adapter._execution_row` 只改首字符 vs `events._choose_done_word` 的 `str.capitalize()` 连带小写化其余）随其收敛）（阶段 10 认领范围（2026-08-14 用户裁决）：**只认领键位名那一半**——`esc`/`Esc`、`shift+tab`/`Shift+Tab` 随 D22 收进 `keys.py` 单点。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签 PascalCase 三者不动，理由是它们跨审批面板 / 状态栏 / 工具标签三层，与本阶段的交互主题不同族，且需要一条「哪类文本用什么大小写」的新裁决。两份不等价的首字母大写实现在 9C 已消掉一份，剩 `live/animation._execution_row` 一份且 9C 已裁决保留（作用于异质 label 的通用排版规则，不是词条形态），本阶段不再回访） | `adapter.py:1590,1998` / `events.py:983` / `layout.py:280` |
 | T6 | 语言混杂：全站英文，仅 ask_user_question wizard 为中文/双语并使用全角标点；同一功能的 non-tty 降级路径中英混排后又转回英文 | `prompt.py:523,537,556,602,614` / `adapter.py:628,657,1834` / `tool_renderers.py:1398` |
 | T7 | `●` 一符两义：transcript 中表示"块头/状态"，wizard 中表示"当前第几题" | `theme.py:114` / `prompt.py:515` |
 | T8 | `_TASK_PANEL_GLYPHS` 声明了 live region 的 ASCII-only 规则并给出理由，但同一 region 的其余五处渲染全部输出 `●`/`⎿`/`›`。（阶段 7 核实更正：违规点实为 6 处 `●`/`⎿`/`›`（2×`›`、3×`⎿`、1×`●`），另有盲文 spinner 帧与 `…` 截断标记同在该区域；规则事实上唯一的遵守者就是面板自身；见阶段 7 记录） | `adapter.py:138-149` vs `:1322,1374,1385,1644,1670,1811` |
@@ -62,11 +62,12 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| I1 | 三个列表控件三套导航语义：vim 键（无/`jk`/`hjkl`）、数字快选（有/有/无）、越界（循环/循环/钳位）、`Space`（无绑定/确认勾选/吞掉） | `prompt.py:193,360` / `input_app.py:711` |
-| I2 | 提示文案排版三套：`esc` vs `Esc`、`←/→` vs `←→` vs `↑↓`、`shift+tab` vs `Shift+Tab` | `renderer.py:57` / `prompt.py:280,623` / `adapter.py:119` |
+| I1 | 三个列表控件三套导航语义：vim 键（无/`jk`/`hjkl`）、数字快选（有/有/无）、越界（循环/循环/钳位）、`Space`（无绑定/确认勾选/吞掉）。（阶段 10 核实更正：vim 一栏的顺序有误，实测为 `jk`（select）/ `hjkl`（wizard）/ 无（panel），与其余三轴的 select–wizard–panel 顺序一致；其余三轴与实测相符。另有**第四个同轴表面**未被本条列入：状态栏 chip 的 ←/→ 循环（`controls/input_keys._cycle_chip`），它与面板的分组切换读的是同一份 chips 列表，只钳一边会让同一次 ←/→ 在开面板前后表现不同，故一并纳入）（阶段 10 关闭：三个**无文本缓冲**的控件共享 `hjkl` + `1-9` + 钳位，`Space` 只在多选表切换勾选；chip 聚焦态输入框仍活着，字母与数字归输入框，只适用钳位一条） | `prompt.py:193,360` / `input_app.py:711` |
+| I2 | 提示文案排版三套：`esc` vs `Esc`、`←/→` vs `←→` vs `↑↓`、`shift+tab` vs `Shift+Tab`。（阶段 10 关闭：D22 统一为 Title case + 裸箭头对，键位名收进 `keys.py` 单点，目录里只剩占位符，由 `test_no_raw_key_spellings_in_the_catalog` 做棘轮） | `renderer.py:57` / `prompt.py:280,623` / `adapter.py:119` |
 | I3 | wizard 的自制文本编辑器缺 Home/End、词移动与剪贴板绑定；含换行的粘贴被 `isprintable()` 静默丢弃且无反馈 | `prompt.py:704-748`，行为已验证 |
 | I4 | banner 常驻提示与实际键位不同步：未提 `Ctrl+V`/`Alt+V`、`↓` 聚焦 chip、面板 `x` kill、`Esc Esc` | `renderer.py:57-61` / `input_app.py:631,747,833` |
-| I5 | `/messages` 与 `/tools` 显示原始工具名，其余全部显示 curated 名，且屏幕上没有任何标记说明这是 debug 视图 | `renderer.py:114,353` / `layout.py:27` |
+| I4 关闭 | 阶段 10（D23）：banner 补 `Alt+V/Ctrl+V paste` 与 `Esc Esc rollback`，`↓` 聚焦 chip 与面板 `x` kill 落在 `/help` 新增的键位节（横幅是精选、`/help` 是全表）。同源由 `keys.KEY_BINDINGS` + `test_key_placeholders_are_bound_on_the_surface_that_shows_them` 承担——但那条守的是「说了没绑」，反方向（绑了没说，也就是 I4 本身）目前仍无自动守卫，见阶段 10 记录的遗留风险 | — |
+| I5 | `/messages` 与 `/tools` 显示原始工具名，其余全部显示 curated 名，且屏幕上没有任何标记说明这是 debug 视图。（阶段 10 关闭：D6 裁决保留原始名并在两屏各加一行说明；「其余全部显示 curated 名」这一半本就是有意的，不动） | `renderer.py:114,353` / `layout.py:27` |
 | I6 | turn 完成词与流式状态词随机轮换，同一行的其他状态词固定且简短 | `events.py:974` / `display.py:62-70` |
 
 ### 结构
@@ -112,6 +113,7 @@ diff 算法一起载入。行数阈值是这条判据的下游指标，不是目
 austere/tui/
 │
 ├── theme.py              ① token：颜色、字形、分隔符、省略号的唯一来源
+├── keys.py               ① token：键位名的写法与对应绑定的唯一来源（阶段 10 新增）
 ├── messages/             ① 文案目录：用户可见字符串的唯一来源
 │   ├── __init__.py           key 解析、locale 选择、缺 key 回退
 │   └── en.py                 默认 locale 的条目（含复数/时态词形数据）
@@ -193,6 +195,13 @@ austere/tui/
 所有层引用样式）又在最上层（构造 Application）。目标结构中样式表下沉为 `controls/style.py`
 并由 `theme.py` 派生，控件各自成文件。
 
+`keys.py` 是阶段 10 加进本图的一行，原因记录如下：D22 要求键位名只有一个来源，而它
+既不能进 `theme.py`（那是颜色与字形）也不能进 `messages/`（键位名是**标识符的展示
+形式**而不是句子，判据同 D13 对工具显示名的那条）。它与 `theme.py` 同层同性质——渲染期
+按 key 取值、进程启动即确定、只 import stdlib。是文件而不是目录，因为它本身就是一个
+关注点（同 `console.py` 的取舍）。提示条目在目录里以 `{esc}` 这样的具名占位符引用它，
+与目录既有的 `{ellipsis}` 注入是同一模式。
+
 `messages/` 与 `theme.py` 平级而不是从属：两者都是"渲染期解析的资源"，一个解析外观、
 一个解析文本，消费方式相同（按 key 取值），生命周期相同（进程启动时确定，运行期不变）。
 把文案塞进 theme 会让"换主题"与"换语言"耦合成一件事。它是目录而非文件，因为每个 locale
@@ -222,12 +231,23 @@ austere/tui/
    渲染路径都遵守同一条。
 8. **一符一义**：一个字形只承担一个语义。
 9. **导航语义共享**：所有列表型控件使用同一套 vim 键、数字快选、越界与 `Space` 约定。
+   边界由阶段 10 写明：`hjkl` 与 `1-9` 只落在**没有文本缓冲**的控件上（select、wizard、
+   模态任务面板）——状态栏芯片聚焦时输入框仍然可见且持有焦点，字母键与数字键归输入框，
+   芯片只适用「越界钳位」这一条。数字的共享规则是「跳到第 N 行并触发该行的主动作」；
+   任务面板没有行级主动作（`Enter` 是面板级的关闭，kill 要 `x`×2），故在面板上只落到
+   选中。`Space` 只在多选表切换勾选，其余场合不绑定。
 10. **文案外置**：用户可见字符串不内联在渲染代码中，一律来自文案目录。渲染层只持有 key。
 11. **形态不硬编码**：复数、时态、大小写等语言形态不写死在原语或渲染层。计数短语必须
     经过统一的计数格式化器，不允许出现第二种复数写法。
 12. **拼接不产生新语义**：文案的完整句子在目录中成句，不由渲染层拼接片段生成——片段
     在其他语言里的语序可能不同。变量以具名占位符传入。
 13. **提示与绑定一致**：常驻提示、菜单提示与实际键位绑定同源，key 名排版遵循同一约定。
+    阶段 10 落地形态：键位名只在 `keys.py` 定义一次（`KEY_NAMES` 写法 + `KEY_BINDINGS`
+    对应的 prompt_toolkit 按键序列），目录条目只持有占位符；提示里写到的每个键，必须在
+    **显示这条提示的那个控件**上真的绑过，`/help` 键位节的左列（不经目录）单独按同一
+    规则校验。反方向（绑了没说，也就是 I4 本身）无通用守卫——「哪些绑定值得写进 `/help`」
+    是产品判断不是结构事实；只有共享导航约定那两条（`h j k l` / `1-9`）因为没有别的可
+    发现处，被单独钉成必须在场。
 14. **一个文件一个被读取的理由**：修改任一单一关注点（某个工具的块、状态栏、只读批次、
     某个控件）时，需要读入的文件不超过该关注点本身及其直接依赖。包内文件按关注点命名，
     根 `__init__.py` 只做 facade 与再导出，不放实现。
@@ -334,8 +354,10 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D3 | `*斜体*` 与链接是否恢复可辨识样式 | 6 | 已裁决（2026-08-14）：只恢复链接——链接文字（hyperlinks=True 下活 key 是 `markdown.link_url`）加 underline；`*斜体*` 维持与正文同貌（CJK 斜体在终端字体下不可靠），em 维度以「裁决保留压平」关闭 |
 | D4 | live region 字形规则：全 ASCII，还是全 Unicode 并放弃 `_TASK_PANEL_GLYPHS` 的理由 | 7 | 已裁决（2026-08-14）：全 Unicode——废除 ASCII-only 规则（同一多行区域的 `●`/`⎿`/`›`/盲文 spinner 已长期稳定运行，规则事实已死，唯一遵守者是面板自身）；任务面板并轨 transcript 的 turn-marker 词汇（`✓`=done、`◐`=running 语义并轨「进行中」、`○` 新增 pending token）；legacy Win32 PowerShell fallback 字体的宽度误判风险随裁决被接受 |
 | D5 | 默认 locale 是什么；wizard 现有中文文案是并入默认 locale、还是作为 `zh-CN` 的首批条目而默认 locale 补英文 | 9C / 11 | 已裁决（2026-08-14）：默认 locale = `en`；wizard 现有中文条目**逐字节**先入 `en.MESSAGES`（键 `controls.wizard.*`，目录内标注「本批为中文，阶段 11 归位」）。理由：9C 是纯重构，只有这条路能让快照零差异成立——把中文搬进 `zh-CN` 并给 `en` 补英文会当场改变输出，那是值改变的决策，必须归阶段 11（外观变更），T6 随之在那里关闭 |
-| D6 | `/messages` 与 `/tools` 是否继续显示原始工具名；若是，如何在屏幕上标明这是 debug 视图 | 10 | 待裁决 |
-| D7 | 列表导航越界：统一为循环还是统一为钳位 | 10 | 待裁决 |
+| D6 | `/messages` 与 `/tools` 是否继续显示原始工具名；若是，如何在屏幕上标明这是 debug 视图 | 10 | 已裁决（2026-08-14）：保留原始名 + 屏级标记——两屏在 section rule 之后各加一行 muted 说明（`screens.listing.raw_tool_names`）。理由：`/tools` 列的是注册表，原始名就是工具身份（MCP 配置、模型看到的名字、审批标题与审计记录都是它，curated 表只是终端显示层的转换）；`/messages` 的 `name=` 已是 D10 的 key=value 字段。9C 留下的那个事实（种类名与角色名按「与 `item.role` 同词汇」被排除在目录外）与本裁决对齐，无须再动 |
+| D7 | 列表导航越界：统一为循环还是统一为钳位 | 10 | 已裁决（2026-08-14）：**统一钳位**。理由：审批菜单的首尾常是「批准」与「取消」，环绕过去正是最危险的相邻；面板既有的钳位理由（任务完成时行自己漂移，边缘按键会跳到远端）已成文且具体。落在四个表面——select 页内、wizard 的行与题步、面板的行与分组、状态栏芯片 |
+| D22 | 键位名的排版约定（`esc` vs `Esc`、`shift+tab` vs `Shift+Tab`、`←/→` vs `←→` vs `↑↓`） | 10 | 已裁决（2026-08-14）：Title case + `+` 连接修饰键 + 裸箭头对——`Esc` / `Enter` / `Ctrl+J` / `Shift+Tab` / `Alt+V`、`↑↓` / `←→`。与 `/help` 左列既有写法一致，那一列按 9C 是标识符不进目录，选它就不必连带改。键位名住 `keys.py`（新建的 token 模块），目录条目以具名占位符引用（同 `{ellipsis}` 的既有模式），由 `messages.hint()` 注入 |
+| D23 | 常驻提示与实际键位绑定怎么同源（I4 的四个漏项：`Ctrl+V` 粘贴、`↓` 聚焦 chip、面板 `x` kill、`Esc Esc`） | 10 | 已裁决（2026-08-14）：单一键位表 + `/help` 列全。banner 保持精选一行并补 `Alt+V/Ctrl+V paste` 与 `Esc Esc rollback`；`/help` 拆「命令」「键位」两节，命令节不再混键位。**「列全」的口径**（2026-08-15 复审修补时写明）：键位节覆盖常驻输入框的全部绑定，加上三个列表控件**共享的**导航约定（`h j k l`、`1-9`）；模态控件自己的确认/取消键由它们各自的图例说明，不在这一节重复。同源由 `keys.KEY_BINDINGS` 与两条结构守卫承担——提示里写到的键必须在显示它的那个控件上真的绑过，`/help` 左列的每个键位名同样按输入框的真实绑定校验 |
 | D8 | turn 完成词与流式状态词的随机轮换是否保留 | 5 | 已裁决（2026-08-14）：保留轮换，登记为有意设计，I6 以「保留」关闭；events/display 两套避重复实现的统一归阶段 9 |
 | D9 | accent 橙的角色边界：是否允许用作数据高亮 | 5 | 已裁决（2026-08-14）：禁止。accent 收紧为「人类视角 + 非交互静态标记」（横幅、/help key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
 | D10 | slash 屏与 `/messages` 是否并入 transcript 的块语法 | 8B（阶段 8 拆分后由 8A 让出，8A 是纯重构、不触屏语法） | 已裁决（2026-08-14）：不并入——transcript 是事件流（一块=一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同，保留两套语法并把边界写进台账与不变量 7 的同族条款；`/messages` 的 `[i] role  text` 索引前缀行并轨 slash 屏的字段行语法，S7 以「三→二 + 边界成文」在 8B 关闭 |
@@ -393,7 +415,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 已完成 | 全仓只剩一种复数写法；差异逐条对应决策 |
 | 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 已完成 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
 | 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 已完成 | 快照零差异；渲染层不再持有用户可见字面量 |
-| 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7） | 外观变更 | 待开始 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
+| 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7、D22、D23、T5 的键位名部分） | 外观变更 | 已完成 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
 | 11 | wizard 输入能力对齐与文案归属（I3、T6、D5） | 外观变更 | 待开始 | 编辑器能力与主输入框对齐；粘贴不再静默失败；wizard 文案按 D5 落位 |
 | 12 | 结构、命名与文档收尾：更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约，补齐不变量的 meta-test | 设施 | 待开始 | 全部不变量可自动检查的部分已被守住 |
 
@@ -2976,6 +2998,285 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   角色名（`user` / `assistant` / `tool` / `summary` / `artifact`）按「与数据里的
   `item.role` 同词汇」被排除在目录之外，D6 若裁决把这些屏标成 debug 视图，这个
   排除正好对齐；若裁决把它们产品化，则要连同 `item.role` 的渲染一起处理。
+
+### 阶段 10：交互约定统一（I1、I2、I4、I5）
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：三个无文本缓冲的列表控件收敛到同一套导航约定（`hjkl` + `1-9` + 越界
+  钳位 + `Space` 仅多选勾选），键位名收进新建的 `austere/tui/keys.py` 单点并
+  由目录以占位符引用，banner 与 `/help` 按 D23 重排，`/messages` 与 `/tools`
+  按 D6 加屏级说明。**明确不做**（相邻但刻意未碰）：
+  - T5 的另一半——`DANGEROUS` 全大写、section rule 与状态词小写、工具标签
+    PascalCase（用户裁决只认领键位名那一半，见 T5 行的认领范围注）；
+  - `x`×2 的 kill 语义、kill 确认按 task_id 键控、面板模态与 Esc 分层解绑
+    （交互结构不在本阶段口径内，本阶段只动「怎么走这张列表」）；
+  - wizard 的输入能力与中文文案归位（I3、T6，归阶段 11）；
+  - locale 来源接线（D12 已裁决、仍未接线）；
+  - `core` / `app` 一切。
+- 执行基线：提交 `0d2efd5e`，分支 `feat/sub_agent`，开始时工作区干净。
+  `austere/tui/` 71 文件 12923 行。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-10-A` → 166 场景 /
+  329 产物。pytest collected：`tests/tui` 779、全仓 2693（2690 passed /
+  3 skipped）。
+- 依赖决策：D6（2026-08-14，保留原始名 + 屏级标记）、D7（2026-08-14，统一
+  钳位）、D22（2026-08-14，键位名 Title case + 裸箭头对，新登记）、D23
+  （2026-08-14，单一键位表 + `/help` 列全，新登记），以及 I1 其余三轴的形态与
+  T5 的认领范围，均于本阶段计划期由用户裁决。开始前无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/keys.py`（98 行）、`tests/tui/test_keys.py`。
+  - 修改（源码 11 个）：`approval.py`、`controls/{input_app,input_keys,select,
+    wizard}.py`、`live/{animation,panels}.py`、`messages/__init__.py`、
+    `messages/en/catalog.py`、`screens/{banner,listings}.py`。
+  - 修改（测试 5 个）：`test_tui_structure.py`（守卫扩展 + 两条新守卫）、
+    `test_panel_kill.py`、`test_prompt_question_wizard.py`、
+    `test_prompt_select_app.py`、`test_status_chips.py`。
+  - 删除 / 移动：无。快照场景文件零改动（见「偏差」）。
+- 消除的问题条目：
+  - **I1**（三套导航语义）：四轴逐条收敛。vim 键——`hjkl` 与方向键在
+    select / wizard / 面板三处指向**同一个 handler 对象**（没有第二份行为可
+    漂移）；数字快选——面板补上 `1-9`；越界——四个表面统一钳位（下条）；
+    `Space`——只在多选表的选项行切换勾选，单选题、自定义输入行、「下一题」行
+    与提交步都不动作。计划期核实更正两条已写回 I1 行：原表 vim 一栏的顺序有
+    误，以及状态栏芯片是未列入的第四个同轴表面。
+  - **I2**（提示排版三套）：D22 落地。`←/→` → `←→`、`esc close` → `Esc close`、
+    banner 全小写 → Title case。键位名只在 `keys.py` 写一次。
+  - **I4**（提示与绑定不同步）：D23 落地。banner 补两条，`/help` 增设键位节
+    列全 13 条绑定。
+  - **I5**（原始名无标记）：D6 落地。两屏各加一行 muted 说明。
+  - **T5 的键位名部分**：`esc`/`Esc`、`shift+tab`/`Shift+Tab` 的分歧随 D22 消失。
+    其余部分按用户裁决不认领，仍在 T5 行挂账。
+  - **计划内但未消除**：无。
+- 建立的不变量：
+  - **不变量 13「提示与绑定一致」**：由
+    `test_key_placeholders_are_bound_on_the_surface_that_shows_them` 守住——扫
+    目录里属于 `KEY_NAMES` 的占位符，按 key 前缀路由到对应控件，断言
+    `KEY_BINDINGS` 里的按键序列在那个控件**真实的** `KeyBindings` 里注册过。
+    期望值不抄一份源码里的绑定表，直接从 `build_*` 造出来的 app 上读——抄一份
+    就又是第二处「哪个键做什么」的声明，正是本条要防的事。归一化借
+    prompt_toolkit 自己的 `KeyBindings.add`（`"c-j"` → `Keys.ControlJ`），不复制
+    库的映射规则。
+  - **不变量 13 的棘轮**：`test_no_raw_key_spellings_in_the_catalog` 断言目录里
+    不再出现裸键位写法。扫描前先摘掉占位符——`{esc}` 里的 `esc` 是**引用**，
+    正是本守卫要求的写法。判据按「哪些串在英文里不可能是普通词」分两档：修饰键
+    前缀与箭头字形任何大小写都算，`Enter`/`Space`/`Tab` 只认首字母大写的整词
+    （小写的 "enter plan mode" 是动词，正当地住在目录里）。
+  - **不变量 9「导航语义共享」**：边界条款写进不变量正文（无文本缓冲才上字母键
+    与数字键；数字在面板上只落到选中）。行为本身由三个控件测试文件里的 15 条
+    新用例守住，不变量正文的边界本身仍靠人工评审，登记遗留风险。
+  - **既有守卫的覆盖面补口**：`_accessor_key_arguments` 现在同时认
+    `messages.text` 与 `messages.hint`——漏掉后者会让键位提示那一族条目同时逃过
+    「key 在目录里」与「目录里没有孤儿」两条守卫。
+  - **`/help` 左列的校验**（复审补）：`test_help_key_rows_are_bound_on_the_input_app`
+    把 `banner._KEY_ROWS` 的每个键位名按输入框的真实绑定校验。那一列不经目录
+    （键位写法是标识符），上一条守卫看不到它——而它正是 D23 声称的「全表」。
+    配套两条：`test_shared_navigation_keys_are_discoverable_in_help` 把共享导航
+    约定的两条钉成必须在 `/help` 在场，
+    `test_shared_navigation_keys_are_bound_on_every_list_control` 把它们按三个
+    控件各校验一遍。分开写是因为失败含义不同——一条是「用户查不到」，另一条是
+    「查到了但按下去没反应」。
+  - 六条守卫逐条做了红测（让 `controls.select.hint.mode` 广告一个 select 从不
+    绑的 `{ctrl_l}`、把 `live.panel.keys.close` 改回裸 `esc close`、把一处
+    `messages.hint` 的 key 写错、给 `/help` 的行表塞一个输入框没绑的键、删掉
+    `vim` 行、删掉 select 的 `h` 绑定与把 wizard 的数字循环缩到 3），各自只让
+    对应的一条报红；面板那条另用
+    `@kb.add("<any>", filter=panel_open, eager=True)` 与「删掉面板的 `j` 绑定」
+    两种变异红测，随后全部原样恢复。
+- 快照结果：166 场景 / 329 产物中 **7 场景 / 14 产物**有差异，5 个差异族逐条
+  对应 3 条决策（多对一）：
+
+  | # | 差异 | 场景 | 决策 |
+  |---|---|---|---|
+  | 1 | `←/→ page 1/3` → `←→ page 1/3` | `live/select-menu-paged` | D22 |
+  | 2 | `esc close` → `Esc close` | `live/toolbar-chips-panel-hint` | D22 |
+  | 3 | banner 五条提示转 Title case；`esc/ctrl+c` 的紧凑 `/` 换成与 `/help` 同一个「任选其一」连接符（`Esc / Ctrl+C`） | `screens/banner` | D22 |
+  | 4 | banner 增 `Alt+V / Ctrl+V paste`、`Esc Esc rollback` | `screens/banner` | D23 |
+  | 5 | `/help` 删 `Alt+V / Ctrl+V` 行、`/rollback` 左列去 `Esc Esc`、approval 描述去 `(shift+tab)`、新增 15 行的 `keys` 分节（含复审补上的 `h j k l` / `1-9` 两行与改写后的 `Ctrl+C` 行） | `screens/help` | D23 |
+  | 6 | 两屏新增 raw-name 说明行 | `screens/{messages,messages-single-item,tools-listing}` | D6 |
+
+  无法对应到决策的差异：无。**D7 与 I1 的导航改动在快照里零差异**——它们改的
+  是按键行为不是画面，由 15 条新用例覆盖（select 4、wizard 6、面板 5）。
+  未变的相邻场景是对照证据：`live/select-menu-approval`（无分页、无
+  `on_cycle_approval_mode`，提示本就 Title case）与四个 wizard 场景（中文条目的
+  键位名本就是 `Esc` / `Enter` / `←→` / `↑↓`，改成占位符后逐字节不变）。
+- 文件规模：本阶段最大产出 `austere/tui/keys.py` 109 行。`austere/tui/` 由 71
+  文件 12923 行变为 72 文件 13212 行（+289，主要是 `banner.py` 的两张行表与
+  各处的裁决注释）。超过 800 行阈值的仍只有 `adapter.py`（1014，本阶段零改动）。
+  第二大 `controls/input_app.py` 635（+3，全是注释）。没有已拆分文件重新长回
+  阈值以上。
+- 测试变更：
+  - `test_prompt_select_app.py`：3 处 `←/→` 断言改 `←→`（D22）；新增 4 条
+    （vim 键与方向键共享 handler、首/末项钳位、分页时钳位的边界是**页内**首尾）。
+  - `test_status_chips.py`：`"esc close"` → `"Esc close"`（D22）；
+    `test_left_and_right_cycle_chips_with_wraparound` 改名为
+    `..._move_the_chip_highlight_and_clamp_at_both_ends` 并改断言（D7）——芯片列
+    与面板分组读同一份 chips 列表，只钳一边会让同一次 ←/→ 在开面板前后表现不同。
+  - `test_prompt_question_wizard.py`：新增 6 条（vim 键是方向键 handler 的
+    **子集**——←→ 在内联编辑器里另有一层 `is_editing` 绑定而字母键在那一层
+    故意不绑；行钳位；题步钳位；Space 勾选多选；Space 在单选题上不动作也不翻页；
+    Space 不打开自定义编辑器）。
+  - `test_panel_kill.py`：新增 6 条（vim 键走行与切分组、数字跳行、数字越界被
+    忽略、数字撤销已武装的 kill、分组切换两端钳位，以及复审补的「面板绑定压过
+    `<any>` 吞噬层」——后者用真实 `KeyProcessor` 喂键，不复刻库的选择规则）。
+    两条 async——武装确认要挂 `call_later` 超时，需要运行中的事件循环。
+  - `test_tui_structure.py`：`_STYLE_MODULES` 更名 `_TOKEN_MODULES` 并纳入
+    `keys.py`（它必须写得出 `Esc Esc`，同 `theme.py` 写得出 `bold underline`）；
+    `_ALLOWED_NON_MESSAGE_TEXT` 删 `"Alt+V / Ctrl+V"`（已由 `key_syntax` 拼）、
+    `"/rollback [id|--last-turn], Esc Esc"` 改为不含键位的形态；新增五条守卫
+    （两条见「建立的不变量」，另三条是复审补的 `/help` 左列校验、共享导航约定的
+    可发现性、以及它在三个控件上都真的绑过）。
+  - 新增 `tests/tui/test_keys.py`（6 条）：两张表同键、修饰键 Title case + `+`、
+    词形键 Title case、箭头是裸字形对、`key()` 未知名字抛 `KeyError`（键位名是
+    标识符，与文案缺 key 的降级纪律相反）、`key_syntax` 的拼接。
+- 验证：
+  - `uv run pytest tests/tui`：803 passed / 3 skipped（基线 776 / 3），collected
+    由 779 增至 806。
+  - `uv run pytest`：2717 passed / 3 skipped（基线 2690 / 3），collected 由 2693
+    增至 2720。+27 逐项对账：`test_keys.py` 6 + 结构守卫 5 + select 4 + wizard 6
+    + 面板 6，无其他增减。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过（618 文件
+    已格式化）。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零
+  改动；无遗留临时脚本、快照产物或调试文件（快照只落在 `/tmp`）。
+- 已处理问题：
+  - **棘轮把自己要求的写法也判成违规**。`test_no_raw_key_spellings_in_the_catalog`
+    首版直接扫模板，`(?i)\besc\b` 当场命中 `{esc}` 里的 `esc`——占位符两侧的
+    `{`/`}` 是非词字符，正好构成词边界。改成先 `re.sub(r"\{[^{}]*\}", "", …)`
+    摘掉占位符再扫。
+  - **`Shift+Tab` 过不了 `str.capitalize()`**。`test_word_keys_are_title_case`
+    首版对每个空格分词判 `word == word.capitalize()`，而
+    `"Shift+Tab".capitalize()` 是 `"Shift+tab"`。组合键改由上一条按整体形状
+    （`(?:Ctrl|Shift|Alt)\+[A-Z][a-z]*`）判，词形那条跳过带 `+` 的词。
+  - **wizard 的 vim 键不能断言 handler 相等**。`left`/`right` 在 wizard 上有两层
+    绑定（`not_editing` 的换题、`is_editing` 的移动插入光标），字典按键收会只
+    留最后一个。改成断言子集：字母键的 handler 集合 ⊆ 方向键的 handler 集合。
+  - **面板数字键与 `<any>` 吞噬层的优先级**。担心 `1`-`9` 会被
+    `_panel_swallow` 的 `<any>` 吃掉；查 prompt_toolkit 的
+    `get_bindings_for_keys` 确认它按 `Keys.Any` 出现次数**降序**排，处理器取
+    最后一个匹配——精确绑定天然压过 `<any>`。结论写进 `input_keys.py` 的注释。
+    （复审更正：原记录在此写「并由新增的数字用例实测钉住」，属过度声明——
+    `tests/helpers/tui_input_app._active` 按 keys 元组**精确相等**筛选候选，
+    `<any>` 根本不进候选，那些用例只证明 handler 被调用时做对了事。补救见
+    「复审修补」第 2 条。）
+- 复审修补（2026-08-15，提交前评审提出四条，全部核实成立并已修）：
+  1. **`/help` 键位节没有「列全」**。首版 `_KEY_ROWS` 13 行不含本阶段新增的
+     `h j k l` 与面板 `1-9`，而 D23 的裁决文字与 `live/panels.py` 的注释都断言
+     它是全表。后果比措辞不符严重：三个控件自己的图例都在跟 context 量表抢列、
+     只列最短路径，`/help` 是这两条唯一的可发现处——等于交付了一个用户查不到的
+     共享约定。修法：`KEY_NAMES` 增 `vim` / `digits` 两条（`KEY_BINDINGS` 相应
+     映射到 `h`/`j`/`k`/`l` 与 `1`–`9`，于是它们同样受守卫校验），`/help` 补两
+     行，D23 的「列全」写明口径，`panels.py` 的注释改准。另加
+     `test_shared_navigation_keys_are_discoverable_in_help` 把「这两条必须在场」
+     钉死。
+  2. **面板新绑定与 `<any>` 的优先级无真实覆盖**。新增
+     `test_panel_keys_outrank_the_any_swallow_layer`，用
+     `get_bindings_for_keys` + filter + **eager 独占** + 取最后一个，复刻
+     `KeyProcessor._process` 的裁决。写这条时发现自己对库的第一版理解也是错的：
+     原以为 eager 只在「当前键是更长序列的前缀」时才起作用，读源码确认
+     `eager_matches` 的筛选是**无条件**的——给吞噬层加 `eager=True` 确实会静默
+     吃掉 hjkl/1-9。第一版模型漏了这一步，对 `eager=True` 的变异判绿，补上后
+     红测通过。
+  3. **`/help` 的 `Ctrl+C` 行比横幅少一层含义**。横幅写 `Esc/Ctrl+C stop`，而
+     键位节只写「clear the line; press again to exit」——`input_keys._interrupt`
+     在 turn 运行时确实等同 Esc 停止。号称全表的那一节反而比精选的一行漏了一个
+     语义。条目改为「stop the turn; on an idle prompt clear the line, press again
+     to exit」。
+  4. **select 的确认提示只有一半走单点**。`f"1-{digit_count} / {enter}"` 里
+     `Enter` 取自 `key()`，但 `" / "` 与数字范围的写法仍在渲染层，与
+     `key_syntax(sep=" / ")` 是同一排版约定的两处实现。`keys.py` 增
+     `KEY_ALTERNATIVE_SEP` 与 `digit_range(count)`，`key_syntax` 的默认分隔符、
+     select 的确认提示、`KEY_NAMES["digits"]` 三处共用（`"1-9"` 就是
+     `digit_range(9)`）。
+  另有一条**未修**：`/help` 命令节左列的方括号被 rich 当 markup 吃掉。评审确认
+  它先于本阶段存在（基线快照里同样缺），本阶段只是把 `Esc Esc` 移出那一列时看见
+  它；不修的理由见「遗留风险」。
+- 复审修补第二轮（2026-08-15，针对第一轮修补本身的评审，四条全部核实成立）：
+  5. **`1-9` 的说明把面板的例外当成了通则**。第一轮写「menus, wizard and task
+     panel: jump to the Nth row」，但只有面板是纯跳行：选单的数字键
+     `event.app.exit(result=…)` 直接确认退出，wizard 的走 `_activate`（单选题即
+     选定并翻页）。不变量 9 的正文恰好反着写。方向是最坏的那个——用户在审批
+     菜单里按 `2` 以为只移光标，实际是一次确认（菜单自己的 `1-2 / Enter confirm`
+     提示行是唯一兜底）。改为「jump to the Nth row and take it (the task panel
+     only moves the selection)」，与不变量 9 的口径一致。
+  6. **新守卫只按输入框校验，而那两行点名了三个控件**。
+     `test_shared_navigation_keys_are_bound_on_every_list_control` 补上 select 与
+     wizard。连带发现探针的一个坑：选单的数字绑定按**当前页行数**封顶
+     （`max_digit_count`），2 个选项的探针只绑得出 `1`/`2`，`1-9` 是满档写法，
+     所以探针的选项数提到 9——验证的是「机制能绑到 9」，不是「任何菜单恒有 9 行」。
+  7. **`KEY_ALTERNATIVE_SEP` 的单点没覆盖横幅**。`keys.py` 自述是「任选其一」
+     连接符的唯一来源，但横幅两条仍手写紧凑 `/`，实际渲染是 `Alt+V/Ctrl+V`
+     （横幅）与 `Alt+V / Ctrl+V`（/help）两种写法——I2 那一族的残留。改为经
+     `keys.hint_tokens()` 注入 `{key_alt_sep}`，两处共用一个常量；横幅因此变宽
+     4 列，仍是 100 列下两行。
+  8. **`_resolved_handler` 复刻了库的裁决规则**。它自己实现了 prompt_toolkit 的
+     「排序 → filter → eager 独占 → 取最后一个」，与同一批测试里
+     `_normalized_key_sequence`「归一化借库自己的 API、不复制库规则」的纪律相反：
+     库改排序或 eager 语义时，这个守卫会跟着一起判绿。改为用真实的
+     `KeyProcessor` 喂键（`set_app` 提供 app 上下文）并按**可观察状态**断言，副本
+     消失。红测三种变异（吞噬层加 `eager=True`、删掉面板的 `j` 绑定、以及第 6 条
+     的两种表面缺绑）全部报红。
+- 偏差：
+  - **未新增快照场景**。计划里写了「补 `/help` 两节屏与两个带 raw-name 说明的
+    列表屏」，实施时确认这三个场景（`screens/help`、`screens/messages`、
+    `screens/tools-listing`）在阶段 1 的场景集里**本来就有**，改动直接落在它们的
+    基线对比上——补一份新场景只会得到同一张图的第二份副本。
+  - **`test_key_binding_table_covers_every_key_name` 落在 `test_keys.py` 而不是
+    结构守卫里**。它写完后发现是 `keys.py` 自身的一致性（两张表同键），按
+    AGENTS.md 的「测试归属于它的主要行为」应与其余键位表用例同住；结构守卫只留
+    跨模块的那一条。
+  - **面板的数字快选只落到选中，不触发行的主动作**。共享规则是「跳到第 N 行并
+    触发该行的主动作」，但任务面板没有行级主动作——`Enter` 是面板级的关闭，
+    kill 刻意要两次 `x`。若照字面外推，一个数字键就会离「杀掉一个任务」只差一次
+    按键。这条投影已写进不变量 9 的正文，不留作暗规则。
+  - **`_cycle_chip` / `_panel_switch_group` 越界时不再 `invalidate`**。改钳位时
+    顺手让它们在无位移时提前返回，而不是重画一帧没有变化的画面。行为上不可见，
+    记在这里以免被读成漏改。
+- 遗留风险：
+  - **`/help` 左列的方括号被 rich 当成 markup 吃掉**。`key_value_lines` 走
+    `Table.add_row(str)`，rich 对 `str` 做 markup 解析，于是
+    `/rollback [id|--last-turn]` 上屏成 `/rollback `、
+    `/skill [list | reload | <name> [task]]` 上屏成
+    `/skill [list | reload | <name> ]`。**这是本阶段之前就存在的缺陷**（基线
+    `/tmp/tui-10-A/screens/help.txt` 里同样缺），本阶段把 `Esc Esc` 从那一列移走
+    时才看见。没有顺手修，是因为修它会产生一条对应不到任何已裁决决策的快照差异，
+    违反外观变更阶段的验收协议。修法是让 `key_value_lines` 对 key 列走
+    `Text(key)` 而不是裸 `str`，但它同时是 `/stats` 与 `/runs` 的字段表，值里带
+    方括号的数据同样受影响——范围与措辞该由认领它的阶段一并定。
+  - **「绑了没说」没有通用守卫**。新守卫守的是「说了没绑」；I4 本身是反方向，
+    而反方向要枚举「哪些绑定值得写进 `/help`」——那是产品判断不是结构事实。
+    `/help` 的键位节因此仍是一份**人工维护**的表：新增一个键位绑定不会有任何
+    测试提醒你去补它。唯一的例外是共享导航约定那两条（`h j k l` / `1-9`），
+    因为它们没有别的可发现处，被
+    `test_shared_navigation_keys_are_discoverable_in_help` 钉成必须在场。本阶段
+    的首版正是栽在这个缺口上（见「复审修补」第 1 条），所以这条风险不是理论上的。
+  - **提示 → 控件的路由是前缀约定**。`_HINT_KEY_SURFACES` 按 key 前缀把条目
+    分派给三个控件之一，`approval.*` 归输入框（审批的反馈框走 `ui.read_prompt`，
+    也就是常驻输入框本身）。新增一族提示条目若不落在已有前缀下，守卫会报
+    「no surface owns it」而不是静默放行——这是有意的；但**改错前缀归属**
+    （把 wizard 的条目起名成 `controls.select.*`）静态判不出来。
+  - **`keys.py` 整模块豁免棘轮**。同 `theme.py` / `controls/style.py`：往里面塞
+    一句内联文案不会被 `test_no_prose_literals_in_the_render_layer` 抓住。
+  - **空 `/messages` 也会打那行 raw-name 说明**。它是**屏的**约定声明，不是逐条
+    注解，所以无条件打——0 条历史时读起来确实像多余的一行。没有加「有内容才说」
+    的条件：那个条件其实是个近似（一屏里可能一条 tool 行都没有），做到精确又要
+    让说明随内容出现和消失。登记为观察，改不改由后续阶段按整体口径定。
+  - **banner 在窄终端折行更早**。提示由 7 条变 9 条，100 列下 2 行、80 列下 3
+    行。D23 接受了这个代价（全表在 `/help`），但若将来还要往横幅上加东西，得
+    先决定它到底是「一行提示」还是「一段提示」。
+  - **wizard 的 `Space` 语义变了但文案没变**。多选题的图例仍是
+    `Space/Enter 勾选`（准确：那一行上 Enter 也切换勾选），单选题的图例本就只提
+    Enter，所以文案零改动。但**旧习惯是单选题按空格即选定**，这次静默取消——
+    没有过渡提示。代码注释与 wizard 自己的 docstring（它一直写着「Space toggles
+    a multi-select option」，实现却是 Enter 的别名）现在终于一致。
+- 下一阶段：阶段 11（wizard 输入能力对齐与文案归属，外观变更），依赖 D5 的
+  已裁决结果（中文条目逐字节先入默认目录，本阶段归位到 `zh-CN` 并给 `en` 补
+  英文，T6 随之关闭）与 I3（编辑器缺 Home/End、词移动、剪贴板；含换行的粘贴被
+  `isprintable()` 静默丢弃）。本阶段给它留下的直接好处：wizard 的键位名已经是
+  占位符，翻译时不必再碰键位；`controls.wizard.hint.*` 的条目边界也已经按「一个
+  片段一条」切好。要一并处理的两处 9C 挂账仍在：`tools/renderers/interaction.py`
+  的 `"："` 与 `controls/wizard.py` 的 `"；"`（随语言变的全角标点，不同于
+  `LABEL_SEP`），以及 wizard 的选择标记字形 `☑ ☐ ◉ ○ ▌ ⚠` 未进 `GLYPHS`。
 
 ### 阶段记录模板
 

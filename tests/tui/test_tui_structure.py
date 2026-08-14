@@ -14,6 +14,8 @@
   （阶段 9B）。
 - 不变量 12「文案在目录里成句」：用户可见的整句住在 `messages/en/catalog.py`，
   渲染层只持有 key；目录里不留没人引用的孤儿条目（阶段 9C）。
+- 不变量 13「提示与绑定一致」：键位名只有 `keys.py` 一个来源，目录里以占位符
+  引用；提示里写到的每个键都在对应控件上真的绑过（阶段 10）。
 
 阶段 12「补齐不变量 meta-test」在此文件上扩展。
 """
@@ -27,6 +29,7 @@ from pathlib import Path
 import pytest
 
 import austere.tui
+from austere.tui.keys import KEY_BINDINGS, KEY_NAMES
 from austere.tui.messages import en
 from austere.tui.stream import EventStreamState, get_event_stream_state
 from austere.tui.stream.state import _ReadOnlyToolCall
@@ -306,8 +309,14 @@ def _fstring_key_pattern(node: ast.JoinedStr) -> re.Pattern[str]:
     return re.compile("^" + "".join(parts) + "$")
 
 
+#: 目录访问器。`hint` 与 `text` 只差一层键位名注入（阶段 10），键的形态相同，
+#: 所以两者的首实参走同一套静态收集——漏掉 `hint` 会让键位提示那一族条目
+#: 同时逃过「key 在目录里」与「目录里没有孤儿」两条守卫。
+_MESSAGE_ACCESSORS = ("text", "hint")
+
+
 def _accessor_key_arguments(tree: ast.Module) -> list[tuple[str | None, re.Pattern[str] | None, int]]:
-    """`messages.text(...)` 的首实参：`(字面量 key, f-string 模式, 行号)`。
+    """`messages.text(...)` / `messages.hint(...)` 的首实参：`(字面量 key, f-string 模式, 行号)`。
 
     键有三种写法，守卫认前两种：字面量；f-string（如
     `f"screens.field.{name}"`，编成一条两端锚定的模式）；以及从变量取的键——
@@ -318,7 +327,7 @@ def _accessor_key_arguments(tree: ast.Module) -> list[tuple[str | None, re.Patte
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if not isinstance(func, ast.Attribute) or func.attr != "text":
+        if not isinstance(func, ast.Attribute) or func.attr not in _MESSAGE_ACCESSORS:
             continue
         if not isinstance(func.value, ast.Name) or func.value.id != "messages":
             continue
@@ -391,10 +400,9 @@ _ALLOWED_NON_MESSAGE_TEXT = {
     # /help 左列：命令与键位的写法，是标识符不是句子（同 D13 的工具显示名）。
     "/exit, /quit",
     "/attach <path>",
-    "Alt+V / Ctrl+V",
     "@planner <task>, /plan <task>",
     "/skill [list | reload | <name> [task]]",
-    "/rollback [id|--last-turn], Esc Esc",
+    "/rollback [id|--last-turn]",
     "/resume [id|latest]",
     "/delete-run <id>",
     "/prune-runs --done",
@@ -424,10 +432,11 @@ _ALLOWED_NON_MESSAGE_TEXT = {
     "auto edits",
 }
 
-#: 样式词汇自己的家：色板与 prompt_toolkit 样式表必须写得出 `bold underline`、
-#: `noreverse noinherit` 这类 rich / pt 的属性串，守卫不看它们（同
-#: `_WORDFORM_MODULES` 对词形数据的豁免）。
-_STYLE_MODULES = (f"{_PREFIX}.theme", f"{_PREFIX}.controls.style")
+#: token 表自己的家，守卫不看它们（同 `_WORDFORM_MODULES` 对词形数据的豁免）：
+#: 色板与 prompt_toolkit 样式表必须写得出 `bold underline`、`noreverse
+#: noinherit` 这类 rich / pt 的属性串，`keys.py` 必须写得出 `Esc Esc`。三者都
+#: 是标识符表而不是句子——代价是往它们里面塞一句内联文案不会被本守卫抓住。
+_TOKEN_MODULES = (f"{_PREFIX}.theme", f"{_PREFIX}.controls.style", f"{_PREFIX}.keys")
 
 
 def _looks_like_prose(text: str) -> bool:
@@ -474,7 +483,7 @@ def test_no_prose_literals_in_the_render_layer():
     nouns = {form for forms in en.PLURALS.values() for form in forms.values()}
     offenders = []
     for module, (_path, tree) in _render_modules().items():
-        if module in _STYLE_MODULES:
+        if module in _TOKEN_MODULES:
             continue
         skip = _documentation_strings(tree) | _raised_strings(tree)
         # f-string 的字面量段不单独算数：整条已按 `_fstring_text` 还原后判过一次，
@@ -498,6 +507,170 @@ def test_no_prose_literals_in_the_render_layer():
                 continue
             offenders.append(f"{module}:{node.lineno} -> {text!r}")
     assert offenders == [], f"prose literals outside the catalog (route them through messages.text): {offenders}"
+
+
+# ── 不变量 13：提示与绑定一致（阶段 10，D22/D23） ────────────────────────────
+
+#: 目录里的键位占位符（`{esc}`）。带格式说明符的条目（`{rate:.0%}`）不会误中：
+#: 名字里不允许出现冒号。
+_KEY_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+
+#: 键位名的裸写法。棘轮的判据是「哪些串在英文里不可能是普通词」：修饰键前缀与
+#: 箭头字形任何大小写都算，`esc` 同理；`Enter` / `Space` / `Tab` 只认首字母大写
+#: 的整词——小写的 "enter plan mode" 是动词，正当地住在目录里。
+_RAW_KEY_SPELLINGS = (
+    re.compile(r"[←→↑↓]"),
+    re.compile(r"(?i)\b(?:ctrl|shift|alt)\s*\+"),
+    re.compile(r"(?i)\besc\b"),
+    re.compile(r"\b(?:Enter|Space|Tab)\b"),
+)
+
+#: 提示条目 → 它属于哪个控件的键盘。前缀最长者优先匹配。`approval.*` 归输入框
+#: 是因为审批的反馈框走 `ui.read_prompt`，也就是常驻输入框本身。
+_HINT_KEY_SURFACES = (
+    ("controls.select.", "select"),
+    ("controls.wizard.", "wizard"),
+    ("controls.input.", "input"),
+    ("screens.banner.hint.", "input"),
+    ("screens.help.key.", "input"),
+    ("live.panel.", "input"),
+    ("live.exec.", "input"),
+    ("approval.", "input"),
+)
+
+
+def _key_surfaces() -> dict[str, set[tuple]]:
+    """三个控件各自**实际注册**的按键序列。
+
+    直接从真实的 `KeyBindings` 读，而不是照着源码抄一份期望表——抄一份就又是
+    第二处「哪个键做什么」的声明，正是本守卫要防的那件事。
+    """
+    from types import SimpleNamespace
+
+    from austere.tui.controls.input_keys import build_input_key_bindings
+    from austere.tui.controls.select import build_select_app
+    from austere.tui.controls.wizard import build_question_wizard_app
+
+    # 构建期只读这两个谓词（包进 Condition，惰性求值），够撑起整张绑定表。
+    controller = SimpleNamespace(_chip_focused=lambda: False, _panel_open=lambda: False)
+    # on_cycle_approval_mode 必须非 None：Shift+Tab 只在它在场时绑定，而
+    # `controls.select.hint.mode` 也只在同一条件下渲染。选项给满 9 个，是因为
+    # 选单的数字绑定按**当前页行数**封顶（`max_digit_count`）——`1-9` 是满档
+    # 写法，要验证机制能绑到 9，探针就得给得出 9 行。
+    select = build_select_app(
+        "t",
+        [(str(index), f"choice {index}") for index in range(9)],
+        on_cycle_approval_mode=lambda: False,
+    )
+    wizard = build_question_wizard_app(
+        [{"title": "q", "why": "", "multiple": True, "options": [("a", "A")]}],
+    )
+    return {
+        "input": {binding.keys for binding in build_input_key_bindings(controller).bindings},
+        "select": {binding.keys for binding in select.key_bindings.bindings},
+        "wizard": {binding.keys for binding in wizard.key_bindings.bindings},
+    }
+
+
+def _normalized_key_sequence(sequence: tuple[str, ...]) -> tuple:
+    """按 prompt_toolkit 自己的规则归一（`"c-j"` → `Keys.ControlJ`）。
+
+    借它的 `KeyBindings.add` 来做，而不是自己映射一遍 `Keys` 枚举：归一规则是
+    库的，复制一份就会在库升级时悄悄对不上。
+    """
+    from prompt_toolkit.key_binding import KeyBindings
+
+    probe = KeyBindings()
+    probe.add(*sequence)(lambda event: None)
+    return probe.bindings[0].keys
+
+
+def test_key_placeholders_are_bound_on_the_surface_that_shows_them():
+    # 不变量 13 的可检查部分：提示里写到的键，在显示这条提示的控件上必须真的
+    # 绑过。I4 记的四个漏项（Ctrl+V、↓ 聚焦 chip、面板 x、Esc Esc）是反过来的
+    # 方向——绑了没说；这一条守的是「说了没绑」，两者合起来才是同步。
+    surfaces = _key_surfaces()
+    offenders = []
+    for message_key, template in sorted(en.MESSAGES.items()):
+        names = [name for name in _KEY_PLACEHOLDER.findall(template) if name in KEY_NAMES]
+        if not names:
+            continue
+        surface = next(
+            (
+                name
+                for prefix, name in sorted(_HINT_KEY_SURFACES, key=lambda row: -len(row[0]))
+                if message_key.startswith(prefix)
+            ),
+            None,
+        )
+        if surface is None:
+            offenders.append(f"{message_key} mentions {names} but no surface owns it")
+            continue
+        for name in names:
+            for sequence in KEY_BINDINGS[name]:
+                if _normalized_key_sequence(sequence) not in surfaces[surface]:
+                    offenders.append(f"{message_key} advertises {name!r} but {surface} never binds {sequence}")
+    assert offenders == [], f"hints out of sync with the real key bindings: {offenders}"
+
+
+def test_help_key_rows_are_bound_on_the_input_app():
+    # `/help` 键位节的左列不经目录（键位写法是标识符），所以上一条守卫看不到
+    # 它——那一列正是 D23 声称的「全表」，没人守就会漂成一张过期的清单。
+    from austere.tui.screens.banner import _KEY_ROWS
+
+    registered = _key_surfaces()["input"]
+    offenders = [
+        f"/help row {name!r} advertises {key_name!r} but the input app never binds {sequence}"
+        for names, name in _KEY_ROWS
+        for key_name in names
+        for sequence in KEY_BINDINGS[key_name]
+        if _normalized_key_sequence(sequence) not in registered
+    ]
+    assert offenders == [], f"/help key rows out of sync with the real key bindings: {offenders}"
+
+
+#: `/help` 里点名了「三个列表控件」的那两行。它们不属于任何单一表面，所以要按
+#: 三个表面各校验一遍——只验输入框等于只验三分之一。
+_SHARED_NAVIGATION_KEYS = ("vim", "digits")
+
+
+def test_shared_navigation_keys_are_discoverable_in_help():
+    # 阶段 10 的主要交付物是「三个列表控件共享一套导航约定」。三个控件自己的
+    # 图例都在跟宽度抢列、只列最短路径，所以 `/help` 的键位节是 hjkl 与 1-9
+    # 唯一的可发现处——首版漏了它们，等于交付了一个用户查不到的约定。
+    from austere.tui.screens.banner import _KEY_ROWS
+
+    advertised = {key_name for names, _name in _KEY_ROWS for key_name in names}
+    assert set(_SHARED_NAVIGATION_KEYS) <= advertised
+
+
+def test_shared_navigation_keys_are_bound_on_every_list_control():
+    # 上一条只保证 `/help` 说了，这一条保证三个控件都做到。分开写是因为它们的
+    # 失败含义不同：一条是「用户查不到」，另一条是「查到了但按下去没反应」。
+    surfaces = _key_surfaces()
+    offenders = [
+        f"{surface} never binds {sequence} (advertised as {key_name!r} in /help)"
+        for key_name in _SHARED_NAVIGATION_KEYS
+        for sequence in KEY_BINDINGS[key_name]
+        for surface in ("select", "wizard", "input")
+        if _normalized_key_sequence(sequence) not in surfaces[surface]
+    ]
+    assert offenders == [], f"shared navigation keys missing from a list control: {offenders}"
+
+
+def test_no_raw_key_spellings_in_the_catalog():
+    # 棘轮（D22）：键位名只有 `keys.py` 一个来源，目录里只能出现占位符。没有
+    # 它，下一条提示条目照样可以手写 "esc cancel"，而排版分歧正是 I2 本身。
+    offenders = []
+    for message_key, template in sorted(en.MESSAGES.items()):
+        # 先摘掉占位符再扫：`{esc}` 里的 `esc` 是**引用**，正是本守卫要求的写法，
+        # 连它一起报红会把唯一的正确答案也判成违规。
+        body = re.sub(r"\{[^{}]*\}", "", template)
+        for pattern in _RAW_KEY_SPELLINGS:
+            match = pattern.search(body)
+            if match:
+                offenders.append(f"{message_key} -> {match.group(0)!r} (use a {{key}} placeholder)")
+    assert offenders == [], f"raw key spellings in the catalog: {offenders}"
 
 
 @pytest.fixture

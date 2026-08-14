@@ -115,7 +115,8 @@ def test_open_panel_puts_the_key_legend_on_the_status_row():
 
     _ChipNav(frontend, focused="shell", expanded="shell")
     legend = _row_text(frontend)
-    assert "x kill" in legend and "esc close" in legend
+    # 键位名按 D22 统一为 Title case（阶段 10），图例与菜单/横幅同一套写法。
+    assert "x kill" in legend and "Esc close" in legend
 
 
 def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):
@@ -356,16 +357,20 @@ def test_down_does_nothing_when_no_background_tasks_run():
     assert _nav(controller) == (None, None)
 
 
-def test_left_and_right_cycle_chips_with_wraparound():
+def test_left_and_right_move_the_chip_highlight_and_clamp_at_both_ends():
+    # D7（阶段 10）：所有列表型表面越界一律钳位。芯片列与面板的分组切换走的是
+    # 同一份 chips 列表，只钳一边会让同一次 ←/→ 在开面板前后表现不同。
     controller = _nav_controller()
     _press(controller, "down")
 
     _press(controller, "right")
     assert _nav(controller)[0] == "subagent"
-    _press(controller, "right")  # wraps
-    assert _nav(controller)[0] == "shell"
-    _press(controller, "left")  # wraps the other way
+    _press(controller, "right")  # clamped at the last chip
     assert _nav(controller)[0] == "subagent"
+    _press(controller, "left")
+    assert _nav(controller)[0] == "shell"
+    _press(controller, "left")  # clamped at the first chip
+    assert _nav(controller)[0] == "shell"
 
 
 def test_enter_opens_the_panel_and_enter_closes_it():

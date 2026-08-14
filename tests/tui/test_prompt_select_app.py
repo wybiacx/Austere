@@ -148,14 +148,14 @@ def test_select_prompt_pages_choices_with_left_right_keys():
     assert "Run 0" in text
     assert "Run 4" in text
     assert "Run 5" not in text
-    assert "←/→ page 1/2" in text
+    assert "←→ page 1/2" in text
 
     _select_binding(app, "right")(event)
     text = "".join(fragment for _style, fragment in app.layout.container.content.text())
     assert "Run 0" not in text
     assert "Run 5" in text
     assert "Run 6" in text
-    assert "←/→ page 2/2" in text
+    assert "←→ page 2/2" in text
 
     _select_binding(app, "enter")(event)
     assert captured["result"] == "run-5"
@@ -190,7 +190,7 @@ def test_select_prompt_without_paging_keeps_original_hint():
 
     text = "".join(fragment for _style, fragment in app.layout.container.content.text())
     assert "1-2 / Enter confirm" in text
-    assert "←/→ page" not in text
+    assert "←→ page" not in text
 
 
 def _select_binding(app, *keys):
@@ -212,3 +212,82 @@ def test_select_prompt_renders_header_above_title():
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
     assert text.startswith("\n  panel line 1\n  panel line 2\n\n  select an action\n")
+
+
+# ── 共享导航约定（doc/tui_unification.md 阶段 10，I1/D7） ─────────────────────
+
+
+def _menu_event(captured: dict[str, object]):
+    return SimpleNamespace(
+        app=SimpleNamespace(invalidate=lambda: None, exit=lambda *, result: captured.update(result=result))
+    )
+
+
+def test_select_prompt_vim_keys_share_the_arrow_handlers():
+    # 「同一套约定」的最强形式是同一个 handler：两条绑定指向同一个函数对象，
+    # 就没有第二份行为可以漂移（不变量 3 在导航上的形态）。
+    app = build_select_app(
+        "select an action",
+        [("a", "A"), ("b", "B")],
+        page_size=1,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    for vim, arrow in (("k", "up"), ("j", "down"), ("h", "left"), ("l", "right")):
+        assert _select_binding(app, vim) is _select_binding(app, arrow)
+
+
+def test_select_prompt_clamps_the_cursor_at_the_first_choice():
+    # D7：越界钳位而不是环绕。这个菜单的首尾常常是「批准」与「取消」——环绕
+    # 过去正好是最危险的相邻。
+    app = build_select_app(
+        "select an action",
+        [("approve", "approve"), ("deny", "deny"), ("cancel", "cancel")],
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    captured: dict[str, object] = {}
+    event = _menu_event(captured)
+
+    _select_binding(app, "up")(event)
+    _select_binding(app, "enter")(event)
+
+    assert captured["result"] == "approve"
+
+
+def test_select_prompt_clamps_the_cursor_at_the_last_choice():
+    app = build_select_app(
+        "select an action",
+        [("approve", "approve"), ("deny", "deny"), ("cancel", "cancel")],
+        default_index=2,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    captured: dict[str, object] = {}
+    event = _menu_event(captured)
+
+    _select_binding(app, "down")(event)
+    _select_binding(app, "enter")(event)
+
+    assert captured["result"] == "cancel"
+
+
+def test_select_prompt_clamps_within_the_current_page():
+    # 分页时钳位的边界是**页内**的首尾，不是整份清单的：↑↓ 走行，←→ 才翻页。
+    app = build_select_app(
+        "select run",
+        [(f"run-{index}", f"Run {index}") for index in range(7)],
+        page_size=5,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    captured: dict[str, object] = {}
+    event = _menu_event(captured)
+
+    _select_binding(app, "right")(event)  # page 2 holds run-5 / run-6
+    _select_binding(app, "down")(event)
+    _select_binding(app, "down")(event)  # clamped at the page's last row
+    _select_binding(app, "enter")(event)
+
+    assert captured["result"] == "run-6"

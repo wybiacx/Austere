@@ -13,8 +13,9 @@ Layout (pinned at the bottom, output scrolls above it)::
     manual   deepseek-v4-pro · max      ━━──────── 18%   ← persistent status row
 
 While a background-task panel is expanded (Enter on a focused status-row
-chip) the rules and input box hide and the panel is modal: ↓/↑ select a task,
-←/→ switch groups, `x` twice kills, Esc/Enter closes — one function at a time.
+chip) the rules and input box hide and the panel is modal: ↑↓ (or k/j) select
+a task, ←→ (or h/l) switch groups, 1-9 jump to a row, `x` twice kills,
+Esc/Enter closes — one function at a time.
 
 Lifecycle
 =========
@@ -68,7 +69,7 @@ EXIT_CONFIRM_TIMEOUT = 2.0
 def exit_confirm_hint() -> str:
     """Ctrl+C 二次确认提示。不做模块级常量：那会把 locale 固化在 import 期，
     D12 的来源接线一落地就失效。"""
-    return messages.text("controls.input.exit_confirm")
+    return messages.hint("controls.input.exit_confirm")
 
 
 # Kill confirmation inside an open task panel: the first `x` arms it on the
@@ -144,8 +145,10 @@ class ReplInputController:
         # The expanded panel is MODAL: while a group is open the input box is
         # hidden (the layout filter reads _panel_open), the user drives the
         # panel alone, and exactly one group can be open at a time. Enter
-        # opens/closes, ↓/↑ select a task row, ←/→ switch groups, `x` (pressed
-        # twice) kills the selected task. The kill confirmation is keyed by
+        # opens/closes; the panel then carries the shared list-navigation
+        # convention (↑↓/kj select a row, ←→/hl switch groups, 1-9 jump to a
+        # row, edges clamp), and `x` pressed twice kills the selected task —
+        # deliberately outside that convention. The kill confirmation is keyed by
         # task_id, never by row index — tasks finish on their own clock and a
         # drifted list must re-arm instead of killing whatever slid under the
         # cursor. `panel_task_ids` maps a group key to its ordered task ids
@@ -401,7 +404,7 @@ class ReplInputController:
             # The draft this paste was aimed at is gone (submitted or cleared
             # while the clipboard was being read); inserting now would bind the
             # content to the WRONG message. Drop it and ask for a re-paste.
-            self._notify(messages.text("controls.input.paste_discarded"), False)
+            self._notify(messages.hint("controls.input.paste_discarded"), False)
             return
         if content.kind == "image":
             data = content.data or b""

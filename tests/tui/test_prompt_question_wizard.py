@@ -372,3 +372,92 @@ def test_wizard_inline_editor_stays_on_the_custom_row():
 async def test_wizard_cancel_returns_none():
     single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
     assert await _drive_wizard(single, "\x03") is None
+
+
+# ── 共享导航约定（doc/tui_unification.md 阶段 10，I1/D7） ─────────────────────
+
+
+def _wizard_app():
+    return build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
+
+
+def _wizard_keys(app):
+    kb = {binding.keys: binding.handler for binding in app.key_bindings.bindings}
+    handlers = {binding.handler.__name__: binding.handler for binding in app.key_bindings.bindings}
+    return kb, handlers, SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+
+
+def test_wizard_vim_keys_share_the_arrow_handlers():
+    # 子集而不是相等：←→ 在内联编辑器里还多一层 `is_editing` 绑定（移动插入
+    # 光标），而字母键在那一层是要被打进输入的，故意不绑。
+    app = _wizard_app()
+
+    def _handlers_for(key: str) -> list:
+        return [binding.handler for binding in app.key_bindings.bindings if binding.keys == (key,)]
+
+    for vim, arrow in (("k", "up"), ("j", "down"), ("h", "left"), ("l", "right")):
+        vim_handlers = _handlers_for(vim)
+        assert vim_handlers and set(vim_handlers) <= set(_handlers_for(arrow))
+
+
+def test_wizard_clamps_the_option_cursor_at_both_ends():
+    # D7：越界钳位。第一题有 2 个选项 + 自定义输入行，共 3 行。
+    app = _wizard_app()
+    kb, _handlers, ev = _wizard_keys(app)
+
+    kb[("up",)](ev)  # already on the first row
+    assert any("›  1 ○ Low" in line for line in _wizard_lines(app))
+
+    for _ in range(5):
+        kb[("down",)](ev)
+    assert any("›  3 输入你的看法" in line for line in _wizard_lines(app))
+
+
+def test_wizard_clamps_question_steps_instead_of_wrapping():
+    # 题目与提交步是一条有序流水线：从第一题左键环绕到「提交」，会把「回去改
+    # 上一题」变成「跳到交卷」。
+    app = _wizard_app()
+    _kb, handlers, ev = _wizard_keys(app)
+
+    handlers["_prev"](ev)
+    assert "1/2" in "\n".join(_wizard_lines(app))
+
+    for _ in range(4):  # two questions then the submit step, and no further
+        handlers["_next"](ev)
+    assert "确认提交" in "\n".join(_wizard_lines(app))
+    handlers["_next"](ev)
+    assert "确认提交" in "\n".join(_wizard_lines(app))
+
+
+def test_space_toggles_a_multi_select_option():
+    app = _wizard_app()
+    _kb, handlers, ev = _wizard_keys(app)
+
+    handlers["_next"](ev)  # question 2 is the multi-select one
+    handlers["_toggle"](ev)
+
+    assert any("☑ Unit" in line for line in _wizard_lines(app))
+
+
+def test_space_does_nothing_on_a_single_select_question():
+    # I1 的共享 Space 约定：只在多选表切换勾选。空格是滚屏的肌肉记忆键，在单选
+    # 题上等同 Enter 会把一次误触变成一次选定并翻页。
+    app = _wizard_app()
+    _kb, handlers, ev = _wizard_keys(app)
+
+    handlers["_toggle"](ev)
+
+    lines = _wizard_lines(app)
+    assert not any("◉" in line for line in lines)  # nothing picked
+    assert "1/2" in "\n".join(lines)  # and it did not advance
+
+
+def test_space_does_not_open_the_custom_editor():
+    app = _wizard_app()
+    kb, handlers, ev = _wizard_keys(app)
+
+    for _ in range(2):  # walk onto the custom-input row of question 1
+        kb[("down",)](ev)
+    handlers["_toggle"](ev)
+
+    assert "输入你的看法：" not in "\n".join(_wizard_lines(app))

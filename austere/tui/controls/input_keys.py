@@ -81,12 +81,23 @@ def build_input_key_bindings(controller) -> KeyBindings:
     @kb.add("right", filter=chip_focused & ~panel_open)
     @kb.add("left", filter=chip_focused & ~panel_open)
     def _cycle_chip(event):
-        # Moves the highlight only; opening is Enter's job.
+        # Moves the highlight only; opening is Enter's job. Clamped, like every
+        # other list surface (D7) — and like the panel's group switch below,
+        # which walks this same chip list.
+        #
+        # No vim aliases here, unlike the three bufferless list controls: the
+        # input box is still visible and focused while a chip carries the
+        # highlight, so `h`/`j`/`k`/`l` belong to the buffer (typing one also
+        # drops the chip focus, via _on_text_changed). Digits are the buffer's
+        # for the same reason.
         chips = controller._nav_chips()
         if not chips or controller._focused_chip not in chips:
             return
         step = 1 if event.key_sequence[-1].key == "right" else -1
-        controller._focused_chip = chips[(chips.index(controller._focused_chip) + step) % len(chips)]
+        index = chips.index(controller._focused_chip) + step
+        if not 0 <= index < len(chips):
+            return
+        controller._focused_chip = chips[index]
         event.app.invalidate()
 
     @kb.add("enter", filter=chip_focused & ~panel_open)
@@ -114,8 +125,16 @@ def build_input_key_bindings(controller) -> KeyBindings:
 
     # ── modal task panel ─────────────────────────────────────────────────
 
+    # The panel is one of the three bufferless list controls, so it carries the
+    # shared navigation convention (stage 10, I1): hjkl alias the arrows, 1-9
+    # jump straight to a row, and the edges clamp. Exact bindings outrank the
+    # `<any>` swallow below (prompt_toolkit sorts matches with fewer Keys.Any
+    # last, and the processor takes the last match), so these keep working
+    # while the hidden buffer stays untouched.
     @kb.add("down", filter=panel_open)
+    @kb.add("j", filter=panel_open)
     @kb.add("up", filter=panel_open)
+    @kb.add("k", filter=panel_open)
     def _panel_move(event):
         # Row selection, clamped (no wraparound: the list shifts on its
         # own as tasks finish, and a wrap would make an edge press jump to
@@ -127,28 +146,51 @@ def build_input_key_bindings(controller) -> KeyBindings:
         controller._disarm_kill_confirm()
         ids = controller._panel_task_ids(state.expanded_chip)
         if ids:
-            step = 1 if event.key_sequence[-1].key == "down" else -1
+            step = 1 if event.key_sequence[-1].key in ("down", "j") else -1
             controller._panel_selected = max(0, min(len(ids) - 1, state.selected_index + step))
         event.app.invalidate()
 
     @kb.add("right", filter=panel_open)
+    @kb.add("l", filter=panel_open)
     @kb.add("left", filter=panel_open)
+    @kb.add("h", filter=panel_open)
     def _panel_switch_group(event):
         # Under the one-open-panel model ←/→ switch which group the panel
         # shows (focus moves with it); selection and any armed kill reset —
-        # they describe rows of the group being left.
+        # they describe rows of the group being left. Clamped at both ends
+        # (D7), same as the chip highlight this list also drives.
         chips = controller._nav_chips()
         state = controller.panel_state()
         if not chips or state.expanded_chip not in chips:
             return
-        step = 1 if event.key_sequence[-1].key == "right" else -1
-        target = chips[(chips.index(state.expanded_chip) + step) % len(chips)]
-        if target != state.expanded_chip:
-            controller._focused_chip = target
-            controller._expanded_chip = target
-            controller._panel_selected = 0
-            controller._disarm_kill_confirm()
+        step = 1 if event.key_sequence[-1].key in ("right", "l") else -1
+        index = chips.index(state.expanded_chip) + step
+        if not 0 <= index < len(chips):
+            return
+        controller._focused_chip = chips[index]
+        controller._expanded_chip = chips[index]
+        controller._panel_selected = 0
+        controller._disarm_kill_confirm()
         event.app.invalidate()
+
+    for digit_index in range(9):
+
+        @kb.add(str(digit_index + 1), filter=panel_open)
+        def _panel_pick(event, index=digit_index):
+            # The shared digit rule is "jump to row N and take that row's
+            # primary action". A task row has no primary action: Enter is the
+            # PANEL's (it closes), and killing deliberately costs two presses
+            # of `x`. So here the rule lands on the selection alone — a digit
+            # must never be one keystroke away from killing a task.
+            state = controller.panel_state()
+            if state.expanded_chip is None:
+                return
+            ids = controller._panel_task_ids(state.expanded_chip)
+            if index >= len(ids):
+                return
+            controller._disarm_kill_confirm()  # a jump is a move, like ↑↓
+            controller._panel_selected = index
+            event.app.invalidate()
 
     @kb.add("x", filter=panel_open)
     def _kill_selected(event):
