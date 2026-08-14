@@ -1,4 +1,4 @@
-"""默认 locale（英语）的词形数据与复数类别规则。
+"""默认 locale（英语）的**词形**数据与复数类别规则。
 
 这里只存**值**：名词的各复数形式、动作的现在分词/过去式词对。把数字或标签
 变成短语的**规则**（词序、间隔、千位分隔）住在 `layout/counting.py`——目录存
@@ -10,7 +10,8 @@
 需要 `one` 与 `other`；将来接入俄语时，该 locale 自带 `few`/`many` 键与自己的
 `plural_category`，调用点一行都不用改（D14）。
 
-文案条目（用户可见的整句）由阶段 9C 迁入本模块，本阶段只有词形段。
+用户可见的整句条目住在同包的 `catalog.py`：改一个复数形式与改一句文案是两个
+被读取的理由，一个 locale 因而是一个包而不是一个文件（不变量 14）。
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ PLURALS: dict[str, dict[str, str]] = {
 #: 键是动作而非工具名——`Read` 与 `FileInfo` 是两个工具、两个动作，`git_log` 与
 #: `git_diff` 是两个工具、同一个动作（`run`），映射由 `layout/counting.py` 做。
 TENSES: dict[str, tuple[str, str]] = {
+    "fetch": ("Fetching", "Fetched"),
     "find": ("Finding", "Found"),
     "inspect": ("Inspecting", "Inspected"),
     "list": ("Listing", "Listed"),

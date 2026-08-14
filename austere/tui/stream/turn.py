@@ -9,6 +9,7 @@ from __future__ import annotations
 from rich.text import Text
 
 from austere.core.runtime.event import Event
+from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, count_phrase, format_turn_duration, rotate_word
@@ -16,15 +17,29 @@ from austere.tui.stream.read_batch import _flush_read_only_batch
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.theme import GLYPHS
 
-# Success marker word: rotated so the completion line isn't always "done".
-_DONE_WORDS = ("done", "complete", "finished", "wrapped up", "all set")
+# Success marker word: rotated so the completion line isn't always "done" (D8
+# 裁决保留轮换)。目录直接存显示形——大小写变换是 locale 敏感的形态操作，
+# 渲染层不做（不变量 11）。
+_DONE_WORD_KEYS = (
+    "stream.turn.done.done",
+    "stream.turn.done.complete",
+    "stream.turn.done.finished",
+    "stream.turn.done.wrapped_up",
+    "stream.turn.done.all_set",
+)
+
+
+def _done_words() -> tuple[str, ...]:
+    """本次渲染时解析出的成功词表。不做模块级常量：那会把 locale 固化在
+    import 期，D12 的来源接线一落地就失效。"""
+    return tuple(messages.text(key) for key in _DONE_WORD_KEYS)
 
 
 def _choose_done_word() -> str:
-    """Pick a completion word, capitalized, avoiding an immediate repeat."""
+    """Pick a completion word, avoiding an immediate repeat."""
     state = get_event_stream_state()
-    state.last_done_word = rotate_word(_DONE_WORDS, state.last_done_word)
-    return state.last_done_word.capitalize()
+    state.last_done_word = rotate_word(_done_words(), state.last_done_word)
+    return state.last_done_word
 
 
 def _background_clause(explorations: int, commands: int) -> str:
@@ -33,7 +48,7 @@ def _background_clause(explorations: int, commands: int) -> str:
     parts = [
         count_phrase(count, noun) for count, noun in ((explorations, "exploration"), (commands, "command")) if count > 0
     ]
-    return f"{sep.join(parts)} in background" if parts else ""
+    return messages.text("stream.turn.background", parts=sep.join(parts)) if parts else ""
 
 
 def print_turn_finished(

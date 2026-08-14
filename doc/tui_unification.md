@@ -56,7 +56,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | T9 | 死代码：`layout.microlabel()` 全仓零调用（"禁止 UPPERCASE"这条设计规则就写在它的 docstring 里），`display._stream_status_text()` 只被测试引用，`_DEFAULT_STATUS["mode"]` 持续更新但从不渲染 | `layout.py:272` / `display.py:531` / `adapter.py:122` |
 | T10 | 英文复数规则有三套并存的写法：条件 `-s`、内联 `{'es' if count != 1}`、括号式 `(s)` / `(es)`；同一份"省略脚注"文案在不同实现里分属两套。（阶段 9B 核实更正：实为 **5 套**——原三套之外另有 if/else 双串（`filesystem.py` 的 `N occurrences` / `1 occurrence`）与一整族**恒复数**约 17 处（`f"{n} chars"` 这类永远带 `s` 的写法，`adapter._tool_count_segments` 的 `1 tools` 就是阶段 1 明确挂账不修的那个）。恒复数在原盘点里没被算作"一套写法"，但它同样是 n=1 时读错的复数规则，且 9C 若原样搬进目录会把错误固化；见阶段 9B 记录）（阶段 9B 关闭：全部计数短语经 `layout/counting.count_phrase`，词形数据入 `messages/en.PLURALS`） | `layout.py:130` / `adapter.py:1470` / `events.py:990` / `tool_renderers.py:571,611,987,1006,1060,1077,1993,2107,2223` |
 | T11 | 英文时态作为数据表硬编码在原语层：`_READ_ONLY_TALLY_TENSE` 为每个工具维护现在分词/过去式词对，`read_only_tally_verb` 另有 `Ran`/`Running` 前缀分支。（阶段 9B 关闭：词对入 `messages/en.TENSES`，键从展示标签改为**动作**（`Ran`/`Running` 收编为 `run` 这一条词对，不再是散在代码里的分支）；`layout/counting.py` 只留「标签 → (动作, 名词)」的路由规则） | `layout.py:138-159` |
-| T12 | 用户可见字符串全部内联在渲染代码中，无文案目录；启发式统计约 171 处，分布在 9 个文件 | 见「已确认的初始基线」 |
+| T12 | 用户可见字符串全部内联在渲染代码中，无文案目录；启发式统计约 171 处，分布在 9 个文件（阶段 9C 重新精确清点更正：全仓非 docstring 字面量 3760 处，排除标识符表与字典键等后 584 处，判为自然语言的 248 处，实际迁入目录 235 条）（阶段 9C 关闭：全部整句条目入 `messages/en/catalog.py`，渲染层只持有 key，由三条静态守卫守住） | 见「已确认的初始基线」 |
 
 ### 交互
 
@@ -392,7 +392,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 已完成 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
 | 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 已完成 | 全仓只剩一种复数写法；差异逐条对应决策 |
 | 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 已完成 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
-| 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 待规划 | 快照零差异；渲染层不再持有用户可见字面量 |
+| 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 已完成 | 快照零差异；渲染层不再持有用户可见字面量 |
 | 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7） | 外观变更 | 待开始 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
 | 11 | wizard 输入能力对齐与文案归属（I3、T6、D5） | 外观变更 | 待开始 | 编辑器能力与主输入框对齐；粘贴不再静默失败；wizard 文案按 D5 落位 |
 | 12 | 结构、命名与文档收尾：更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约，补齐不变量的 meta-test | 设施 | 待开始 | 全部不变量可自动检查的部分已被守住 |
@@ -2778,6 +2778,204 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   `stream.*` / `live.*` / `controls.*` / `screens.*` / `tools.*` 这套最终布局
   组织。开始前需要重新精确清点字面量（阶段 0 的 171 处是启发式统计），并把
   `layout/naming.py` 的 44 条工具显示名按 D13 明确排除在外。
+
+### 阶段 9C：文案目录与 locale 解析接口（T12）
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：纯重构。
+- 范围：把 TUI 全部用户可见的整句条目迁入 `austere/tui/messages/en/catalog.py`
+  （235 条），补上 `messages.text(key, /, *, locale=None, **params)` 访问器与两级
+  回退，并把 `messages/en.py` 拆成 `messages/en/` 包（词形一节、文案一节）。渲染
+  层只持有 key；三条新守卫把「渲染层不再持有用户可见字面量」变成静态可检查的
+  棘轮。**明确不做**（相邻但刻意未碰）：
+  - 工具显示名（D13 已裁决不可翻译，`layout/naming.py` 的 44 条原样留在渲染层）；
+  - locale 的**来源接线**（D12 已裁决为 `~/.austere/setting.json` 的运行期 knob，
+    但接线要改 `app/config.py` 与 `cli.py`，越出本阶段「不改 core/app」的边界，且
+    本次不交付第二种语言、接了无处验证）；
+  - 第二种语言的翻译，以及 wizard 中文批次的归位（D5 裁决逐字节先入默认目录，
+    T6 留给阶段 11）；
+  - `austere/core` 与 `austere/app` 的字符串（范围外）。
+- 执行基线：提交 `01f78cc9`，分支 `feat/sub_agent`，工作区干净。本阶段涉及
+  `austere/tui/` 33 个源文件（迁移点分布见下）+ `messages/` 4 个文件；快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-9c-A` → 166 场景 /
+  329 产物；`tests/tui` 762 items，全仓 2676 items（2673 passed / 3 skipped）。
+- 依赖决策：D5（2026-08-14，默认 locale = `en`，wizard 中文条目逐字节先入默认
+  目录）、D11（2026-08-14，文案条目与词形数据同形，模块内常量表 + 访问器）、
+  D12（2026-08-14，来源定为 setting.json knob，本次不接线）、D13（2026-08-14，
+  工具显示名不可翻译）。四条在阶段 9D 计划期一并落定，本阶段开始前无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/messages/en/__init__.py`（locale 包门面，只做再导出）、
+    `austere/tui/messages/en/catalog.py`（`MESSAGES`，235 条）、
+    `tests/tui/test_messages.py`。
+  - 移动：`austere/tui/messages/en.py` → `austere/tui/messages/en/wordforms.py`
+    （git 识别为重命名，内容除 docstring 末段与新增 `fetch` 时态外未变）。
+  - 修改（源码 33 个）：`adapter.py`、`approval.py`、`clipboard.py`、`display.py`、
+    `messages/__init__.py`、`blocks/diff.py`、`controls/{input_app,select,wizard}.py`、
+    `layout/counting.py`、`live/{animation,overlays,panels,status}.py`、
+    `screens/{banner,listings,notices,replay}.py`、
+    `stream/{dispatch,notifications,read_batch,tool_events,tool_output,turn}.py`、
+    `tools/base.py`、`tools/renderers/{execution,filesystem,interaction,plan,subagent,utility,web}.py`。
+  - 修改（测试 4 个）：`tests/tui/test_tui_structure.py`（新增守卫）、
+    `test_display.py`、`test_events_stream_lifecycle.py`、`test_input_app_turn_markers.py`
+    （跟随被目录化的模块级词表，见「测试变更」）。
+  - 删除：无。
+- 消除的问题条目：
+  - **T12**（用户可见字符串无文案目录）：235 条整句进 `en.MESSAGES`，渲染层只
+    持有 key。阶段 0 的「约 171 处」是四类模式的启发式统计，本阶段重新精确清点
+    并更正为三级数字：全 `austere/tui` 非 docstring 字符串字面量 **3760** 处；
+    排除标识符表（`theme.py` / `controls/style.py` / `blocks/lang.py` /
+    `layout/naming.py` / `messages/`）与字典键、下标键、比较、`style=` 实参后
+    **584** 处；其中判为自然语言（含 CJK，或含空格且有 ≥2 个字母词；排除
+    docstring、`raise` 消息、正则、>200 字符的外部脚本）**248** 处。实际迁入 235
+    条——两个数字不等是因为目录合并了重复条目（`(no arguments)` 三处一条、
+    `exit {code}` 四处一条、`(no reason)` 两处一条…），同时补进了低于自然语言
+    阈值的 1 词短标签（`(empty)`、`new file`、`no matches`、`+{count} more`）。
+  - **计划内但未消除**：无。
+- 建立的不变量：
+  - **不变量 12「文案在目录里成句」**：由三条静态守卫守住——
+    `test_message_keys_are_all_in_the_catalog`（`messages.text()` 的字面量 key 与
+    f-string 键、以及 `*_KEYS` 元组里的键必须在 `en.MESSAGES`）、
+    `test_no_orphan_message_keys`（目录里每条都得有人引用）、
+    `test_no_prose_literals_in_the_render_layer`（棘轮：渲染层不得再出现自然语言
+    字面量，例外逐条写进 `_ALLOWED_NON_MESSAGE_TEXT` 并附理由）。f-string 键
+    （`f"approval.menu.{name}.label"`）编成**两端锚定**的正则而不是只取静态前缀
+    ——后缀 `.label` 同样是写错就上屏的地方，只取前缀那一版对写错后缀不报红。
+  - **目录模板本身可渲染**：`test_every_catalog_template_renders`（在
+    `tests/tui/test_messages.py`）对每条条目做一次全参数缺席的 format。一条带
+    未转义 `{` 的条目本来只有跑到那个界面才会抛 `ValueError`；这条冒烟同时钉住
+    花括号转义与格式说明符在缺参路径上的可渲染性。
+  - **不变量 11 的覆盖面补口**：`test_no_bare_counted_nouns_outside_the_formatter`
+    只扫 `JoinedStr`，文案搬进目录后会变成普通 `str` 从它底下溜走；新增
+    `test_no_bare_counted_nouns_in_the_catalog` 同判据扫 `MESSAGES` 的**值**。
+  - 四条守卫逐条做了红测（改坏 key、加孤儿条目、在 `live/overlays.py` 塞一句
+    内联文案、在目录里写 `{n} files`），各自只让对应的一条报红，随后原样恢复。
+- 快照结果：零差异。166 场景 / 329 产物，`diff -r /tmp/tui-9c-A /tmp/tui-9c-B` 无
+  输出；再生成一次与 B 逐字节一致（进程间稳定，成功词与流式状态词都走
+  `rotate_word` 的随机轮换，这一条是它们没有漂移的证据）。四个迁移组各做了一次
+  中途对账（B1–B4），每组均为零差异。
+- 文件规模：本阶段最大产出 `messages/en/catalog.py` 302 行。`austere/tui/` 由 69
+  文件 12364 行变为 71 文件 12896 行（+532，主要是目录条目本身与访问器的
+  docstring）。超过 800 行阈值的仍只有 `adapter.py`（1006 → 1014，本阶段净增 8
+  行，理由沿用 9D 记录：协议实现与 turn 生命周期编排是同一个被读取的理由）。
+  没有已拆分文件重新长回阈值以上。
+- 测试变更：
+  - `test_input_app_turn_markers.py` / `test_events_stream_lifecycle.py`：由导入
+    `stream.turn._DONE_WORDS` 并 `word.capitalize()` 改为导入 `_done_words()` 并
+    直接断言 `f"✓ {word}"`。原因是词表进了目录、目录直接存显示形，
+    `.capitalize()` 随之消解（见「偏差」）。断言的语义与覆盖面不变。
+  - `test_display.py`：`_STREAM_STATUS_WORDS` → `_stream_status_words()`，同一原因
+    （模块级词表不能在 import 期固化 locale），3 处断言只换取值方式。
+  - 新增 `tests/tui/test_messages.py`（13 项）：覆盖缺 key 的两级回退、未注册
+    locale 归一、只翻一半的 locale 逐 key 回退且缺词形表不抛、具名占位符、缺参
+    保留 `{name}`、**带格式说明符的条目缺参同样保留 `{rate:.0%}`**、多余参数被
+    忽略、目录里的格式说明符生效、`key` 仅位置形参、全条目 format 冒烟。
+  - 新增 4 条结构守卫（见「建立的不变量」）。
+- 验证：
+  - `uv run pytest tests/tui`：776 passed / 3 skipped（基线 759 / 3），collected
+    由 762 增至 779。
+  - `uv run pytest`：2690 passed / 3 skipped（基线 2673 / 3）。collected 由 2676
+    增至 2693，+17 逐项对账：`test_messages.py` 13 项 + 结构守卫 4 项，无其他增减。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过（616 文件已
+    格式化）。
+  - facade 可用性：脚本 import `austere.tui.messages` 的全部 `__all__` 符号，并
+    确认 `messages.en` 仍以模块属性形式提供 `PLURALS` / `TENSES` / `MESSAGES` /
+    `plural_category`，且 `en.MESSAGES is catalog.MESSAGES`、
+    `en.PLURALS is wordforms.PLURALS`（门面只做再导出，没有第二份数据）。
+  - 打包：`uv run python scripts/build_wheel.py` 成功，产物含
+    `austere/tui/messages/en/{catalog,wordforms}.cpython-312-darwin.so` 与保持
+    明文的两个 `__init__.py`；随后 `clean_build.py --include-dist` 清理。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零改动；
+  无遗留快照产物、临时脚本或调试文件（清点脚本只落在 `/tmp`）。
+- 已处理问题：
+  - **`text` 与局部变量撞名**。计划期原打算 `from austere.tui.messages import
+    text`，但 `text` 在恰好要改的那批文件里已经是局部变量/形参名（
+    `tools/renderers/{interaction,utility,web,subagent}.py`、`tools/base.py`、
+    `blocks/{diff,result}.py`、`clipboard.py`、`console.py`、`adapter.py` 等 15+
+    处），直接导入会被遮蔽。改成 `from austere.tui import messages` +
+    `messages.text(...)`：`messages` / `msg` 在 `austere/tui/` 内零占用（已 grep
+    确认）。副作用是静态图上多出一条指向根包 `austere.tui` 的边，根 `__init__.py`
+    是空文件、无出边，不可能成环。
+  - **`key` 形参与 `{key}` 占位符撞名**。wizard 的非 tty 回退提示带一个 `{key}`
+    占位符，`messages.text("…", key=custom_index)` 当场抛
+    `TypeError: got multiple values for argument 'key'`。改成把 `key` 声明为
+    **仅位置**形参（`def text(key, /, *, locale=None, **params)`），一次修好这一
+    类问题；`test_messages.py` 有对应用例钉住。
+  - **缺参兜底在带格式说明符的条目上失效**（复审发现）。`_LenientParams.
+    __missing__` 首版返回一个普通 str，而 `format_map` 会把 spec 交给值自己的
+    `__format__`——`"cache {rate:.0%}"` 缺参时抛
+    `ValueError: Unknown format code '%' for object of type 'str'`，正好在类
+    docstring、`text()` docstring 与 `test_messages.py` 都宣称「不该炸掉整块
+    渲染」的那条路上崩掉。当时唯一带 spec 的条目在
+    `renderers/subagent.py` 有 `isinstance(rate, (int, float))` 兜底，所以线上
+    不可达，但契约与守卫都在鼓励继续往目录里写格式说明符。改成返回一个自带
+    `__format__` 的 `_MissingParam`，把 spec 原样写回占位符（`{rate:.0%}`）；
+    两条测试（缺参 + 全条目 format 冒烟）钉住这一格。原因是两条既有用例只覆盖
+    了「无 spec + 缺参」与「有 spec + 传参」，交叉的那一格没测。
+  - **棘轮守卫的四轮误报**。首版把样式属性串（`bold underline`、
+    `noreverse noinherit`、`default on {}`）、f-string 的字面量段、`class:` 前缀
+    的样式 token 与 `[exit code:` 的解析正则全当成了文案。逐条按**类别**而不是
+    逐字符串排除：豁免 `theme.py` / `controls/style.py` 两个样式表模块（同
+    `_WORDFORM_MODULES` 对词形数据的豁免）、跳过 `JoinedStr` 的子 `Constant`
+    （整条已按还原文本判过一次）、跳过 `class:` 前缀，正则进白名单。
+- 偏差：
+  - **访问器写成 `messages.text(...)` 而不是计划里的 `text(...)`**——理由见
+    「已处理问题」第一条。
+  - **顺带消解了 `stream/turn._choose_done_word` 的 `.capitalize()`**。计划里没
+    这一条：词表进目录后，目录直接存显示形（`Done` / `Wrapped up` / `All set`）
+    比存小写再由渲染层做大小写变换更正确——大小写是 locale 敏感操作（土耳其语
+    i），属不变量 11「形态不硬编码」的同族。输出逐字节不变，
+    `state.last_done_word` 改存显示形（内部值，`rotate_word` 的去重语义不变）。
+    **`live/animation._execution_row` 的首字母大写规则则保留**：它作用于异质
+    label（含 `safety · Read` 这种合成串），是通用排版规则不是词条形态，因而
+    `display.py` 的状态词按原样存小写。两处的判据差别写在目录的分节注释里。
+  - **`_web_activity_label` 的 `Searching` / `Fetching` 走词形表而不是文案目录**。
+    `TENSES` 已经存着 `search` 的现在分词（只读批次浮层在用），把同一个词在
+    `MESSAGES` 里再存一份是第二份实现（不变量 3）。改为 `messages.tense_forms()`
+    并给 `TENSES` 补一条 `fetch`。
+  - **`cancel_hint` 的默认值由 `"cancel"` 改为 `None`**（`adapter._select_prompt`
+    与 `controls/select.build_select_app` 两处）。默认值在 import 期求值，写成
+    `messages.text(...)` 会把 locale 固化；改为 `None` 并在使用点解析。既有的
+    `cancel_hint="defer"` 调用与测试不受影响。
+  - **`_request_bash_approval_choice` / `_request_exit_plan_approval_choice` 的
+    `menu_title` 默认值由 `"select an action"` 改为 `""`**。同一理由，且这个默认
+    值本就是死的——两个调用点都显式传 `menu_title=`（已 grep 确认全仓仅此两处）。
+- 遗留风险：
+  - **棘轮守卫的覆盖上限**。判据是「含 CJK，或含空格且有 ≥2 个字母词」，所以 1
+    词短标签（`(empty)`、`new file`、`no matches`）本阶段照样迁移了，但**不被守卫
+    守住**：后续新增一个这样的内联标签不会报红。放宽阈值会把大量 `key=value`
+    字段名、单位读数和工具/事件标识符卷进来，白名单的信噪比会垮掉。
+  - **`*_KEYS` 命名约定是可检查性的唯一依据**。从变量取键的两处（`stream/turn`
+    的成功词、`display.py` 的状态词）之所以能被守卫认出，靠的是键存在模块级
+    `*_KEY` / `*_KEYS` 元组里。换个变量名就静默失去覆盖。
+  - **动态拼 key 的族只被两端锚定，中段仍是软肋**。`_menu_row`（approval）、
+    `_field`（listings）、`_hint`（wizard）、`_panel_keys_hint`（live/panels）、
+    `_rollback_scope_row`（adapter）把后缀拼进 key，守卫把 f-string 编成
+    `^approval\.menu\.[^.]+(?:\.[^.]+)*\.label$` 这样的模式——前缀与后缀写错
+    都报红，但**中段传错一个后缀值**（`_field("grpah")`）静态判不出，运行期表现
+    为把点分 key 直接上屏。要堵住它得在守卫里内联解析这几个 helper 的调用实参，
+    成本远高于收益；这几处的齿因而比别处稀。
+  - **CJK 标点仍在渲染层**。`tools/renderers/interaction.py` 的 `"："`（问题与
+    答案之间）与 `controls/wizard.py` 的 `"；"`（多答案连接）按「分隔符是排版
+    原语」留在代码里，但它们是**随语言变的**标点，与 `LABEL_SEP` 不同族。两者都
+    不触发棘轮（全角标点不在 `U+4E00–U+9FFF`），阶段 11 处理 wizard 文案归属时
+    应一并裁决。
+  - **wizard 的选择标记字形未进 `GLYPHS`**。`☑ ☐ ◉ ○ ▌ ⚠` 仍是 `wizard.py` 里的
+    内联字面量（阶段 3A 的 token 化没覆盖到），本阶段按「字形是标识符」放过。
+  - **模型侧通道与 UI 通道的同串分叉**。`adapter.py` 的
+    `feedback="user question canceled"`（喂回模型）留在渲染层，而
+    `tools/renderers/interaction.py` 的同名兜底文案进了目录。翻译后两者会分叉——
+    这是有意的（前者进模型上下文与持久化，同 D13 对审计记录的顾虑），但读代码
+    时容易误判成漏迁。
+- 下一阶段：阶段 10（交互约定统一，外观变更）。它依赖 D6（`/messages` 与
+  `/tools` 是否继续显示原始工具名、如何标明这是 debug 视图）与 D7（列表导航越界
+  统一为循环还是钳位），两条**均未裁决**，开始前必须先裁决。本阶段给它留下的
+  直接好处是：提示文案已全部在目录里成条（`screens.banner.hint.*` /
+  `controls.select.hint.*` / `controls.wizard.hint.*` / `live.panel.keys.*`），
+  改措辞不再需要动渲染代码；同时也留下了 D6 的一个新事实——历史条目的种类名与
+  角色名（`user` / `assistant` / `tool` / `summary` / `artifact`）按「与数据里的
+  `item.role` 同词汇」被排除在目录之外，D6 若裁决把这些屏标成 debug 视图，这个
+  排除正好对齐；若裁决把它们产品化，则要连同 `item.role` 的渲染一起处理。
 
 ### 阶段记录模板
 

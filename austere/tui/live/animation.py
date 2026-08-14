@@ -10,6 +10,7 @@ import math
 
 from rich.color import Color
 
+from austere.tui import messages
 from austere.tui.layout import LABEL_SEP, format_turn_duration
 from austere.tui.theme import GLYPHS, PALETTE
 
@@ -26,7 +27,7 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     sep = LABEL_SEP
     # Capitalize the leading word (working → Working) without touching the rest.
     label = label[:1].upper() + label[1:]
-    text = f"{label}{sep}{format_turn_duration(elapsed)}{sep}Esc stop"
+    text = f"{label}{sep}{format_turn_duration(elapsed)}{sep}{messages.text('live.exec.stop_hint')}"
     # The turning glyph stays a dim anchor; a soft light sweeps the text beside
     # it, the same shimmer the read-only batch tally uses.
     return [

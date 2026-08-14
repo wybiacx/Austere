@@ -20,6 +20,7 @@ from austere.app.views import (
     ReplayToolResult,
     ReplayView,
 )
+from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, display_tool_name, section_rule
@@ -88,8 +89,11 @@ def print_replayed_user_prompt(content: str) -> None:
 def print_replayed_approved_plan(plan_text: str) -> None:
     console = get_console()
     get_display().begin_screen()
-    console.print(section_rule("approved plan"))
-    console.print(Padding(CompactMarkdown(plan_text or "(empty plan)"), (0, 0, 0, 2)))
+    console.print(section_rule(messages.text("screens.title.approved_plan")))
+    # 跨节复用 `tools.*`：回放的空计划与 exit_plan_mode 审批面板的空计划是同一句
+    # 兜底，两处必须一起变。改 `tools.plan.empty` 会牵动本屏。
+    empty = messages.text("tools.plan.empty")
+    console.print(Padding(CompactMarkdown(plan_text or empty), (0, 0, 0, 2)))
     console.print(section_rule())
     get_display().end_screen()
 
@@ -114,7 +118,7 @@ def print_memory_replay(view: ReplayView) -> None:
     if not view.entries:
         return
     get_display().begin_screen()
-    console.print(section_rule("replay"))
+    console.print(section_rule(messages.text("screens.title.replay")))
     for entry in view.entries:
         if isinstance(entry, ReplayMessage):
             if entry.role == "user" and entry.text:
@@ -129,7 +133,10 @@ def print_memory_replay(view: ReplayView) -> None:
                     console.print(
                         Padding(
                             Text(
-                                f"tool calls: {', '.join(display_tool_name(n) for n in entry.tool_names)}",
+                                messages.text(
+                                    "screens.replay.tool_calls",
+                                    names=", ".join(display_tool_name(n) for n in entry.tool_names),
+                                ),
                                 style="muted",
                             ),
                             (0, 0, 0, 2),

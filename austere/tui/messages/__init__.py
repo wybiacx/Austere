@@ -4,14 +4,16 @@
 文案塞进 theme，是为了不让「换主题」与「换语言」耦合成一件事。目录是包而不是
 文件，因为每个 locale 是一份独立可替换的条目集。
 
-阶段 9B 只建了**词形段**——复数形式表、时态词对表，以及各 locale 自己的复数
-类别规则；用户可见的整句条目由阶段 9C 迁入。缺 key 时回退默认 locale 的行为在
-本阶段就位并有测试覆盖，避免接口在「只有一份目录」的条件下被设计成事实上的
-常量表。
+一个 locale 是一个**包**（`en/`）：`wordforms.py` 存复数/时态这类语法形态，
+`catalog.py` 存用户可见的整句条目。前者由阶段 9B 建立，后者由阶段 9C 迁入。
+缺 key 时回退默认 locale 的行为从 9B 起就位并有测试覆盖，避免接口在「只有一份
+目录」的条件下被设计成事实上的常量表。
 
-locale 的**来源**（运行期 knob / CLI flag / 系统探测）是 D12，尚未裁决：本阶段
-`locale=None` 恒解析为默认 locale，不读环境变量、不读 `setting.json`。全部访问器
-都收 `locale` 形参，来源定了只需改 `resolve_locale` 一处。
+locale 的**来源**已由 D12 裁决为 `~/.austere/setting.json` 的运行期 knob，但
+**尚未接线**（接线要改 `app/config.py` 与 `cli.py`，越出 9C 的范围边界，且本次
+不交付第二种语言、接了无处验证）：`locale=None` 恒解析为默认 locale，不读环境
+变量、不读 `setting.json`。全部访问器都收 `locale` 形参，接线时只改
+`resolve_locale` 一处。
 """
 
 from __future__ import annotations
@@ -79,10 +81,67 @@ def tense_forms(key: str, *, locale: str | None = None) -> tuple[str, str] | Non
     return forms
 
 
+class _MissingParam:
+    """漏传的具名参数在屏幕上留下的可见占位符。
+
+    不是普通字符串：条目可以带格式说明符（`cache {rate:.0%}`），而 `format_map`
+    会把 spec 交给值自己的 `__format__`——对 `str` 施加 `%` 会抛 `ValueError`，
+    正好在最该容错的那条路上崩掉。这里自己实现 `__format__`，把 spec 原样写回
+    占位符里（`{rate:.0%}`），屏幕上看到的就是条目里写的那一段。
+    """
+
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __format__(self, spec: str) -> str:
+        return "{" + self.name + (f":{spec}" if spec else "") + "}"
+
+    def __str__(self) -> str:
+        return "{" + self.name + "}"
+
+    __repr__ = __str__
+
+
+class _LenientParams(dict):
+    """漏传的具名参数原样保留成 `{name}`，而不是抛 `KeyError`。
+
+    一条文案漏了一个参数是排版缺陷，不该炸掉整块渲染——屏幕上留一个可见的
+    `{name}` 既不掩盖问题也不吞掉周围的内容。真正的兜底是守卫（见
+    `tests/tui/test_tui_structure.py` 的目录守卫族）。
+    """
+
+    def __missing__(self, key: str) -> _MissingParam:
+        return _MissingParam(key)
+
+
+def text(key: str, /, *, locale: str | None = None, **params: object) -> str:
+    """文案条目 `key` 的成句结果；`params` 填入条目自带的具名占位符。
+
+    `key` 是**仅位置**形参：条目里叫 `{key}` 的占位符（wizard 的回退提示就有
+    一个）否则会与它撞名，报 `TypeError: got multiple values for argument`。
+
+    与 `plural_forms` 同纪律的两级回退：该 locale 没有这条时取默认 locale 的，
+    两级都没有则原样返回 key 本身。渲染永远不因为一个词条而崩，一份「只翻了
+    一半」的目录（翻译工作的常态）照样能上屏。
+
+    条目里的字面花括号必须在目录里转义成 `{{` / `}}`——本函数走 `format_map`。
+    """
+    resolved = resolve_locale(locale)
+    template = _table(resolved, "MESSAGES").get(key)
+    if template is None and resolved != DEFAULT_LOCALE:
+        template = en.MESSAGES.get(key)
+    if template is None:
+        return key
+    return template.format_map(_LenientParams(params))
+
+
 __all__ = [
     "DEFAULT_LOCALE",
     "plural_category",
     "plural_forms",
     "resolve_locale",
     "tense_forms",
+    "text",
 ]

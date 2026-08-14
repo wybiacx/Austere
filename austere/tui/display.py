@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name, rotate_word
 from austere.tui.markdown import (
@@ -51,15 +52,21 @@ _STREAM_STATUS_ROTATE_SECONDS = 10.0
 _STREAM_TRANSCRIPT_FLUSH_INTERVAL = 0.30
 _TOOL_OUTPUT_REDRAW_INTERVAL = 0.05
 _TOOL_TAIL_LINES = 8
-_STREAM_STATUS_WORDS = (
-    "scribbling",
-    "drafting",
-    "composing",
-    "weaving",
-    "shaping",
-    "spooling",
-    "unfolding",
+_STREAM_STATUS_WORD_KEYS = (
+    "display.status.word.scribbling",
+    "display.status.word.drafting",
+    "display.status.word.composing",
+    "display.status.word.weaving",
+    "display.status.word.shaping",
+    "display.status.word.spooling",
+    "display.status.word.unfolding",
 )
+
+
+def _stream_status_words() -> tuple[str, ...]:
+    """本次渲染时解析出的流式状态词表（D8 裁决保留轮换）。不做模块级常量：
+    那会把 locale 固化在 import 期，D12 的来源接线一落地就失效。"""
+    return tuple(messages.text(key) for key in _STREAM_STATUS_WORD_KEYS)
 
 
 @dataclass(frozen=True)
@@ -386,13 +393,16 @@ class DisplayManager:
         """Dynamic execution status for the bottom toolbar; None when idle."""
         now = time.time()
         if self._mode == "thinking":
-            return StreamStatus("thinking", "thinking", now - (self._thinking_started or now))
+            label = messages.text("display.status.thinking")
+            return StreamStatus("thinking", label, now - (self._thinking_started or now))
         if self._mode == "streaming":
             return StreamStatus("streaming", self._stream_status_label(now), now - (self._streaming_started or now))
         if self._mode == "tool_output":
-            return StreamStatus("tool_output", "running", now - (self._tool_output_started or now))
+            label = messages.text("display.status.running")
+            return StreamStatus("tool_output", label, now - (self._tool_output_started or now))
         if self._mode == "safety_review":
-            label = f"safety{LABEL_SEP}{display_tool_name(self._safety_review_name)}"
+            safety = messages.text("display.status.safety")
+            label = f"{safety}{LABEL_SEP}{display_tool_name(self._safety_review_name)}"
             return StreamStatus("safety_review", label, now - (self._safety_review_started or now))
         return None
 
@@ -526,14 +536,14 @@ class DisplayManager:
             self._stream_last_structural = structural
 
     def _reset_stream_status(self, now: float) -> None:
-        self._stream_status_word = rotate_word(_STREAM_STATUS_WORDS)
+        self._stream_status_word = rotate_word(_stream_status_words())
         self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
 
     def _stream_status_label(self, now: float) -> str:
         if not self._stream_status_word:
             self._reset_stream_status(now)
         elif now >= self._stream_status_next_rotate:
-            self._stream_status_word = rotate_word(_STREAM_STATUS_WORDS, self._stream_status_word)
+            self._stream_status_word = rotate_word(_stream_status_words(), self._stream_status_word)
             self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
         return self._stream_status_word
 

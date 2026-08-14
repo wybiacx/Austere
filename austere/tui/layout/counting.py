@@ -126,7 +126,13 @@ def omitted_more_note(count: int, *, noun: str = "line", locale: str | None = No
     名词随被截的东西变（行 / diff 行 / 搜索结果 / 匹配项），`noun` 是目录键。
     文案在这里成句，调用方只负责它的样式与位置——块语法与文案分属两层。
     """
-    return f"{ELLIPSIS} {count} more {_plural_form(noun, _as_count(count), locale=locale)}"
+    return messages.text(
+        "layout.omitted.more",
+        locale=locale,
+        ellipsis=ELLIPSIS,
+        count=count,
+        noun=_plural_form(noun, _as_count(count), locale=locale),
+    )
 
 
 def omitted_earlier_note(count: int, *, locale: str | None = None) -> str:
@@ -138,7 +144,13 @@ def omitted_earlier_note(count: int, *, locale: str | None = None) -> str:
     丢弃的行，只是没把数报出来。本函数不像 `omitted_more_note` 那样取
     `noun`——两个消费点都只丢行。
     """
-    return f"{ELLIPSIS} {count} earlier {_plural_form('line', _as_count(count), locale=locale)} omitted"
+    return messages.text(
+        "layout.omitted.earlier",
+        locale=locale,
+        ellipsis=ELLIPSIS,
+        count=count,
+        noun=_plural_form("line", _as_count(count), locale=locale),
+    )
 
 
 def format_duration(ms: int, *, locale: str | None = None) -> str:

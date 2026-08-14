@@ -7,6 +7,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.text import Text
 
 from austere.app.views import WakeNoticeView, WakeTaskRow
+from austere.tui import messages
 from austere.tui.blocks import branch_row
 from austere.tui.console import get_console
 from austere.tui.display import get_display
@@ -17,7 +18,7 @@ from austere.tui.theme import GLYPHS
 def print_error(message: str) -> None:
     console = get_console()
     line = Text()
-    line.append("error  ", style="danger")
+    line.append(f"{messages.text('screens.notice.error_prefix')}  ", style="danger")
     line.append(message, style="body")
     console.print(line, margin=False)
     _note_notice_printed()
@@ -61,19 +62,23 @@ def print_wake_notice(view: WakeNoticeView) -> None:
     """
     console = get_console()
     if not view.tasks:
-        print_info("background task finished")
+        print_info(messages.text("screens.wake.finished"))
         get_display().end_screen()
         return
 
     if len(view.tasks) == 1:
         task = view.tasks[0]
-        body: RenderableType = _WakeLine(task, prefix="Background task")
+        body: RenderableType = _WakeLine(task, prefix=messages.text("screens.wake.prefix.single"))
         marker_style = _wake_style(task.exit_code)
     else:
         rows = [
-            branch_row(_WakeLine(task, prefix="task"), rule_style=_wake_style(task.exit_code)) for task in view.tasks
+            branch_row(
+                _WakeLine(task, prefix=messages.text("screens.wake.prefix.row")), rule_style=_wake_style(task.exit_code)
+            )
+            for task in view.tasks
         ]
-        head_text = f"{count_phrase(len(view.tasks), 'background task')} finished"
+        tasks = count_phrase(len(view.tasks), "background task")
+        head_text = messages.text("screens.wake.finished_count", tasks=tasks)
         head = Text(head_text, style="muted", no_wrap=True, overflow="ellipsis")
         body = Group(head, *rows)
         marker_style = "tool"
@@ -128,8 +133,10 @@ def _wake_status_text(exit_code: int) -> str:
     # POSIX subprocess convention: a negative return code is -signal. Windows
     # exit codes are never negative, so this stays a POSIX-only reading.
     if exit_code < 0:
-        return f"killed by signal {abs(exit_code)}"
-    return f"exit {exit_code}"
+        return messages.text("screens.wake.killed_by_signal", signal=abs(exit_code))
+    # 跨节复用 `tools.*`：后台任务的退出码与工具块头行的是同一个读数，两处措辞
+    # 必须一起变，所以是一条而不是两条。改 `tools.result.exit_code` 会牵动本屏。
+    return messages.text("tools.result.exit_code", code=exit_code)
 
 
 def _wake_style(exit_code: int) -> str:

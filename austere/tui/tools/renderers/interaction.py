@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.blocks import block
 from austere.tui.layout import compact, info_line
 from austere.tui.tools.base import (
@@ -28,7 +29,7 @@ class AskUserQuestionRenderer(ToolRenderer):
             return safe_error_block("ask_user_question", ctx, branch=True)
         rows = _ask_question_answer_rows(ctx)
         if not rows:
-            return info_line("ask_user_question", extra="answered")
+            return info_line("ask_user_question", extra=messages.text("tools.interaction.answered"))
         body = Text()
         for index, (title, answer) in enumerate(rows):
             if index:
@@ -44,7 +45,7 @@ class AskUserQuestionRenderer(ToolRenderer):
     def render_denied(self, ctx):
         # Canceled question: same shape as a success/error block — a red ● head
         # with the denial reason on its own ⎿ line.
-        text = " ".join((ctx.result_text or "").split()) or "user question canceled"
+        text = " ".join((ctx.result_text or "").split()) or messages.text("tools.interaction.canceled")
         return block(info_line("ask_user_question"), Text(text, style="danger"), rule_style="left_rule.danger")
 
 

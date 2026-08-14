@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
 from austere.tui.layout import count_phrase, info_line, key_value_lines
 from austere.tui.tools.base import ToolRenderer, preview_value, tool_head
@@ -52,7 +53,7 @@ class ListDirectoryRenderer(ToolRenderer):
         path = str(args.get("path", "."))
         depth = args.get("depth", 1)
         if depth != 1:
-            path = f"{path} (depth {depth})"
+            path = messages.text("tools.filesystem.list.depth", path=path, depth=depth)
         return tool_head(self.name, path)
 
 
@@ -94,23 +95,24 @@ class WriteFileRenderer(ToolRenderer):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         content = ctx.arguments.get("content")
         if not isinstance(content, str):
-            return Text("missing argument: content", style="danger")
+            return Text(messages.text("tools.filesystem.write.missing_content"), style="danger")
 
         preview = ctx.preview
         # Overwriting an existing file: show a line-numbered diff against the
         # current contents so the reviewer can catch an accidental clobber.
         if preview is not None and getattr(preview, "tool", "") == "write_file":
             if preview.kind == "error":
-                return Text(preview.error or "preview unavailable", style="danger")
+                unavailable = messages.text("tools.filesystem.write.preview_unavailable")
+                return Text(preview.error or unavailable, style="danger")
             if preview.kind == "overwrite":
-                header = Text("overwrite existing file", style="muted")
+                header = Text(messages.text("tools.filesystem.write.overwrite"), style="muted")
                 if not preview.diff:
-                    note = preview.error or "(no textual diff)"
+                    note = preview.error or messages.text("blocks.diff.no_textual_diff")
                     return block(header, Text(note, style="muted"), form="bare")
                 return block(header, render_review_diff(preview.diff, lang=guess_lang(path)), form="bare")
             # kind == "create": fall through to the new-content preview below.
 
-        header = Text("new file", style="muted")
+        header = Text(messages.text("tools.filesystem.write.new_file"), style="muted")
         return block(header, capped_code(content, guess_lang(path)), form="bare")
 
     def approval_title_suffix(self, ctx):
@@ -159,12 +161,13 @@ class UpdateFileRenderer(ToolRenderer):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         old_string = ctx.arguments.get("old_string")
         if not isinstance(old_string, str) or not old_string:
-            return Text("missing argument: old_string", style="danger")
+            return Text(messages.text("tools.filesystem.update.missing_old_string"), style="danger")
 
         preview = ctx.preview
         if preview is not None and getattr(preview, "tool", "") == "update_file":
             if preview.kind == "error":
-                return Text(f"will not apply: {preview.error}", style="danger")
+                note = messages.text("tools.filesystem.update.will_not_apply", error=preview.error)
+                return Text(note, style="danger")
             header = Text()
             count = preview.match_count
             # 多处命中是 update_file 最常见的意外，所以计数本身着 warning；
@@ -173,7 +176,7 @@ class UpdateFileRenderer(ToolRenderer):
             preview_path = str(getattr(preview, "path", "") or path)
             return block(header, render_review_diff(preview.diff, lang=guess_lang(preview_path)), form="bare")
 
-        header = Text("diff (no file context)", style="muted")
+        header = Text(messages.text("tools.filesystem.update.diff_no_context"), style="muted")
         new_string = ctx.arguments.get("new_string", "")
         if not isinstance(new_string, str):
             new_string = ""

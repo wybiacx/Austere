@@ -9,6 +9,7 @@ from __future__ import annotations
 from rich.cells import cell_len
 
 from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
+from austere.tui import messages
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name, format_turn_duration, truncate
 from austere.tui.live.animation import _pulse_bullet_fragment
@@ -20,8 +21,18 @@ from austere.tui.theme import GLYPHS
 # Modal task panel affordances: the armed-kill hint rides the selected row,
 # the key legend takes the status row's tail while the panel replaces the
 # input box.
-_KILL_CONFIRM_HINT = f"{LABEL_SEP}press x again to kill"
-_PANEL_KEYS_HINT = LABEL_SEP.join(("↑↓ select", "x kill", "←→ switch", "esc close"))
+_PANEL_KEY_HINT_KEYS = ("select", "kill", "switch", "close")
+
+
+def _kill_confirm_hint() -> str:
+    return f"{LABEL_SEP}{messages.text('live.panel.kill_hint')}"
+
+
+def _panel_keys_hint() -> str:
+    """状态栏尾部的面板键位图例。不做模块级常量：那会把 locale 固化在 import
+    期，D12 的来源接线一落地就失效。"""
+    return LABEL_SEP.join(messages.text(f"live.panel.keys.{name}") for name in _PANEL_KEY_HINT_KEYS)
+
 
 _TASK_PANEL_MAX_ROWS = 4
 _TASK_PANEL_INDENT = "  "
@@ -83,7 +94,7 @@ def _shell_panel_rows(
     rows: list[list[tuple[str, str]]] = []
     for index, row in enumerate(panel):
         selected = index == selected_index
-        hint = _KILL_CONFIRM_HINT if selected and confirm_task_id == row.task_id else ""
+        hint = _kill_confirm_hint() if selected and confirm_task_id == row.task_id else ""
         head_avail = max(1, avail - 2 - len(hint))
         head = _live_head(
             name,
@@ -142,7 +153,7 @@ def _subagent_panel_rows(
         if index:
             rows.append([])  # concurrent subagents read as separate blocks
         selected = index == selected_index
-        hint = _KILL_CONFIRM_HINT if selected and confirm_task_id == row.task_id else ""
+        hint = _kill_confirm_hint() if selected and confirm_task_id == row.task_id else ""
         trailing = [*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)]
         head = _live_head(name, row.task_brief, trailing, max(1, avail - 2 - len(hint)))
         fragments: list[tuple[str, str]] = [
@@ -210,5 +221,6 @@ def task_panel_rows(panel: tuple[TaskPanelRow, ...]) -> list[list[tuple[str, str
         )
     remaining = len(panel) - len(visible)
     if remaining > 0:
-        rows.append([("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", f"+{remaining} more")])
+        more = messages.text("live.more", count=remaining)
+        rows.append([("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", more)])
     return rows

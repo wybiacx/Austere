@@ -86,7 +86,7 @@ austere/
 │   ├── layout/                 # left-rule layout primitives：rules / counting / naming / text（counting 持唯一的计数短语与时长格式化器）
 │   ├── live/                   # live region 渲染：view（帧结构体）/ region / animation / head / tool_tail / overlays / panels / status
 │   ├── markdown/               # markdown 渲染族：document / wrap / stream
-│   ├── messages/               # 文案目录（与 theme 平级）：locale 解析 + 词形数据（复数形式 / 时态词对）；用户可见文案由阶段 9C 迁入
+│   ├── messages/               # 文案目录（与 theme 平级）：`__init__` 是 locale 解析与访问器（text / plural_forms / tense_forms），每个 locale 是一个包（`en/wordforms.py` 词形数据 + `en/catalog.py` 整句条目）
 │   ├── screens/                # static screens + 回放条目块：banner / listings / replay / notices
 │   ├── stream/                 # 事件 → 块的编排：state / commit / call_blocks / tool_events / read_batch / tool_output / paths / notifications / turn / dispatch / replay
 │   ├── theme.py                # Rich theme and palette

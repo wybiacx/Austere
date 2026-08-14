@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from austere.tui import messages
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import ReadBatchView, WebActivityView
 from austere.tui.layout import LABEL_SEP, count_phrase, read_only_tally_noun_key, read_only_tally_verb
@@ -39,7 +40,8 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
         rows.append([("", margin), ("class:toolbar.status", f"{branch} {op}")])
     if view.overflow > 0:
         # Align under the ⎿-branched op text (branch glyph + space = 2 cells).
-        rows.append([("", margin), ("class:toolbar.status", f"  +{view.overflow} more")])
+        more = messages.text("live.more", count=view.overflow)
+        rows.append([("", margin), ("class:toolbar.status", f"  {more}")])
     return rows
 
 

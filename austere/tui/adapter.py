@@ -54,6 +54,7 @@ from austere.core.tools.implementations.user_question import (
     AskUserQuestionResult,
     normalize_ask_user_question_arguments,
 )
+from austere.tui import messages
 from austere.tui import screens as static_renderer
 from austere.tui.approval import request_tool_approval
 from austere.tui.controls import (
@@ -328,7 +329,7 @@ class TerminalAdapter:
         if not choices:
             return None
         return await self._select_prompt(
-            "select run to load/resume",
+            messages.text("adapter.select.run.title"),
             choices,
             default_index=0,
             allow_approval_mode_cycle=False,
@@ -341,7 +342,7 @@ class TerminalAdapter:
         if not choices:
             return None
         selected = await self._select_prompt(
-            "select rollback point",
+            messages.text("adapter.select.checkpoint.title"),
             choices,
             default_index=0,
             allow_approval_mode_cycle=False,
@@ -356,11 +357,11 @@ class TerminalAdapter:
     async def select_rollback_scope(self) -> RollbackScope | None:
         get_display().hide()
         selected = await self._select_prompt(
-            "select rollback scope",
+            messages.text("adapter.select.rollback.title"),
             [
-                ("1", f"conversation only{LABEL_SEP}keep workspace files"),
-                ("2", f"conversation + files{LABEL_SEP}restore tracked file changes"),
-                ("3", "cancel"),
+                ("1", _rollback_scope_row("conversation")),
+                ("2", _rollback_scope_row("files")),
+                ("3", messages.text("adapter.select.rollback.cancel")),
             ],
             default_index=0,
             allow_approval_mode_cycle=False,
@@ -430,7 +431,7 @@ class TerminalAdapter:
             self.session.set_approval_mode(ApprovalMode.AUTO_EDITS)
         elif self.policy is not None:
             self.policy.approval_mode = ApprovalMode.AUTO_EDITS
-        self.print_info(f"approval mode: {self.approval_mode_label()}")
+        self.print_info(messages.text("adapter.approval_mode", mode=self.approval_mode_label()))
 
     # ── Screens ────────────────────────────────────────────────────────────
 
@@ -861,7 +862,7 @@ class TerminalAdapter:
         try:
             result = await session.kill_background_task(key, task_id)
         except Exception as exc:
-            self.print_error(f"kill failed: {exc}")
+            self.print_error(messages.text("adapter.kill_failed", error=exc))
             return
         finally:
             if self._controller is not None:
@@ -947,7 +948,7 @@ class TerminalAdapter:
         approval_mode_callback=None,
         erase_when_done: bool = True,
         show_hint: bool = True,
-        cancel_hint: str = "cancel",
+        cancel_hint: str | None = None,
         leading_blank: bool = False,
         header: AnyFormattedText | None = None,
         page_size: int | None = None,
@@ -993,6 +994,13 @@ class TerminalAdapter:
                 return answer
             if answer in shortcuts:
                 return shortcuts[answer]
+
+
+def _rollback_scope_row(name: str) -> str:
+    """回滚范围选单的一行：`<label> · <hint>`（两半各带各的样式，各是一条）。"""
+    label = messages.text(f"adapter.select.rollback.{name}.label")
+    hint = messages.text(f"adapter.select.rollback.{name}.hint")
+    return f"{label}{LABEL_SEP}{hint}"
 
 
 def _run_selection_label(run: RunRow) -> str:

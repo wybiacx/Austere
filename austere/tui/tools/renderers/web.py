@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from rich.console import RenderableType
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, compact, count_phrase, info_line, key_value_lines, omitted_more_note
 from austere.tui.tools.base import (
@@ -26,7 +27,7 @@ def _full_args_approval_detail(ctx: ToolRenderContext) -> RenderableType:
     before approval, even while the title keeps a concise preview."""
     args = ctx.arguments_for_display
     if not args:
-        return Text("(no arguments)", style="muted")
+        return Text(messages.text("tools.approval.no_arguments"), style="muted")
     pairs = [(key, str(value)) for key, value in args.items()]
     return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
 
@@ -74,7 +75,7 @@ class WebSearchRenderer(ToolRenderer):
         head = info_line("web_search", extra=sep.join(extra_parts))
         body = Text()
         if answer:
-            body.append("answer", style="label.tool")
+            body.append(messages.text("tools.web.search.answer_label"), style="label.tool")
             body.append(sep, style="muted")
             body.append(compact(answer, 120), style="muted")
         for index, (title, url) in enumerate(results[:5], start=1):
@@ -140,21 +141,21 @@ class WebFetchRenderer(ToolRenderer):
         # Domain lives in the head now (no duplicate "source" body line).
         extra_parts = [part for part in (compact(domain, 80) if domain else "", status) if part]
         if characters:
-            extra_parts.append(f"extracted {count_phrase(characters, 'char')}")
+            extra_parts.append(messages.text("tools.web.fetch.extracted", chars=count_phrase(characters, "char")))
         if content_truncated:
-            extra_parts.append("content truncated")
+            extra_parts.append(messages.text("tools.web.fetch.content_truncated"))
         head = info_line("web_fetch", extra=sep.join(extra_parts))
 
         body = Text()
         if content_type:
-            body.append("type", style="label.tool")
+            body.append(messages.text("tools.web.fetch.type_label"), style="label.tool")
             body.append(sep, style="muted")
             body.append(compact(content_type, 100), style="muted")
         notice = summary.get("Notice", "")
         if notice:
             if body.plain:
                 body.append("\n")
-            body.append("notice", style="label.tool")
+            body.append(messages.text("tools.web.fetch.notice_label"), style="label.tool")
             body.append(sep, style="muted")
             body.append(compact(notice, 140), style="muted")
         content = summary.get("_content", "")
@@ -184,7 +185,7 @@ def _parse_web_search_result(text: str) -> tuple[str, list[tuple[str, str]]] | N
             lines = [line.strip() for line in chunk.splitlines() if line.strip()]
             if not lines:
                 continue
-            title = re.sub(r"^\d+\.\s*", "", lines[0]).strip() or "(no title)"
+            title = re.sub(r"^\d+\.\s*", "", lines[0]).strip() or messages.text("tools.web.search.no_title")
             url = ""
             for line in lines[1:]:
                 if line.startswith("URL:"):

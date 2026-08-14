@@ -169,7 +169,7 @@ def test_run_paused_hides_display(recording_console):
 
 
 def test_turn_finished_renders_ok_marker(recording_console):
-    from austere.tui.stream.turn import _DONE_WORDS
+    from austere.tui.stream.turn import _done_words
 
     event = Event(
         run_id="run-1",
@@ -180,7 +180,7 @@ def test_turn_finished_renders_ok_marker(recording_console):
     )
     on_event_v2(event)
     out = recording_console.export_text()
-    assert any(f"✓ {word.capitalize()}" in out for word in _DONE_WORDS)
+    assert any(f"✓ {word}" in out for word in _done_words())
     assert "1m 27s" in out
 
 

@@ -21,6 +21,7 @@ from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.utils import get_cwidth
 
+from austere.tui import messages
 from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
@@ -42,7 +43,7 @@ def answer_text(options: list[dict[str, object]], selected_ids: list[str], custo
     labels = {str(option.get("id") or "").strip(): str(option.get("label") or "").strip() for option in options}
     parts = [labels.get(option_id, option_id) for option_id in selected_ids if option_id]
     if custom:
-        parts.append(f"自定义：{custom}")
+        parts.append(messages.text("controls.wizard.custom_prefix", value=custom))
     return "；".join(part for part in parts if part)
 
 
@@ -68,10 +69,17 @@ async def run_question_wizard_fallback(
     for index, spec in enumerate(specs, start=1):
         options = spec["options"]
         multiple = spec["multiple"]
-        title = str(spec["question"].get("question") or "").strip() or "answer question"
+        title = str(spec["question"].get("question") or "").strip() or messages.text("controls.wizard.untitled")
         custom_index = len(options) + 1
         labels = " ".join(f"[{n}]{option_label(o)}" for n, o in enumerate(options, start=1))
-        prompt = f"{index}/{len(specs)} {title} {labels} [{custom_index}]输入你的看法"
+        prompt = messages.text(
+            "controls.wizard.fallback.prompt",
+            index=index,
+            total=len(specs),
+            title=title,
+            labels=labels,
+            key=custom_index,
+        )
         while True:
             try:
                 raw = (await read_prompt(prompt)).strip()
@@ -100,7 +108,7 @@ async def run_question_wizard_fallback(
             custom = ""
             if wants_custom:
                 try:
-                    custom = (await read_prompt("your view ")).strip()
+                    custom = (await read_prompt(f"{messages.text('controls.wizard.fallback.custom_prompt')} ")).strip()
                 except (EOFError, KeyboardInterrupt):
                     custom = ""
             if not multiple and custom:
@@ -112,6 +120,11 @@ async def run_question_wizard_fallback(
             results.append((picked, custom))
             break
     return results
+
+
+def _hint(names: tuple[str, ...]) -> str:
+    """底部键位图例：每个片段一条目录条目，`LABEL_SEP` 是排版原语不进目录。"""
+    return LABEL_SEP.join(messages.text(f"controls.wizard.hint.{name}") for name in names)
 
 
 def build_question_wizard_app(
@@ -271,7 +284,7 @@ def build_question_wizard_app(
             count = f"  {st['q'] + 1}/{total}"
             frags.append(("class:wizard.item", count))
             plain += count
-        label = "提交 submit"
+        label = messages.text("controls.wizard.submit")
         pad = max(3, _width() - get_cwidth(plain) - get_cwidth(label) - 2)
         frags.append(("class:wizard.item", " " * pad))
         frags.append(("class:wizard.active" if on_submit else "class:wizard.item", label))
@@ -285,12 +298,12 @@ def build_question_wizard_app(
         frags: list[tuple[str, str]] = [("class:rule", f"  {dashes}\n")]
         frags.extend(_progress_row())
         if st["q"] == submit_step:
-            frags.append(("class:wizard.title", "  确认提交\n\n"))
+            frags.append(("class:wizard.title", f"  {messages.text('controls.wizard.confirm_title')}\n\n"))
             for i, question in enumerate(questions):
                 done = answered(i)
                 prefix = f"  {GLYPHS['done'] if done else GLYPHS['pending']} {i + 1}. "
                 title = _clamp_visual_lines(
-                    question["title"] or "answer question",
+                    question["title"] or messages.text("controls.wizard.untitled"),
                     width=max(1, _width() - get_cwidth(prefix) - 2),
                     max_lines=1,
                 )[0]
@@ -304,9 +317,11 @@ def build_question_wizard_app(
             if st["warn"] and first_unanswered() is not None:
                 gap = first_unanswered()
                 frags.append(("[SetCursorPosition]", ""))
-                frags.append(("class:wizard.active", f"  ⚠ 还有第 {gap + 1} 题未作答{LABEL_SEP}←→ 去补全"))
+                unanswered = messages.text("controls.wizard.unanswered", index=gap + 1)
+                goto = messages.text("controls.wizard.goto_gap")
+                frags.append(("class:wizard.active", f"  {unanswered}{LABEL_SEP}{goto}"))
                 return frags
-            frags.append(("class:wizard.hint", "  " + LABEL_SEP.join(("Enter 提交", "←→ 返回修改", "Esc 取消"))))
+            frags.append(("class:wizard.hint", "  " + _hint(("submit", "back", "cancel"))))
             return frags
 
         qi = st["q"]
@@ -314,15 +329,16 @@ def build_question_wizard_app(
         options = question["options"]
         cur = cursors[qi]
         title_lines = _wrap_visual_lines(
-            question["title"] or "answer question",
+            question["title"] or messages.text("controls.wizard.untitled"),
             width=max(1, _width() - 4),
         )
         frags.append(("class:wizard.title", "\n".join(f"  {line}" for line in title_lines)))
         if question["multiple"]:
-            if get_cwidth(title_lines[-1]) + get_cwidth("  多选") <= _width() - 4:
-                frags.append(("class:wizard.item", "  多选"))
+            multiple = f"  {messages.text('controls.wizard.multiple')}"
+            if get_cwidth(title_lines[-1]) + get_cwidth(multiple) <= _width() - 4:
+                frags.append(("class:wizard.item", multiple))
             else:
-                frags.append(("class:wizard.item", "\n  多选"))
+                frags.append(("class:wizard.item", f"\n{multiple}"))
         if question["why"]:
             why_lines = _clamp_visual_lines(
                 question["why"],
@@ -350,28 +366,31 @@ def build_question_wizard_app(
             # start of a potentially multi-line custom response.
             before = st["buf"][: st["buf_cursor"]]
             after = st["buf"][st["buf_cursor"] :]
-            frags.append(("class:wizard.active", f" {n + 1} 输入你的看法：{before}"))
+            editing_label = messages.text("controls.wizard.custom_row.editing")
+            frags.append(("class:wizard.active", f" {n + 1} {editing_label}{before}"))
             frags.append(("[SetCursorPosition]", ""))
             frags.append(("class:wizard.active", f"▌{after}"))
         elif customs[qi]:
-            frags.append((style, f" {n + 1} 输入你的看法{LABEL_SEP}{truncate(customs[qi], 40)} "))
+            custom_label = messages.text("controls.wizard.custom_row")
+            frags.append((style, f" {n + 1} {custom_label}{LABEL_SEP}{truncate(customs[qi], 40)} "))
         else:
-            frags.append((style, f" {n + 1} 输入你的看法 "))
+            frags.append((style, f" {n + 1} {messages.text('controls.wizard.custom_row')} "))
         frags.append(("", "\n"))
         if question["multiple"]:
             # A dedicated "next" row — Enter here advances to the next step.
             next_active = cur == n + 1
             frags.extend(_marker(next_active))
-            frags.append(("class:wizard.active" if next_active else "class:wizard.item", f" {n + 2} 下一题 next "))
+            next_label = messages.text("controls.wizard.next_row")
+            frags.append(("class:wizard.active" if next_active else "class:wizard.item", f" {n + 2} {next_label} "))
             frags.append(("", "\n"))
         frags.append(("", "\n"))
         if st["editing"]:
-            parts = ["←→ 移动", "Enter 确认输入", "Esc 放弃"]
+            hint = _hint(("move", "confirm_input", "discard"))
         elif question["multiple"]:
-            parts = ["↑↓ 选项", "Space/Enter 勾选", "next 下一题", "←→ 切题", "Esc 取消"]
+            hint = _hint(("options", "toggle", "next", "switch", "cancel"))
         else:
-            parts = ["↑↓ 选项", "Enter 选择并下一题", "←→ 切题", "Esc 取消"]
-        frags.append(("class:wizard.hint", "  " + LABEL_SEP.join(parts)))
+            hint = _hint(("options", "pick_next", "switch", "cancel"))
+        frags.append(("class:wizard.hint", "  " + hint))
         return frags
 
     not_editing = Condition(lambda: not st["editing"])

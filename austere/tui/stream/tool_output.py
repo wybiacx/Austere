@@ -12,6 +12,7 @@ from typing import Any
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.blocks import ClampedOutput, block, branch_row_body_options
 from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name
 from austere.tui.stream.state import _ToolOutputWindow, get_event_stream_state
@@ -124,7 +125,8 @@ class _ToolOutputRenderable:
         lines = _tool_output_window_lines(self.window)
         if not lines:
             head = _tool_output_head(self.window.name, latest=False, ok=self.ok, status=self.status, extra=self.extra)
-            yield block(head, Text("(no output yet)", style="muted"), rule_style=glyph_style)
+            empty = Text(messages.text("stream.tool_output.empty"), style="muted")
+            yield block(head, empty, rule_style=glyph_style)
             return
 
         # The running box shows the LAST lines (what just happened), through the
@@ -147,11 +149,12 @@ def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str =
     head = Text()
     head.append(display_tool_name(name), style="label.tool")
     head.append(sep, style="muted")
-    head.append("output", style="label.tool")
+    head.append(messages.text("stream.tool_output.label"), style="label.tool")
     if latest:
         head.append(sep, style="muted")
         shown = _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES
-        head.append(f"latest {count_phrase(shown, 'line')}", style="muted")
+        latest = messages.text("stream.tool_output.latest", lines=count_phrase(shown, "line"))
+        head.append(latest, style="muted")
     if not ok:
         # Failure stays loud even folded into the output head.
         head.append(sep, style="muted")

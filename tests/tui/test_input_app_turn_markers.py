@@ -5,15 +5,16 @@ from austere.tui.adapter import TerminalAdapter
 
 
 def test_executed_turn_prints_done_marker_to_scrollback(recording_console):
-    from austere.tui.stream.turn import _DONE_WORDS
+    from austere.tui.stream.turn import _done_words
 
     frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()
     frontend.reset_run_events()  # marks a real graph execution
     frontend._end_turn()
     out = recording_console.export_text()
-    # The success word is capitalized and rotates through a small set.
-    assert any(f"✓ {word.capitalize()}" in out for word in _DONE_WORDS)
+    # The success word comes from the catalog already capitalized, and rotates
+    # through a small set.
+    assert any(f"✓ {word}" in out for word in _done_words())
     assert "0s" in out
     # The live region is execution-only: nothing lingers after the turn.
     assert frontend._exec_region() == []

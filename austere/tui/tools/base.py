@@ -15,6 +15,7 @@ from typing import Any
 from rich.console import RenderableType
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, key_value_lines
 
@@ -168,7 +169,7 @@ class ToolRenderer:
         if not ok:
             return result_block(ctx.name, ctx.status, body_text, kind="error")
 
-        extra = f"exit {exit_code}" if exit_code is not None else ""
+        extra = messages.text("tools.result.exit_code", code=exit_code) if exit_code is not None else ""
         return result_block(
             ctx.name,
             "ok",
@@ -193,7 +194,7 @@ class ToolRenderer:
 
     def render_approval_detail(self, ctx: ToolRenderContext) -> RenderableType:
         if not ctx.arguments:
-            return Text("(no arguments)", style="muted")
+            return Text(messages.text("tools.approval.no_arguments"), style="muted")
         args = ctx.arguments_for_display
         pairs = [(key, preview_value(args[key])) for key in args]
         return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
@@ -214,7 +215,7 @@ class ToolRenderer:
 
     def _format_args(self, arguments: dict[str, Any]) -> RenderableType:
         if not arguments:
-            return Text("(no arguments)", style="muted")
+            return Text(messages.text("tools.approval.no_arguments"), style="muted")
         pairs = [(key, preview_value(arguments[key])) for key in arguments]
         return key_value_lines(pairs)
 

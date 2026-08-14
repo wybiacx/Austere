@@ -7,11 +7,11 @@ from rich.cells import cell_len
 from austere.tui import display as display_module
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
-    _STREAM_STATUS_WORDS,
     _STREAM_TRANSCRIPT_FLUSH_INTERVAL,
     _TOOL_OUTPUT_REDRAW_INTERVAL,
     _TOOL_TAIL_LINES,
     DisplayManager,
+    _stream_status_words,
     get_display,
 )
 from austere.tui.theme import GLYPHS
@@ -41,7 +41,7 @@ def test_feed_markdown_transitions_to_streaming(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("hello")
     assert dm.mode == "streaming"
-    assert dm._stream_status_word in _STREAM_STATUS_WORDS
+    assert dm._stream_status_word in _stream_status_words()
     dm.hide()
     assert dm.mode == "idle"
 
@@ -128,7 +128,7 @@ def test_status_line_reports_streaming(recording_console):
     status = dm.status_line()
     assert status is not None
     assert status.kind == "streaming"
-    assert status.label in _STREAM_STATUS_WORDS
+    assert status.label in _stream_status_words()
     dm.hide()
 
 
@@ -304,7 +304,7 @@ def test_stream_status_word_avoids_the_current_one(monkeypatch):
     dm._stream_status_next_rotate = 0.0
     word = dm._stream_status_label(1.0)
 
-    assert word in _STREAM_STATUS_WORDS
+    assert word in _stream_status_words()
     assert "composing" not in captured
 
 

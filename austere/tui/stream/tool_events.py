@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from rich.text import Text
 
 from austere.core.runtime.event import Event
+from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import WebActivityView, get_display
 from austere.tui.layout import (
@@ -64,6 +65,13 @@ def _is_web_activity_tool(name: str) -> bool:
     return name in _WEB_ACTIVITY_TOOLS
 
 
+def _web_activity_verb(action: str) -> str:
+    """`fetch` → `Fetching`。现在分词取词形表（`messages.en.wordforms.TENSES`），
+    与只读批次浮层的进行时同一份数据——同一个词不该在两张表里各存一份。"""
+    forms = messages.tense_forms(action)
+    return forms[0] if forms is not None else action
+
+
 def _web_activity_label(ctx: ToolRenderContext) -> str:
     """The live shimmer line for an in-flight web tool: `Searching · "query"` /
     `Fetching · domain`."""
@@ -71,9 +79,9 @@ def _web_activity_label(ctx: ToolRenderContext) -> str:
 
     if ctx.name == "web_fetch":
         url = str(ctx.arguments.get("url", "") or "")
-        return f"Fetching{sep}{compact(urlparse(url).netloc or url, 70)}"
+        return f"{_web_activity_verb('fetch')}{sep}{compact(urlparse(url).netloc or url, 70)}"
     query = str(ctx.arguments.get("query", "") or "")
-    return f'Searching{sep}"{compact(query, 70)}"'
+    return f'{_web_activity_verb("search")}{sep}"{compact(query, 70)}"'
 
 
 def _on_tool_call_started(event: Event) -> None:
@@ -192,7 +200,7 @@ def _on_tool_call_completed(event: Event) -> None:
         status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
         extra_parts: list[str] = []
         if exit_code is not None:
-            extra_parts.append(f"exit {exit_code}")
+            extra_parts.append(messages.text("tools.result.exit_code", code=exit_code))
         if duration is not None:
             extra_parts.append(format_duration(duration))
         extra = LABEL_SEP.join(extra_parts)
@@ -299,7 +307,8 @@ def _on_tool_denied(event: Event) -> None:
     # carries what was denied.
     text = " ".join(str(payload.get("text", "") or "").split())
     _, _, reason = text.rpartition("Reason: ")
-    print_tool_renderable(status_line("denied", name, extra=reason or text or "(no reason)"))
+    fallback = messages.text("stream.tool.no_reason")
+    print_tool_renderable(status_line("denied", name, extra=reason or text or fallback))
 
 
 def _on_tool_invocation_unknown(event: Event) -> None:
@@ -307,8 +316,8 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     _flush_read_only_batch()
     payload = event.payload
     name = str(payload.get("name", "") or "tool")
-    risk = str(payload.get("risk", "") or "unknown risk")
-    reason = str(payload.get("reason", "") or "tool result is unknown")
+    risk = str(payload.get("risk", "") or messages.text("stream.tool.unknown_risk"))
+    reason = str(payload.get("reason", "") or messages.text("stream.tool.unknown_result"))
     sep = LABEL_SEP
     # Name the target: for a crashed write, which file may be partially written
     # is the audit fact that matters most. The header carries it when present.
@@ -316,9 +325,9 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     label = display_tool_name(name)
     if identifier:
         label += f"{sep}{identifier}"
-    label += f"{sep}unknown after crash{sep}{risk}"
+    label += f"{sep}{messages.text('stream.tool.unknown_after_crash')}{sep}{risk}"
     body = Text(
-        f"{reason}. This call will not be retried automatically.",
+        messages.text("stream.tool.no_retry", reason=reason),
         style="warning",
     )
     get_console().print(
@@ -397,10 +406,10 @@ def _on_policy_decided(event: Event) -> None:
     flush_deferred_tool_call()
     reason = event.payload.get("reason", "") or event.payload.get("rule", "")
     label_style, rule_style, title = {
-        "deny": ("danger", "left_rule.danger", "policy denied"),
+        "deny": ("danger", "left_rule.danger", messages.text("stream.tool.policy_denied")),
     }.get(decision, ("warning", "left_rule.warning", f"policy{LABEL_SEP}{decision}"))
 
-    body = Text(str(reason) if reason else "(no reason)", style="muted")
+    body = Text(str(reason) if reason else messages.text("stream.tool.no_reason"), style="muted")
     get_console().print(
         labeled_block(
             f"policy{LABEL_SEP}{display_tool_name(name)}{LABEL_SEP}{title}",

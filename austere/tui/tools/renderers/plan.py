@@ -7,6 +7,7 @@ from pathlib import PurePath
 from rich.text import Text
 
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
+from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, compact, display_tool_name, info_line, status_line
 from austere.tui.markdown import CompactMarkdown
@@ -85,22 +86,23 @@ class ExitPlanModeRenderer(ToolRenderer):
     name = "exit_plan_mode"
 
     def render_call(self, ctx):
-        return tool_head("exit_plan_mode", "plan ready for review")
+        return tool_head("exit_plan_mode", messages.text("tools.plan.ready_for_review"))
 
     def render_approval_detail(self, ctx):
         preview = ctx.preview
         if preview is None or getattr(preview, "tool", "") != "exit_plan_mode" or preview.kind == "error":
-            error = getattr(preview, "error", "") or "plan file preview unavailable"
-            return Text(f"{error} — deny and ask for write_plan", style="danger")
-        header = Text(f"plan file{LABEL_SEP}{preview.path}", style="muted")
-        return block(header, CompactMarkdown(preview.content or "(empty plan)"), form="bare")
+            error = getattr(preview, "error", "") or messages.text("tools.plan.preview_unavailable")
+            return Text(messages.text("tools.plan.preview_error", error=error), style="danger")
+        header = Text(f"{messages.text('tools.plan.file_label')}{LABEL_SEP}{preview.path}", style="muted")
+        empty = messages.text("tools.plan.empty")
+        return block(header, CompactMarkdown(preview.content or empty), form="bare")
 
     def render_approval_title(self, ctx):
         # The ● is supplied by the approval panel's far-left gutter so the title
         # text stays aligned with the detail body instead of shifting right.
         head = Text()
         head.append(display_tool_name("exit_plan_mode"), style="approval.head")
-        head.append(f"{LABEL_SEP}plan review", style="approval.head")
+        head.append(f"{LABEL_SEP}{messages.text('tools.plan.review')}", style="approval.head")
         path = str(getattr(ctx.preview, "path", "") or "")
         if path:
             uri = f"{PLAN_URI_PREFIX}{PurePath(path).name}"
@@ -112,19 +114,20 @@ class ExitPlanModeRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if ctx.status == "ok":
-            head = info_line("exit_plan_mode", extra=f"plan approved{LABEL_SEP}executing")
+            approved = f"{messages.text('tools.plan.approved')}{LABEL_SEP}{messages.text('tools.plan.executing')}"
+            head = info_line("exit_plan_mode", extra=approved)
             plan_document = ctx.display_metadata.get("plan_document")
             if not isinstance(plan_document, str) or not plan_document.strip():
                 return head
             uri = _plan_uri_from_result(ctx.result_text)
-            header = Text(f"plan file{LABEL_SEP}{uri}", style="muted")
+            header = Text(f"{messages.text('tools.plan.file_label')}{LABEL_SEP}{uri}", style="muted")
             return block(
                 head,
                 block(header, CompactMarkdown(plan_document), form="bare"),
                 form="rule",
             )
         if ctx.status == "denied":
-            return status_line("denied", "exit_plan_mode", extra="plan not approved")
+            return status_line("denied", "exit_plan_mode", extra=messages.text("tools.plan.not_approved"))
         return result_block("exit_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
 
 

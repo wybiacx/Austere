@@ -16,6 +16,7 @@ from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_CALL_MARKER,
     TASK_BRIEF_LIMIT,
 )
+from austere.tui import messages
 from austere.tui.blocks import ClampedOutput, ClampedRenderable, branch_row
 from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, count_phrase, format_turn_duration
 from austere.tui.markdown import CompactMarkdown
@@ -157,10 +158,12 @@ class ExploreRenderer(ToolRenderer):
             sep = LABEL_SEP
             task_id = str(spawn.get("task_id", "") or "")
             head.append(sep, style="muted")
-            head.append(f"task {task_id}" if task_id else "background", style="muted")
+            background = messages.text("tools.subagent.background")
+            label = messages.text("tools.subagent.task_id", task_id=task_id) if task_id else background
+            head.append(label, style="muted")
             if task_id:
                 head.append(sep, style="muted")
-                head.append("background", style="muted")
+                head.append(background, style="muted")
             return head
         return self.render_merged_result(ctx)
 
@@ -260,7 +263,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
     head.append(sep, style="muted")
     head.append(count_phrase(len(contexts), "exploration"), style="muted")
     head.append(sep, style="muted")
-    head.append("background", style="muted")
+    head.append(messages.text("tools.subagent.background"), style="muted")
     rows: list[RenderableType] = [head]
     for ctx in contexts:
         spawn = ctx.display_metadata.get("subagent_background")
@@ -271,7 +274,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
         row = Text(renderer._label(ctx), style="body")
         if task_id:
             row.append(sep, style="muted")
-            row.append(f"task {task_id}", style="muted")
+            row.append(messages.text("tools.subagent.task_id", task_id=task_id), style="muted")
         rows.append(branch_row(row))
     return Group(*rows)
 
@@ -289,7 +292,7 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
         head.append(task.task, style="label.tool")
     if task.task_id:
         head.append(sep, style="muted")
-        head.append(f"task {task.task_id}", style="muted")
+        head.append(messages.text("tools.subagent.task_id", task_id=task.task_id), style="muted")
     if not ok:
         head.append(sep, style="muted")
         head.append(task.status or "error", style="danger")
@@ -335,7 +338,7 @@ def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = No
             parts.append(count_phrase(total, "token", grouped=True))
         rate = usage.get("cache_hit_rate")
         if isinstance(rate, (int, float)):
-            parts.append(f"cache {rate:.0%}")
+            parts.append(messages.text("tools.subagent.cache_hit", rate=rate))
     # A sub-run is turn-scale, so it feeds format_duration whole seconds
     # (`41s` / `1m 27s`) like the turn marker does (D16) — the millisecond
     # tier belongs to the execution tools' footers. The

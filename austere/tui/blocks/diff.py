@@ -10,6 +10,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.layout import omitted_more_note
 
 _DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
@@ -93,7 +94,7 @@ def render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text
     """
     rows = _parse_unified_rows(diff_text)
     if not rows:
-        return Text("(no textual diff)", style="muted")
+        return Text(messages.text("blocks.diff.no_textual_diff"), style="muted")
     emphasis_spans = _diff_emphasis_spans(rows)
     width = max(1, *(len(_line_no(old, new, sign)) for old, new, sign, _ in rows))
     shown, omitted = _capped_diff_rows(rows, cap)

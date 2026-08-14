@@ -14,6 +14,7 @@ from austere.app.views import (
     SummaryView,
     ToolsView,
 )
+from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, count_phrase, format_duration, key_value_lines, section_rule
@@ -23,7 +24,8 @@ from austere.tui.markdown import CompactMarkdown
 def print_messages(view: MessagesView) -> None:
     console = get_console()
     get_display().begin_screen()
-    console.print(section_rule(f"history{LABEL_SEP}{count_phrase(len(view.items), 'item')}"))
+    title = messages.text("screens.title.history")
+    console.print(section_rule(f"{title}{LABEL_SEP}{count_phrase(len(view.items), 'item')}"))
 
     for item in view.items:
         prefix = Text(f"[{item.index}] ", style="muted")
@@ -68,10 +70,11 @@ def print_summary(view: SummaryView) -> None:
     console = get_console()
     get_display().begin_screen()
     if not view.has_summary:
-        console.print(Text("no summary yet.", style="muted"))
+        console.print(Text(messages.text("screens.summary.empty"), style="muted"))
         get_display().end_screen()
         return
-    console.print(section_rule(f"summary{LABEL_SEP}id={view.summary_id}"))
+    title = messages.text("screens.title.summary")
+    console.print(section_rule(f"{title}{LABEL_SEP}id={view.summary_id}"))
     console.print(CompactMarkdown(view.text))
     console.print(section_rule())
     get_display().end_screen()
@@ -80,7 +83,8 @@ def print_summary(view: SummaryView) -> None:
 def print_tools(view: ToolsView) -> None:
     console = get_console()
     get_display().begin_screen()
-    console.print(section_rule(f"tools{LABEL_SEP}{len(view.tools)}"))
+    title = messages.text("screens.title.tools")
+    console.print(section_rule(f"{title}{LABEL_SEP}{len(view.tools)}"))
     for tool in view.tools:
         line = Text()
         line.append(tool.name, style="tool.name")
@@ -97,25 +101,26 @@ def print_tools(view: ToolsView) -> None:
 def print_runs(view: RunsView) -> None:
     console = get_console()
     get_display().begin_screen()
-    console.print(section_rule(f"runs{LABEL_SEP}{len(view.runs)}"))
+    title = messages.text("screens.title.runs")
+    console.print(section_rule(f"{title}{LABEL_SEP}{len(view.runs)}"))
     if not view.runs:
-        console.print(Text("no saved runs.", style="muted"))
+        console.print(Text(messages.text("screens.runs.empty"), style="muted"))
     for index, run in enumerate(view.runs):
         if index:
             console.print(section_rule())
         pairs = [
-            ("run", run.run_id),
-            ("graph", run.graph_name),
-            ("status", run.status),
-            ("node", run.current_node),
-            ("updated", _format_time(run.updated_at)),
+            (_field("run"), run.run_id),
+            (_field("graph"), run.graph_name),
+            (_field("status"), run.status),
+            (_field("node"), run.current_node),
+            (_field("updated"), _format_time(run.updated_at)),
         ]
         if run.summary:
-            pairs.append(("summary", run.summary))
+            pairs.append((_field("summary"), run.summary))
         if run.workspace:
-            pairs.append(("workspace", run.workspace))
+            pairs.append((_field("workspace"), run.workspace))
         if run.error:
-            pairs.append(("error", run.error))
+            pairs.append((_field("error"), run.error))
         console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     get_display().end_screen()
@@ -124,48 +129,55 @@ def print_runs(view: RunsView) -> None:
 def print_stats(view: StatsView) -> None:
     console = get_console()
     pairs = [
-        ("run", view.run_id),
-        ("steps", str(view.steps)),
-        ("history items", str(view.history_items)),
-        ("artifacts", str(view.artifacts)),
-        ("summaries", str(view.summaries)),
-        ("usage tokens", f"{view.total_tokens:,}"),
+        (_field("run"), view.run_id),
+        (_field("steps"), str(view.steps)),
+        (_field("history_items"), str(view.history_items)),
+        (_field("artifacts"), str(view.artifacts)),
+        (_field("summaries"), str(view.summaries)),
+        (_field("usage_tokens"), f"{view.total_tokens:,}"),
         (
-            "last reported prompt tokens",
+            _field("last_prompt_tokens"),
             f"{view.last_reported_prompt_tokens:,}" if view.last_reported_prompt_tokens is not None else "-",
         ),
         (
-            "cache hit rate",
+            _field("cache_hit_rate"),
             _format_cache_hit_rate(view),
         ),
         (
-            "context estimate",
+            _field("context_estimate"),
             f"latest={view.context_tokens:,}  compact_at={view.compact_at_tokens:,}",
         ),
         (
-            "context",
+            _field("context"),
             f"budget={view.token_budget}  threshold={view.compact_threshold}",
         ),
     ]
     if view.context_overflow_tokens:
-        pairs.append(("context overflow", f"{view.context_overflow_tokens:,}"))
+        pairs.append((_field("context_overflow"), f"{view.context_overflow_tokens:,}"))
     if view.node_timings:
         for row in view.node_timings:
-            pairs.append(
+            timings = LABEL_SEP.join(
                 (
-                    f"node{LABEL_SEP}{row.node_id}",
-                    f"{row.count}×{LABEL_SEP}total {format_duration(row.total_ms)}"
-                    f"{LABEL_SEP}avg {format_duration(row.avg_ms)}{LABEL_SEP}max {format_duration(row.max_ms)}",
+                    f"{row.count}×",
+                    messages.text("screens.stats.timing.total", value=format_duration(row.total_ms)),
+                    messages.text("screens.stats.timing.avg", value=format_duration(row.avg_ms)),
+                    messages.text("screens.stats.timing.max", value=format_duration(row.max_ms)),
                 )
             )
+            pairs.append((f"{_field('node')}{LABEL_SEP}{row.node_id}", timings))
     elif view.steps_by_node:
-        pairs.append(("steps by node", str(view.steps_by_node)))
+        pairs.append((_field("steps_by_node"), str(view.steps_by_node)))
 
     get_display().begin_screen()
-    console.print(section_rule("stats"))
+    console.print(section_rule(messages.text("screens.title.stats")))
     console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     get_display().end_screen()
+
+
+def _field(name: str) -> str:
+    """key_value 列表的标签列。字段名与目录键同形，一个字段一条。"""
+    return messages.text(f"screens.field.{name}")
 
 
 def _format_cache_hit_rate(view: StatsView) -> str:

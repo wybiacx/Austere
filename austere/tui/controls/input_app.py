@@ -47,7 +47,8 @@ from prompt_toolkit.layout.menus import CompletionsMenu
 
 from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_attachment_spec
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
-from austere.tui.clipboard import EMPTY_CLIPBOARD_HINT, read_clipboard
+from austere.tui import messages
+from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
 from austere.tui.controls.completion import V2CommandCompleter
 from austere.tui.controls.history import create_input_history
 from austere.tui.controls.input_keys import build_input_key_bindings
@@ -61,8 +62,14 @@ from austere.tui.theme import GLYPHS
 # below disarm it, so a stray Ctrl+C never leaves the REPL. Navigation-only
 # default bindings (arrows, Home/End, Tab) do not — on the line Ctrl+C just
 # cleared they do nothing anyway, and the timeout is the backstop.
-EXIT_CONFIRM_HINT = "press Ctrl+C again to exit"
 EXIT_CONFIRM_TIMEOUT = 2.0
+
+
+def exit_confirm_hint() -> str:
+    """Ctrl+C 二次确认提示。不做模块级常量：那会把 locale 固化在 import 期，
+    D12 的来源接线一落地就失效。"""
+    return messages.text("controls.input.exit_confirm")
+
 
 # Kill confirmation inside an open task panel: the first `x` arms it on the
 # selected task, the second executes. Anything else — moving the selection,
@@ -124,7 +131,7 @@ class ReplInputController:
         # that finishes after the draft it was started in is discarded instead
         # of leaking its placeholder into the NEXT message's buffer.
         self._buffer_epoch = 0
-        # Idle Ctrl+C exit confirmation (see EXIT_CONFIRM_HINT). Editing the
+        # Idle Ctrl+C exit confirmation (see exit_confirm_hint). Editing the
         # buffer is an explicit "I'm still here" and disarms it; Buffer.reset()
         # bypasses the text setter, so Ctrl+C clearing its own line does not.
         self._exit_confirm_active = False
@@ -394,18 +401,16 @@ class ReplInputController:
             # The draft this paste was aimed at is gone (submitted or cleared
             # while the clipboard was being read); inserting now would bind the
             # content to the WRONG message. Drop it and ask for a re-paste.
-            self._notify("clipboard paste discarded — input changed while reading; press Alt+V or Ctrl+V again", False)
+            self._notify(messages.text("controls.input.paste_discarded"), False)
             return
         if content.kind == "image":
             data = content.data or b""
             if not data:
-                self._notify(EMPTY_CLIPBOARD_HINT, False)
+                self._notify(empty_clipboard_hint(), False)
                 return
             if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
-                self._notify(
-                    f"clipboard image exceeds maximum size of {count_phrase(MAX_IMAGE_ATTACHMENT_BYTES, 'byte')}",
-                    True,
-                )
+                limit = count_phrase(MAX_IMAGE_ATTACHMENT_BYTES, "byte")
+                self._notify(messages.text("controls.input.clipboard_too_large", limit=limit), True)
                 return
             self._image_counter += 1
             spec = AttachmentSpec(
@@ -428,7 +433,7 @@ class ReplInputController:
         if content.kind == "text":
             self._buffer.insert_text(content.text)
             return
-        self._notify(EMPTY_CLIPBOARD_HINT, False)
+        self._notify(empty_clipboard_hint(), False)
 
     def _insert_attachment_placeholder(self, spec: AttachmentSpec) -> None:
         token = f"[image #{self._image_counter}]"
@@ -476,7 +481,7 @@ class ReplInputController:
         # The exit confirmation borrows the status row for its lifetime: one
         # row either way, so the box never jumps a line to announce itself.
         if self._exit_confirm_active:
-            return [("", "  "), ("class:toolbar.hint", EXIT_CONFIRM_HINT)]
+            return [("", "  "), ("class:toolbar.hint", exit_confirm_hint())]
         return self._status_row()
 
     def _pending_fragments(self):

@@ -15,6 +15,7 @@ from rich.console import RenderableType
 from rich.text import Text
 
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
+from austere.tui import messages
 from austere.tui.display import ReadBatchView, get_display
 from austere.tui.layout import (
     LABEL_SEP,
@@ -213,7 +214,7 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
         return _ReadOnlyTreeItem(root=_tree_root(parent or "."), name=entry.name, detail=leaf or path)
     if entry.name == "list_directory":
         depth = arguments.get("depth", 1)
-        detail = f"depth {depth}" if depth != 1 else ""
+        detail = messages.text("stream.read_batch.depth", depth=depth) if depth != 1 else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
     if entry.name == "find_files":
         include = str(arguments.get("include", "*") or "*")

@@ -11,6 +11,7 @@ from rich.text import Text
 
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event
+from austere.tui import messages
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, display_tool_name
 from austere.tui.screens import print_info, print_wake_notice
@@ -74,7 +75,7 @@ def _on_subagent_task_notified(event: Event) -> None:
                 )
             )
     if not rows:
-        print_info("background subagent task finished")
+        print_info(messages.text("stream.notify.subagent_finished"))
         return
     for row in rows:
         print_tool_renderable(
@@ -109,7 +110,7 @@ def _on_background_task_killed(event: Event) -> None:
             # Scrollback content: wraps naturally, so the URI is never sheared
             # off the way a live-region row would clip it.
             line = Text()
-            line.append("Killed by user", style="warning")
+            line.append(messages.text("stream.notify.killed_by_user"), style="warning")
             line.append(LABEL_SEP, style="muted")
             line.append(source, style="tool")
             if label:
@@ -119,10 +120,11 @@ def _on_background_task_killed(event: Event) -> None:
                 # A shell URI is a fact (the log was snapshotted before the
                 # kill); a subagent URI is a settling kill's "if it completed
                 # anyway" pointer — the bubble must not overclaim.
-                saved = f"{LABEL_SEP}output saved at " if kind != "subagent" else f"{LABEL_SEP}answer (if any) at "
+                key = "stream.notify.answer_at" if kind == "subagent" else "stream.notify.output_saved_at"
+                saved = f"{LABEL_SEP}{messages.text(key)} "
                 line.append(saved, style="muted")
                 line.append(uri, style="muted")
             print_tool_renderable(line, bullet_style="danger")
             printed = True
     if not printed:
-        print_info("background task killed by user")
+        print_info(messages.text("stream.notify.background_killed"))

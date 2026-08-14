@@ -12,6 +12,8 @@
 - 不变量 11「形态不硬编码」：计数短语只能由 `layout/counting.count_phrase` 生成，
   名词词形只能来自 `austere/tui/messages`——渲染层不得出现第二种复数写法
   （阶段 9B）。
+- 不变量 12「文案在目录里成句」：用户可见的整句住在 `messages/en/catalog.py`，
+  渲染层只持有 key；目录里不留没人引用的孤儿条目（阶段 9C）。
 
 阶段 12「补齐不变量 meta-test」在此文件上扩展。
 """
@@ -258,6 +260,244 @@ def test_no_bare_counted_nouns_outside_the_formatter():
                 if match is not None:
                     offenders.append(f"{module}:{node.lineno} -> {match.group(1)!r}")
     assert offenders == [], f"hand-written count phrases (use count_phrase): {offenders}"
+
+
+def test_no_bare_counted_nouns_in_the_catalog():
+    # 阶段 9C 把 f-string 搬成了目录里的普通 str，上面那条只扫 `JoinedStr` 的守卫
+    # 会从此看不见它们——手写计数短语只要挪进目录就能溜过去。判据同上，扫的是
+    # `MESSAGES` 的**值**（`PLURALS`/`TENSES` 仍是词形数据本身，不在此列）。
+    vocabulary = {form for forms in en.PLURALS.values() for form in forms.values()}
+    pattern = re.compile(r"\}\s*(" + "|".join(sorted(map(re.escape, vocabulary), key=len, reverse=True)) + r")\b")
+    offenders = []
+    for key, template in en.MESSAGES.items():
+        match = pattern.search(template)
+        if match is not None:
+            offenders.append(f"{key} -> {match.group(1)!r}")
+    assert offenders == [], f"hand-written count phrases in the catalog (pass count_phrase in): {offenders}"
+
+
+# ── 文案目录（阶段 9C，不变量 12） ──────────────────────────────────────────
+
+_MESSAGES_PACKAGE = f"{_PREFIX}.messages"
+
+
+def _in_messages_package(module: str) -> bool:
+    return module == _MESSAGES_PACKAGE or module.startswith(f"{_MESSAGES_PACKAGE}.")
+
+
+def _render_modules() -> dict[str, tuple[Path, ast.Module]]:
+    """渲染层 = `austere/tui` 减去目录自己（目录必须写得出它存的那些句子）。"""
+    return {name: entry for name, entry in _modules().items() if not _in_messages_package(name)}
+
+
+def _fstring_key_pattern(node: ast.JoinedStr) -> re.Pattern[str]:
+    """f-string 键 → 两端锚定的模式：字面量段原样，插值段吃一到多个点分节。
+
+    只取静态前缀是不够的——`f"approval.menu.{name}.label"` 的后缀 `.label` 同样
+    是写错就上屏的地方。插值段允许含点，因为调用点会传 `plan.approve` 这样的
+    多节后缀。
+    """
+    parts = []
+    for value in node.values:
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            parts.append(re.escape(value.value))
+        else:
+            parts.append(r"[^.]+(?:\.[^.]+)*")
+    return re.compile("^" + "".join(parts) + "$")
+
+
+def _accessor_key_arguments(tree: ast.Module) -> list[tuple[str | None, re.Pattern[str] | None, int]]:
+    """`messages.text(...)` 的首实参：`(字面量 key, f-string 模式, 行号)`。
+
+    键有三种写法，守卫认前两种：字面量；f-string（如
+    `f"screens.field.{name}"`，编成一条两端锚定的模式）；以及从变量取的键——
+    后者只在「一族键存成模块级 `*_KEYS` 元组」时出现，由 `_message_key_tuples` 收。
+    """
+    found: list[tuple[str | None, re.Pattern[str] | None, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute) or func.attr != "text":
+            continue
+        if not isinstance(func.value, ast.Name) or func.value.id != "messages":
+            continue
+        arg = node.args[0] if node.args else None
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            found.append((arg.value, None, node.lineno))
+        elif isinstance(arg, ast.JoinedStr):
+            found.append((None, _fstring_key_pattern(arg), node.lineno))
+    return found
+
+
+def _message_key_tuples(tree: ast.Module) -> list[tuple[str, int]]:
+    """模块级 `*_KEY` / `*_KEYS` 元组里的字面量键。
+
+    命名约定就是可检查性本身：一族在运行期按变量取的键，只有先落成这样一个
+    元组，静态守卫才认得出它们是目录键。
+    """
+    found: list[tuple[str, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Name) and t.id.endswith(("_KEY", "_KEYS")) for t in node.targets):
+            continue
+        if not isinstance(node.value, (ast.Tuple, ast.List)):
+            continue
+        found.extend(
+            (element.value, element.lineno)
+            for element in node.value.elts
+            if isinstance(element, ast.Constant) and isinstance(element.value, str) and "." in element.value
+        )
+    return found
+
+
+def test_message_keys_are_all_in_the_catalog():
+    # 目录里没有的 key 会被 `text()` 原样返回——屏幕上留一个可见的点分串而不是
+    # 崩溃（回退纪律与 `plural_forms` 一致），所以只有静态收齐才能在改动当场报红。
+    offenders = []
+    for module, (_path, tree) in _render_modules().items():
+        for key, pattern, lineno in _accessor_key_arguments(tree):
+            if pattern is not None:
+                if not any(pattern.match(name) for name in en.MESSAGES):
+                    offenders.append(f"{module}:{lineno} message key pattern {pattern.pattern!r}")
+            elif key not in en.MESSAGES:
+                offenders.append(f"{module}:{lineno} message key {key!r}")
+        for key, lineno in _message_key_tuples(tree):
+            if key not in en.MESSAGES:
+                offenders.append(f"{module}:{lineno} message key {key!r}")
+    assert offenders == [], f"message keys missing from messages.en.MESSAGES: {offenders}"
+
+
+def test_no_orphan_message_keys():
+    # 搬迁漏删的反向守卫：目录里每条都得有人引用。引用形式有三种——字面量 key、
+    # `messages.text(f"…{name}…")` 的模式匹配、以及 `*_KEYS` 元组里的字面量。前者
+    # 按「渲染层的任意字符串常量」收，所以从变量取键的那几处（turn 的成功词、
+    # display 的状态词、dispatch 的三条重试文案）也算数。
+    referenced: set[str] = set()
+    patterns: list[re.Pattern[str]] = []
+    for _module, (_path, tree) in _render_modules().items():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                referenced.add(node.value)
+        patterns.extend(pattern for _key, pattern, _lineno in _accessor_key_arguments(tree) if pattern is not None)
+    orphans = sorted(key for key in en.MESSAGES if key not in referenced and not any(p.match(key) for p in patterns))
+    assert orphans == [], f"orphan catalog keys (nothing references them): {orphans}"
+
+
+# 迁移后仍留在渲染层的自然语言字面量，逐条带理由。新增一条内联文案会当场
+# 报红：要么走 `messages.text()`，要么在这里说明它为什么不是文案。
+_ALLOWED_NON_MESSAGE_TEXT = {
+    # /help 左列：命令与键位的写法，是标识符不是句子（同 D13 的工具显示名）。
+    "/exit, /quit",
+    "/attach <path>",
+    "Alt+V / Ctrl+V",
+    "@planner <task>, /plan <task>",
+    "/skill [list | reload | <name> [task]]",
+    "/rollback [id|--last-turn], Esc Esc",
+    "/resume [id|latest]",
+    "/delete-run <id>",
+    "/prune-runs --done",
+    # 模型侧通道：工具结果的 feedback 与持久化的 cancel reason。翻译它们会让
+    # 模型上下文与审计记录随 locale 变（同 D13 对审计记录的顾虑）。
+    "invalid question payload",
+    "user question canceled",
+    "user pressed Esc to stop the current turn",
+    # 值预览的 repr 形态：类型标识符 + 字段名，不是句子。
+    "<list len={}>",
+    "<dict keys={}>",
+    # `key=value` 内联元数据的字段名（D10 落地形态）。
+    "latest={}  compact_at={}",
+    "budget={}  threshold={}",
+    "{}  hit={}  miss={}  write={}",
+    "{} include_body",
+    # 外部脚本 / 协议载荷：AppleScript 片段、合成的 unified diff、结果解析键、
+    # 正则。
+    "the clipboard as «class PNGf»",
+    "POSIX path of (the clipboard as «class furl»)",
+    "--- {} (before)\n+++ {} (after)\n@@ -1,1 +1,1 @@\n-{}\n+{}",
+    "Final URL",
+    "[exit code: ",
+    r"^\[exit code: (-?\d+)\]\s*$",
+    # 审批模式的键：与 `AgentSession.approval_mode_label()` 的返回值同词汇，
+    # 只翻字面量会让同一处的样式查表与显示值对不上。
+    "auto edits",
+}
+
+#: 样式词汇自己的家：色板与 prompt_toolkit 样式表必须写得出 `bold underline`、
+#: `noreverse noinherit` 这类 rich / pt 的属性串，守卫不看它们（同
+#: `_WORDFORM_MODULES` 对词形数据的豁免）。
+_STYLE_MODULES = (f"{_PREFIX}.theme", f"{_PREFIX}.controls.style")
+
+
+def _looks_like_prose(text: str) -> bool:
+    """判据：含 CJK，或含空格且有 ≥2 个字母词。低于这条线的 1 词短标签
+    （`(empty)` / `new file`）本阶段照样迁移，但不被本守卫守住。"""
+    if re.search(r"[一-鿿]", text):
+        return True
+    return " " in text.strip() and len(re.findall(r"[A-Za-z]{2,}", text)) >= 2
+
+
+def _documentation_strings(tree: ast.Module) -> set[int]:
+    """docstring 与「赋值后的裸字符串」属性文档（`layout/rules.py` 有一处）。"""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body:
+            statements = body
+        elif isinstance(node, (ast.If, ast.For, ast.While, ast.With, ast.Try)):
+            statements = getattr(node, "body", [])
+        else:
+            continue
+        for statement in statements:
+            if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+                if isinstance(statement.value.value, str):
+                    found.add(id(statement.value))
+    return found
+
+
+def _raised_strings(tree: ast.Module) -> set[int]:
+    """`raise` 里的异常消息：面向开发者的不变量陈述，不进渲染路径。"""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Raise):
+            for child in ast.walk(node):
+                if isinstance(child, (ast.Constant, ast.JoinedStr)):
+                    found.add(id(child))
+    return found
+
+
+def test_no_prose_literals_in_the_render_layer():
+    # 阶段 9C 的验收标准「渲染层不再持有用户可见字面量」的静态形式。判据见
+    # `_looks_like_prose`；docstring、`raise` 的消息、计数名词键（9B 的词形数据）
+    # 与 >200 字符的外部脚本载荷按类别排除，其余必须落在带理由的白名单里。
+    nouns = {form for forms in en.PLURALS.values() for form in forms.values()}
+    offenders = []
+    for module, (_path, tree) in _render_modules().items():
+        if module in _STYLE_MODULES:
+            continue
+        skip = _documentation_strings(tree) | _raised_strings(tree)
+        # f-string 的字面量段不单独算数：整条已按 `_fstring_text` 还原后判过一次，
+        # 段落级重复只会把同一处报两遍。
+        for node in ast.walk(tree):
+            if isinstance(node, ast.JoinedStr):
+                skip.update(id(value) for value in node.values)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Constant, ast.JoinedStr)) or id(node) in skip:
+                continue
+            if isinstance(node, ast.Constant):
+                if not isinstance(node.value, str):
+                    continue
+                text = node.value
+            else:
+                text = _fstring_text(node)
+            if len(text) > 200 or not _looks_like_prose(text) or text in nouns:
+                continue
+            # 样式 token（`class:toolbar.status strike` 这类带修饰词的）是标识符。
+            if text.startswith("class:") or text in _ALLOWED_NON_MESSAGE_TEXT:
+                continue
+            offenders.append(f"{module}:{node.lineno} -> {text!r}")
+    assert offenders == [], f"prose literals outside the catalog (route them through messages.text): {offenders}"
 
 
 @pytest.fixture

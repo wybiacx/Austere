@@ -9,6 +9,7 @@ from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
+from austere.tui import messages
 from austere.tui.blocks import result_block
 from austere.tui.layout import LABEL_SEP, compact, count_phrase, info_line, omitted_more_note
 from austere.tui.tools.base import (
@@ -31,7 +32,8 @@ class CalculatorRenderer(ToolRenderer):
     def render_result(self, ctx):
         if is_error_result(ctx):
             return safe_error_block(ctx.name or self.name, ctx)
-        return info_line(ctx.name or self.name, extra=compact(ctx.result_text.strip() or "(empty)"))
+        empty = messages.text("tools.utility.empty_result")
+        return info_line(ctx.name or self.name, extra=compact(ctx.result_text.strip() or empty))
 
 
 class CalculateAliasRenderer(CalculatorRenderer):
@@ -45,7 +47,7 @@ class GetCurrentTimeRenderer(ToolRenderer):
     def render_call(self, ctx):
         fmt = ctx.arguments.get("format")
         if fmt:
-            return tool_head("get_current_time", f"format {compact(str(fmt))}")
+            return tool_head("get_current_time", messages.text("tools.utility.time.format", format=compact(str(fmt))))
         return tool_head("get_current_time")
 
     def render_result(self, ctx):
@@ -62,7 +64,8 @@ class TextCountRenderer(ToolRenderer):
         extra = count_phrase(len(text), "char")
         substring = ctx.arguments.get("substring")
         if isinstance(substring, str) and substring:
-            extra = f"{extra}{LABEL_SEP}substring {compact(substring, 32)}"
+            substring_note = messages.text("tools.utility.text_count.substring", value=compact(substring, 32))
+            extra = f"{extra}{LABEL_SEP}{substring_note}"
         return tool_head("text_count", extra)
 
     def render_result(self, ctx):
@@ -77,7 +80,8 @@ class TextCountRenderer(ToolRenderer):
             count_phrase(data.get("lines", 0), "line"),
         ]
         if "substring_occurrences" in data:
-            parts.append(f"substring {data.get('substring_occurrences', 0)}")
+            occurrences = data.get("substring_occurrences", 0)
+            parts.append(messages.text("tools.utility.text_count.substring", value=occurrences))
         return info_line("text_count", extra=LABEL_SEP.join(parts))
 
 
@@ -103,7 +107,12 @@ class DateMathRenderer(ToolRenderer):
             )
         elif operation == "diff_days":
             days = count_phrase(data.get("days", 0), "day")
-            extra = f"{data.get('date_value', '')} to {data.get('other_date', '')} = {days}"
+            extra = messages.text(
+                "tools.utility.date.diff_days",
+                start=data.get("date_value", ""),
+                end=data.get("other_date", ""),
+                days=days,
+            )
         elif operation == "weekday":
             extra = f"{data.get('date', '')}{LABEL_SEP}{data.get('weekday', '')}"
         else:
@@ -142,7 +151,7 @@ class JsonParseRenderer(ToolRenderer):
         path = str(ctx.arguments.get("path", "") or "")
         extra = count_phrase(len(text), "char")
         if path:
-            extra = f"{extra}{LABEL_SEP}path {path}"
+            extra = f"{extra}{LABEL_SEP}{messages.text('tools.utility.json.path', path=path)}"
         return tool_head("json_parse", extra)
 
     def render_result(self, ctx):
@@ -159,7 +168,8 @@ class JsonParseRenderer(ToolRenderer):
             extra = f"{extra}{LABEL_SEP}{path}"
         head = info_line("json_parse", extra=extra)
         value_text = _json_value_summary(value)
-        return Group(head, Text(f"  value{LABEL_SEP}{value_text}", style="muted"))
+        value_label = messages.text("tools.utility.json.value_label")
+        return Group(head, Text(f"  {value_label}{LABEL_SEP}{value_text}", style="muted"))
 
 
 class RegexMatchRenderer(ToolRenderer):
@@ -170,7 +180,7 @@ class RegexMatchRenderer(ToolRenderer):
         text = str(ctx.arguments.get("text", "") or "")
         extra = f"/{compact(pattern, 48)}/{LABEL_SEP}{count_phrase(len(text), 'char')}"
         if ctx.arguments.get("ignore_case"):
-            extra = f"{extra}{LABEL_SEP}ignore case"
+            extra = f"{extra}{LABEL_SEP}{messages.text('tools.utility.regex.ignore_case')}"
         return tool_head("regex_match", extra)
 
     def render_result(self, ctx):
@@ -182,9 +192,9 @@ class RegexMatchRenderer(ToolRenderer):
         count = int(data.get("match_count_returned", 0) or 0)
         matched = bool(data.get("matched"))
         truncated = bool(data.get("truncated"))
-        extra = "no matches" if not matched else count_phrase(count, "match")
+        extra = messages.text("tools.utility.regex.no_matches") if not matched else count_phrase(count, "match")
         if truncated:
-            extra = f"{extra}{LABEL_SEP}truncated"
+            extra = f"{extra}{LABEL_SEP}{messages.text('tools.utility.regex.truncated')}"
         head = info_line("regex_match", extra=extra)
         matches = data.get("matches")
         if not isinstance(matches, list) or not matches:

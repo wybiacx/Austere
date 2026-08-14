@@ -15,8 +15,9 @@ import shutil
 
 from prompt_toolkit.utils import get_cwidth
 
+from austere.tui import messages
 from austere.tui.layout import LABEL_SEP, count_phrase
-from austere.tui.live.panels import _PANEL_KEYS_HINT
+from austere.tui.live.panels import _panel_keys_hint
 from austere.tui.live.view import StatusRowView
 from austere.tui.theme import GLYPHS
 
@@ -53,7 +54,7 @@ def status_row(view: StatusRowView) -> list[tuple[str, str]]:
     # Live query (like approval_mode_label): plan mode persists across
     # turns, so the chip must track the session, not the last apply_status.
     if view.plan_active:
-        toolbar += [sep, ("class:toolbar.value", "plan")]
+        toolbar += [sep, ("class:toolbar.value", messages.text("live.status.plan"))]
     # Background chips sit before the context gauge, so their width is part
     # of `used` below and the gauge's existing degradation ladder absorbs
     # the pressure. They get no ladder of their own: the whole segment is
@@ -66,7 +67,7 @@ def status_row(view: StatusRowView) -> list[tuple[str, str]]:
     if view.panel.expanded_chip is not None:
         # The modal panel replaced the input box, so the status row is the
         # one place left to say how to drive it.
-        toolbar += [sep, ("class:toolbar.hint", _PANEL_KEYS_HINT)]
+        toolbar += [sep, ("class:toolbar.hint", _panel_keys_hint())]
     status = view.context
     # No budget to measure against (headless, or before the first step):
     # bail out before the terminal-size ioctl, there is nothing to place.

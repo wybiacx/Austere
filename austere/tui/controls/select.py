@@ -15,6 +15,7 @@ from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
+from austere.tui import messages
 from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import LABEL_SEP
 from austere.tui.theme import GLYPHS
@@ -26,7 +27,7 @@ def build_select_app(
     default_index: int = 0,
     *,
     on_cycle_approval_mode: Callable[[], bool] | None = None,
-    cancel_hint: str = "cancel",
+    cancel_hint: str | None = None,
     erase_when_done: bool = True,
     show_hint: bool = True,
     leading_blank: bool = False,
@@ -102,12 +103,13 @@ def build_select_app(
             fragments.append(("", "\n"))
             digit_count = min(len(visible_choices), 9)
             confirm_keys = f"1-{digit_count} / Enter" if digit_count > 1 else "Enter"
-            parts = [f"{confirm_keys} confirm"]
+            parts = [messages.text("controls.select.hint.confirm", keys=confirm_keys)]
             if effective_page_size is not None:
-                parts.append(f"←/→ page {_page_index() + 1}/{_page_count()}")
+                parts.append(messages.text("controls.select.hint.page", current=_page_index() + 1, total=_page_count()))
             if on_cycle_approval_mode is not None:
-                parts.append("Shift+Tab mode")
-            parts.append(f"Esc {cancel_hint}")
+                parts.append(messages.text("controls.select.hint.mode"))
+            hint = cancel_hint or messages.text("controls.select.cancel")
+            parts.append(messages.text("controls.select.hint.cancel", hint=hint))
             fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
         return fragments
 

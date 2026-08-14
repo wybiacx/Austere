@@ -16,6 +16,7 @@ from __future__ import annotations
 from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
+from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display_for_turn
 from austere.tui.layout import LABEL_SEP, labeled_block, section_rule
@@ -142,20 +143,21 @@ def _on_llm_retrying(event: Event) -> None:
     delay = event.payload.get("delay_seconds")
     attempt = event.payload.get("attempt")
     max_retries = event.payload.get("max_retries")
-    error_type = str(event.payload.get("error_type") or "network error")
+    error_type = str(event.payload.get("error_type") or messages.text("stream.llm.retry.network_error"))
     try:
         delay_text = f"{float(delay):g}"
     except (TypeError, ValueError):
-        delay_text = "soon"
+        delay_text = messages.text("stream.llm.retry.delay_soon")
     if mid_stream and scrollback_has_attempt_text:
-        detail = f"stream failed mid-response; text above is from a discarded attempt — restarting in {delay_text}s"
+        key = "stream.llm.retry.mid_stream_partial"
     elif mid_stream:
-        detail = f"stream failed mid-response; restarting in {delay_text}s"
+        key = "stream.llm.retry.mid_stream"
     else:
-        detail = f"network unstable; retrying in {delay_text}s"
+        key = "stream.llm.retry.unstable"
+    detail = messages.text(key, delay=delay_text)
     text = Text("llm", style="label")
     text.append(LABEL_SEP, style="muted")
-    text.append("retry", style="warning")
+    text.append(messages.text("stream.llm.retry.label"), style="warning")
     text.append(LABEL_SEP, style="muted")
     text.append(f"{detail} {attempt}/{max_retries} ({error_type})", style="muted")
     print_tool_renderable(text)
@@ -164,11 +166,11 @@ def _on_llm_retrying(event: Event) -> None:
 def _on_llm_stream_interrupted(event: Event) -> None:
     _flush_read_only_batch()
     get_display().hide()
-    message = str(event.payload.get("message") or "model stream closed before completion")
+    message = str(event.payload.get("message") or messages.text("stream.llm.interrupted.message"))
     reason = str(event.payload.get("reason") or "")
     text = Text("llm", style="label")
     text.append(LABEL_SEP, style="muted")
-    text.append("interrupted", style="warning")
+    text.append(messages.text("stream.llm.interrupted.label"), style="warning")
     text.append(LABEL_SEP, style="muted")
     text.append(message, style="muted")
     if reason and reason != message:
@@ -192,7 +194,7 @@ def _on_node_started(event: Event) -> None:
     _flush_read_only_batch()
     get_display().hide()
     get_display().begin_screen()
-    get_console().print(section_rule(f"compact{LABEL_SEP}summarizing"))
+    get_console().print(section_rule(f"compact{LABEL_SEP}{messages.text('stream.node.compact.summarizing')}"))
 
 
 def _on_node_completed(event: Event) -> None:
@@ -200,7 +202,7 @@ def _on_node_completed(event: Event) -> None:
         return
     _flush_read_only_batch()
     get_display().hide()
-    get_console().print(section_rule(f"compact{LABEL_SEP}done"))
+    get_console().print(section_rule(f"compact{LABEL_SEP}{messages.text('stream.node.compact.done')}"))
     get_display().end_screen()
 
 
@@ -209,10 +211,10 @@ def _on_node_failed(event: Event) -> None:
     _flush_read_only_batch()
     node = event.node_id or "node"
     err = str(event.payload.get("error", "") or "")
-    body = Text(err or "(no error message)", style="danger")
+    body = Text(err or messages.text("stream.node.no_error_message"), style="danger")
     get_console().print(
         labeled_block(
-            f"node{LABEL_SEP}{node}{LABEL_SEP}failed",
+            f"node{LABEL_SEP}{node}{LABEL_SEP}{messages.text('stream.node.failed')}",
             body,
             label_style="danger",
             rule_style="left_rule.danger",

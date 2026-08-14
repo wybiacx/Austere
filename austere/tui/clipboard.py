@@ -21,11 +21,17 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlparse
 
+from austere.tui import messages
+
 _SUBPROCESS_TIMEOUT_SECONDS = 5.0
 
 ClipboardKind = Literal["image", "file", "text", "empty"]
 
-EMPTY_CLIPBOARD_HINT = "clipboard has no image, file, or text"
+
+def empty_clipboard_hint() -> str:
+    """空剪贴板提示。不做模块级常量：那会把 locale 固化在 import 期，
+    D12 的来源接线一落地就失效。"""
+    return messages.text("controls.input.clipboard_empty")
 
 
 @dataclass(frozen=True)

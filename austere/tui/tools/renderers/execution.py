@@ -7,6 +7,7 @@ from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.blocks import ClampedCommand, ClampedOutput, branch_row, result_block
 from austere.tui.layout import LABEL_SEP, format_duration
 from austere.tui.theme import PALETTE
@@ -87,7 +88,7 @@ class RunBashRenderer(ToolRenderer):
             head.append(status, style="danger")
         if exit_code is not None:
             head.append(sep, style="muted")
-            head.append(f"exit {exit_code}", style="muted")
+            head.append(messages.text("tools.result.exit_code", code=exit_code), style="muted")
         if duration_ms is not None:
             head.append(sep, style="muted")
             head.append(format_duration(duration_ms), style="muted")
@@ -96,7 +97,7 @@ class RunBashRenderer(ToolRenderer):
     def render_approval_detail(self, ctx):
         command = ctx.arguments.get("command")
         if not isinstance(command, str) or command == "":
-            return Text("missing argument: command", style="danger")
+            return Text(messages.text("tools.execution.missing_command"), style="danger")
 
         # 无左竖条的命令用与 markdown 围栏代码块同款的底色块提供边界感。
         return Syntax(
@@ -122,7 +123,8 @@ class RunBashRenderer(ToolRenderer):
             # Collapse newlines/whitespace so the single-line panel title stays clean.
             parts.append(" ".join(explanation.split()))
         if ctx.execution_sandboxed is not None:
-            parts.append("in sandbox" if ctx.execution_sandboxed else "out of sandbox")
+            key = "tools.execution.in_sandbox" if ctx.execution_sandboxed else "tools.execution.out_of_sandbox"
+            parts.append(messages.text(key))
         return LABEL_SEP.join(parts)
 
     def render_result(self, ctx):

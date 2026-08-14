@@ -32,6 +32,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
     derive_bash_approval_pattern,
 )
+from austere.tui import messages
 from austere.tui.console import AustereConsole, get_console
 from austere.tui.display import get_display
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name, left_ruled
@@ -119,7 +120,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
 
     # With the panel in the dynamic header the menu needs no title of its
     # own; only the scrollback-panel fallback keeps one to anchor the menu.
-    menu_title = "select an action" if header is None else ""
+    menu_title = messages.text("approval.menu.title") if header is None else ""
     feedback = ""
     if _is_bash_approval_invocation(invocation):
         choice = await _request_bash_approval_choice(ui, invocation, header=header, menu_title=menu_title)
@@ -134,8 +135,8 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         choice = await ui._select_prompt(
             menu_title,
             [
-                ("approve", f"approve{LABEL_SEP}execute the tool"),
-                ("cancel_to_human", f"cancel{LABEL_SEP}return to user"),
+                ("approve", _menu_row("approve")),
+                ("cancel_to_human", _menu_row("cancel")),
             ],
             default_index=1 if dangerous else 0,
             approval_mode_callback=lambda: ui._cycle_approval_mode_for_invocation(invocation),
@@ -181,19 +182,20 @@ async def _request_bash_approval_choice(
     invocation: ToolInvocation,
     *,
     header: AnyFormattedText | None = None,
-    menu_title: str = "select an action",
+    menu_title: str = "",
 ) -> str:
-    choices = [("approve", f"accept{LABEL_SEP}run once")]
+    choices = [("approve", _menu_row("accept"))]
     if ui.remember_bash_prefix_callback is not None:
         try:
             pattern = derive_bash_approval_pattern(invocation.arguments)
             label = _format_bash_approval_prefix_label(pattern)
             # 这里的 … 是「前缀通配、后接任意参数」的示意，不是截断标记；
             # 与截断共用 ELLIPSIS token 是 3A 引入的耦合，阶段 7 一符一义复核。
-            choices.append(("remember", f"remember{LABEL_SEP}allow `{label} {ELLIPSIS}` without asking"))
+            hint = messages.text("approval.menu.remember.hint", pattern=label, ellipsis=ELLIPSIS)
+            choices.append(("remember", f"{messages.text('approval.menu.remember.label')}{LABEL_SEP}{hint}"))
         except ValueError:
             pass
-    choices.append(("cancel_to_human", f"cancel{LABEL_SEP}return to user"))
+    choices.append(("cancel_to_human", _menu_row("cancel")))
     # A dangerous safety-review verdict defaults the selection to cancel so
     # a reflexive Enter never runs the flagged command.
     default_index = len(choices) - 1 if _is_dangerous_safety_review(invocation.safety_review) else 0
@@ -215,7 +217,8 @@ async def _request_bash_approval_choice(
         except Exception as exc:
             ui.print_error(str(exc))
             continue
-        ui.print_info(f"remembered bash approval prefix: {_format_bash_approval_prefix_label(str(saved))}")
+        prefix = _format_bash_approval_prefix_label(str(saved))
+        ui.print_info(messages.text("approval.remembered_prefix", prefix=prefix))
         ui.print_blank()
         return "approve"
 
@@ -225,7 +228,7 @@ async def _request_exit_plan_approval_choice(
     invocation: ToolInvocation,
     *,
     header: AnyFormattedText | None = None,
-    menu_title: str = "select an action",
+    menu_title: str = "",
 ) -> tuple[str, str]:
     # Plan review is this tool's approval. "approve + auto-edits" closes
     # the plan-approval/tool-approval gap: the user just reviewed the whole
@@ -237,10 +240,10 @@ async def _request_exit_plan_approval_choice(
             await ui._select_prompt(
                 menu_title,
                 [
-                    ("approve", f"approve{LABEL_SEP}execute the plan"),
-                    ("approve_auto_edits", f"approve + auto edits{LABEL_SEP}switch approvals to auto edits"),
-                    ("feedback", f"revise{LABEL_SEP}give feedback (multi-line: Ctrl+J)"),
-                    ("cancel_to_human", f"return to user{LABEL_SEP}stay in plan mode"),
+                    ("approve", _menu_row("plan.approve")),
+                    ("approve_auto_edits", _menu_row("plan.auto_edits")),
+                    ("feedback", _menu_row("plan.revise")),
+                    ("cancel_to_human", _menu_row("plan.cancel")),
                 ],
                 default_index=0,
                 header=header,
@@ -250,16 +253,15 @@ async def _request_exit_plan_approval_choice(
         if choice != "feedback":
             return choice, ""
         try:
-            feedback = (
-                await ui.read_prompt(
-                    "feedback ", hint=LABEL_SEP.join(("Ctrl+J newline", "Enter submit", "empty to go back"))
-                )
-            ).strip()
+            hint = LABEL_SEP.join(
+                messages.text(f"approval.feedback.hint.{name}") for name in ("newline", "submit", "back")
+            )
+            feedback = (await ui.read_prompt(f"{messages.text('approval.feedback.prompt')} ", hint=hint)).strip()
         except (EOFError, KeyboardInterrupt):
             feedback = ""
         if feedback:
             return "feedback", feedback
-        ui.print_info("empty feedback — returning to the menu")
+        ui.print_info(messages.text("approval.feedback.empty"))
 
 
 def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
@@ -339,16 +341,16 @@ def _print_approval_decision(
     # overrode is loud enough to note.
     note = Text()
     if not approved:
-        note.append("canceled", style="warning")
+        note.append(messages.text("approval.note.canceled"), style="warning")
     review = invocation.safety_review
     verdict: tuple[str, str] | None = None
     if review is not None:
         if review.unavailable:
-            verdict = ("safety review unavailable", "muted")
+            verdict = (messages.text("approval.safety.unavailable"), "muted")
         elif review.verdict == SafetyVerdict.DANGEROUS:
-            verdict = ("dangerous", "danger")
+            verdict = (messages.text("approval.safety.verdict.dangerous"), "danger")
         elif review.verdict == SafetyVerdict.UNCERTAIN:
-            verdict = ("uncertain", "warning")
+            verdict = (messages.text("approval.safety.verdict.uncertain"), "warning")
     if verdict is not None:
         if note.plain:
             note.append(sep, style="muted")
@@ -386,7 +388,7 @@ def _print_approval_decision(
                 head.append(sep, style="muted")
                 head.append(suffix, style="label.tool")
             head.append(sep, style="muted")
-            head.append("canceled", style="warning")
+            head.append(messages.text("approval.note.canceled"), style="warning")
             print_tool_renderable(head, bullet_style="danger")
         return
     silent_approve = approved and not note.plain and renderer.suppress_call
@@ -416,6 +418,14 @@ def _print_approval_decision(
         print_tool_renderable(panel, bullet_style=panel_bullet_style)
 
 
+def _menu_row(name: str) -> str:
+    """选单一行：`<label> · <hint>`。两半各是一条目录条目——同一行里它们各带
+    各的样式，合成一条带占位符的整句就没地方安放样式了。"""
+    label = messages.text(f"approval.menu.{name}.label")
+    hint = messages.text(f"approval.menu.{name}.hint")
+    return f"{label}{LABEL_SEP}{hint}"
+
+
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:
     return review is not None and review.verdict == SafetyVerdict.DANGEROUS
 
@@ -425,27 +435,32 @@ def _safety_review_line(review: SafetyReviewResult | None) -> Text | None:
         return None
     line = Text()
     if review.unavailable:
-        line.append("safety review unavailable", style="muted")
+        line.append(messages.text("approval.safety.unavailable"), style="muted")
         if review.unavailable_reason:
             line.append(f" — {review.unavailable_reason}", style="muted")
         return line
-    truncated_suffix = f"{LABEL_SEP}truncated command" if review.truncated else ""
+    truncated = messages.text("approval.safety.truncated_command")
+    truncated_suffix = f"{LABEL_SEP}{truncated}" if review.truncated else ""
+    label = messages.text("approval.safety.label")
     if review.verdict == SafetyVerdict.DANGEROUS:
         style = "danger"
-        line.append(f"safety review{LABEL_SEP}DANGEROUS{truncated_suffix}", style=style)
+        loud = messages.text("approval.safety.verdict.dangerous_upper")
+        line.append(f"{label}{LABEL_SEP}{loud}{truncated_suffix}", style=style)
     elif review.verdict == SafetyVerdict.UNCERTAIN:
         style = "warning"
-        line.append(f"safety review{LABEL_SEP}uncertain{truncated_suffix}", style=style)
+        uncertain = messages.text("approval.safety.verdict.uncertain")
+        line.append(f"{label}{LABEL_SEP}{uncertain}{truncated_suffix}", style=style)
     else:
         return None
     if review.reason:
         line.append(f" — {review.reason}", style=style)
     if review.categories:
         line.append("\n")
-        line.append(f"categories{LABEL_SEP}{', '.join(review.categories)}", style=style)
+        categories = messages.text("approval.safety.categories_label")
+        line.append(f"{categories}{LABEL_SEP}{', '.join(review.categories)}", style=style)
     if review.evidence:
         line.append("\n")
-        line.append(f"evidence{LABEL_SEP}", style=style)
+        line.append(f"{messages.text('approval.safety.evidence_label')}{LABEL_SEP}", style=style)
         line.append(review.evidence, style="muted")
     return line
 

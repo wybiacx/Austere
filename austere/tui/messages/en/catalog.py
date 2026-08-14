@@ -1,0 +1,302 @@
+"""默认 locale（英语）的文案目录：TUI 全部用户可见整句条目。
+
+键按渲染层的模块布局分节（`blocks.*` / `tools.*` / `screens.*` / `stream.*` /
+`live.*` / `controls.*` / `layout.*` / `approval.*`），点分小写。菜单项的标签与
+说明成对时用 `.label` / `.hint` 后缀，让一条菜单在目录里相邻。
+
+条目**成句**（不变量 12）：占位符是具名的，渲染层只管样式与位置，不再拼片段。
+两处例外写在 doc/tui_unification.md 的阶段 9C 记录里——分隔符（`LABEL_SEP`）与
+字形（`GLYPHS`）是排版原语不进条目；同一行内 style 不同的相邻片段各自成条，
+否则样式无处安放。
+
+不进本目录的东西同样是裁决：工具显示名（D13，留 `layout/naming.py`）、样式
+token 与字形值、slash 命令名 / 工具名 / 事件 kind / `austere://` scheme、
+`key=value` 元数据的字段名、计数短语的名词键与时态键（9B 已入 `wordforms.py`）、
+时长单位这类数字格式符号、正则 / 子进程实参 / 外部脚本载荷、以及 `raise` 的
+异常消息（面向开发者，不进渲染路径）。
+
+条目里的字面花括号必须转义成 `{{` / `}}`——`text()` 走 `format_map`。
+"""
+
+from __future__ import annotations
+
+MESSAGES: dict[str, str] = {
+    # ── adapter：选单标题与单行通知 ────────────────────────────────────
+    "adapter.approval_mode": "approval mode: {mode}",
+    "adapter.kill_failed": "kill failed: {error}",
+    "adapter.select.checkpoint.title": "select rollback point",
+    "adapter.select.rollback.cancel": "cancel",
+    "adapter.select.rollback.conversation.hint": "keep workspace files",
+    "adapter.select.rollback.conversation.label": "conversation only",
+    "adapter.select.rollback.files.hint": "restore tracked file changes",
+    "adapter.select.rollback.files.label": "conversation + files",
+    "adapter.select.rollback.title": "select rollback scope",
+    "adapter.select.run.title": "select run to load/resume",
+    # ── approval：审批面板的选单与安全审查行 ───────────────────────────
+    # `("approve", …)` 元组的第一项是选项 id（标识符），只有第二项进目录；
+    # label 与 hint 各自成条，因为它们在同一行里各带各的样式。
+    "approval.feedback.empty": "empty feedback — returning to the menu",
+    "approval.feedback.hint.back": "empty to go back",
+    "approval.feedback.hint.newline": "Ctrl+J newline",
+    "approval.feedback.hint.submit": "Enter submit",
+    "approval.feedback.prompt": "feedback",
+    "approval.menu.accept.hint": "run once",
+    "approval.menu.accept.label": "accept",
+    "approval.menu.approve.hint": "execute the tool",
+    "approval.menu.approve.label": "approve",
+    "approval.menu.cancel.hint": "return to user",
+    "approval.menu.cancel.label": "cancel",
+    "approval.menu.plan.approve.hint": "execute the plan",
+    "approval.menu.plan.approve.label": "approve",
+    "approval.menu.plan.auto_edits.hint": "switch approvals to auto edits",
+    "approval.menu.plan.auto_edits.label": "approve + auto edits",
+    "approval.menu.plan.cancel.hint": "stay in plan mode",
+    "approval.menu.plan.cancel.label": "return to user",
+    "approval.menu.plan.revise.hint": "give feedback (multi-line: Ctrl+J)",
+    "approval.menu.plan.revise.label": "revise",
+    "approval.menu.remember.hint": "allow `{pattern} {ellipsis}` without asking",
+    "approval.menu.remember.label": "remember",
+    "approval.menu.title": "select an action",
+    "approval.note.canceled": "canceled",
+    "approval.remembered_prefix": "remembered bash approval prefix: {prefix}",
+    "approval.safety.categories_label": "categories",
+    "approval.safety.evidence_label": "evidence",
+    "approval.safety.label": "safety review",
+    "approval.safety.truncated_command": "truncated command",
+    "approval.safety.unavailable": "safety review unavailable",
+    "approval.safety.verdict.dangerous": "dangerous",
+    "approval.safety.verdict.dangerous_upper": "DANGEROUS",
+    "approval.safety.verdict.uncertain": "uncertain",
+    # ── blocks：块语法自己的兜底文案 ────────────────────────────────────
+    "blocks.diff.no_textual_diff": "(no textual diff)",
+    # ── controls / 输入框 ──────────────────────────────────────────────
+    "controls.input.clipboard_empty": "clipboard has no image, file, or text",
+    "controls.input.clipboard_too_large": "clipboard image exceeds maximum size of {limit}",
+    "controls.input.exit_confirm": "press Ctrl+C again to exit",
+    "controls.input.paste_discarded": (
+        "clipboard paste discarded — input changed while reading; press Alt+V or Ctrl+V again"
+    ),
+    # ── controls / 选单 ────────────────────────────────────────────────
+    "controls.select.cancel": "cancel",
+    "controls.select.hint.cancel": "Esc {hint}",
+    "controls.select.hint.confirm": "{keys} confirm",
+    "controls.select.hint.mode": "Shift+Tab mode",
+    "controls.select.hint.page": "←/→ page {current}/{total}",
+    # ── controls / 问答 wizard ─────────────────────────────────────────
+    # **本批为中文**：D5 裁决 9C 是纯重构，现有中文条目逐字节先入默认目录，
+    # 由阶段 11（外观变更）连同 T6 一并归位到 `zh-CN`、默认目录补英文。
+    "controls.wizard.confirm_title": "确认提交",
+    "controls.wizard.custom_prefix": "自定义：{value}",
+    "controls.wizard.custom_row": "输入你的看法",
+    "controls.wizard.custom_row.editing": "输入你的看法：",
+    "controls.wizard.fallback.custom_prompt": "your view",
+    "controls.wizard.fallback.prompt": "{index}/{total} {title} {labels} [{key}]输入你的看法",
+    "controls.wizard.goto_gap": "←→ 去补全",
+    "controls.wizard.hint.back": "←→ 返回修改",
+    "controls.wizard.hint.cancel": "Esc 取消",
+    "controls.wizard.hint.confirm_input": "Enter 确认输入",
+    "controls.wizard.hint.discard": "Esc 放弃",
+    "controls.wizard.hint.move": "←→ 移动",
+    "controls.wizard.hint.next": "next 下一题",
+    "controls.wizard.hint.options": "↑↓ 选项",
+    "controls.wizard.hint.pick_next": "Enter 选择并下一题",
+    "controls.wizard.hint.submit": "Enter 提交",
+    "controls.wizard.hint.switch": "←→ 切题",
+    "controls.wizard.hint.toggle": "Space/Enter 勾选",
+    "controls.wizard.multiple": "多选",
+    "controls.wizard.next_row": "下一题 next",
+    "controls.wizard.submit": "提交 submit",
+    "controls.wizard.unanswered": "⚠ 还有第 {index} 题未作答",
+    "controls.wizard.untitled": "answer question",
+    # ── display：流式状态词（轮换词表，D8 裁决保留轮换） ───────────────
+    # 存小写形，首字母大写是 `live/animation._execution_row` 对**异质 label**
+    # （含 `safety · Read` 这种合成串）的通用排版规则，不是词条形态。
+    "display.status.running": "running",
+    "display.status.safety": "safety",
+    "display.status.thinking": "thinking",
+    "display.status.word.composing": "composing",
+    "display.status.word.drafting": "drafting",
+    "display.status.word.scribbling": "scribbling",
+    "display.status.word.shaping": "shaping",
+    "display.status.word.spooling": "spooling",
+    "display.status.word.unfolding": "unfolding",
+    "display.status.word.weaving": "weaving",
+    # ── layout：省略脚注（D19 的两族措辞） ─────────────────────────────
+    "layout.omitted.earlier": "{ellipsis} {count} earlier {noun} omitted",
+    "layout.omitted.more": "{ellipsis} {count} more {noun}",
+    # ── live region：执行行、面板与状态栏 ──────────────────────────────
+    "live.exec.stop_hint": "Esc stop",
+    "live.more": "+{count} more",
+    "live.panel.keys.close": "esc close",
+    "live.panel.keys.kill": "x kill",
+    "live.panel.keys.select": "↑↓ select",
+    "live.panel.keys.switch": "←→ switch",
+    "live.panel.kill_hint": "press x again to kill",
+    "live.status.plan": "plan",
+    # ── screens / banner + help ────────────────────────────────────────
+    # 横幅的常驻提示与 /help 的说明列。键列（`/exit, /quit`、`Alt+V / Ctrl+V`）
+    # 是命令与键位写法，不进目录。
+    "screens.banner.hint.approval": "shift+tab approval",
+    "screens.banner.hint.clear_input": "ctrl+l clears input",
+    "screens.banner.hint.exit": "/exit to quit",
+    "screens.banner.hint.help": "/help for commands",
+    "screens.banner.hint.newline": "ctrl+j newline",
+    "screens.banner.hint.retract": "esc retract",
+    "screens.banner.hint.stop": "esc/ctrl+c stop",
+    "screens.help.approval": "cycle approval mode: manual / auto edits / auto (shift+tab)",
+    "screens.help.attach": "attach an image to the next prompt",
+    "screens.help.checkpoints": "list conversation rollback points",
+    "screens.help.clear": "clear conversation",
+    "screens.help.compact": "compact context in tiers ('/compact force' always summarizes)",
+    "screens.help.delete_run": "delete a saved run snapshot",
+    "screens.help.exit": "exit the repl",
+    "screens.help.messages": "print history items",
+    "screens.help.paste": "paste the system clipboard (use Alt+V in Windows Terminal)",
+    "screens.help.plan": "enter plan mode (persists across turns); bare /plan exits",
+    "screens.help.prune_runs": "delete completed run snapshots",
+    "screens.help.resume": "load a run; continue if executable",
+    "screens.help.rollback": "choose a rollback point and scope",
+    "screens.help.runs": "list saved run snapshots",
+    "screens.help.save": "save current run snapshot",
+    "screens.help.skill": "list / reload skills, or load one",
+    "screens.help.stats": "run / step / token stats",
+    "screens.help.summary": "print latest summary",
+    "screens.help.tools": "list available tools",
+    # ── screens / 屏级标题 ─────────────────────────────────────────────
+    "screens.title.approved_plan": "approved plan",
+    "screens.title.help": "commands",
+    "screens.title.history": "history",
+    "screens.title.replay": "replay",
+    "screens.title.runs": "runs",
+    "screens.title.stats": "stats",
+    "screens.title.summary": "summary",
+    "screens.title.tools": "tools",
+    # ── screens / key_value 列表的标签列 ───────────────────────────────
+    # `key=value` 内联元数据（`name=` / `provider=` / `risk=` / `budget=`）是
+    # 字段名不是标签，按 D10 留在渲染层。
+    "screens.field.artifacts": "artifacts",
+    "screens.field.cache_hit_rate": "cache hit rate",
+    "screens.field.context": "context",
+    "screens.field.context_estimate": "context estimate",
+    "screens.field.context_overflow": "context overflow",
+    "screens.field.error": "error",
+    "screens.field.graph": "graph",
+    "screens.field.history_items": "history items",
+    "screens.field.last_prompt_tokens": "last reported prompt tokens",
+    "screens.field.node": "node",
+    "screens.field.run": "run",
+    "screens.field.status": "status",
+    "screens.field.steps": "steps",
+    "screens.field.steps_by_node": "steps by node",
+    "screens.field.summaries": "summaries",
+    "screens.field.summary": "summary",
+    "screens.field.updated": "updated",
+    "screens.field.usage_tokens": "usage tokens",
+    "screens.field.workspace": "workspace",
+    "screens.stats.timing.avg": "avg {value}",
+    "screens.stats.timing.max": "max {value}",
+    "screens.stats.timing.total": "total {value}",
+    # ── screens / 空态与单行通知 ───────────────────────────────────────
+    "screens.notice.error_prefix": "error",
+    "screens.replay.tool_calls": "tool calls: {names}",
+    "screens.runs.empty": "no saved runs.",
+    "screens.summary.empty": "no summary yet.",
+    "screens.wake.finished": "background task finished",
+    "screens.wake.finished_count": "{tasks} finished",
+    "screens.wake.killed_by_signal": "killed by signal {signal}",
+    "screens.wake.prefix.row": "task",
+    "screens.wake.prefix.single": "Background task",
+    # ── stream / llm 生命周期 ──────────────────────────────────────────
+    "stream.llm.interrupted.label": "interrupted",
+    "stream.llm.interrupted.message": "model stream closed before completion",
+    "stream.llm.retry.delay_soon": "soon",
+    "stream.llm.retry.label": "retry",
+    "stream.llm.retry.mid_stream": "stream failed mid-response; restarting in {delay}s",
+    "stream.llm.retry.mid_stream_partial": (
+        "stream failed mid-response; text above is from a discarded attempt — restarting in {delay}s"
+    ),
+    "stream.llm.retry.network_error": "network error",
+    "stream.llm.retry.unstable": "network unstable; retrying in {delay}s",
+    # ── stream / node 生命周期 ─────────────────────────────────────────
+    "stream.node.compact.done": "done",
+    "stream.node.compact.summarizing": "summarizing",
+    "stream.node.failed": "failed",
+    "stream.node.no_error_message": "(no error message)",
+    # ── stream / 后台与 kill 通知 ──────────────────────────────────────
+    "stream.notify.answer_at": "answer (if any) at",
+    "stream.notify.background_killed": "background task killed by user",
+    "stream.notify.killed_by_user": "Killed by user",
+    "stream.notify.output_saved_at": "output saved at",
+    "stream.notify.subagent_finished": "background subagent task finished",
+    # ── stream / 只读批次与工具输出窗口 ────────────────────────────────
+    "stream.read_batch.depth": "depth {depth}",
+    "stream.tool_output.empty": "(no output yet)",
+    "stream.tool_output.label": "output",
+    "stream.tool_output.latest": "latest {lines}",
+    # ── stream / 工具生命周期 ──────────────────────────────────────────
+    "stream.tool.no_reason": "(no reason)",
+    "stream.tool.no_retry": "{reason}. This call will not be retried automatically.",
+    "stream.tool.policy_denied": "policy denied",
+    "stream.tool.unknown_after_crash": "unknown after crash",
+    "stream.tool.unknown_result": "tool result is unknown",
+    "stream.tool.unknown_risk": "unknown risk",
+    # ── stream / turn 完成标记 ─────────────────────────────────────────
+    # 轮换的成功词（D8 裁决保留轮换）。目录直接存显示形，渲染层不再做
+    # `.capitalize()`——大小写变换是 locale 敏感的形态操作。
+    "stream.turn.background": "{parts} in background",
+    "stream.turn.done.all_set": "All set",
+    "stream.turn.done.complete": "Complete",
+    "stream.turn.done.done": "Done",
+    "stream.turn.done.finished": "Finished",
+    "stream.turn.done.wrapped_up": "Wrapped up",
+    # ── tools：跨域共用 ─────────────────────────────────────────────────
+    "tools.approval.no_arguments": "(no arguments)",
+    "tools.result.exit_code": "exit {code}",
+    # ── tools / execution ──────────────────────────────────────────────
+    "tools.execution.in_sandbox": "in sandbox",
+    "tools.execution.missing_command": "missing argument: command",
+    "tools.execution.out_of_sandbox": "out of sandbox",
+    # ── tools / filesystem ─────────────────────────────────────────────
+    "tools.filesystem.list.depth": "{path} (depth {depth})",
+    "tools.filesystem.update.diff_no_context": "diff (no file context)",
+    "tools.filesystem.update.missing_old_string": "missing argument: old_string",
+    "tools.filesystem.update.will_not_apply": "will not apply: {error}",
+    "tools.filesystem.write.missing_content": "missing argument: content",
+    "tools.filesystem.write.new_file": "new file",
+    "tools.filesystem.write.overwrite": "overwrite existing file",
+    "tools.filesystem.write.preview_unavailable": "preview unavailable",
+    # ── tools / interaction ────────────────────────────────────────────
+    "tools.interaction.answered": "answered",
+    "tools.interaction.canceled": "user question canceled",
+    # ── tools / plan ───────────────────────────────────────────────────
+    "tools.plan.approved": "plan approved",
+    "tools.plan.empty": "(empty plan)",
+    "tools.plan.executing": "executing",
+    "tools.plan.file_label": "plan file",
+    "tools.plan.not_approved": "plan not approved",
+    "tools.plan.preview_error": "{error} — deny and ask for write_plan",
+    "tools.plan.preview_unavailable": "plan file preview unavailable",
+    "tools.plan.ready_for_review": "plan ready for review",
+    "tools.plan.review": "plan review",
+    # ── tools / subagent ───────────────────────────────────────────────
+    "tools.subagent.background": "background",
+    "tools.subagent.cache_hit": "cache {rate:.0%}",
+    "tools.subagent.task_id": "task {task_id}",
+    # ── tools / utility ────────────────────────────────────────────────
+    "tools.utility.date.diff_days": "{start} to {end} = {days}",
+    "tools.utility.empty_result": "(empty)",
+    "tools.utility.json.path": "path {path}",
+    "tools.utility.json.value_label": "value",
+    "tools.utility.regex.ignore_case": "ignore case",
+    "tools.utility.regex.no_matches": "no matches",
+    "tools.utility.regex.truncated": "truncated",
+    "tools.utility.text_count.substring": "substring {value}",
+    "tools.utility.time.format": "format {format}",
+    # ── tools / web ────────────────────────────────────────────────────
+    "tools.web.fetch.content_truncated": "content truncated",
+    "tools.web.fetch.extracted": "extracted {chars}",
+    "tools.web.fetch.notice_label": "notice",
+    "tools.web.fetch.type_label": "type",
+    "tools.web.search.answer_label": "answer",
+    "tools.web.search.no_title": "(no title)",
+}
