@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from rich.cells import cell_len
 
-from austere.app.views import StatsView
+from austere.app.views import HistoryItemView, MessagesView, StatsView
 from austere.tui.screens import (
     print_banner,
     print_help,
     print_info,
+    print_messages,
     print_stats,
     print_user_message,
 )
+from tests.helpers.tui_styles import fg_sgr
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -49,6 +51,17 @@ def test_user_message_fills_line_before_wrapping_continuous_cjk(recording_consol
     assert lines[0].startswith("› 顺便修复一下 ask_user_question工具tui显示横线")
     assert lines[1].lstrip().startswith("的时候")
     assert all(cell_len(line) == recording_console.width for line in lines)
+
+
+def test_messages_summary_label_is_muted_not_warning(recording_console):
+    # C10 守卫：summary 是上下文管理产物（与 eviction 同族），标签退居
+    # muted，不再借 warning 的琥珀。
+    print_messages(MessagesView(items=(HistoryItemView(index=0, kind="summary", text="早前对话已压缩成摘要。"),)))
+
+    ansi = recording_console.export_text(styles=True)
+    summary_line = next(line for line in ansi.splitlines() if "summary" in line)
+    assert fg_sgr("muted") + "summary" in summary_line
+    assert fg_sgr("warning") not in summary_line
 
 
 def test_print_stats_shows_last_reported_prompt_tokens(recording_console):

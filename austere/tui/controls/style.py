@@ -1,8 +1,8 @@
 """prompt_toolkit 样式表：由 theme.py 的 token 派生（doc/tui_unification.md 阶段 4）。
 
 派生规则（不变量 1/2）：
-- 颜色一律取 `PALETTE`，本文件不写裸色。`control_*` token 是 prompt_toolkit
-  专用词汇（ansiwhite 等，rich 不可解析），是否统一 truecolor 见台账 D17。
+- 颜色一律取 `PALETTE`，本文件不写裸色。`control_*` token 已按 D17 裁决统一
+  为 truecolor（阶段 5），不再随终端主题浮动。
 - `menu.*` 与 `wizard.*` 两族类名保留（消费点与快照契约），但对应 key 的值由
   同一组共享常量派生，定义只剩一份（S8）；类名是否合并留给阶段 9D/10。
 - `prompt` 这个 key 归本表所有：prompt_toolkit 会把 PromptSession 的整条
@@ -70,13 +70,19 @@ PROMPT_STYLE = Style.from_dict(
         # the row.
         "toolbar.chip": PALETTE["muted"],
         "toolbar.chip.focused": f"{PALETTE['control_bright']} bold bg:{PALETTE['highlight_bg']} noreverse noinherit",
+        # Selected-row cursor `›` in the background task panels. Same focus
+        # constant as the menus, its own name because a panel is not a menu.
+        "toolbar.cursor": _CONTROL_FOCUS,
         # Execution status row + streaming tool-output tail (the live region).
-        "toolbar.spinner": f"{PALETTE['accent']} bold",
         # The turning spinner glyph on the exec row: a quiet dark anchor while
-        # the light sweeps the text beside it (see adapter._execution_row).
-        "toolbar.spinner.dim": PALETTE["subtle"],
+        # the light sweeps the text beside it (see adapter._execution_row) —
+        # deliberately NOT the in-progress color (C7 口径：进行中的语义色是
+        # tool 蓝，这个字形是非语义锚点)。
+        "toolbar.spinner": PALETTE["subtle"],
+        # Task-panel in_progress marker `[>]`: machine at work, tool blue —
+        # the same hue as the panels' breathing ● pulse (C7).
+        "toolbar.running": f"{PALETTE['tool']} bold",
         "toolbar.done": f"{PALETTE['success']} bold",
-        "toolbar.canceled": f"{PALETTE['warning']} bold",
         "toolbar.status": PALETTE["muted"],
         "toolbar.tool.line": PALETTE["muted"],
         # Horizontal rules bracketing the persistent input box.

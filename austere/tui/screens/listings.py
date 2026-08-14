@@ -28,7 +28,7 @@ def print_messages(view: MessagesView) -> None:
         prefix = Text(f"[{item.index}] ", style="muted")
         if item.kind == "summary":
             body = Text(item.text, style="body")
-            console.print(prefix + Text("summary", style="warning") + Text("  ") + body)
+            console.print(prefix + Text("summary", style="muted") + Text("  ") + body)
         elif item.kind == "tool_result":
             line = Text()
             line.append(f"tool {item.tool_name}", style="tool")

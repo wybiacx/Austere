@@ -10,6 +10,7 @@ from austere.app.views import ContextStatusView
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
 from austere.tui.adapter import TerminalAdapter, _context_status_fragments
 from austere.tui.controls import PROMPT_STYLE
+from austere.tui.controls.style import _CONTROL_FOCUS
 from austere.tui.theme import PALETTE, THEME_STYLES
 
 
@@ -47,7 +48,7 @@ def test_select_prompt_menu_matches_wizard_gray_white_scheme():
     # Select menus share the ask_user_question wizard's gray/white scheme — no
     # accent orange. Title / selected / cursor read white; items / hint gray.
     for name in ("menu.title", "menu.selected", "menu.marker"):
-        assert "ansiwhite" in rules[name]
+        assert PALETTE["control_bright"] in rules[name]
         assert PALETTE["accent"] not in rules[name]
     for name in ("menu.item", "menu.hint"):
         assert PALETTE["muted"] in rules[name]
@@ -63,8 +64,8 @@ def test_bottom_toolbar_uses_no_accent():
         assert PALETTE["accent"] not in rules[name]
         assert PALETTE["subtle"] in rules[name]
     assert PALETTE["accent"] not in rules["toolbar.value"]
-    assert "ansiwhite" in rules["toolbar.value"]
-    assert "ansiwhite" in rules["toolbar.hint"]
+    assert PALETTE["control_bright"] in rules["toolbar.value"]
+    assert PALETTE["control_bright"] in rules["toolbar.hint"]
 
 
 def test_bottom_toolbar_shows_model_and_reasoning_without_standing_labels():
@@ -93,7 +94,7 @@ def test_input_arrow_white_history_arrow_dim():
     # bare `prompt` key belongs to this sheet alone: prompt_toolkit wraps the
     # whole PromptSession message in class:prompt implicitly.
     rules = _style_rules()
-    assert "ansiwhite" in rules["prompt"]
+    assert PALETTE["control_bright"] in rules["prompt"]
     assert PALETTE["accent"] not in rules["prompt"]
     # The echoed/replayed user-message arrow (Rich) recedes to dim gray under
     # its own name — the Rich theme no longer overrides `prompt` (C1).
@@ -113,6 +114,31 @@ def test_style_sheets_share_no_conflicting_key_names():
     for name in shared:
         assert same_token[name] in rules[name]
         assert same_token[name] in THEME_STYLES[name]
+
+
+def test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim():
+    rules = _style_rules()
+    # C7：「进行中」的语义色是 tool 蓝——任务面板 [>] 与面板 ● 脉冲同色；
+    # spinner 字形是非语义锚点，保持 subtle 灰（扫光文字才是进行中信号）。
+    assert PALETTE["tool"] in rules["toolbar.running"]
+    assert PALETTE["accent"] not in rules["toolbar.running"]
+    assert PALETTE["subtle"] in rules["toolbar.spinner"]
+    # C8：旧名清零；后台面板的选中光标有自己的 key，钉「派生自共享 focus
+    # 常量」而非与 menu.marker 恒等——面板不是菜单，两者后续可独立取色。
+    assert "toolbar.spinner.dim" not in rules
+    assert "toolbar.canceled" not in rules
+    assert rules["toolbar.cursor"] == _CONTROL_FOCUS
+
+
+def test_diff_gap_marker_is_muted_not_warning():
+    # C4：diff 的 ⋮ 是跳段/省略标记，与省略脚注同族灰；旧名 diff.hunk 清零。
+    assert "diff.hunk" not in THEME_STYLES
+    assert THEME_STYLES["diff.gap"] == PALETTE["muted"]
+
+
+def test_palette_has_no_ansi_named_colors():
+    # D17 + C4 之后全色板单一 truecolor 词汇，ANSI 具名色清零。
+    assert not [k for k, v in PALETTE.items() if str(v).startswith("ansi")]
 
 
 def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():

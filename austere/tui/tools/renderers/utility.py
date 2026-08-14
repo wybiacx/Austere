@@ -128,7 +128,7 @@ class HashTextRenderer(ToolRenderer):
         byte_count = data.get("bytes", 0)
         digest = str(data.get("hex", "") or "")
         head = info_line("hash_text", extra=f"{algorithm}{LABEL_SEP}{byte_count} bytes")
-        body = Text(f"  {digest}", style="accent") if digest else Text("")
+        body = Text(f"  {digest}", style="body") if digest else Text("")
         return Group(head, body) if digest else head
 
 

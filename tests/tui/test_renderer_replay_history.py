@@ -14,6 +14,7 @@ from austere.tui.screens import (
     print_run_replay,
 )
 from tests.helpers.llm_messages import llm_from_dict
+from tests.helpers.tui_styles import fg_sgr
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
@@ -262,6 +263,20 @@ def test_memory_replay_success_hides_completed_status_word(recording_console):
     assert "tool · bash" not in output  # replay matches the live prefix-less format
     assert "completed" not in output
     assert "· ok" not in output
+
+
+def test_replayed_summary_heading_is_muted_not_warning(recording_console):
+    # C10 守卫：回放里的 summary 段头与 /messages 的标签同口径——muted，
+    # 不再借 warning 的琥珀。
+    history = HistoryStore()
+    history.append_summary("早前对话已压缩成摘要。")
+
+    print_run_replay(build_replay_view(history))
+
+    ansi = recording_console.export_text(styles=True)
+    summary_line = next(line for line in ansi.splitlines() if "summary" in line)
+    assert fg_sgr("muted") + "summary" in summary_line
+    assert fg_sgr("warning") not in summary_line
 
 
 def test_replay_tool_status_line_styles_tool_name_with_label_tool():

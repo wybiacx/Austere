@@ -148,7 +148,7 @@ _COMMITTED_COMMAND_INSET = 6
 # redrawn wholesale every keystroke, so it can afford box-drawing glyphs.
 _TASK_PANEL_GLYPHS = {
     "completed": ("class:toolbar.done", "[x]"),
-    "in_progress": ("class:toolbar.spinner", "[>]"),
+    "in_progress": ("class:toolbar.running", "[>]"),
     "pending": ("class:toolbar.status", "[ ]"),
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
@@ -1326,7 +1326,7 @@ class TerminalAdapter:
                 head_avail,
             )
             fragments: list[tuple[str, str]] = [
-                ("class:menu.marker", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
+                ("class:toolbar.cursor", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
                 # Each command breathes on its own clock, like the subagent
                 # blocks below and the live tool tail.
                 _pulse_bullet_fragment(row.elapsed_seconds),
@@ -1378,7 +1378,7 @@ class TerminalAdapter:
             trailing = [*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)]
             head = _live_head(name, row.task_brief, trailing, max(1, avail - 2 - len(hint)))
             fragments: list[tuple[str, str]] = [
-                ("class:menu.marker", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
+                ("class:toolbar.cursor", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
                 # Each subagent breathes on its own clock, so the pulse says
                 # how long THIS one has been running, like the tool tail's.
                 _pulse_bullet_fragment(row.elapsed_seconds),
@@ -1599,7 +1599,7 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     # The turning glyph stays a dim anchor; a soft light sweeps the text beside
     # it, the same shimmer the read-only batch tally uses.
     return [
-        ("class:toolbar.spinner.dim", f"{frame} "),
+        ("class:toolbar.spinner", f"{frame} "),
         *_shimmer_fragments(text, elapsed),
     ]
 

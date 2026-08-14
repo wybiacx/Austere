@@ -132,7 +132,7 @@ def _print_replayed_approved_plan(plan_text: str) -> None:
 
 def _print_replayed_summary(summary_text: str) -> None:
     console = get_console()
-    console.print(Text("summary", style="warning"))
+    console.print(Text("summary", style="muted"))
     console.print(Padding(CompactMarkdown(summary_text), (0, 0, 1, 2)))
 
 

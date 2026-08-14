@@ -2,6 +2,9 @@
 
 所有颜色集中点。渲染层禁止写裸色，必须从此处的 style key 取。
 单一暖色 accent (terracotta) 对应人类视角；冷色 tool (slate blue) 对应机器视角。
+accent 的边界（D9 已裁决）：只用于人类视角与非交互静态标记（横幅、/help 的
+key 列、/messages 的 user/artifact 标签、排队输入标记、输入框选区），禁止用作
+数据高亮——数据即正文，用 body。
 """
 
 from __future__ import annotations
@@ -31,18 +34,16 @@ PALETTE = {
     "diff_add_emphasis_bg": "#0a7a17",
     "diff_remove_bg": "#590000",
     "diff_remove_emphasis_bg": "#a81818",
-    # C4：全 truecolor 色板中唯一的 ANSI 具名色，与 warning 角色重叠；换色的
-    # 裁决归阶段 5，这里只把定义收进 token 层。
-    "diff_hunk": "yellow",
     # Live-region shimmer endpoints (the light sweeping the spinner/tally text):
     # a dim readable base and a soft warm peak.
     "shimmer_base": "#78736a",
     "shimmer_peak": "#eae4d6",
-    # prompt_toolkit 专用词汇（rich 不可解析这些名字，勿用于 rich 样式）。
-    # 是否统一为 truecolor 见台账 D17（归阶段 5 裁决）。
-    "control_bright": "ansiwhite",
-    "control_completion_accent": "ansiyellow",
-    "control_ghost": "ansibrightblack",
+    # prompt_toolkit 控件角色 token。D17 已裁决统一 truecolor（不再随终端
+    # 主题浮动）；与 shimmer_peak / warning / subtle 同值是刻意的——角色不同、
+    # 词汇独立，是否合并留给后续阶段按消费面裁量。
+    "control_bright": "#eae4d6",
+    "control_completion_accent": "#dcb870",
+    "control_ghost": "#6a655d",
 }
 
 
@@ -82,7 +83,9 @@ THEME_STYLES = {
     "diff.remove": f"default on {PALETTE['diff_remove_bg']}",
     "diff.remove.gutter": f"{PALETTE['muted']} on {PALETTE['diff_remove_bg']}",
     "diff.remove.emphasis": f"on {PALETTE['diff_remove_emphasis_bg']}",
-    "diff.hunk": f"{PALETTE['diff_hunk']} bold",
+    # diff.gap：跳段/省略的 ⋮ 标记（@@ 头在解析期即被丢弃，从不渲染），与
+    # 相邻的省略脚注同族灰（C4）。
+    "diff.gap": PALETTE["muted"],
     "diff.header": "bold",
     "diff.context": "default",
     "tool.name": f"{PALETTE['tool']} bold",

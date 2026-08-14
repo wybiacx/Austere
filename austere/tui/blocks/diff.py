@@ -103,7 +103,7 @@ def _render_review_diff(diff_text: str, cap: int | None = None, lang: str = "tex
     table.add_column(ratio=1, overflow="fold")
     for index, (old_no, new_no, sign, text) in shown:
         if sign == "gap":
-            table.add_row(Text("⋮", style="diff.hunk"), Text(""), Text(""))
+            table.add_row(Text("⋮", style="diff.gap"), Text(""), Text(""))
             continue
         body_style = {"+": "diff.add", "-": "diff.remove"}.get(sign, "diff.context")
         gutter_style = {"+": "diff.add.gutter", "-": "diff.remove.gutter"}.get(sign, "muted")

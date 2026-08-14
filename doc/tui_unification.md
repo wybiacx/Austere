@@ -335,8 +335,8 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D5 | 默认 locale 是什么；wizard 现有中文文案是并入默认 locale、还是作为 `zh-CN` 的首批条目而默认 locale 补英文 | 9C / 11 | 待裁决 |
 | D6 | `/messages` 与 `/tools` 是否继续显示原始工具名；若是，如何在屏幕上标明这是 debug 视图 | 10 | 待裁决 |
 | D7 | 列表导航越界：统一为循环还是统一为钳位 | 10 | 待裁决 |
-| D8 | turn 完成词与流式状态词的随机轮换是否保留 | 5 | 待裁决 |
-| D9 | accent 橙的角色边界：是否允许用作数据高亮 | 5 | 待裁决 |
+| D8 | turn 完成词与流式状态词的随机轮换是否保留 | 5 | 已裁决（2026-08-14）：保留轮换，登记为有意设计，I6 以「保留」关闭；events/display 两套避重复实现的统一归阶段 9 |
+| D9 | accent 橙的角色边界：是否允许用作数据高亮 | 5 | 已裁决（2026-08-14）：禁止。accent 收紧为「人类视角 + 非交互静态标记」（横幅、/help key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
 | D10 | slash 屏与 `/messages` 是否并入 transcript 的块语法 | 8 | 待裁决 |
 | D11 | 文案目录的承载形式：模块内常量表 / 数据类 / JSON 资源 / `gettext`。影响是否引入外部依赖与提取工具链 | 9C | 待裁决 |
 | D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 待裁决 |
@@ -344,7 +344,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 待裁决 |
 | D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整 |
 | D16 | 时长格式的单一策略：3 种实现（turn 级 `1m 27s`、裸 `{ms}ms` 脚注、/stats 的 `_format_duration_ms`）折成一个格式化器 | 3B | 已裁决（2026-08-13）：整秒制——`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns`。turn 级表面（spinner/turn 标记/subagent 成本）按整秒喂入保持现状粒度；策略差异体现在工具脚注（`1234ms→1s`）与 /stats |
-| D17 | prompt_toolkit 具名 ANSI 色（`ansiwhite`/`ansiyellow`/`ansibrightblack`，阶段 4 原值收进 `PALETTE` 的 `control_*` token）是否统一为 truecolor。登记背景：阶段 4 是纯重构、不可动值，token 化后色板并存两套颜色词汇（truecolor hex 与终端调色板具名色），后者的实际颜色随终端主题浮动、rich 不可解析 | 5 | 待裁决 |
+| D17 | prompt_toolkit 具名 ANSI 色（`ansiwhite`/`ansiyellow`/`ansibrightblack`，阶段 4 原值收进 `PALETTE` 的 `control_*` token）是否统一为 truecolor。登记背景：阶段 4 是纯重构、不可动值，token 化后色板并存两套颜色词汇（truecolor hex 与终端调色板具名色），后者的实际颜色随终端主题浮动、rich 不可解析 | 5 | 已裁决（2026-08-14）：统一 truecolor——control_bright→#eae4d6、control_completion_accent→#dcb870、control_ghost→#6a655d（与 shimmer_peak/warning/subtle 同值不同角色，token 独立保留） |
 
 ## 已确认的初始基线
 
@@ -378,7 +378,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 3A | 文本原语收敛（纯重构段）：建 `layout/text.py`（cell 截断单一实现 + `LABEL_SEP` 派生点 + `ellipsis` token），同值折并与 T4 分隔符路由（T1–T4 的值不变部分），截断签名预留 locale 形参 | 纯重构 | 已完成 | 快照零差异；分隔符与省略号只剩单一定义/派生点 |
 | 3B | 文本原语收敛（外观段）：字符计数翻转为 cell、省略号统一 `…`、时长单一策略（T1–T3 其余部分；D15、D16），时长格式化器预留 locale 形参 | 外观变更 | 已完成 | 单行截断/时长各只剩一份实现；差异逐条对应决策 |
 | 4 | design token 层重建：PALETTE 覆盖全部颜色，样式表迁出为 `controls/style.py` 并由 token 派生，消除同名不同义（C1–C3、C5、C6、S8） | 纯重构 | 已完成 | 快照零差异；两套样式表无同名不同义 key |
-| 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 待开始 | "进行中"单一颜色；差异逐条对应决策 |
+| 5 | 语义色板归一：accent / warning / tool 的角色与用法对齐（C4、C7–C10、D1、D8、D9） | 外观变更 | 已完成 | "进行中"单一颜色；差异逐条对应决策 |
 | 6 | markdown 主题闭合：层级、强调、链接、rich 遗留默认（C11、D2、D3） | 外观变更 | 待开始 | 无未覆盖的 rich 默认样式泄漏；差异逐条对应 |
 | 7 | 字形与 gutter 语法统一：ASCII 规则裁决、一符一义、marker 提升为 margin 一等参数（T7、T8、S6、D4） | 外观变更 | 待开始 | `without_output_margin` + 手动重包的 9 处清零 |
 | 8 | 块语法层收敛：三份块实现合入 `blocks/result.py`、间距单一协议、slash 屏语法归属（S4、S5、S7、D10） | 混合，需拆为 8A 纯重构 / 8B 外观变更 | 待规划 | 三份块实现→一份；间距只剩惰性协议 |
@@ -1179,6 +1179,170 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 - 下一阶段：阶段 5（语义色板归一，外观变更）。开始前需裁决 D8、D9、D17
   （及 C4、C7–C10 对应的取向），在其基线 commit 现场生成快照；色板值改动
   应全部经 PALETTE 单点调整。
+
+### 阶段 5：语义色板归一
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：accent / warning / tool 的角色与用法对齐。C7/C8——「进行中」的语义色
+  收敛为 tool 蓝：任务面板 `[>]` 由 accent 改 tool 蓝，其借用的
+  `toolbar.spinner` 名字还给真 spinner（`[>]` 改名 `toolbar.running`，
+  `toolbar.spinner.dim` 改名 `toolbar.spinner`、值 subtle 不变）；后台面板
+  选中光标脱离 `menu.marker` 借名、得到自有 key `toolbar.cursor`（同派生
+  `_CONTROL_FOCUS`，零外观差异）；删零消费死 key `toolbar.canceled`。C4——
+  `diff.hunk` 改名 `diff.gap`、值 `yellow bold` 改 muted，删
+  `PALETTE["diff_hunk"]`（摸底核实该 key 渲染的是跳段/省略的 `⋮`，`@@` 头在
+  解析期即被丢弃从不渲染，名实一并修正）。C9——hash 摘要 accent → body
+  （D9）。C10——/messages 标签与回放段头两处 summary warning → muted。
+  D17——`control_*` 三 token 统一 truecolor。明确不做：D8 相关一切代码
+  （裁决为保留轮换）；任何字形改变（`[>]`/`●`/spinner 帧不动，ASCII 约束
+  未触碰）；update_file 预览的 `N occurrences` warning（后检结论见「已处理
+  问题」）；/runs 与 /messages 的 summary 形态差异（登记观察）；markdown
+  主题（阶段 6）；menu/wizard 类名合并（9D/10）；events/display 随机实现
+  统一（阶段 9）；新增快照场景；pygments 主题；core/app 一切。
+- 执行基线：提交 `3909c7ef`，分支 `feat/sub_agent`，开始时工作区干净。涉及
+  源文件：theme.py 144、controls/style.py 108、adapter.py 2094、
+  blocks/diff.py、tools/renderers/utility.py、screens/listings.py、
+  screens/replay.py。快照基线 `uv run python -m tests.helpers.tui_snapshot
+  --out DIR`，153 场景 303 产物；样式表基线（阶段 4 双证据协议）：
+  `PROMPT_STYLE.style_rules` 45 条 + `THEME_STYLES` 覆盖表 57 键 dump 为
+  JSON。pytest items：`tests/tui` 704、全仓 2592。
+- 依赖决策：D1（2026-08-13 已裁决：删 key、stderr 不着色——本阶段未回访，
+  如实注记）；D8、D9、D17 及 C4/C7/C10 的取向经用户裁决（2026-08-14，
+  D8/D9/D17 见决策表；C4=改 muted + 改名 diff.gap；C7=蓝 + 灰锚点，即
+  `[>]` 改 tool 蓝、spinner 字形保持 subtle 灰并登记为非语义锚点；
+  C10=muted）。C8 的改名方向（名实相符 + 面板光标自有 key）随 C7 裁决落地，
+  未单独登记决策。
+- 修改文件：修改 7 个 `austere/tui/` 源文件（theme.py 144→147、
+  controls/style.py 108→114、adapter.py 4 处单行类名引用、blocks/diff.py、
+  tools/renderers/utility.py、screens/listings.py、screens/replay.py 各
+  1 行）、5 个测试文件（test_prompt_toolbar_styles.py 349→375、
+  test_input_app_exec_region.py 3 行；提交前评审轮追加
+  test_tool_renderers_utility_tools.py 119→127、
+  test_renderer_static_screens.py 85→98、
+  test_renderer_replay_history.py 291→306）；新增
+  tests/helpers/tui_styles.py（17，`fg_sgr` 共享断言辅助）；修改本台账。
+  无删除/移动文件。
+- 消除的问题条目：
+  - C4：`diff.hunk` → `diff.gap`（muted），PALETTE 删 `diff_hunk`；配合
+    D17 后全色板 ANSI 具名色清零。
+  - C7（按「蓝 + 灰锚点」口径）：「进行中」的语义色唯一为 tool 蓝——任务
+    面板 `[>]`（toolbar.running）与面板 `●` 脉冲同色；spinner 字形保持
+    subtle 灰，在 style.py 注释与本记录登记为非语义锚点（扫光文字才是
+    进行中信号）。
+  - C8：`toolbar.spinner` 名实归位（真 spinner 持有该名，`[>]` 改
+    `toolbar.running`）；面板选中光标由借名 `menu.marker` 改自有
+    `toolbar.cursor`；顺带删零消费死 key `toolbar.canceled`（阶段 2 死样式
+    判据复用：全仓零引用且非库侧发出的 class）。
+  - C9：hash 摘要 accent → body；accent 的 rich 消费面只剩非交互静态标记
+    （横幅左线、/help key 列、/messages user/artifact 标签），theme.py
+    docstring 固化 D9 边界。
+  - C10：/messages 标签与回放段头两处 summary warning → muted（与 eviction
+    同族的上下文管理产物）。
+  - I6（经 D8）：随机轮换裁决为保留、登记为有意设计，问题条目以「保留」
+    关闭；零代码改动。
+- 建立的不变量：不变量 1 的颜色部分推进——PALETTE 单一 truecolor 词汇
+  （ANSI 具名色清零），由 `test_palette_has_no_ansi_named_colors` 守住；
+  「进行中」语义色唯一 + C8 旧名清零 + cursor 派生自共享 focus 常量，由
+  `test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim`
+  守住；diff.gap 归属 muted 且旧名清零，由
+  `test_diff_gap_marker_is_muted_not_warning` 守住；C9/C10 三个消费点的
+  样式由 `test_hash_text_digest_is_plain_body_not_accent`、
+  `test_messages_summary_label_is_muted_not_warning`、
+  `test_replayed_summary_heading_is_muted_not_warning` 守住（提交前评审
+  轮补，见「已处理问题」）。
+- 快照结果：外观变更。15 个场景各 1 件产物差异（其余 138 场景零差异），
+  逐条对应 4 项裁决（多对一，显式）；无无法对应决策的差异：
+  - C9（2 件 .ansi）：`tools/tool-hash-text`、`approval/generic-hash-approve`
+    （摘要行 `#e88a6a` → 默认前景）。
+  - C10（3 件 .ansi）：`screens/messages`、`replay/memory-replay`、
+    `replay/event-backed-notice-and-plan`（summary `#dcb870` → `#a8a39a`；
+    第三个场景计划期预期集漏列，实测差异仍精确对应 C10，无账外内容）。
+  - C7/C8（1 件 .fragments）：`live/task-panel-rows`（`[>]` 类名
+    toolbar.spinner → toolbar.running）。
+  - C8（9 件 .fragments）：7 个 `live/exec-*`（spinner 类名去 `.dim`
+    后缀）+ `live/chip-shell-panel`、`live/chip-subagent-panel`（光标类名
+    menu.marker → toolbar.cursor）。
+  - 快照盲区按双证据协议补证：pt 表 dump 差异 = D17 值变 12 key + C7 值变
+    1 key（toolbar.spinner accent→subtle 系改名所致的值易位）+ C8 改名/
+    新增/删除 4 key；rich 覆盖表 dump 唯一差异 = diff.hunk→diff.gap（C4）。
+    逐项对账无账外条目。
+  - C4 无快照见证（登记）：探查期认定 `tools/special-write-file-diff-capped`
+    覆盖 `⋮`，实测该场景与全部 303 件基线产物均不含 `⋮`（探查误判）；C4 由
+    `test_tool_renderers_write_file.py` 的 `⋮` 行为断言 + 新样式守卫 +
+    rich 表 dump 共同见证。
+- 文件规模：本阶段最大改动文件 adapter.py 2094 行（既有超阈值，属 9D
+  范围，本阶段仅 4 处单行改动）；其余均远低于阈值；无已拆分文件回长。
+- 测试变更：
+  - test_prompt_toolbar_styles.py：4 处 `"ansiwhite"` 字面量断言改
+    `PALETTE["control_bright"]`（D17；断言口径从具名色字面量升级为 token
+    派生）；新增 3 项样式表守卫（见「建立的不变量」）。cursor 守卫经提交
+    前评审改为断言 `_CONTROL_FOCUS`（派生意图）而非与 menu.marker 恒等
+    （过渡事实）——面板不是菜单，两者后续可独立取色。
+  - test_input_app_exec_region.py：spinner 类名断言 `toolbar.spinner.dim` →
+    `toolbar.spinner`（C8），注释同步 C7 口径。
+  - 提交前评审轮补 3 项消费点守卫（此前 C9/C10 改回 accent/warning 全套
+    仍绿）：test_tool_renderers_utility_tools.py 结构断言摘要 Text 的
+    style == "body"；test_renderer_static_screens.py 与
+    test_renderer_replay_history.py 各以 `export_text(styles=True)` 断言
+    summary 标签/段头带 muted 的 SGR 且无 warning 的 SGR（回放侧走
+    `append_summary` → `build_replay_view` 公共路径）；`fg_sgr` 辅助被两个
+    文件消费，按 AGENTS.md 共享辅助口径落 `tests/helpers/tui_styles.py`。
+  - 其余零改动而绿：task panel 测试只断言 `[>]` 字形文本不断言类名。
+- 验证：`uv run pytest tests/tui` → 707 passed, 3 skipped（collected
+  704→710）；`uv run pytest` → 2595 passed, 3 skipped（collected
+  2592→2598，+6 为新增守卫）；`uv run ruff check .` → All checks passed；
+  `uv run ruff format --check .` → 583 files already formatted（+1 为新增
+  测试辅助）。grep 复核：
+  样式表与 PALETTE 层的 ANSI 具名色字面量零残留（pygments `ansi_dark`
+  代码高亮主题不属此口径——5 处消费点的高亮色仍随终端调色板浮动，属
+  「明确不做」排除的 pygments 范围，阶段 4 遗留风险已登记）；
+  `toolbar.spinner.dim` / `diff.hunk` / `diff_hunk` / `toolbar.canceled`
+  源码零残留（仅测试负向断言引用其名）；`class:menu.marker` 仅剩
+  prompt.py 选择菜单正主；`style="accent"` 仅剩三处裁决保留的静态标记。
+- 边界检查：`git status` 仅 7 个 `austere/tui/` 源文件、5 个测试文件、
+  1 个新增测试辅助（tests/helpers/tui_styles.py）与本台账；core/app 零
+  改动。/tmp 快照与样式表 dump 产物已删除，无临时脚本、无调试文件。
+- 已处理问题：
+  - 探查报告两处误差经实测更正：① 称 special-write-file-diff-capped 是
+    唯一产出 `⋮` 的场景——实测全部快照产物均无 `⋮`，C4 如实登记为无快照
+    见证；② `replay/event-backed-notice-and-plan` 含 summary 段头、计划期
+    预期差异集漏列——实测差异精确对应 C10，补入对应表。
+  - warning 的 `N occurrences` 用法（tools/renderers/filesystem.py，
+    update_file 预览的多处替换计数）后检结论：审批预览期的注意力提示，属
+    warning「预算与判定中间档」的合法用法，保留不动——与 C9/C10 的「角色
+    溢出」不同类。
+  - 提交前评审（commit 被拦下）三项发现，逐条实测确认后处置：① minor
+    「C9/C10 三个消费点零回归守卫」成立——`_render_to_text` 用
+    `export_text()` 丢弃样式、全测试面无 print_messages /
+    `_print_replayed_summary` 引用、快照产物不入库，把三处改回
+    accent/warning 全套仍绿——补 3 项消费点守卫（见「测试变更」）；② nit
+    「cursor 断言钉 menu.marker 恒等是过渡事实、与『面板不是菜单』的注释
+    意图相悖」成立——改断言 `_CONTROL_FOCUS`；③ nit「验证段『austere/tui
+    ANSI 具名色零残留』措辞过宽——pygments `ansi_dark` 5 处消费点
+    （blocks/result ×2、blocks/diff、renderers/execution、
+    markdown/document）的高亮色仍随终端调色板浮动」成立——结论限定为
+    样式表与 PALETTE 层。
+- 偏差：无——按批准计划执行；预期差异集的两处出入（上条 ①②）均在计划
+  内置的「实施后逐条核对」步骤中消化，未产生计划外改动。
+- 遗留风险：
+  - C4 的 `⋮` 渲染无快照场景覆盖（多 hunk 与 capped 两条 gap 路径均不在
+    场景集的实际输出中），仅行为测试 + 样式守卫兜底；后续补 diff 场景时
+    应含真正产出 `⋮` 的 fixture。
+  - `control_*` 与 shimmer_peak/warning/subtle 同值不同角色（D17 裁决保留
+    独立 token）——改其中一个值时需自觉判断是否连动，无机器守卫。
+  - `/runs` 的 summary（muted key + body 值）与 `/messages` 的 summary
+    标签形态不同源，属屏幕语法差异，登记观察（阶段 8/10 slash 屏语法归属
+    时顺带审视）。
+  - `pending.marker` 与 `selected` 仍为 accent（D9 裁决保留，人类输入面），
+    两者均无快照场景覆盖（阶段 1 已登记的缺口）。
+  - spinner 灰锚点是口径豁免——「进行中单一颜色」的验收以「语义色唯一为
+    tool 蓝」成立，spinner 字形与 shimmer 扫光为非语义装饰；口径已写入
+    style.py 注释，翻案须经新决策。
+- 下一阶段：阶段 6（markdown 主题闭合，外观变更）。开始前需裁决 D2
+  （h1–h6 层级）与 D3（斜体/链接样式），在其基线 commit 现场生成快照；
+  C11 的 rich 遗留默认（`s`/`kbd`/`list`/`h7` 等）需在计划期重新精确摸底。
 
 ### 阶段记录模板
 
