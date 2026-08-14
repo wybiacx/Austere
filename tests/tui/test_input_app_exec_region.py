@@ -50,7 +50,7 @@ def test_exec_region_shows_spinner_during_turn(recording_console):
 
 
 def test_execution_row_capitalizes_label_dims_glyph_and_shimmers():
-    from austere.tui.adapter import _execution_row
+    from austere.tui.live.animation import _execution_row
 
     frags = _execution_row("working", 3.0)
     # The turning glyph is a dim non-semantic anchor (C7) — the semantic
@@ -104,8 +104,8 @@ def test_tool_tail_head_carries_the_explanation(recording_console):
     # The committed block's head already shows the model's explanation
     # (approval_title_suffix); without it here the live face would be the only
     # place that cannot say WHY the command is running.
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     rows = _tool_tail_rows(
         ToolTail("bash", (), command="uv run pytest -q", head_suffix="run the suite\nafter the edit"),
@@ -120,8 +120,8 @@ def test_tool_tail_head_drops_the_output_filler_once_it_says_what_it_shows():
     # `output` exists so a box whose head would otherwise be the bare tool name
     # still says what it is showing. A command line or a head suffix already
     # says it, and only a tool with neither keeps the filler.
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     def head(tail: ToolTail) -> str:
         return "".join(text for _style, text in _tool_tail_rows(tail, elapsed=3.0)[0]).strip()
@@ -132,8 +132,8 @@ def test_tool_tail_head_drops_the_output_filler_once_it_says_what_it_shows():
 
 
 def test_tool_tail_head_clips_the_explanation_but_keeps_the_clock(recording_console):
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     recording_console.width = 40
     rows = _tool_tail_rows(ToolTail("bash", (), command="make", head_suffix="e" * 200), elapsed=73.0)
@@ -146,8 +146,8 @@ def test_tool_tail_head_clips_the_explanation_but_keeps_the_clock(recording_cons
 
 
 def test_tool_tail_output_lines_clip_at_the_terminal_edge(recording_console):
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     recording_console.width = 40
     lines = ("o" * 200, "p" * 200)
@@ -178,7 +178,7 @@ def test_live_and_committed_command_wrap_identically(recording_console):
     # The live tail and the committed transcript must render the command the same
     # way — same wrap points, same … truncation — so a narrow terminal or a wide
     # command never reflows on the live→committed handoff.
-    from austere.tui.adapter import _clamped_command_lines
+    from austere.tui.live.tool_tail import _clamped_command_lines
     from austere.tui.tools import ToolRenderContext, get_renderer
 
     recording_console.width = 24
@@ -203,8 +203,8 @@ def test_explore_has_no_identifier_line_live_or_committed(recording_console):
     # summary rides the head and the task has no display slot, so the conclusion
     # hangs straight off the head in both faces. A live-only identifier line
     # would simply vanish on the handoff.
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
     from austere.tui.tools import ToolRenderContext, get_renderer
 
     args = {"task": "map every path-validation site in the repo", "task_summary": "摸清路径处理"}
@@ -236,8 +236,8 @@ def _tail_command_text(rows) -> str:
 
 
 def test_tool_tail_multiline_command_collapses_and_keeps_all_tokens(recording_console):
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     recording_console.width = 60
     # A short multi-line script must NOT lose its trailing `done`: newlines
@@ -251,8 +251,8 @@ def test_tool_tail_multiline_command_collapses_and_keeps_all_tokens(recording_co
 
 
 def test_tool_tail_rows_clamp_long_command_to_two_lines(recording_console):
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     recording_console.width = 40
     command = "echo " + "x" * 200
@@ -468,8 +468,8 @@ def test_explore_live_box_renders_read_only_calls_like_the_main_agent(recording_
     # 前台探索的进度行是子 run 的工具调用,不是裸 stdout——只读调用因此取主
     # agent 的只读文法,而不是把一串 JSON 摆给用户。开关按工具身份走:同样长相
     # 的 bash 输出原样保留,与 live 头行数工具调用时的纪律一致。
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     action = '→ read_file({"file_path": "paths.py", "offset": 1, "limit": 100})'
 
@@ -484,8 +484,8 @@ def test_subagent_trail_hangs_every_line_on_its_own_branch(recording_console):
     # 子 run 的行彼此独立(一行一次工具调用),不是一段 stdout 的换行——所以每
     # 条各挂一个 ⎿,与只读 overlay、后台面板给同一批调用的形状一致。真正流输出
     # 的工具仍是一整块:首行 ⎿,续行缩进对齐。
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     lines = (
         '→ read_file({"file_path": "snapshot.py"})',

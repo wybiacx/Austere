@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from austere.core.tools.flow.policy import PolicySet
-from austere.tui import input_app as input_app_module
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.controls import input_app as input_app_module
 from tests.helpers.tui_input_app import _active, _controller, _press
 
 

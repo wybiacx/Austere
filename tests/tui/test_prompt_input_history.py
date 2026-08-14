@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from austere.tui.prompt import (
-    create_input_history,
-)
+from austere.tui.controls import create_input_history
 
 # ── persistent input history hardening ───────────────────────────────────────
 # NOTE: `create_input_history` is imported at module load, so the autouse

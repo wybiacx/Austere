@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _bullet_triplet, _event
 
 
@@ -253,11 +253,8 @@ def test_explore_streams_progress_live_and_commits_one_merged_block(recording_co
 def test_live_tool_count_survives_the_raw_line_buffer_rolling_over():
     # The window keeps a bounded number of raw lines; the tally is taken as each
     # line arrives, so dropping old lines can never walk the count backwards.
-    from austere.tui.events import (
-        _TOOL_OUTPUT_RAW_LINE_LIMIT,
-        _append_tool_output_line,
-        _ToolOutputWindow,
-    )
+    from austere.tui.stream.state import _ToolOutputWindow
+    from austere.tui.stream.tool_output import _TOOL_OUTPUT_RAW_LINE_LIMIT, _append_tool_output_line
 
     window = _ToolOutputWindow(name="explore", lines=[])
     total = _TOOL_OUTPUT_RAW_LINE_LIMIT + 20
@@ -452,7 +449,7 @@ def test_commit_orders_a_held_call_after_the_spawns_that_preceded_it(recording_c
     # started after the buffered spawns completed. The two coexist through
     # explore's own STARTED — the one event that does not seal the fold — which
     # is what an unfinished batch (a stop, a dangling replay STARTED) leaves.
-    from austere.tui.events import commit_pending_tool_blocks
+    from austere.tui.stream import commit_pending_tool_blocks
 
     for event in _spawn_events("审查子代理核心", "c761ffdec2f9"):
         on_event_v2(event)
@@ -476,7 +473,7 @@ def test_replayed_user_prompt_cannot_land_above_a_held_spawn(recording_console):
     # TURN_FINISHED lost to a crash) must still commit before the next turn's
     # prompt, not below it.
     from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
-    from austere.tui.replay import print_run_replay
+    from austere.tui.stream import print_run_replay
 
     spawn = _spawn_events("审查子代理核心", "c761ffdec2f9")[-1]
     print_run_replay(
@@ -520,7 +517,7 @@ def test_interrupted_call_commits_below_the_spawns_that_preceded_it(recording_co
     不封批(它是唯一不封批的事件),所以折叠中的派发与被扣住的块并存。若在轮末
     先落中断块,两条更早完成的派发反而印在它下面——时间顺序倒置。
     """
-    from austere.tui.events import flush_event_stream_v2
+    from austere.tui.stream import flush_event_stream_v2
 
     for index in (1, 2):
         args = {"task": "t", "expected_output": "o", "task_summary": f"BG-{index}", "run_in_background": True}

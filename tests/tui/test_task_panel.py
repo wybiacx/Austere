@@ -5,6 +5,7 @@ from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.live.panels import _subagent_panel_rows, task_panel_rows
 from austere.tui.theme import GLYPHS
 from tests.helpers.tui_input_app import _expand_chip
 
@@ -114,7 +115,7 @@ def test_exec_region_empty_without_tasks():
 def test_task_panel_glyphs_share_the_turn_marker_vocabulary():
     # D4 守卫：面板三态字形恒等于 GLYPHS 的 done/running/pending——live region
     # 与 transcript 一套词汇，不再有面板私有的 ASCII 标记。
-    from austere.tui.adapter import _TASK_PANEL_GLYPHS
+    from austere.tui.live.panels import _TASK_PANEL_GLYPHS
 
     assert {status: glyph for status, (_style, glyph) in _TASK_PANEL_GLYPHS.items()} == {
         "completed": GLYPHS["done"],
@@ -135,7 +136,7 @@ def test_task_panel_uses_glyph_markers_and_completed_strike_style():
         )
     )
 
-    rows = frontend._task_panel_rows()
+    rows = task_panel_rows(frontend._live_region_view().task_panel)
     assert [row[1][1] for row in rows] == [
         f"{GLYPHS['done']} ",
         f"{GLYPHS['running']} ",
@@ -160,7 +161,7 @@ def test_task_panel_keeps_natural_order_when_it_fits():
             )
         )
     )
-    items = _row_texts(frontend._task_panel_rows())
+    items = _row_texts(task_panel_rows(frontend._live_region_view().task_panel))
     # Fits within the cap: natural order preserved, completed stays in place.
     assert [t.strip()[-1] for t in items] == ["A", "B", "C"]
 
@@ -178,7 +179,7 @@ def test_task_panel_caps_at_four_and_drops_completed_overflow():
             )
         )
     )
-    body = "\n".join(_row_texts(frontend._task_panel_rows()))
+    body = "\n".join(_row_texts(task_panel_rows(frontend._live_region_view().task_panel)))
     # The four non-completed tasks show; the completed one is pushed past the cap.
     for subject in ("p2", "ip3", "p4", "p5"):
         assert subject in body
@@ -199,7 +200,7 @@ def test_task_panel_overflow_folds_earliest_completed_keeping_order():
             )
         )
     )
-    rows = _row_texts(frontend._task_panel_rows())
+    rows = _row_texts(task_panel_rows(frontend._live_region_view().task_panel))
     body = "\n".join(rows)
     # 5 tasks, cap 4: only the earliest completed (done1) is folded; the rest
     # keep their natural relative order (done2 stays in place, not pushed down).
@@ -209,8 +210,8 @@ def test_task_panel_overflow_folds_earliest_completed_keeping_order():
 
 
 def test_read_batch_rows_render_tally_ops_and_overflow():
-    from austere.tui.adapter import _read_batch_rows
     from austere.tui.display import ReadBatchView
+    from austere.tui.live.overlays import _read_batch_rows
 
     view = ReadBatchView(
         summary=(("Read", 3), ("Git", 2)),
@@ -234,7 +235,7 @@ def test_read_batch_rows_render_tally_ops_and_overflow():
 
 
 def test_read_batch_shimmer_band_moves_with_elapsed():
-    from austere.tui.adapter import _shimmer_fragments
+    from austere.tui.live.animation import _shimmer_fragments
 
     text = "Read 3 files · Git 2 commands"
 
@@ -252,7 +253,7 @@ def test_read_batch_shimmer_band_moves_with_elapsed():
 
 
 def test_pulse_bullet_breathes_between_dim_and_bright():
-    from austere.tui.adapter import _PULSE_PERIOD, _pulse_bullet_fragment
+    from austere.tui.live.animation import _PULSE_PERIOD, _pulse_bullet_fragment
 
     def _luminance(style):
         hexcode = style.split("#", 1)[1][:6]
@@ -266,8 +267,8 @@ def test_pulse_bullet_breathes_between_dim_and_bright():
 
 
 def test_web_activity_rows_render_a_shimmering_line():
-    from austere.tui.adapter import _web_activity_rows
     from austere.tui.display import WebActivityView
+    from austere.tui.live.overlays import _web_activity_rows
 
     def _luminance(style):
         hexcode = style.split("#", 1)[1][:6]
@@ -293,7 +294,7 @@ def test_web_activity_rows_render_a_shimmering_line():
 
 
 def test_pulse_bullet_crest_follows_theme_tool_color():
-    from austere.tui.adapter import _PULSE_PERIOD, _pulse_bullet_fragment
+    from austere.tui.live.animation import _PULSE_PERIOD, _pulse_bullet_fragment
     from austere.tui.theme import PALETTE
 
     crest_style, _ = _pulse_bullet_fragment(_PULSE_PERIOD / 2)
@@ -310,8 +311,8 @@ def _bullet_style(console):
 
 
 def test_tool_tail_head_carries_pulsing_bullet(recording_console):
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     rows = _tool_tail_rows(ToolTail("bash", ("compiling",), command="make"), elapsed=0.0)
     head = "".join(text for _style, text in rows[0])
@@ -325,8 +326,8 @@ def test_tool_tail_head_carries_pulsing_bullet(recording_console):
 
 
 def test_tool_tail_output_hangs_under_command_at_col_four():
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     rows = _tool_tail_rows(
         ToolTail("bash", ("out a", "out b"), command="make"),
@@ -375,7 +376,7 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
         ),
     )
 
-    rows = frontend._subagent_panel_rows()
+    rows = _subagent_panel_rows(frontend._live_region_view().subagent_rows)
     text_rows = ["".join(fragment for _style, fragment in row) for row in rows]
 
     # 每个子代理一个自带标签的块,与 live tool tail 同构,外加 2 列选择槽
@@ -394,13 +395,16 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
 
 
 def test_subagent_panel_columns_match_the_live_tool_tail():
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (_subagent_row(),)
 
-    panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
+    panel = [
+        "".join(text for _style, text in row)
+        for row in _subagent_panel_rows(frontend._live_region_view().subagent_rows)
+    ]
     tail = ["".join(text for _style, text in row) for row in _tool_tail_rows(ToolTail("bash", ("x",)), 0.0)]
     # 同一套列位,面板整体右移 2 列的选择槽(› 标记落位):● 头与 ⎿ 的相对
     # 缩进与 live tool tail 完全一致。
@@ -413,15 +417,18 @@ def test_running_explore_reads_the_same_either_side_of_the_background_flag():
     # 同一次探索,同步跑与后台跑必须逐字节同形:后台的数从 registry 拉,同步的
     # 数由 TUI 从输出流点出来,两条路都过同一个 trailing 构造;动作行同理,两
     # 条路过同一个 format_subagent_action。
-    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
+    from austere.tui.live.tool_tail import _tool_tail_rows
 
     action = '→ read_file({"file_path": "paths.py"})'
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(task_brief="摸清路径处理", latest_action=action, tool_calls=3),
     )
-    panel = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
+    panel = [
+        "".join(text for _style, text in row)
+        for row in _subagent_panel_rows(frontend._live_region_view().subagent_rows)
+    ]
 
     tail_rows = _tool_tail_rows(
         ToolTail("explore", (action,), head_suffix="摸清路径处理", tool_calls=3),
@@ -487,7 +494,7 @@ def test_task_panel_subject_clips_at_the_terminal_edge(recording_console):
     recording_console.width = 40
     frontend = TerminalAdapter(PolicySet())
     frontend.apply_status(_status(task_panel=(TaskPanelRow(id="1", status="pending", subject="s" * 200),)))
-    row = "".join(text for _style, text in frontend._task_panel_rows()[0])
+    row = "".join(text for _style, text in task_panel_rows(frontend._live_region_view().task_panel)[0])
     # subject 同样是模型写的、无长度上限的文本。
     assert len(row) <= 40
     assert row.endswith("…")
@@ -499,7 +506,10 @@ def test_subagent_panel_clips_overlong_brief_and_action(recording_console):
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(task_brief="b" * 200, latest_action="→ read_file(" + "a" * 200 + ")"),
     )
-    rows = ["".join(text for _style, text in row) for row in frontend._subagent_panel_rows()]
+    rows = [
+        "".join(text for _style, text in row)
+        for row in _subagent_panel_rows(frontend._live_region_view().subagent_rows)
+    ]
     # exec region 的 Window 不换行:超宽必须自己收成 …,否则被终端边缘硬切。
     assert all(len(row) <= 40 for row in rows)
     # 头行让位的是标签,不是步数与时钟——它们才是这一行存在的理由,而标签是
@@ -514,17 +524,17 @@ def test_subagent_panel_hides_finished_rows_and_survives_provider_bugs():
         _subagent_row(status="completed", latest_action="finished: completed"),
         _subagent_row(task_id="ddddeeeeffff", status="killed", latest_action="killed"),
     )
-    assert frontend._subagent_panel_rows() == []
+    assert _subagent_panel_rows(frontend._live_region_view().subagent_rows) == []
     assert frontend._has_background_tasks() is False
 
     def _broken():
         raise RuntimeError("registry gone")
 
     frontend.subagent_rows_provider = _broken
-    assert frontend._subagent_panel_rows() == []
+    assert _subagent_panel_rows(frontend._live_region_view().subagent_rows) == []
 
     frontend.subagent_rows_provider = None
-    assert frontend._subagent_panel_rows() == []
+    assert _subagent_panel_rows(frontend._live_region_view().subagent_rows) == []
 
 
 def test_on_subagent_progress_only_invalidates():

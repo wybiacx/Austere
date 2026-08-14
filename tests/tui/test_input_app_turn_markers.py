@@ -5,7 +5,7 @@ from austere.tui.adapter import TerminalAdapter
 
 
 def test_executed_turn_prints_done_marker_to_scrollback(recording_console):
-    from austere.tui.events import _DONE_WORDS
+    from austere.tui.stream.turn import _DONE_WORDS
 
     frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _event
 
 
@@ -417,7 +417,7 @@ def test_subagent_read_only_action_takes_the_main_agent_grammar(recording_consol
     期望字符串:后者会随取材逻辑(路径相对化、时态)悄悄失配。
     """
     from austere.tui.display import get_display
-    from austere.tui.events import format_subagent_action
+    from austere.tui.stream import format_subagent_action
 
     args = {"file_path": "/ws/doc/frontend_integration.md", "offset": 1, "limit": 100}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
@@ -437,7 +437,7 @@ def test_subagent_action_without_read_only_grammar_passes_through():
     结构的行(措辞漂移、参数不是 JSON 对象)同样只能照抄——猜一个说法比原样
     显示更糟。
     """
-    from austere.tui.events import format_subagent_action
+    from austere.tui.stream import format_subagent_action
 
     for line in (
         "✗ denied: write_file",
@@ -456,7 +456,7 @@ def test_subagent_action_with_unusable_arguments_falls_back_to_the_raw_line():
     类型不对的值(git_log 的 max_count 走 int())到得了这里。主 agent 那条路在
     事件处理里算这行,新增的两个调用点却在 prompt_toolkit 的逐帧重绘里。
     """
-    from austere.tui.events import format_subagent_action
+    from austere.tui.stream import format_subagent_action
 
     for line in (
         '→ git_log({"max_count": "many"})',

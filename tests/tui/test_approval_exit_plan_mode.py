@@ -6,6 +6,7 @@ from austere.core.tools.flow.policy import ApprovalMode
 from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.tui import adapter as v2_adapter
+from austere.tui import approval as v2_approval
 from tests.helpers.tui_approval import _frontend, _invocation
 
 
@@ -130,11 +131,12 @@ def test_exit_plan_mode_feedback_drops_held_call_block_without_trace(recording_c
     # dropped so no `ExitPlanMode · … · canceled` line lands before the retry.
     from rich.text import Text
 
-    import austere.tui.events as v2_events
+    from austere.tui.stream import call_blocks as call_blocks_module
+    from austere.tui.stream import flush_deferred_tool_call
     from austere.tui.tools import ToolRenderContext
 
-    v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
-    v2_adapter._print_approval_decision(
+    call_blocks_module._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
+    v2_approval._print_approval_decision(
         _invocation(EXIT_PLAN_MODE_TOOL, {}),
         Text(),
         panel_bullet_style=None,
@@ -144,18 +146,18 @@ def test_exit_plan_mode_feedback_drops_held_call_block_without_trace(recording_c
     )
     assert recording_console.export_text().strip() == ""
     # The held block was consumed, so a later flush finds nothing.
-    assert v2_events.flush_deferred_tool_call() is False
+    assert flush_deferred_tool_call() is False
 
 
 def test_exit_plan_mode_cancel_flushes_call_head_with_red_bullet(recording_console):
     from rich.text import Text
 
-    import austere.tui.events as v2_events
+    from austere.tui.stream import call_blocks as call_blocks_module
     from austere.tui.theme import PALETTE
     from austere.tui.tools import ToolRenderContext
 
-    v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
-    v2_adapter._print_approval_decision(
+    call_blocks_module._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
+    v2_approval._print_approval_decision(
         _invocation(EXIT_PLAN_MODE_TOOL, {}),
         Text(),
         panel_bullet_style=None,

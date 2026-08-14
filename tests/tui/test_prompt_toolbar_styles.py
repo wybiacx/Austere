@@ -8,9 +8,10 @@ from prompt_toolkit.utils import get_cwidth
 from austere.app.session import SessionStatus
 from austere.app.views import ContextStatusView
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
-from austere.tui.adapter import TerminalAdapter, _context_status_fragments
+from austere.tui.adapter import TerminalAdapter
 from austere.tui.controls import PROMPT_STYLE
 from austere.tui.controls.style import _CONTROL_FOCUS
+from austere.tui.live.status import _context_status_fragments
 from austere.tui.theme import PALETTE, THEME_STYLES
 
 
@@ -179,7 +180,7 @@ def _fragment_width(fragments) -> int:
 
 
 def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):
-    monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+    monkeypatch.setattr("austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
     frontend = TerminalAdapter(PolicySet())
     frontend.apply_status(
         _status(
@@ -299,7 +300,7 @@ def test_context_status_levels_are_three_distinct_colors_and_avoid_the_mode_gree
 def test_bottom_toolbar_reads_context_live_from_the_bound_session(monkeypatch):
     # The snapshot only refreshes at turn boundaries; the gauge has to track
     # the session mid-turn, so a live read must win over a stale apply_status.
-    monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+    monkeypatch.setattr("austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
     frontend = TerminalAdapter(PolicySet())
     frontend.apply_status(_status(context_tokens=0, context_limit_tokens=1000))
     frontend.session = SimpleNamespace(
@@ -318,7 +319,7 @@ def test_bottom_toolbar_reads_context_live_from_the_bound_session(monkeypatch):
 
 
 def test_bottom_toolbar_falls_back_to_the_snapshot_when_the_session_query_fails(monkeypatch):
-    monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+    monkeypatch.setattr("austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
 
     def _boom():
         raise RuntimeError("no run yet")
@@ -349,7 +350,7 @@ def test_bottom_toolbar_degrades_the_gauge_before_it_would_be_clipped(monkeypatc
 
     def row_at(columns: int):
         monkeypatch.setattr(
-            "austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((columns, 24))
+            "austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((columns, 24))
         )
         frontend = TerminalAdapter(PolicySet())
         frontend.apply_status(status)

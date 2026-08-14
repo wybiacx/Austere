@@ -11,7 +11,7 @@ from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.display import get_display
-from austere.tui.events import flush_event_stream_v2, on_event_v2, print_turn_finished
+from austere.tui.stream import flush_event_stream_v2, on_event_v2, print_turn_finished
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_snapshot.registry import scenario
 

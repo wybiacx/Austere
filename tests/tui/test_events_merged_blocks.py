@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
 from austere.tui import display as v2_display
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _event
 
 
@@ -158,7 +158,7 @@ def test_held_execution_call_flushes_standalone_when_completion_never_arrives(re
     )
     assert recording_console.export_text() == ""
 
-    from austere.tui.events import flush_event_stream_v2
+    from austere.tui.stream import flush_event_stream_v2
 
     flush_event_stream_v2()
     out = recording_console.export_text()

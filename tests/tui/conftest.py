@@ -9,7 +9,7 @@ import pytest
 
 from austere.tui import console as v2_console
 from austere.tui import display as v2_display
-from austere.tui.events import reset_event_stream_v2
+from austere.tui.stream import reset_event_stream_v2
 
 
 def pytest_collection_modifyitems(config, items):
@@ -83,6 +83,6 @@ def in_memory_input_history(monkeypatch):
     """Keep tests away from the real ~/.austere/input_history file."""
     from prompt_toolkit.history import InMemoryHistory
 
-    monkeypatch.setattr("austere.tui.prompt.create_input_history", lambda path=None: InMemoryHistory())
-    monkeypatch.setattr("austere.tui.input_app.create_input_history", lambda path=None: InMemoryHistory())
+    monkeypatch.setattr("austere.tui.controls.history.create_input_history", lambda path=None: InMemoryHistory())
+    monkeypatch.setattr("austere.tui.controls.input_app.create_input_history", lambda path=None: InMemoryHistory())
     monkeypatch.setattr("austere.tui.adapter.create_input_history", lambda path=None: InMemoryHistory())

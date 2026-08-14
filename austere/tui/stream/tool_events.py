@@ -1,0 +1,447 @@
+"""工具生命周期的事件 handler。
+
+一次调用在 transcript 上的完整生命：STARTED 起一个 held call block（或折进只读
+批次、或进 explore spawn 折叠），POLICY_DECIDED / SAFETY_REVIEWED 决定这个块带着
+什么结局落盘，COMPLETED 打结果块（merged 工具则把调用与结果并成一块）。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import urlparse
+
+from rich.text import Text
+
+from austere.core.runtime.event import Event
+from austere.tui.console import get_console
+from austere.tui.display import WebActivityView, get_display
+from austere.tui.layout import (
+    LABEL_SEP,
+    compact,
+    display_tool_name,
+    format_duration,
+    info_line,
+    labeled_block,
+    status_line,
+)
+from austere.tui.stream.call_blocks import (
+    _consume_suppressed_denied_trace,
+    _consume_suppressed_write_result_detail,
+    _defer_call_block,
+    _pop_deferred_call,
+    _reset_deferred_call_block,
+    flush_deferred_tool_call,
+    hold_execution_call,
+)
+from austere.tui.stream.commit import print_tool_renderable
+from austere.tui.stream.read_batch import (
+    _find_read_only_batch_call,
+    _flush_read_only_batch,
+    _is_read_only_batch_tool,
+    _refresh_read_batch_overlay,
+    _remove_read_only_batch_call,
+)
+from austere.tui.stream.state import _ReadOnlyToolCall, _ToolOutputWindow, get_event_stream_state
+from austere.tui.stream.tool_output import (
+    _append_tool_output,
+    _consume_streamed_tool_output,
+    _exit_code_from_text,
+    _render_tool_output_window,
+    _tool_output_key,
+    _tool_output_tail_lines,
+)
+from austere.tui.tools import (
+    ToolRenderContext,
+    get_renderer,
+    is_explore_background_spawn,
+    render_explore_spawn_batch,
+)
+
+_WEB_ACTIVITY_TOOLS = frozenset({"web_search", "web_fetch"})
+
+
+def _is_web_activity_tool(name: str) -> bool:
+    return name in _WEB_ACTIVITY_TOOLS
+
+
+def _web_activity_label(ctx: ToolRenderContext) -> str:
+    """The live shimmer line for an in-flight web tool: `Searching · "query"` /
+    `Fetching · domain`."""
+    sep = LABEL_SEP
+
+    if ctx.name == "web_fetch":
+        url = str(ctx.arguments.get("url", "") or "")
+        return f"Fetching{sep}{compact(urlparse(url).netloc or url, 70)}"
+    query = str(ctx.arguments.get("query", "") or "")
+    return f'Searching{sep}"{compact(query, 70)}"'
+
+
+def _on_tool_call_started(event: Event) -> None:
+    get_display().hide()
+    ctx = ToolRenderContext.from_payload(event.payload)
+    if _is_web_activity_tool(ctx.name):
+        # Live shimmer while the network call runs; cleared on completion/denial.
+        get_display().show_web_activity(WebActivityView(label=_web_activity_label(ctx)))
+    if get_renderer(ctx.name).suppress_call:
+        _flush_read_only_batch()
+        return
+    if _is_read_only_batch_tool(ctx.name):
+        entry = _ReadOnlyToolCall(
+            name=ctx.name,
+            arguments=dict(ctx.arguments),
+            display_arguments=dict(ctx.arguments_for_display),
+        )
+        get_event_stream_state().read_only_batch.append(entry)
+        _refresh_read_batch_overlay()
+        return
+    _flush_read_only_batch()
+    # STARTED fires before policy/approval resolve. Hold the call block until
+    # the authorization outcome is known so it prints once, with the outcome
+    # on its head line — not before an approval panel that repeats it.
+    flush_deferred_tool_call()
+    _defer_call_block(ctx)
+
+
+def _on_tool_call_completed(event: Event) -> None:
+    get_display().hide()
+    ctx = ToolRenderContext.from_payload(event.payload)
+
+    # The dispatcher lets every explore event through to keep a batch of spawns
+    # open; a sync explore (or a failed spawn) is where that has to end — its
+    # block would otherwise print above the spawns that ran before it.
+    if not is_explore_background_spawn(ctx):
+        _flush_explore_spawn_batch()
+
+    if _is_web_activity_tool(ctx.name):
+        get_display().clear_web_activity()
+
+    if _is_read_only_batch_tool(ctx.name):
+        ok = ctx.status == "ok" or ctx.status == ""
+        index = _find_read_only_batch_call(ctx)
+        batch = get_event_stream_state().read_only_batch
+        if ok:
+            if index is not None:
+                batch[index].status = "ok"
+            return
+        if index is not None:
+            batch.pop(index)
+        _flush_read_only_batch()
+        print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
+        _print_tool_result(ctx)
+        return
+
+    _flush_read_only_batch()
+    if _consume_suppressed_write_result_detail(ctx):
+        # Approved write: the reviewed panel (committed at approval time) already
+        # carries the tool, path, and diff, so the held call block would only
+        # repeat the path. Drop it — the panel is the record. A failure never
+        # reaches here (it falls through to the loud error block). Only the
+        # degenerate path with no held block (approval outside the event flow)
+        # keeps a one-line record so the operation is not lost entirely.
+        held_ctx, _ = _pop_deferred_call()
+        if held_ctx is None:
+            path = str(ctx.arguments_for_display.get("file_path", "") or "")
+            print_tool_renderable(info_line(ctx.name, extra=path))
+        return
+    renderer = get_renderer(ctx.name)
+    duration_ms = event.payload.get("duration_ms")
+    duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
+    if renderer.is_merged_execution(ctx):
+        # The whole call renders as ONE block here: head (decision note + exit
+        # code + duration folded in), command, output preview. The call block was
+        # held through the run (or, on replay/degenerate paths, never resolved
+        # its authorization) — pop it for its note and drop it; the merged
+        # block supersedes it.
+        _, held_note = _pop_deferred_call()
+        # The streamed window is a LIVE surface only: it tails the output while
+        # the command runs, but the committed preview picks its own end to keep
+        # (head on success, tail on failure) out of ctx.result_text, which
+        # always carries the output in full. So render from the result text on
+        # both paths (one layout, no streamed/non-streamed drift) and drop the
+        # window — still popping it so it cannot leak.
+        _consume_streamed_tool_output(event.payload)
+        print_tool_renderable(
+            renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
+            bullet_style="success" if renderer.execution_ok(ctx) else "danger",
+        )
+        return
+    # Safety net for paths without policy events (replay, direct completions):
+    # the call block must reach the transcript before its result — unless the
+    # result block already supersedes it. A write tool's result carries the same
+    # head (Write · path) plus the diff, and live auto-approval discards its call
+    # block in _on_policy_decided; replay never replays POLICY_DECIDED, so drop
+    # any still-held block here too instead of printing a duplicate head.
+    if renderer.result_supersedes_call:
+        _reset_deferred_call_block()
+    else:
+        flush_deferred_tool_call()
+    streamed_window = _consume_streamed_tool_output(event.payload)
+    if streamed_window is not None and renderer.streamed_output_is_live_only:
+        # The stream tailed the task while the call blocked; the committed
+        # record is the renderer's own block (task id + status line), which the
+        # raw stream cannot carry. Drop the window — popping it above already
+        # kept it from leaking into a later call.
+        streamed_window = None
+    if streamed_window is not None:
+        # Merge the completion into the output window head: the exit code and
+        # duration ride the same `<tool> · output …` line, not a second
+        # near-identical neighbor. A failure stays loud (error word + red
+        # rule).
+        exit_code = _exit_code_from_text(ctx.result_text)
+        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
+        extra_parts: list[str] = []
+        if exit_code is not None:
+            extra_parts.append(f"exit {exit_code}")
+        if duration is not None:
+            extra_parts.append(format_duration(duration))
+        extra = LABEL_SEP.join(extra_parts)
+        print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
+        return
+    _print_tool_result(ctx)
+
+
+def _on_tool_output_delta(event: Event) -> None:
+    display = get_display()
+    if display.mode != "tool_output":
+        display.hide()
+    _flush_read_only_batch()
+    payload = event.payload
+    text = payload.get("text")
+    if not isinstance(text, str) or not text:
+        return
+    key = _tool_output_key(payload)
+    stream = str(payload.get("stream") or "combined")
+    if stream not in {"stdout", "stderr", "combined"}:
+        stream = "combined"
+    name = str(payload.get("name") or "tool")
+    state = get_event_stream_state()
+    window = state.tool_output_windows.get(key)
+    if window is None:
+        window = _ToolOutputWindow(name=name, lines=[])
+        held = state.deferred_call_block
+        if held is not None and held.name == name:
+            # Context line for the live box, owned by the renderer: the command
+            # for execution tools, the task id for the background companions,
+            # the task for the exploration subagent — none of which the raw
+            # stream carries, so the box would otherwise not say what is running.
+            renderer = get_renderer(name)
+            window.command = renderer.live_context_line(held)
+            window.head_suffix = renderer.live_head_suffix(held)
+        state.tool_output_windows[key] = window
+    window.name = name
+    _append_tool_output(window, stream, text)
+    display.show_tool_output_lines(
+        window.name,
+        _tool_output_tail_lines(window),
+        command=window.command,
+        head_suffix=window.head_suffix,
+        tool_calls=window.tool_calls,
+    )
+
+
+def _flush_explore_spawn_batch() -> None:
+    """Commit the buffered background spawns: one folded block, or the plain
+    head line when the batch turned out to hold a single delegation."""
+    batch = get_event_stream_state().explore_spawn_batch
+    if not batch:
+        return
+    contexts = list(batch)
+    batch.clear()
+    if len(contexts) == 1:
+        ctx = contexts[0]
+        renderer = get_renderer(ctx.name)
+        print_tool_renderable(renderer.render_result(ctx), bullet_style=renderer.result_bullet_style(ctx))
+        return
+    # A spawn confirmation is in flight, not finished: the machine-view tool hue,
+    # the same one a lone spawn's head takes.
+    print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="tool")
+
+
+def _print_tool_result(ctx: ToolRenderContext) -> None:
+    if is_explore_background_spawn(ctx):
+        # Held until the batch seals — the head line cannot say "N explorations"
+        # before the batch's last spawn has landed.
+        get_event_stream_state().explore_spawn_batch.append(ctx)
+        return
+    renderer = get_renderer(ctx.name)
+    renderable = renderer.render_result(ctx)
+    if renderable is None:
+        # quiet success paths are represented by the call line or the read-only
+        # batch summary, so they do not need another result block.
+        return
+    print_tool_renderable(renderable, bullet_style=renderer.result_bullet_style(ctx))
+
+
+def _on_tool_denied(event: Event) -> None:
+    get_display().hide()
+    payload = event.payload
+    name = str(payload.get("name", "") or "tool")
+    if _is_web_activity_tool(name):
+        get_display().clear_web_activity()
+    _remove_read_only_batch_call(name, payload.get("arguments", {}))
+    _flush_read_only_batch()
+    # Denials that never went through an approval decision (policy deny,
+    # headless deny port) still owe the transcript the call block.
+    flush_deferred_tool_call()
+    if _consume_suppressed_denied_trace(name, payload.get("arguments", {})):
+        # A canceled approval already printed "… · canceled" on the call head.
+        return
+    # A renderer may claim the denial with its own block (ask_user_question
+    # renders a red ● head + the reason under a ⎿ branch).
+    renderer = get_renderer(name)
+    denied = renderer.render_denied(ToolRenderContext.from_payload({**payload, "status": "denied"}))
+    if denied is not None:
+        print_tool_renderable(denied, bullet_style="danger")
+        return
+    # One compact line; the boilerplate "User denied execution of tool …"
+    # framing collapses to its Reason tail — the call block above already
+    # carries what was denied.
+    text = " ".join(str(payload.get("text", "") or "").split())
+    _, _, reason = text.rpartition("Reason: ")
+    print_tool_renderable(status_line("denied", name, extra=reason or text or "(no reason)"))
+
+
+def _on_tool_invocation_unknown(event: Event) -> None:
+    get_display().hide()
+    _flush_read_only_batch()
+    payload = event.payload
+    name = str(payload.get("name", "") or "tool")
+    risk = str(payload.get("risk", "") or "unknown risk")
+    reason = str(payload.get("reason", "") or "tool result is unknown")
+    sep = LABEL_SEP
+    # Name the target: for a crashed write, which file may be partially written
+    # is the audit fact that matters most. The header carries it when present.
+    identifier = _unknown_call_identifier(payload.get("arguments"))
+    label = display_tool_name(name)
+    if identifier:
+        label += f"{sep}{identifier}"
+    label += f"{sep}unknown after crash{sep}{risk}"
+    body = Text(
+        f"{reason}. This call will not be retried automatically.",
+        style="warning",
+    )
+    get_console().print(
+        labeled_block(
+            label,
+            body,
+            label_style="warning",
+            rule_style="left_rule.warning",
+        )
+    )
+
+
+def _unknown_call_identifier(arguments: Any) -> str:
+    """A short human-facing identifier for a crashed call: the target file for
+    writes, the command for shells. Empty when nothing identifying is present."""
+    if not isinstance(arguments, dict):
+        return ""
+    file_path = arguments.get("file_path")
+    if isinstance(file_path, str) and file_path:
+        return file_path
+    command = arguments.get("command")
+    if isinstance(command, str) and command.strip():
+        return " ".join(command.split())[:80]
+    return ""
+
+
+def _on_policy_decided(event: Event) -> None:
+    decision = event.payload.get("decision", "")
+    if decision == "allow":
+        # Authorization resolved without approval: commit the held call block —
+        # unless it belongs to a merged-execution tool, whose block stays held
+        # for the single merged completion block (command lives in the toolbar
+        # meanwhile), or to a tool whose result re-renders the call head
+        # (bash_output/bash_kill): those stay held too, superseded at
+        # completion, still flushed by the safety net if completion never comes.
+        if hold_execution_call():
+            return
+        held = get_event_stream_state().deferred_call_block
+        if held is not None and get_renderer(held.name).result_supersedes_call:
+            return
+        flush_deferred_tool_call()
+        return
+    get_display().hide()
+    _flush_read_only_batch()
+
+    name = str(event.payload.get("name", "tool"))
+    if decision == "require_approval" and event.payload.get("auto_approved"):
+        # Auto-approval is success under a mode the user set globally — no
+        # per-call ceremony. Merged-execution tools keep their block held for
+        # the merged completion; write tools drop the duplicate call head
+        # entirely; everything else commits its call block silently, its
+        # result carries the outcome.
+        if hold_execution_call():
+            return
+        if get_renderer(name).result_supersedes_call:
+            _reset_deferred_call_block()
+        else:
+            flush_deferred_tool_call()
+        return
+    if decision == "require_approval" and event.payload.get("pending_safety_review"):
+        # A safety review runs next; a safe verdict auto-approves with no human
+        # prompt, so promising "review required" here would be misleading. The
+        # transient progress lives in the live spinner row; the call block
+        # stays held until the outcome (safe verdict or approval decision).
+        get_display().show_safety_review(name)
+        return
+
+    if decision == "require_approval":
+        # The approval panel carries the call detail; the held call block is
+        # committed by the adapter after the user's decision, with the
+        # decision on its head line.
+        return
+
+    # deny / unknown decisions: the call is over — commit the block, then the
+    # decision detail.
+    flush_deferred_tool_call()
+    reason = event.payload.get("reason", "") or event.payload.get("rule", "")
+    label_style, rule_style, title = {
+        "deny": ("danger", "left_rule.danger", "policy denied"),
+    }.get(decision, ("warning", "left_rule.warning", f"policy{LABEL_SEP}{decision}"))
+
+    body = Text(str(reason) if reason else "(no reason)", style="muted")
+    get_console().print(
+        labeled_block(
+            f"policy{LABEL_SEP}{display_tool_name(name)}{LABEL_SEP}{title}",
+            body,
+            label_style=label_style,
+            rule_style=rule_style,
+        )
+    )
+
+
+def _on_safety_reviewed(event: Event) -> None:
+    # Any verdict ends the transient spinner status; only the safe verdict
+    # resolves authorization here (it auto-approves without an approval
+    # panel), so the held call block is committed with the verdict on its
+    # head line. uncertain/dangerous/unavailable keep the block held for the
+    # approval panel that follows.
+    get_display().clear_safety_review()
+    if str(event.payload.get("verdict", "")) != "safe":
+        return
+    get_display().hide()
+    _flush_read_only_batch()
+    name = str(event.payload.get("name", "") or "tool")
+    model = str(event.payload.get("model", "") or "")
+    sep = LABEL_SEP
+    # The reviewer actually judged this command, so surface `safe · <model>` —
+    # that verdict is information, not ceremony. The "auto approved" word is
+    # dropped (auto-approval under the user's mode needs no per-call label).
+    note = Text()
+    note.append("safe", style="success")
+    if model:
+        note.append(sep, style="muted")
+        note.append(model, style="muted")
+    if hold_execution_call(note):
+        # Merged-execution tool: the verdict rides the merged completion head.
+        return
+    if not flush_deferred_tool_call(note):
+        # No held call block (replay/degenerate paths): standalone trace.
+        line = Text()
+        line.append("safety", style="label.tool")
+        line.append(sep, style="muted")
+        line.append(display_tool_name(name), style="label.tool")
+        line.append(sep, style="muted")
+        line.append_text(note)
+        print_tool_renderable(line)

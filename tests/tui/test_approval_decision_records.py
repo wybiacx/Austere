@@ -64,7 +64,7 @@ async def test_web_search_approve_prints_no_redundant_approval_line(recording_co
 @pytest.mark.asyncio
 async def test_canceled_approval_silences_following_denied_event(recording_console, monkeypatch):
     from austere.core.runtime.event import Event, EventKind
-    from austere.tui.events import on_event_v2
+    from austere.tui.stream import on_event_v2
 
     async def fake_select(self, *a, **kw):
         return "cancel_to_human"
@@ -96,7 +96,7 @@ async def test_canceled_approval_silences_following_denied_event(recording_conso
 
 def test_denied_without_approval_dialog_still_prints(recording_console):
     from austere.core.runtime.event import Event, EventKind
-    from austere.tui.events import on_event_v2
+    from austere.tui.stream import on_event_v2
 
     on_event_v2(
         Event(

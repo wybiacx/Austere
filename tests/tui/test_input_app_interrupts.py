@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from austere.core.tools.flow.policy import PolicySet
-from austere.tui import input_app as input_app_module
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.clipboard import ClipboardContent
-from austere.tui.input_app import ReplInputController
+from austere.tui.controls import ReplInputController
+from austere.tui.controls import input_app as input_app_module
 from tests.helpers.tui_input_app import _bindings, _controller, _patch_clipboard
 
 

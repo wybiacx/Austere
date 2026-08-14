@@ -6,9 +6,7 @@ from prompt_toolkit.input import DummyInput
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
-from austere.tui.prompt import (
-    build_select_app,
-)
+from austere.tui.controls import build_select_app
 
 
 def test_select_prompt_can_start_with_leading_blank():

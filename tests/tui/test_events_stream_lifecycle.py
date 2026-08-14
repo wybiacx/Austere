@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import display as v2_display
-from austere.tui.events import on_event_v2, reset_event_stream_v2
+from austere.tui.stream import on_event_v2, reset_event_stream_v2
 from tests.helpers.tui_events import _event
 
 
@@ -169,7 +169,7 @@ def test_run_paused_hides_display(recording_console):
 
 
 def test_turn_finished_renders_ok_marker(recording_console):
-    from austere.tui.events import _DONE_WORDS
+    from austere.tui.stream.turn import _DONE_WORDS
 
     event = Event(
         run_id="run-1",
@@ -227,7 +227,7 @@ def test_flush_event_stream_safe_on_fresh_import():
     import sys
 
     subprocess.run(
-        [sys.executable, "-c", "from austere.tui.events import flush_event_stream_v2; flush_event_stream_v2()"],
+        [sys.executable, "-c", "from austere.tui.stream import flush_event_stream_v2; flush_event_stream_v2()"],
         check=True,
         capture_output=True,
     )

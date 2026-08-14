@@ -36,20 +36,24 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # Every TUI module that consumes app-layer data. The rule is the same for all
 # of them: typed events and view models only — no live runtime, history,
 # provider, or persistence objects. Stage 2B split renderer.py into screens/
-# and tool_renderers.py into tools/ + blocks/; the implementation files of
-# those packages are COLLECTED, not enumerated — renderers/ is a directory
-# that grows a file per domain, and a hand-written list would silently skip
-# every new one. Facade `__init__.py`s only re-export (invariant 14) and are
-# excluded; adapter/events stay top-level modules until stage 9D.
+# and tool_renderers.py into tools/ + blocks/; stage 9D split events.py into
+# stream/ and adapter.py's rendering into live/ + controls/. The implementation
+# files of those packages are COLLECTED, not enumerated — renderers/ is a
+# directory that grows a file per domain, and a hand-written list would
+# silently skip every new one. Facade `__init__.py`s only re-export
+# (invariant 14) and are excluded; adapter/approval stay top-level modules.
 _TUI_CONSUMER_PACKAGES = (
     "austere/tui/screens",
     "austere/tui/blocks",
     "austere/tui/tools",
+    "austere/tui/stream",
+    "austere/tui/live",
+    "austere/tui/controls",
 )
 
 
 def _tui_consumer_modules() -> tuple[str, ...]:
-    modules = ["austere/tui/adapter.py", "austere/tui/events.py"]
+    modules = ["austere/tui/adapter.py", "austere/tui/approval.py"]
     for package in _TUI_CONSUMER_PACKAGES:
         found = sorted((REPO_ROOT / package).rglob("*.py"))
         implementation = [path for path in found if path.name != "__init__.py"]

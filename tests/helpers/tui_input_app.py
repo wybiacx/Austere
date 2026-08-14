@@ -7,9 +7,9 @@ from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
-from austere.tui import input_app as input_app_module
 from austere.tui.clipboard import ClipboardContent
-from austere.tui.input_app import PanelNavState, ReplInputController
+from austere.tui.controls import PanelNavState, ReplInputController
+from austere.tui.controls import input_app as input_app_module
 
 
 def _controller(

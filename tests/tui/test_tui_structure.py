@@ -7,8 +7,8 @@
   import（`events` ↔ `screens` 曾靠 4 处延迟 import 藏着一条环边）。
 - 不变量 5「无跨模块私有名导入」：跨包使用的名字必须是属主包的公开 API。测试
   可以读内部符号，但只能从属主模块直接取，不能靠包门面再导出。
-- 不变量 6「状态归属对象」：事件流的可变状态住在 `EventStreamState` 里，模块级
-  只留一个持有者。
+- 不变量 6「状态归属对象」：事件流的可变状态住在 `EventStreamState` 里，整个
+  `stream/` 包的模块级只留一个持有者（阶段 9D 拆包后覆盖面由 1 个模块扩到全包）。
 - 不变量 11「形态不硬编码」：计数短语只能由 `layout/counting.count_phrase` 生成，
   名词词形只能来自 `austere/tui/messages`——渲染层不得出现第二种复数写法
   （阶段 9B）。
@@ -25,8 +25,9 @@ from pathlib import Path
 import pytest
 
 import austere.tui
-from austere.tui.events import EventStreamState, _ReadOnlyToolCall, get_event_stream_state
 from austere.tui.messages import en
+from austere.tui.stream import EventStreamState, get_event_stream_state
+from austere.tui.stream.state import _ReadOnlyToolCall
 
 _TUI_ROOT = Path(austere.tui.__file__).parent
 _PREFIX = "austere.tui"
@@ -36,8 +37,8 @@ def _modules() -> dict[str, tuple[Path, ast.Module]]:
     """`{模块名: (源文件, AST)}`，`__init__.py` 归到包名。
 
     带上路径是因为「同包」这个判据要按**目录**比，不能按点名比：
-    `austere.tui.events` 与 `austere.tui.screens` 的点名父级都是 `austere.tui`，
-    但前者是 `tui/events.py`、后者是 `tui/screens/__init__.py`——中间隔着一层
+    `austere.tui.adapter` 与 `austere.tui.screens` 的点名父级都是 `austere.tui`，
+    但前者是 `tui/adapter.py`、后者是 `tui/screens/__init__.py`——中间隔着一层
     包边界。
     """
     modules: dict[str, tuple[Path, ast.Module]] = {}
@@ -145,23 +146,31 @@ _MUTABLE_FACTORIES = frozenset({"list", "dict", "set", "defaultdict", "deque", "
 
 
 def test_event_stream_state_lives_on_the_state_object():
-    # 事件流的可变状态只允许有一个模块级持有者；其余可变全局会在 9D 拆包时
-    # 变成跨模块全局（读写点散到六个文件）。
-    _path, tree = _modules()[f"{_PREFIX}.events"]
+    # 事件流的可变状态只允许有一个模块级持有者。阶段 9D 把 `events.py` 拆成
+    # `stream/` 之后，这条断言的覆盖面从 1 个模块扩到整个包——拆包本身正是它要
+    # 防的那件事：多一个模块级可变量，进程级全局就变成跨模块全局，读写点散到
+    # 十几个文件，且 import 顺序开始有意义。
     mutable = []
-    for node in tree.body:
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+    for module, (_path, tree) in _modules().items():
+        if module != f"{_PREFIX}.stream" and not module.startswith(f"{_PREFIX}.stream."):
             continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        value = node.value
-        is_literal = isinstance(value, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp))
-        is_factory = isinstance(value, ast.Call) and getattr(value.func, "id", "") in _MUTABLE_FACTORIES
-        for target in targets:
-            if isinstance(target, ast.Name) and (is_literal or is_factory):
-                mutable.append(target.id)
+        for node in tree.body:
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            is_literal = isinstance(value, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp))
+            is_factory = isinstance(value, ast.Call) and getattr(value.func, "id", "") in _MUTABLE_FACTORIES
+            for target in targets:
+                # `__all__` is the facade's export list, not carried state.
+                if isinstance(target, ast.Name) and target.id != "__all__" and (is_literal or is_factory):
+                    mutable.append(f"{module}.{target.id}")
 
     # 排序比较：这条不变量管的是「有哪些」，不是「先写哪个」。
-    assert sorted(mutable) == ["_HANDLERS", "_STATE"], f"unexpected module-level mutable state in events.py: {mutable}"
+    assert sorted(mutable) == [
+        f"{_PREFIX}.stream.dispatch._HANDLERS",
+        f"{_PREFIX}.stream.state._STATE",
+    ], f"unexpected module-level mutable state in austere/tui/stream: {mutable}"
     assert isinstance(get_event_stream_state(), EventStreamState)
     assert get_event_stream_state() is get_event_stream_state()
 

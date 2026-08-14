@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
 from austere.tui import display as v2_display
-from austere.tui import events as events_module
-from austere.tui.events import on_event_v2
+from austere.tui.stream import get_event_stream_state, on_event_v2
+from austere.tui.stream import tool_output as tool_output_module
+from austere.tui.stream.state import _ToolOutputWindow
 from tests.helpers.tui_events import _event
 
 
@@ -114,11 +115,11 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
     out = recording_console.export_text()
     assert out == ""
     assert v2_display.get_display().mode == "tool_output"
-    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    window = get_event_stream_state().tool_output_windows["invocation:invocation_1"]
     assert window.omitted == 0
     assert window.lines == [f"line {index}" for index in range(1, 13)]
 
-    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    lines = recording_console.render_lines(tool_output_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
     # head + ⎿ branch (omitted notice + 4 output lines); no blank line, no │ rail.
     # The omitted notice is extra chrome, not one of the 4 body lines: the head
@@ -152,9 +153,9 @@ def test_tool_output_window_branch_is_indented_and_unfilled(recording_console):
             sequence=1,
         )
     )
-    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    window = get_event_stream_state().tool_output_windows["invocation:invocation_1"]
 
-    lines = recording_console.render_lines(events_module._render_tool_output_window(window), pad=False)
+    lines = recording_console.render_lines(tool_output_module._render_tool_output_window(window), pad=False)
     rows = ["".join(segment.text for segment in line) for line in lines]
     assert rows[1].startswith("  ⎿ ")
     assert not any(row.endswith(" ") for row in rows)
@@ -175,7 +176,7 @@ def test_tool_output_delta_marks_stderr(recording_console):
 
     out = recording_console.export_text()
     assert out == ""
-    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    window = get_event_stream_state().tool_output_windows["invocation:invocation_1"]
     assert window.lines == ["warning"]
 
 
@@ -218,7 +219,7 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     assert out.count("Bash") == 1
     # Command and streamed tail each show once (the command contains "hello" too).
     assert out.count("hello") == 2
-    assert "invocation:invocation_1" not in events_module.get_event_stream_state().tool_output_windows
+    assert "invocation:invocation_1" not in get_event_stream_state().tool_output_windows
 
 
 def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_console):
@@ -257,9 +258,9 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
 
 
 def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
-    window = events_module._ToolOutputWindow(name="bash", lines=["x" * 1000])
+    window = _ToolOutputWindow(name="bash", lines=["x" * 1000])
 
-    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    lines = recording_console.render_lines(tool_output_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
     # head + 4 wrapped body lines = 5 (no blank, no │). One 1000-char source
@@ -280,12 +281,12 @@ def test_tool_output_window_keeps_the_streams_own_line_boundaries(recording_cons
     # `str.splitlines` also breaks on \f: re-splitting would cut "two\fthree"
     # in two, push "two" off the 4-line tail window, and report 2 omitted lines
     # where the buffer only ever dropped 1.
-    window = events_module._ToolOutputWindow(
+    window = _ToolOutputWindow(
         name="bash",
         lines=[line for line in ("one", "two\fthree", "four", "five", "six")],
     )
 
-    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    lines = recording_console.render_lines(tool_output_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
     assert "… 1 earlier line omitted" in rendered
@@ -294,7 +295,7 @@ def test_tool_output_window_keeps_the_streams_own_line_boundaries(recording_cons
 
 
 def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
-    window = events_module._ToolOutputWindow(
+    window = _ToolOutputWindow(
         name="bash",
         lines=[f"line {index}" for index in range(500)],
     )
@@ -308,7 +309,7 @@ def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
 
     monkeypatch.setattr(recording_console, "render_lines", counted_render_lines)
 
-    recording_console.render_lines(events_module._render_tool_output_window(window))
+    recording_console.render_lines(tool_output_module._render_tool_output_window(window))
 
     assert calls < 20
 
@@ -339,5 +340,5 @@ def test_tool_output_delta_updates_live_without_scrollback_blocks(recording_cons
 
     assert recording_console.export_text() == ""
     assert v2_display.get_display().mode == "tool_output"
-    window = events_module.get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    window = get_event_stream_state().tool_output_windows["invocation:invocation_1"]
     assert window.lines == ["one", "two"]

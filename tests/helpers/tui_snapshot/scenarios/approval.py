@@ -18,7 +18,7 @@ from austere.core.tools.contracts.preview import ToolPreview
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_snapshot.registry import scenario
 from tests.helpers.tui_snapshot.scenarios._common import PLAN_DOCUMENT, SHA256_HELLO

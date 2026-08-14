@@ -14,7 +14,7 @@ import os
 
 import pytest
 
-from austere.tui.events import _HANDLERS
+from austere.tui.stream.dispatch import _HANDLERS
 from austere.tui.tools.registry import _REGISTRY
 from tests.helpers.tui_snapshot import all_scenarios, run_all
 from tests.helpers.tui_snapshot.scenarios.tools import FIXTURES

@@ -13,9 +13,7 @@ from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.base import Size
 
-from austere.tui.prompt import (
-    build_question_wizard_app,
-)
+from austere.tui.controls import build_question_wizard_app
 from austere.tui.theme import GLYPHS
 
 # ── ask_user_question live wizard ────────────────────────────────────────────

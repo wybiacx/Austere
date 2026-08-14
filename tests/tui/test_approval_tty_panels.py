@@ -97,7 +97,7 @@ async def test_tty_oversized_panel_falls_back_to_scrollback(recording_console, m
 @pytest.mark.asyncio
 async def test_manual_accept_merges_decision_into_deferred_call_head(recording_console, monkeypatch):
     from austere.core.runtime.event import Event, EventKind
-    from austere.tui.events import on_event_v2
+    from austere.tui.stream import on_event_v2
 
     async def fake_select(self, *a, **kw):
         return "approve"
@@ -151,7 +151,7 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
 @pytest.mark.asyncio
 async def test_approved_write_shows_reviewed_panel_without_duplicate_path(recording_console, monkeypatch):
     from austere.core.runtime.event import Event, EventKind
-    from austere.tui.events import on_event_v2
+    from austere.tui.stream import on_event_v2
 
     async def fake_select(self, *a, **kw):
         return "approve"

@@ -333,16 +333,16 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D2 | markdown 标题 h1–h6 是否恢复层级差异 | 6 | 已裁决（2026-08-14）：两级口径——h1 = bold underline（章级），h2–h6 维持 bold 同貌（节级）；不引入颜色阶梯，未选语法前缀显层级方案 |
 | D3 | `*斜体*` 与链接是否恢复可辨识样式 | 6 | 已裁决（2026-08-14）：只恢复链接——链接文字（hyperlinks=True 下活 key 是 `markdown.link_url`）加 underline；`*斜体*` 维持与正文同貌（CJK 斜体在终端字体下不可靠），em 维度以「裁决保留压平」关闭 |
 | D4 | live region 字形规则：全 ASCII，还是全 Unicode 并放弃 `_TASK_PANEL_GLYPHS` 的理由 | 7 | 已裁决（2026-08-14）：全 Unicode——废除 ASCII-only 规则（同一多行区域的 `●`/`⎿`/`›`/盲文 spinner 已长期稳定运行，规则事实已死，唯一遵守者是面板自身）；任务面板并轨 transcript 的 turn-marker 词汇（`✓`=done、`◐`=running 语义并轨「进行中」、`○` 新增 pending token）；legacy Win32 PowerShell fallback 字体的宽度误判风险随裁决被接受 |
-| D5 | 默认 locale 是什么；wizard 现有中文文案是并入默认 locale、还是作为 `zh-CN` 的首批条目而默认 locale 补英文 | 9C / 11 | 待裁决 |
+| D5 | 默认 locale 是什么；wizard 现有中文文案是并入默认 locale、还是作为 `zh-CN` 的首批条目而默认 locale 补英文 | 9C / 11 | 已裁决（2026-08-14）：默认 locale = `en`；wizard 现有中文条目**逐字节**先入 `en.MESSAGES`（键 `controls.wizard.*`，目录内标注「本批为中文，阶段 11 归位」）。理由：9C 是纯重构，只有这条路能让快照零差异成立——把中文搬进 `zh-CN` 并给 `en` 补英文会当场改变输出，那是值改变的决策，必须归阶段 11（外观变更），T6 随之在那里关闭 |
 | D6 | `/messages` 与 `/tools` 是否继续显示原始工具名；若是，如何在屏幕上标明这是 debug 视图 | 10 | 待裁决 |
 | D7 | 列表导航越界：统一为循环还是统一为钳位 | 10 | 待裁决 |
 | D8 | turn 完成词与流式状态词的随机轮换是否保留 | 5 | 已裁决（2026-08-14）：保留轮换，登记为有意设计，I6 以「保留」关闭；events/display 两套避重复实现的统一归阶段 9 |
 | D9 | accent 橙的角色边界：是否允许用作数据高亮 | 5 | 已裁决（2026-08-14）：禁止。accent 收紧为「人类视角 + 非交互静态标记」（横幅、/help key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
 | D10 | slash 屏与 `/messages` 是否并入 transcript 的块语法 | 8B（阶段 8 拆分后由 8A 让出，8A 是纯重构、不触屏语法） | 已裁决（2026-08-14）：不并入——transcript 是事件流（一块=一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同，保留两套语法并把边界写进台账与不变量 7 的同族条款；`/messages` 的 `[i] role  text` 索引前缀行并轨 slash 屏的字段行语法，S7 以「三→二 + 边界成文」在 8B 关闭 |
 | D10 落地形态 | `/messages` 行语法怎么并轨 | 8B | 已裁决（2026-08-14）：元数据一律 `key=value`（`tool read_file` → `tool  name=read_file`；`assistant → tools  ['read_file', 'grep']` → `assistant  tools=read_file,grep`，去 Python repr），序号前缀 `[i]` 作为列表语法保留 |
-| D11 | 文案目录的承载形式：模块内常量表 / 数据类 / JSON 资源 / `gettext`。影响是否引入外部依赖与提取工具链 | 9C | 部分预定（2026-08-14，阶段 9B）：D14 的词形数据必须在 9B 就有家，用户裁决把它落在新建的 `austere/tui/messages/`，形式是**模块内常量表**（`en.PLURALS` / `en.TENSES` + `plural_category`）。理由：本仓发 Cython wheel，JSON 资源要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲。9C 只剩「用户可见文案条目是否与词形数据同形」这半个问题——若届时仍想换 JSON/gettext，成本已明显高于 9B 之前 |
-| D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 待裁决 |
-| D13 | 工具显示名（`Read`/`Bash`/`GitLog`）是否可翻译。它们同时喂给审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化 | 9C | 待裁决 |
+| D11 | 文案目录的承载形式：模块内常量表 / 数据类 / JSON 资源 / `gettext`。影响是否引入外部依赖与提取工具链 | 9C | 已裁决（2026-08-14，9D 计划期补齐剩余半问）：文案条目与词形数据**同形**——`en.py` 增 `MESSAGES: dict[str, str]`，`messages/__init__` 增 `text(key, *, locale=None, **params)` 访问器，具名占位符、缺 key 回退默认 locale。不换 JSON/gettext（理由见下）。原部分预定（2026-08-14，阶段 9B）：D14 的词形数据必须在 9B 就有家，用户裁决把它落在新建的 `austere/tui/messages/`，形式是**模块内常量表**（`en.PLURALS` / `en.TENSES` + `plural_category`）。理由：本仓发 Cython wheel，JSON 资源要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲。9C 只剩「用户可见文案条目是否与词形数据同形」这半个问题——若届时仍想换 JSON/gettext，成本已明显高于 9B 之前 |
+| D12 | locale 的来源：`~/.austere/setting.json` 的运行期 knob、CLI flag，还是系统探测。仓库已废除参数类环境变量，`LANG` 探测需单独裁决是否属于例外 | 9C | 已裁决（2026-08-14）：来源定为 `~/.austere/setting.json` 的运行期 knob（不开 `LANG` 例外、不加 CLI flag），但**本次不接线**——接线要改 `app/config.py` 与 `cli.py`，越出 9C 自己声明的「不改 core/app 行为」范围边界，且本次不交付第二种语言、接了也无处验证。`resolve_locale(None)` 仍恒返回默认，来源确定后只改这一处 |
+| D13 | 工具显示名（`Read`/`Bash`/`GitLog`）是否可翻译。它们同时喂给审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化 | 9C | 已裁决（2026-08-14）：**不可翻译**，留在 `layout/naming.py` 不进目录。它们是工具**标识符的展示形式**（大驼峰写法），不是句子；同一批名字喂审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变化。9C 的「渲染层不再持有用户可见字面量」对这张表明确例外 |
 | D14 | 复数与时态的承载方式：ICU MessageFormat 风格的完整规则，还是"单数/复数两栏 + 计数格式化器"的简化方案。后者不覆盖俄语等多复数形式语言 | 9B | 已裁决（2026-08-14）：CLDR 类别键 + per-locale 规则函数——目录条目写成 `{"one": …, "other": …}`，每个 locale 模块自带 `plural_category(n)`。不引入 babel/ICU 解析器（本仓发 Cython wheel，多一个运行期依赖要进打包链路，且本次不交付第二种语言、能力当下无处验证），但数据形状与 CLDR 兼容：将来加俄语只需该 locale 补 `few`/`many` 键并换自己的规则函数，**调用点一行不动**。这一条正是为化解阶段 0 登记的「简化方案一旦选定，后续要支持多复数形式语言需要重做全部计数短语的调用点」而选的中间路线；前例是 gettext 的 `Plural-Forms:` 头本身就是翻译者提供的规则表达式 |
 | D15 | 截断与省略号的统一形态：省略号字符归一（`…` vs ASCII `...`）；单行截断单一实现的计数单位 | 3B | 已裁决（2026-08-13）：统一为 `…`，入 `GLYPHS["ellipsis"]` 作唯一定义点（token 由 3A 建立）；单行截断单一实现按 cell 计数，落 `layout/text.py`。若阶段 7（D4）裁决 live region 全 ASCII，届时经 token 单点调整（阶段 7 已裁决 D4 全 Unicode，该预案不触发） |
 | D16 | 时长格式的单一策略：3 种实现（turn 级 `1m 27s`、裸 `{ms}ms` 脚注、/stats 的 `_format_duration_ms`）折成一个格式化器 | 3B | 已裁决（2026-08-13）：整秒制——`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns`。turn 级表面（spinner/turn 标记/subagent 成本）按整秒喂入保持现状粒度；策略差异体现在工具脚注（`1234ms→1s`）与 /stats |
@@ -391,7 +391,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 8B | 块语法值收敛：钳制预算单位与脚注措辞统一、屏级空行并入惰性协议、slash 屏语法归属落地（S4 值段、S5 屏级段、S7、D10、D18–D21） | 外观变更 | 已完成 | 钳制实现→一份；间距只剩惰性协议；差异逐条对应决策 |
 | 9 | 事件流状态对象化、破环、私有名提升为公开 API（S1–S3） | 纯重构 | 已完成 | 快照零差异；模块级可变全局清零，无函数内 import 破环 |
 | 9B | 计数与时态格式化器统一：三套复数写法折成一个计数格式化器，时态表移出原语层（T10、T11、D14） | 外观变更 | 已完成 | 全仓只剩一种复数写法；差异逐条对应决策 |
-| 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 待规划 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
+| 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 已完成 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
 | 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 待规划 | 快照零差异；渲染层不再持有用户可见字面量 |
 | 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7） | 外观变更 | 待开始 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
 | 11 | wizard 输入能力对齐与文案归属（I3、T6、D5） | 外观变更 | 待开始 | 编辑器能力与主输入框对齐；粘贴不再静默失败；wizard 文案按 D5 落位 |
@@ -2540,6 +2540,244 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   node ID 守恒。另需知道：阶段 9 遗留的「20 余个仅测试消费的私有符号」
   import 路径会在 9D 集中失效（`_tool_tail_rows` 一个就有 13 处）。9C 的前置
   裁决 D5、D12、D13 仍未裁决，且它现在排在 9D 之后。
+
+### 阶段 9D：有状态层物理分解（S10 其余部分）
+
+- 日期：2026-08-14。
+- 状态：已完成。
+- 类别：纯重构（移动类）。
+- 范围：三个有状态文件按目标结构拆包——`events.py`(1647) → `stream/`（11 个模块
+  + 由 `tui/replay.py` 并入的 `replay.py`）、`adapter.py`(2107) 的 live region 与
+  状态栏渲染 → `live/`(9 个模块)、`prompt.py`(678) 与 `input_app.py`(905) →
+  `controls/`；adapter 的 ApprovalUI 关注点另抽为 `austere/tui/approval.py`（用户
+  裁决，见「偏差」）；`input_app.py` 的 285 行键位绑定抽为
+  `controls/input_keys.py`（用户裁决）；adapter 的问答向导装配下沉
+  `controls/wizard.py`；随迁清除零消费者死常量 `_NO_VERTICAL_PANEL_BOX` 与随之
+  无用的 `from rich import box`。明确不做（相邻但刻意未碰）：任何用户可见文案的
+  外置（9C——本阶段一个字面量都没搬，只换了它们住在哪个文件）；`display.py` 与
+  `clipboard.py`（职责单一，目标结构本就不拆）；拆 `TerminalAdapter` 这个类本身
+  （见「文件规模」）；T5 大小写约定（未被任何阶段认领）；测试文件的移动（用户
+  裁决不建镜像子目录）；core/app 一切（`austere/app/cli.py` 的
+  `from austere.tui.adapter import TerminalAdapter` 一行不动）。
+- 执行基线：提交 `be669a01`，分支 `feat/sub_agent`，开始时工作区干净。涉及源
+  文件 4 个（`events.py` 1647、`adapter.py` 2107、`input_app.py` 905、
+  `prompt.py` 678，合计 5337）。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-9d-A` → 166 场景 /
+  329 产物。pytest collected：全仓 2650、`tests/tui` 762。
+- 依赖决策：不依赖 D1–D21 的任何待裁决条目。计划期（2026-08-14）由用户作出的
+  四项范围裁决：① 粒度取「一个 commit，包与包之间各做一次中途快照对账」；
+  ② `input_app.py` 超阈值取「抽出 `controls/input_keys.py`」（另两个选项为
+  「抽 `PanelNavigator`」与「不拆、记录内聚理由」）；③ 测试布局取「不建镜像
+  子目录，只改 import」；④ adapter 阈值取「再抽 `austere/tui/approval.py`」。
+  同期还顺带裁决了 9C 的四个前置项（D5、D11 剩余半问、D12、D13，见决策表），
+  本阶段不使用它们。无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/stream/` 11 个模块（`__init__` 59、`state` 97、
+    `commit` 38、`call_blocks` 224、`tool_events` 447、`read_batch` 279、
+    `tool_output` 179、`paths` 90、`notifications` 128、`turn` 100、
+    `dispatch` 255）；`austere/tui/live/` 9 个（`__init__` 31、`view` 44、
+    `region` 96、`animation` 83、`head` 52、`tool_tail` 93、`overlays` 52、
+    `panels` 214、`status` 177）；`austere/tui/controls/` 5 个
+    （`completion` 38、`history` 55、`select` 187、`wizard` 518、
+    `input_keys` 309）；`austere/tui/approval.py` 457。
+  - 删除：`austere/tui/events.py`、`austere/tui/prompt.py`（一对多拆分，git 记
+    为删除 + 新增）；`adapter._NO_VERTICAL_PANEL_BOX`（全仓零消费者）。
+  - 移动：`austere/tui/replay.py` → `austere/tui/stream/replay.py`、
+    `austere/tui/input_app.py` → `austere/tui/controls/input_app.py`（两处均经
+    git 重命名保留）。未移动任何测试文件。
+  - 修改：`austere/tui/adapter.py`（2107 → 1006）、`controls/__init__.py`；
+    38 个测试/设施文件（import 与 monkeypatch 目标跟随）；
+    `tests/integration/test_layer_boundaries.py` 的扫描名单；
+    `doc/v2_current_structure.md` 的 `tui/` 目录树与 layer-boundary 描述。
+- 消除的问题条目：
+  - S10 全部消除。拆前超阈值的三个有状态文件——`events.py` 1647、
+    `adapter.py` 2107、`input_app.py` 905——全部处理：前两个各自装着的多个关注点
+    按「一个文件一个被读取的理由」拆开，第三个把键位绑定分出去后落到 627。
+    `adapter.py` 仍在阈值之上但只剩一个关注点，理由见「文件规模」。
+  - 不适用/未消除的条目：本阶段是纯搬迁，除 S10 外不认领任何 C/T/I 条目；
+    T12（文案外置）明确留给 9C。
+- 建立的不变量：
+  - 不变量 14「一个文件一个被读取的理由」在有状态层成立：读取成本实测（阶段 0
+    留的要求，2B 已做过一轮）——改 live 工具尾巴 2107 → 93
+    （`live/tool_tail.py`）、改只读批次折叠 1647 → 279（`stream/read_batch.py`）、
+    改审批面板 2107 → 457（`approval.py`）、改输入框键位 905 → 309
+    （`controls/input_keys.py`）。
+  - 不变量 4/5/6 的守卫自动覆盖三个新包，且不变量 6 的**覆盖面实质扩大**：
+    `test_event_stream_state_lives_on_the_state_object` 由「只扫 `events.py` 一个
+    模块」改为「扫整个 `stream/` 包」，断言模块级可变量集合恰为
+    `{stream.state._STATE, stream.dispatch._HANDLERS}`。这正是拆包本身要防的事：
+    多一个模块级可变量，进程级全局就变成跨模块全局。
+  - 四条断言逐条红测（先造违规、看它报对了哪一条、再还原）：① `stream/turn.py`
+    加函数内 `from austere.tui.screens import …` → `function-level austere.tui
+    imports`；② `screens/notices.py` 加 `import austere.tui.stream.dispatch` →
+    `import cycles: … screens -> stream.dispatch -> screens`；③ `live/panels.py`
+    加 `from austere.tui.stream.state import _ReadOnlyToolCall` →
+    `cross-package private imports`；④ `stream/commit.py` 加
+    `_stray_cache: dict = dict()` → `unexpected module-level mutable state`。
+    「同目录兄弟模块互读私有名放行」这一条不需要单独造红测：三个新包内部大量
+    这样用（`dispatch` 读 `tool_events._on_*`、`region` 读
+    `animation._execution_row`、`input_app` 读 `input_keys`），全绿即是证明。
+- 快照结果：纯重构，**零差异**。166 场景 / 329 产物，`diff -r /tmp/tui-9d-A
+  /tmp/tui-9d-B` 无输出；再生成一次 `/tmp/tui-9d-B2` 与 B 逐字节一致（进程间
+  稳定）。阶段内另做了四次中途对账（`stream/` 后、`controls/` 后、`live/` 后、
+  `approval.py` 后），均零差异，因此任何一步引入的差异都能定位到那一步。
+- 文件规模：新增文件最大 `controls/wizard.py` 518、`approval.py` 457、
+  `stream/tool_events.py` 447，全部低于 800 阈值。`austere/tui/` 由 41 个文件
+  11728 行变为 69 个文件 12364 行（+636，为 28 个新实现文件重复的 import 头与
+  docstring 固定开销；2B 的同类开销为 +382）。无已拆分文件回长。
+  - **超阈值文件一个：`adapter.py` 1006**（2107 → 1006，−52%）。保持内聚而不
+    继续拆的理由：剩下的是**一个**关注点——`RunEventSink` / `PromptIO` /
+    `ApprovalUI` 三个协议的方法体、turn 生命周期与重绘 ticker、以及它们共用的
+    会话状态。要再降到 800 以下只能拆 `TerminalAdapter` 这个类本身（唯一够大的
+    整块是 PromptIO 那 250 行），而 `read_submission` / `read_prompt` /
+    `_select_prompt` / `_modal` / `interactive_session` 与 `_begin_turn` /
+    `_end_turn` / `_turn_active` 是互相调用的一套状态机，拆开就是把状态机的两半
+    放进两个文件，比一个大文件更难读。S10 对 adapter 的指控是「协议实现 + live
+    region 渲染 + 状态栏 + 动画 + 问答装配」五个互不相干的关注点，那一条已经
+    关闭。
+  - 与批准计划的数字出入：计划估 adapter 抽完 approval 后约 720，实际 1006。
+    低估来自剩余方法的注释与 docstring 密度（本仓的注释占比很高，按 AST 的语句
+    体量估算会系统性偏低）。见「偏差」。
+- 测试变更（本阶段无外观变更，测试改动全部是路径/符号跟随，唯一的行为性改动是
+  结构守卫的覆盖面扩大）：
+  - 38 个测试/设施文件的 import 跟随。集中失效点如阶段 9 所预告：
+    `_tool_tail_rows`（13 处）→ `live.tool_tail`，`_execution_row` /
+    `_shimmer_fragments` / `_pulse_bullet_fragment` / `_PULSE_PERIOD` →
+    `live.animation`，`_read_batch_rows` / `_web_activity_rows` →
+    `live.overlays`，`_TASK_PANEL_GLYPHS` → `live.panels`，
+    `_context_status_fragments` → `live.status`，`_clamped_command_lines` /
+    `_tool_count_segments` → `live.tool_tail` / `live.head`，`_DONE_WORDS` /
+    `_background_clause` → `stream.turn`，`_HANDLERS` → `stream.dispatch`，
+    `_ReadOnlyToolCall` / `_ToolOutputWindow` → `stream.state`，
+    `_shorten_display_path` 一族 → `stream.paths`，`_render_tool_output_window`
+    → `stream.tool_output`，`_defer_call_block` → `stream.call_blocks`，
+    `build_select_app` / `build_question_wizard_app` / `create_input_history` /
+    `ReplInputController` / `PanelNavState` → `controls`，`print_run_replay` 与
+    其余公开 API → `stream`。
+  - monkeypatch 目标跟随：`austere.tui.adapter.shutil.get_terminal_size` →
+    `austere.tui.live.status.shutil.…`（4 处）；`austere.tui.events.os.*` /
+    `os_path.expanduser` → `austere.tui.stream.paths.…`（8 处）；
+    `austere.tui.prompt.create_input_history` /
+    `austere.tui.input_app.create_input_history` → `controls.history` /
+    `controls.input_app`（conftest 与快照 harness 各一组）；
+    `v2_adapter.suppress_next_write_result_detail` → `v2_approval.…`（3 处）。
+  - 因签名跟随而改的调用点：`test_task_panel.py` 的
+    `frontend._task_panel_rows()` / `frontend._subagent_panel_rows()` 改为
+    `task_panel_rows(frontend._live_region_view().task_panel)` /
+    `_subagent_panel_rows(frontend._live_region_view().subagent_rows)`——面板
+    渲染下沉后是纯函数，行数据由视图结构体喂入。断言一字未改。
+  - `tests/integration/test_layer_boundaries.py`：`_TUI_CONSUMER_PACKAGES` 补
+    `stream`、`live`、`controls` 三个包，固定条目由 `adapter.py`/`events.py`
+    改为 `adapter.py`/`approval.py`。
+  - `tests/tui/test_tui_structure.py`：状态归属守卫改扫全包（见「建立的
+    不变量」），`__all__` 因是门面导出列表而非携带状态被显式排除。
+  - 快照设施：`harness.py` 与 4 个场景文件的 import/patch 目标更新，**场景语义
+    与场景数零改动**（166 场景前后一致）。
+- 验证：`uv run pytest tests/tui` → 759 passed, 3 skipped；`uv run pytest` →
+  2673 passed, 3 skipped（collected 2650 → 2676）；`uv run ruff check .` → All
+  checks passed；`uv run ruff format --check .` → 612 files already formatted。
+  快照对账见「快照结果」。
+  - collected 增量逐项对账：+26 **全部**来自 layer-boundary 的参数化名单由 20 条
+    变为 46 条（`test_tui_does_not_reach_into_runtime_or_history_objects` 的
+    参数化 ID 即文件路径）。`tests/tui` 的 762 前后不变——本阶段没有新增或删除
+    任何测试。
+  - facade 可用性验证（移动类附加要求）：脚本逐包 import 九个包根的全部再导出
+    符号（`stream` 16、`live` 7、`controls` 14、`screens` 17、`blocks` 10、
+    `tools` 9、`layout` 22、`markdown` 5、`messages` 5），断言
+    `len(_REGISTRY) == 42`，并确认 app 侧入口 `austere.tui.adapter.TerminalAdapter`
+    可用；grep 确认全仓（历史台账除外）无 `austere.tui.events` /
+    `austere.tui.prompt` / `austere.tui.input_app` / `austere.tui.replay` 残留
+    引用。
+  - 打包验证：`uv run python scripts/build_wheel.py` 通过——28 个新子模块全部
+    编译为平台 `.so`（`stream/` 11、`live/` 8、`controls/` 6、`approval` 1 等），
+    三个新包的 `__init__.py` 保持明文，wheel 校验器通过（产物已 `clean_build`
+    清理）。`setup.py` 的 `austere/tui/**/*.py` glob 自动收新子包，无需改动。
+- node ID 守恒（移动类附加要求）：未移动任何测试文件，node ID 守恒项不适用
+  ——依据 AGENTS.md「mirror per behavior, not per directory」与阶段 2B 先例
+  （拆了五个包也未建测试子目录），源码内部拆包不构成建测试子目录的理由（用户
+  在计划期确认）。唯一 node ID 变化单列：
+  `test_tui_does_not_reach_into_runtime_or_history_objects` 的参数化 ID 即文件
+  路径，随扫描名单由 20 个变为 46 个（含 +26 收集数）。
+- 边界检查：`git status` 仅 `austere/tui/`（4 个源文件删除/移动 + 28 个新增
+  + 2 个修改）、38 个测试/设施文件与两份文档（本台账、`v2_current_structure.md`）；
+  `austere/core`、`austere/app`、`austere/api` 零改动（`git status` 对三个目录
+  确认为空）。/tmp 下的快照产物与 dist/build 产物已删除，仓库内无产物、无临时
+  脚本、无调试文件。
+- 已处理问题：
+  - **`live/status_row.py` 与它导出的 `status_row()` 同名，把子模块从包命名
+    空间里挤掉了。** `live/__init__.py` 的 `from austere.tui.live.status_row
+    import status_row` 会把 `austere.tui.live.status_row` 这个属性从「子模块」
+    覆写成「函数」，于是 monkeypatch 的点名寻址
+    （`austere.tui.live.status_row.shutil.get_terminal_size`）当场
+    `ModuleNotFoundError`。改法是把模块改名为 `status.py`（与目标结构草图的
+    `status_row.py` 有出入，理由写在文件 docstring 里）；顺带消掉了
+    `status_row.status_row` 这个结巴调用。
+  - **`controls/input_keys.py` 不能 import `ReplInputController` 做类型标注。**
+    边是 `input_app → input_keys`（是它来调这个工厂），反向 import 就成环；
+    `if TYPE_CHECKING:` 也不行——结构守卫收模块级 `ImportFrom` 时不看它在不在
+    条件块里（这是有意的：那正是能悄悄成环的写法）。改为不标注参数类型，把
+    「`controller` 是什么」写进 docstring。同源问题还有 `_PauseSignal`：它被
+    键位层 raise、被 controller 的 run loop 捕获，两边都要看见——改为 controller
+    出一个 `_pause_signal()` 把实例交出来，而不是新开一个三行的共享模块。
+  - **`_coerce_nonnegative_int` 被两侧同时需要。** 它随状态栏下沉到 `live/`，
+    但 adapter 的 `_context_status()` 兜底分支也要用它（会话查询失败时从
+    `_status` 字典拼 `ContextStatusView`，那三个字段声明是 int）。跨包 import
+    私有名会被守卫拦下，复制一份又违反「单一实现」——改为在 `live/status.py`
+    公开为 `coerce_nonnegative_int` 并经门面导出。
+  - **`_NO_VERTICAL_PANEL_BOX` 是死常量。** 拆 `live/` 时逐个常量找归属才发现
+    它全仓零消费者，连带 `from rich import box` 也只为它存在。按阶段 2B「随迁
+    清除零消费者死符号」的先例删除（外观零差异，快照已证）。
+  - 结构守卫的状态归属断言第一次跑就红在 `stream.__all__` 上：门面的导出列表
+    是个 list 字面量，形状上与「模块级可变状态」一模一样。判据补一条 dunder
+    排除，理由写在代码注释里——`__all__` 是导出清单，不是跨事件携带的状态。
+- 偏差：与批准计划有五处出入。
+  ① **`adapter.py` 落在 1006 行而不是计划估的约 720**，仍在 800 阈值之上。
+  原因与不继续拆的理由见「文件规模」，这条不改变阶段类别与验收结论，但计划里
+  「两者都在阈值下」那句话没有兑现。
+  ② **`stream/__init__.py` 只做再导出，分发表与 `on_event_v2` 落在
+  `dispatch.py`**——目标结构草图写的是「`__init__.py` 承载 dispatch 表与
+  on_event 入口」，与不变量 14「根 `__init__.py` 只做 facade 与再导出，不放
+  实现」直接冲突，按 2B 先例取后者。
+  ③ **`live/status_row.py` 改名 `live/status.py`**（命名空间冲突，见「已处理
+  问题」）。
+  ④ **目标结构树之外新增两个模块**：`controls/completion.py`（`V2CommandCompleter`
+  被 adapter 与 input_app 双消费，塞进任一方都是错的归属）与
+  `live/head.py`（`live_head` / `tool_count_segments` 被 tool_tail 与 panels
+  共用，草图未给它家）。
+  ⑤ **`austere/tui/approval.py` 的抽取本身**偏离目标结构「审批分支留 adapter」
+  一句——这是计划期由用户裁决的，理由是阈值与「一个文件一个被读取的理由」；
+  代价是审批流程函数要经 `ui` 回调 adapter 的内部成员（与
+  `controls/input_keys.py` 之于 `controls/input_app.py` 同形，同目录兄弟模块，
+  结构守卫按目录放行）。
+- 遗留风险：
+  - **`adapter.py` 仍超阈值（1006）**，且它是本次之后 TUI 里唯一超阈值的文件。
+    下一次它再长，就没有「五个关注点」这种便宜的拆法了——只能拆类。
+  - **`approval.py` 与 `controls/input_keys.py` 都靠「同目录兄弟模块读对方私有
+    成员」成立。** 结构守卫只管 import、不管属性访问，所以 `ui._select_prompt`
+    这类调用没有任何自动保护：adapter 改私有方法名时，红的是测试而不是守卫。
+    这是把大文件拆开必付的代价，登记在案。
+  - **`stream/` 的 12 个模块之间大量互读私有名**（`dispatch` 读 `tool_events`
+    的 8 个 handler、`tool_events` 读 `call_blocks` 的 6 个函数）。守卫按目录
+    放行是对的（它们本来就一起被读、一起被改），但这意味着包内的依赖方向只靠
+    评审——今天的方向是 `dispatch → tool_events/notifications/turn →
+    call_blocks/read_batch/tool_output → commit/state/paths`，无环，加边前要
+    自己确认。
+  - **`EventStreamState` 仍是进程级单例**（阶段 9 的原风险不变，且拆包没有改善
+    它）：真要跑两个并发会话，`get_event_stream_state()` 得先有会话上下文。
+  - **层级表与实际依赖的那处不符仍在**（阶段 9 登记的观察）：`screens/`、
+    `blocks/`、`tools/`、`stream/`、`live/` 都 import `display`，而层级表把
+    `display` 记在 ④。9D 之后 `live/` 也加入了这批消费者，建议阶段 12 按
+    「服务层」修订层级表时一并处理。
+  - **`controls/wizard.py` 518 行里有一半是中文文案**。9C 会把它们搬进
+    `en.MESSAGES`（D5 已裁决逐字节先入默认目录），届时这个文件会明显变短，但
+    阶段 11 才真正解决 T6。
+- 下一阶段：阶段 9C（文案目录与 locale 解析接口，纯重构，快照零差异）。四个
+  前置裁决 D5 / D11 / D12 / D13 已在本阶段计划期一并落定（见决策表），可以直接
+  开始。9D 给它留下的直接好处是作业面：171 处字面量此前集中在五个大文件，现在
+  散在约 20 个小文件里，可以按包一包一对账；文案 key 的命名空间也直接按
+  `stream.*` / `live.*` / `controls.*` / `screens.*` / `tools.*` 这套最终布局
+  组织。开始前需要重新精确清点字面量（阶段 0 的 171 处是启发式统计），并把
+  `layout/naming.py` 的 44 条工具显示名按 D13 明确排除在外。
 
 ### 阶段记录模板
 

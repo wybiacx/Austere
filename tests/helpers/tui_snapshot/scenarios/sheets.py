@@ -12,9 +12,7 @@ import os
 
 from rich.text import Text
 
-from austere.tui.adapter import _tool_count_segments
 from austere.tui.console import get_console
-from austere.tui.events import _background_clause, _shorten_display_path
 from austere.tui.layout import (
     compact,
     count_phrase,
@@ -28,8 +26,11 @@ from austere.tui.layout import (
     truncate,
 )
 from austere.tui.layout.counting import _READ_ONLY_TALLY
+from austere.tui.live.head import _tool_count_segments
 from austere.tui.messages import en
 from austere.tui.screens.notices import _wake_status_text
+from austere.tui.stream.paths import _shorten_display_path
+from austere.tui.stream.turn import _background_clause
 from tests.helpers.tui_snapshot.registry import scenario
 
 

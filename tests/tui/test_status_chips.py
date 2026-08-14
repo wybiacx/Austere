@@ -126,7 +126,7 @@ def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):
 
     def row_at(columns: int, *, shells: int):
         monkeypatch.setattr(
-            "austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((columns, 24))
+            "austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((columns, 24))
         )
         frontend = _frontend(shells=shells)
         frontend.apply_status(status)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from austere.core.runtime.event import EventKind
 from austere.tui import display as v2_display
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _event
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
@@ -177,7 +177,7 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
 
 def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console):
     """turn 以工具行收尾时,flush 先补欠的空行再清状态——done 标记不粘连。"""
-    from austere.tui.events import flush_event_stream_v2
+    from austere.tui.stream import flush_event_stream_v2
 
     on_event_v2(
         _event(
@@ -202,7 +202,7 @@ def test_turn_boundary_reset_carries_the_owed_gap(recording_console):
     turn 标记在后台子 agent/任务面板还在时故意不打尾部空行,改为记账;而这笔债
     的债主(后台完成通知)落在下一轮里。重置若把账抹掉,通知就会贴死在标记上。
     """
-    from austere.tui.events import reset_event_stream_v2
+    from austere.tui.stream import reset_event_stream_v2
 
     v2_display.get_display().note_transcript_text()
     assert v2_display.get_display().owes_transcript_gap()
@@ -220,7 +220,7 @@ def test_background_completion_notice_keeps_its_gap_after_a_turn_marker(recordin
     from austere.app.views import SubagentPanelRow
     from austere.core.tools.flow.policy import PolicySet
     from austere.tui.adapter import TerminalAdapter
-    from austere.tui.events import reset_event_stream_v2
+    from austere.tui.stream import reset_event_stream_v2
 
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (SubagentPanelRow("c4e116659635", "running", "查符号", "", 12.0),)

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
-from austere.tui import events as events_module
-from austere.tui.events import on_event_v2
+from austere.tui.stream import get_event_stream_state, on_event_v2
 from tests.helpers.tui_events import _bullet_triplet, _event
 
 
@@ -77,7 +76,7 @@ def test_streamed_completion_commits_the_output_head_not_the_streamed_tail(recor
     # Still ONE merged block, and the window did not leak.
     assert out.count("Bash") == 1
     assert "Bash · output" not in out
-    assert "invocation:invocation_9" not in events_module.get_event_stream_state().tool_output_windows
+    assert "invocation:invocation_9" not in get_event_stream_state().tool_output_windows
 
 
 def test_streamed_completion_of_a_failure_commits_the_diagnosis(recording_console):

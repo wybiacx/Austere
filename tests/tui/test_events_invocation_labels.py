@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
-from austere.tui import events as events_module
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
+from austere.tui.stream import paths as paths_module
+from austere.tui.stream import read_batch as read_batch_module
+from austere.tui.stream.state import _ReadOnlyToolCall
 from tests.helpers.tui_events import _event
 
 
@@ -59,12 +61,12 @@ def test_tool_invocation_unknown_without_arguments_stays_bare(recording_console)
 def test_read_only_current_line_prefers_display_arguments():
     # The live overlay's detail line prefers display_arguments (e.g. an
     # austere:// resource URI) over the raw on-disk path.
-    entry = events_module._ReadOnlyToolCall(
+    entry = _ReadOnlyToolCall(
         name="read_file",
         arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash-output.txt"},
         display_arguments={"file_path": "austere://tool-output/bash-output.txt"},
     )
-    line = events_module._read_only_current_line(entry)
+    line = read_batch_module._read_only_current_line(entry)
     assert "austere://tool-output/" in line
     assert "bash-output.txt" in line
     assert "/tmp/runs/run_1/tool_outputs" not in line
@@ -72,72 +74,73 @@ def test_read_only_current_line_prefers_display_arguments():
 
 def test_read_only_current_line_relativizes_root_under_cwd(monkeypatch):
     # The overlay detail line relativizes an absolute root against cwd.
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/repo")
-    entry = events_module._ReadOnlyToolCall(
-        name="read_file", arguments={"file_path": "/repo/src/a.py"}, display_arguments={}
-    )
-    line = events_module._read_only_current_line(entry)
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: "/repo")
+    entry = _ReadOnlyToolCall(name="read_file", arguments={"file_path": "/repo/src/a.py"}, display_arguments={})
+    line = read_batch_module._read_only_current_line(entry)
     assert line == "Reading · src/ · a.py"
     assert "/repo" not in line
 
 
 def test_shorten_display_path_does_not_match_sibling_prefix(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/repo")
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: "/repo")
 
-    assert events_module._shorten_display_path("/repo2/src/a.py") == "/repo2/src/a.py"
+    assert paths_module._shorten_display_path("/repo2/src/a.py") == "/repo2/src/a.py"
 
 
 def test_shorten_display_path_relativizes_windows_drive_paths(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.sep", "\\")
-    monkeypatch.setattr("austere.tui.events.os.altsep", "/")
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
+    monkeypatch.setattr("austere.tui.stream.paths.os.sep", "\\")
+    monkeypatch.setattr("austere.tui.stream.paths.os.altsep", "/")
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: r"C:\repo")
 
-    assert events_module._shorten_display_path(r"C:\repo\src\a.py") == "src/a.py"
+    assert paths_module._shorten_display_path(r"C:\repo\src\a.py") == "src/a.py"
 
 
 def test_shorten_display_path_relativizes_mixed_windows_separators(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.sep", "\\")
-    monkeypatch.setattr("austere.tui.events.os.altsep", "/")
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
+    monkeypatch.setattr("austere.tui.stream.paths.os.sep", "\\")
+    monkeypatch.setattr("austere.tui.stream.paths.os.altsep", "/")
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: r"C:\repo")
 
-    assert events_module._shorten_display_path("C:/repo/src/a.py") == "src/a.py"
+    assert paths_module._shorten_display_path("C:/repo/src/a.py") == "src/a.py"
 
 
 def test_shorten_display_path_relativizes_home(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/work")
-    monkeypatch.setattr("austere.tui.events.os_path.expanduser", lambda value: "/home/me" if value == "~" else value)
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: "/work")
+    monkeypatch.setattr(
+        "austere.tui.stream.paths.os_path.expanduser",
+        lambda value: "/home/me" if value == "~" else value,
+    )
 
-    assert events_module._shorten_display_path("/home/me/src/a.py") == "~/src/a.py"
-    assert events_module._shorten_display_path("/home/me") == "~"
+    assert paths_module._shorten_display_path("/home/me/src/a.py") == "~/src/a.py"
+    assert paths_module._shorten_display_path("/home/me") == "~"
 
 
 def test_read_only_current_line_normalizes_windows_display_separators(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.sep", "\\")
-    monkeypatch.setattr("austere.tui.events.os.altsep", "/")
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
-    entry = events_module._ReadOnlyToolCall(
+    monkeypatch.setattr("austere.tui.stream.paths.os.sep", "\\")
+    monkeypatch.setattr("austere.tui.stream.paths.os.altsep", "/")
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: r"C:\repo")
+    entry = _ReadOnlyToolCall(
         name="read_file", arguments={"file_path": r"C:\repo\austere\tui\events.py"}, display_arguments={}
     )
-    line = events_module._read_only_current_line(entry)
+    line = read_batch_module._read_only_current_line(entry)
     assert line == "Reading · austere/tui/ · events.py"
     assert "\\" not in line
 
 
 def test_relative_display_suffix_uses_platform_separators(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.sep", "/")
-    monkeypatch.setattr("austere.tui.events.os.altsep", None)
+    monkeypatch.setattr("austere.tui.stream.paths.os.sep", "/")
+    monkeypatch.setattr("austere.tui.stream.paths.os.altsep", None)
 
-    assert events_module._relative_display_suffix(r"/repo\secret", "/repo") is None
+    assert paths_module._relative_display_suffix(r"/repo\secret", "/repo") is None
 
 
 def test_shorten_display_path_preserves_root_cwd(monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/")
+    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: "/")
 
-    assert events_module._shorten_display_path("/") == "."
+    assert paths_module._shorten_display_path("/") == "."
 
 
 def test_split_display_path_keeps_root_parent():
-    assert events_module._split_display_path("/") == ("/", "")
-    assert events_module._split_display_path("/foo") == ("/", "foo")
-    assert events_module._split_display_path("/a/b") == ("/a", "b")
-    assert events_module._split_display_path("foo") == ("", "foo")
+    assert paths_module._split_display_path("/") == ("/", "")
+    assert paths_module._split_display_path("/foo") == ("/", "foo")
+    assert paths_module._split_display_path("/a/b") == ("/a", "b")
+    assert paths_module._split_display_path("foo") == ("", "foo")

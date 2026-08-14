@@ -48,7 +48,7 @@ from prompt_toolkit.output.base import Size
 from austere.tui import adapter as tui_adapter
 from austere.tui import console as tui_console
 from austere.tui import display as tui_display
-from austere.tui import events as tui_events
+from austere.tui import stream as tui_stream
 from austere.tui.layout import text as tui_layout_text
 from tests.helpers.tui_snapshot.registry import Scenario, all_scenarios
 
@@ -98,8 +98,8 @@ def pinned_tui_environment():
             mock.patch.object(tui_layout_text, "random", _FIRST_CHOICE),
             mock.patch.object(tui_adapter, "time", _FROZEN_CLOCK),
             mock.patch.object(tui_display, "time", _FROZEN_CLOCK),
-            mock.patch("austere.tui.prompt.create_input_history", lambda path=None: InMemoryHistory()),
-            mock.patch("austere.tui.input_app.create_input_history", lambda path=None: InMemoryHistory()),
+            mock.patch("austere.tui.controls.history.create_input_history", lambda path=None: InMemoryHistory()),
+            mock.patch("austere.tui.controls.input_app.create_input_history", lambda path=None: InMemoryHistory()),
             mock.patch("austere.tui.adapter.create_input_history", lambda path=None: InMemoryHistory()),
             mock.patch.object(sys, "stdin", _NonTtyStdin()),
             # rich 的超链接 OSC-8 id 来自导入期随机播种、进程内单调递增的
@@ -137,9 +137,9 @@ def _snapshot_console(width: int, height: int) -> tui_console.AustereConsole:
 
 
 def _reset_stream_state() -> None:
-    tui_events.reset_event_stream_v2()
+    tui_stream.reset_event_stream_v2()
     tui_display.reset_display()
-    tui_events.get_event_stream_state().last_done_word = None
+    tui_stream.get_event_stream_state().last_done_word = None
 
 
 def run_scenario(entry: Scenario) -> dict[str, str]:

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, PromptSubmission
-from austere.tui import input_app as input_app_module
 from austere.tui.clipboard import ClipboardContent
+from austere.tui.controls import input_app as input_app_module
 from tests.helpers.tui_input_app import _bindings, _controller, _patch_clipboard
 
 

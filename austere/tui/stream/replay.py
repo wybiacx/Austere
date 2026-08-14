@@ -8,8 +8,8 @@ handler、同一套持有块与批次），所以「一块内容长什么样」�
 放在这里而不是 `screens/replay.py`，是因为反过来就成环：事件流要打通知气泡
 （`print_wake_notice` / `print_info`），屏又要驱动事件流，阶段 9 之前两边各用
 一处函数内 import 把这条环藏起来。驱动上移后依赖恢复单向：
-replay → events → screens。9D 把 `events.py` 拆成 `stream/` 时，本文件随之
-并入（它是「事件 → 块」的编排，与 stream 同族）。
+replay → dispatch → screens。阶段 9D 把 `events.py` 拆成本包时，本文件由
+`tui/replay.py` 并入（它是「事件 → 块」的编排，与本包同族）。
 """
 
 from __future__ import annotations
@@ -23,18 +23,18 @@ from austere.app.views import (
     ReplayView,
 )
 from austere.tui.display import get_display
-from austere.tui.events import (
-    commit_pending_tool_blocks,
-    flush_event_stream_v2,
-    on_event_v2,
-    reset_event_stream_v2,
-)
 from austere.tui.screens import (
     print_memory_replay,
     print_replayed_approved_plan,
     print_replayed_eviction,
     print_replayed_summary,
     print_replayed_user_prompt,
+)
+from austere.tui.stream.dispatch import (
+    commit_pending_tool_blocks,
+    flush_event_stream_v2,
+    on_event_v2,
+    reset_event_stream_v2,
 )
 
 

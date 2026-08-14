@@ -37,10 +37,8 @@ from dataclasses import dataclass
 from prompt_toolkit.application import Application
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.filters import Condition, has_selection
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import AnyFormattedText
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import ConditionalContainer, Float, FloatContainer, HSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
@@ -50,9 +48,11 @@ from prompt_toolkit.layout.menus import CompletionsMenu
 from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_attachment_spec
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.tui.clipboard import EMPTY_CLIPBOARD_HINT, read_clipboard
-from austere.tui.controls import PROMPT_STYLE
+from austere.tui.controls.completion import V2CommandCompleter
+from austere.tui.controls.history import create_input_history
+from austere.tui.controls.input_keys import build_input_key_bindings
+from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import count_phrase
-from austere.tui.prompt import V2CommandCompleter, create_input_history
 from austere.tui.theme import GLYPHS
 
 # Idle Ctrl+C is a two-step exit: the first press clears the line and arms this
@@ -191,6 +191,15 @@ class ReplInputController:
             with suppress(asyncio.CancelledError):
                 await self._loop_task
         self._loop_task = None
+
+    def _pause_signal(self) -> BaseException:
+        """The exception `app.exit()` raises to suspend this app (see _run_loop).
+
+        Handed out rather than imported: the key bindings need it too, and the
+        import edge runs `input_app → input_keys`, so the signal cannot be
+        imported back the other way without a cycle.
+        """
+        return _PauseSignal()
 
     def _exit_app(self) -> None:
         if self._app.is_running:
@@ -547,7 +556,7 @@ class ReplInputController:
         )
         app = Application(
             layout=Layout(root, focused_element=input_window),
-            key_bindings=self._build_keys(),
+            key_bindings=build_input_key_bindings(self),
             style=PROMPT_STYLE,
             full_screen=False,
             erase_when_done=True,
@@ -616,290 +625,3 @@ class ReplInputController:
         else:
             self.stop_event.set()
             event.app.invalidate()
-
-    def _build_keys(self) -> KeyBindings:
-        kb = KeyBindings()
-        chip_focused = Condition(self._chip_focused)
-        panel_open = Condition(self._panel_open)
-
-        # ── status-row chip navigation ───────────────────────────────────────
-        # App-level bindings outrank prompt_toolkit's defaults (the merged
-        # registry appends them after `_default_bindings` and the key processor
-        # takes the last match), so each of these must either do the default's
-        # job or be filtered to a state the default never sees. Panel-mode
-        # bindings are filtered on `panel_open`; their chip-mode counterparts
-        # carry `~panel_open` so exactly one layer owns each key at a time.
-
-        @kb.add("down", filter=~has_selection & ~panel_open)
-        def _down(event):
-            """↓ past the newest history entry hands focus to the status row.
-
-            prompt_toolkit exposes no "can move forward" predicate — history_forward
-            decides through a private working-lines list and a search filter — so
-            rather than reimplementing that judgment, delegate to the very call the
-            default binding makes and take focus only when it turned out to be a
-            no-op. An active selection keeps its default handler (this binding is
-            filtered out of it); incremental search needs no such filter because
-            this input has no search control to enter it with — the BufferControl
-            below is built without one, so `start_search` is a no-op here.
-
-            Three states refuse the handoff outright. ↓ is the way IN, so once a
-            chip is focused it is spent (←/→ move, ↑/Esc leave) rather than
-            snapping the selection back to the first chip. A draft in the box
-            keeps the focus: ↓ used to be a plain no-op there, so taking focus
-            would turn the very next Enter from "send this message" into "open a
-            panel" with nothing but a chip's background color to say why. And a
-            completion menu owns ↓ outright.
-            """
-            buffer = self._buffer
-            if self._chip_focused():
-                return
-            if buffer.complete_state is not None:
-                buffer.auto_down(count=event.arg)  # the completion menu owns ↓
-                return
-            before = (buffer.working_index, buffer.text, buffer.cursor_position)
-            buffer.auto_down(count=event.arg)
-            if (buffer.working_index, buffer.text, buffer.cursor_position) != before:
-                return
-            chips = self._nav_chips()
-            if chips and not buffer.text.strip():
-                # Taking focus is a deliberate action with a visible effect, so
-                # it disarms the exit confirmation like every other one (Shift+Tab,
-                # Ctrl+L, paste). Without this the chips would stay hidden behind
-                # the confirmation hint while the focus — and any panel Enter then
-                # opened — sat on a row the user cannot see. Plain ↓ navigation
-                # above still does NOT disarm: that keeps the module's rule that
-                # cursor motion alone is not an "I'm still here".
-                self._disarm_exit_confirm()
-                self._focused_chip = chips[0]
-                event.app.invalidate()
-
-        @kb.add("right", filter=chip_focused & ~panel_open)
-        @kb.add("left", filter=chip_focused & ~panel_open)
-        def _cycle_chip(event):
-            # Moves the highlight only; opening is Enter's job.
-            chips = self._nav_chips()
-            if not chips or self._focused_chip not in chips:
-                return
-            step = 1 if event.key_sequence[-1].key == "right" else -1
-            self._focused_chip = chips[(chips.index(self._focused_chip) + step) % len(chips)]
-            event.app.invalidate()
-
-        @kb.add("enter", filter=chip_focused & ~panel_open)
-        def _open_chip_panel(event):
-            # Enter opens the focused group's panel. The panel is modal (the
-            # input box hides for its lifetime), so exactly one group can be
-            # open at a time. Enter belongs to the chip here, not to the
-            # buffer: the input is not where the user is (and ↓ refuses the
-            # handoff while a draft exists, so there is never a message to
-            # lose).
-            self._expanded_chip = self._focused_chip
-            self._panel_selected = 0
-            self._disarm_kill_confirm()
-            event.app.invalidate()
-
-        @kb.add("enter", filter=panel_open)
-        def _close_chip_panel(event):
-            self._close_panel()
-            event.app.invalidate()
-
-        @kb.add("up", filter=chip_focused & ~panel_open)
-        def _leave_chips(event):
-            self._blur_chip()
-            event.app.invalidate()
-
-        # ── modal task panel ─────────────────────────────────────────────────
-
-        @kb.add("down", filter=panel_open)
-        @kb.add("up", filter=panel_open)
-        def _panel_move(event):
-            # Row selection, clamped (no wraparound: the list shifts on its
-            # own as tasks finish, and a wrap would make an edge press jump to
-            # the far end mid-shift). Any movement press retracts an armed
-            # kill — the confirmation is for the row the user was JUST on.
-            state = self.panel_state()
-            if state.expanded_chip is None:
-                return
-            self._disarm_kill_confirm()
-            ids = self._panel_task_ids(state.expanded_chip)
-            if ids:
-                step = 1 if event.key_sequence[-1].key == "down" else -1
-                self._panel_selected = max(0, min(len(ids) - 1, state.selected_index + step))
-            event.app.invalidate()
-
-        @kb.add("right", filter=panel_open)
-        @kb.add("left", filter=panel_open)
-        def _panel_switch_group(event):
-            # Under the one-open-panel model ←/→ switch which group the panel
-            # shows (focus moves with it); selection and any armed kill reset —
-            # they describe rows of the group being left.
-            chips = self._nav_chips()
-            state = self.panel_state()
-            if not chips or state.expanded_chip not in chips:
-                return
-            step = 1 if event.key_sequence[-1].key == "right" else -1
-            target = chips[(chips.index(state.expanded_chip) + step) % len(chips)]
-            if target != state.expanded_chip:
-                self._focused_chip = target
-                self._expanded_chip = target
-                self._panel_selected = 0
-                self._disarm_kill_confirm()
-            event.app.invalidate()
-
-        @kb.add("x", filter=panel_open)
-        def _kill_selected(event):
-            # Two presses to kill, keyed by task_id: if the list drifted (a
-            # task finished and the rows shifted) between the presses, the
-            # second press re-arms on whatever is selected NOW instead of
-            # killing it — an index-keyed confirm would.
-            state = self.panel_state()
-            if state.expanded_chip is None:
-                return
-            ids = self._panel_task_ids(state.expanded_chip)
-            if not ids:
-                return
-            task_id = ids[min(state.selected_index, len(ids) - 1)]
-            if state.kill_confirm_task_id == task_id:
-                self._disarm_kill_confirm()
-                self._request_kill(state.expanded_chip, task_id)
-            else:
-                self._arm_kill_confirm(task_id)
-            event.app.invalidate()
-
-        @kb.add(Keys.BracketedPaste, filter=panel_open)
-        @kb.add("c-y", filter=panel_open)
-        @kb.add("c-i", filter=panel_open)
-        @kb.add("<any>", filter=panel_open)
-        def _panel_swallow(event):
-            # The input box is hidden but still holds keyboard focus. The
-            # <any> layer only outranks the library's default self-insert
-            # (also <any>, and app bindings sort later); EXACT default
-            # bindings outrank any <any>, so every text-INSERTING exact
-            # default needs its own swallow here: bracketed paste (the
-            # terminal ⌘V path) and the emacs yank would otherwise type into
-            # the invisible buffer. Tab is swallowed so the completion
-            # machinery never wakes; the remaining exact editing defaults
-            # (c-a/c-k/backspace…) are no-ops on the guaranteed-empty hidden
-            # buffer and stay unbound.
-            pass
-
-        @kb.add("s-tab")
-        def _toggle(event):
-            self._disarm_exit_confirm()
-            self._cycle_approval_mode()
-            event.app.invalidate()
-
-        @kb.add("c-l", filter=~panel_open)
-        def _clear_input(event):
-            self._disarm_exit_confirm()
-            self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
-            # The abandoned draft's pasted images die with it — a re-typed or
-            # history-recalled "[image #N]" must never re-bind them.
-            self._draft_attachments.clear()
-            self._buffer.reset()
-            event.app.invalidate()
-
-        @kb.add("c-j", filter=~panel_open)
-        def _insert_newline(event):
-            self._buffer.insert_text("\n")
-
-        @kb.add("c-v", filter=~panel_open)
-        @kb.add("escape", "v", filter=~panel_open)
-        async def _paste(event):
-            # Async handler: the clipboard read shells out to an OS utility, so
-            # it runs in a thread and never blocks the UI event loop. Alt+V is
-            # encoded as Escape,V by both VT and native Win32 input; unlike
-            # Ctrl+V, Windows Terminal does not intercept it. The longer binding
-            # wins when both keys arrive together; a lone Esc still flushes on
-            # its own (see the two timeouts in _build_app) and keeps its behavior
-            # below.
-            self._disarm_exit_confirm()
-            await self._paste_from_clipboard()
-            event.app.invalidate()
-
-        @kb.add("escape")
-        def _stop(event):
-            if self._exit_confirm_active:
-                # Esc is the cancel key: while the exit confirmation is armed it
-                # only takes that back. Falling through would also retract a
-                # queued line or request a stop — destructive for a keystroke
-                # the user meant as "never mind".
-                self._disarm_exit_confirm()
-                return
-            if self._escape_leaves_panel(event):
-                return
-            if self._escape_leaves_chips(event):
-                return
-            self._escape_once(event)
-
-        @kb.add("escape", "escape")
-        def _rollback_shortcut(event):
-            # Double-Esc opens /rollback, but only where a single Esc would have
-            # nothing to do. Its earlier version fired while the user was
-            # double-tapping Esc to retract queued lines; each branch below
-            # therefore keeps the plain-Esc meaning whenever one exists, and
-            # only the idle case (empty queue, no running turn) is reinterpreted.
-            if self._exit_confirm_active:
-                # The one branch that does NOT replay both presses: Esc is the
-                # cancel key here, and _stop() already refuses to fall through
-                # for exactly one press. Consuming both keeps "never mind" from
-                # also retracting a line or requesting a stop.
-                self._disarm_exit_confirm()
-                return
-            if self._panel_open():
-                # Both presses were aimed at the panel: cancel any armed kill
-                # and close it, nothing more. Focus stays on the chip, and
-                # /rollback never opens from keystrokes spent on the panel.
-                self._close_panel()
-                event.app.invalidate()
-                return
-            if self._chip_focused():
-                # The first press returns focus to the input; the second is
-                # then an ordinary idle Esc, so replay it through the normal
-                # chain. Falling straight through to /rollback would open a
-                # destructive screen from a keystroke the user aimed at the
-                # status row.
-                self._escape_leaves_chips(event)
-                self._escape_once(event)
-                return
-            if self._pending:
-                self._escape_once(event)  # retract two lines: one per keystroke
-                self._escape_once(event)
-                return
-            if self._is_turn_active is not None and self._is_turn_active():
-                # One call covers both presses: the queue is empty by here, so
-                # _escape_once() only sets stop_event, which is idempotent.
-                self._escape_once(event)
-                return
-            # Queued like a typed command, so the REPL dispatches it through the
-            # ordinary command path (and echoes it) with no extra plumbing.
-            self._submit("/rollback")
-
-        @kb.add("c-c")
-        @kb.add("c-d")
-        def _interrupt(event):
-            key = event.key_sequence[-1].key
-            if key == "c-c" and self._is_turn_active is not None and self._is_turn_active():
-                # While a turn is executing, Ctrl+C means "stop the turn" (same
-                # as Esc) — muscle memory from other CLIs. It never retracts
-                # queued type-ahead and keeps any half-typed input intact.
-                self.stop_event.set()
-                event.app.invalidate()
-                return
-            self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
-            self._draft_attachments.clear()  # abandoned pastes die with the draft
-            self._buffer.reset()  # clear the half-typed line (bash-like Ctrl-C)
-            if key == "c-c" and not self._exit_confirm_active:
-                # First idle Ctrl+C clears the line and asks for confirmation;
-                # the app keeps running, so the prompt does not even blink.
-                self._arm_exit_confirm()
-                return
-            # Ctrl+D stays a one-press EOF (bash semantics); Ctrl+C got here as
-            # the confirming second press.
-            self._disarm_exit_confirm()
-            self._signal_interrupt(EOFError() if key == "c-d" else KeyboardInterrupt())
-            # Exit this app run; the loop re-runs it (a fresh prompt) because
-            # _active stays set, so the prompt survives even if the REPL continues.
-            event.app.exit(exception=_PauseSignal())
-
-        return kb

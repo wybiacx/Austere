@@ -1,21 +1,19 @@
-"""Reusable prompt_toolkit pieces shared by TerminalAdapter.
+"""ask_user_question 的向导控件与它的装配。
 
-Only data and stateless helpers live here. Session lifecycle, key bindings,
-and the read/select entry points belong to TerminalAdapter so they can hold
-per-session state instead of module globals.
+`build_question_wizard_app` 是控件本身；上面三个函数是从 `TerminalAdapter` 下沉
+的装配：把工具参数规范化后的 spec 变成控件吃的展示结构、把选项渲染成一行标签、
+以及非 tty 时按行输入逐题问的降级路径。装配跟控件走，是因为「一个选项长什么样」
+只有这里知道——adapter 只负责拿终端（modal）与把答案交回工具。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Awaitable, Callable
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import get_app
-from prompt_toolkit.completion import Completer, WordCompleter
 from prompt_toolkit.filters import Condition
-from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
-from prompt_toolkit.history import FileHistory, History, InMemoryHistory
+from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout
@@ -23,255 +21,97 @@ from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.utils import get_cwidth
 
-from austere.tui.controls import PROMPT_STYLE
+from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
-INPUT_HISTORY_PATH = Path.home() / ".austere" / "input_history"
-_INPUT_HISTORY_MAX_ENTRIES = 1000
+
+def option_id(option: dict[str, object]) -> str:
+    return str(option.get("id") or "").strip()
 
 
-def create_input_history(path: Path | None = None, max_entries: int = _INPUT_HISTORY_MAX_ENTRIES) -> History:
-    """Cross-session prompt history persisted under ~/.austere.
-
-    Hardening for pasted secrets: the file is kept private (0600 regardless of
-    umask), retention is bounded to the newest ``max_entries`` at startup, and
-    the shell ``ignorespace`` convention applies — a line starting with a space
-    is never recorded. Falls back to in-memory history when the directory is
-    unusable (read-only home, sandboxed environments).
-    """
-    target = path or INPUT_HISTORY_PATH
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.touch(mode=0o600, exist_ok=True)
-        target.chmod(0o600)  # tighten files created before this hardening
-    except OSError:
-        return InMemoryHistory()
-    _trim_history_entries(target, max_entries)
-    return _PersistentInputHistory(str(target))
+def option_label(option: dict[str, object]) -> str:
+    label = str(option.get("label") or "").strip()
+    description = str(option.get("description") or "").strip()
+    if description:
+        return f"{label}{LABEL_SEP}{description}"
+    return label
 
 
-class _PersistentInputHistory(FileHistory):
-    """FileHistory with the ``ignorespace`` escape hatch for sensitive input."""
-
-    def append_string(self, string: str) -> None:
-        if string.startswith(" "):
-            return
-        super().append_string(string)
-
-
-def _trim_history_entries(path: Path, max_entries: int) -> None:
-    """Bound retention: keep only the newest entries; degrade silently."""
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-    except OSError:
-        return
-    # FileHistory entries start with a "# timestamp" comment line.
-    starts = [index for index, line in enumerate(lines) if line.startswith("#")]
-    if len(starts) <= max_entries:
-        return
-    try:
-        path.write_text("".join(lines[starts[-max_entries] :]), encoding="utf-8")
-    except OSError:
-        return
+def answer_text(options: list[dict[str, object]], selected_ids: list[str], custom: str) -> str:
+    labels = {str(option.get("id") or "").strip(): str(option.get("label") or "").strip() for option in options}
+    parts = [labels.get(option_id, option_id) for option_id in selected_ids if option_id]
+    if custom:
+        parts.append(f"自定义：{custom}")
+    return "；".join(part for part in parts if part)
 
 
-_V2_COMMANDS = [
-    "/help",
-    "/exit",
-    "/quit",
-    "/messages",
-    "/attach",
-    "/clear",
-    "/stats",
-    "/compact",
-    "/summary",
-    "/approval",
-    "@planner",
-    "/plan",
-    "/tools",
-    "/skill",
-    "/save",
-    "/runs",
-    "/checkpoints",
-    "/rollback",
-    "/resume",
-    "/delete-run",
-    "/prune-runs",
-]
+def question_wizard_view(specs: list[dict[str, object]]) -> list[dict]:
+    """规范化后的 spec → 控件吃的展示结构（每题一条）。"""
+    return [
+        {
+            "title": str(spec["question"].get("question") or "").strip(),
+            "why": str(spec["question"].get("why") or "").strip(),
+            "multiple": spec["multiple"],
+            "options": [(option_id(option), option_label(option)) for option in spec["options"]],
+        }
+        for spec in specs
+    ]
 
 
-class V2CommandCompleter(Completer):
-    def get_completions(self, document, complete_event):
-        completer = WordCompleter(_V2_COMMANDS, ignore_case=True, sentence=True)
-        yield from completer.get_completions(document, complete_event)
-
-
-def build_select_app(
-    title: str,
-    choices: list[tuple[str, str]],
-    default_index: int = 0,
-    *,
-    on_cycle_approval_mode: Callable[[], bool] | None = None,
-    cancel_hint: str = "cancel",
-    erase_when_done: bool = True,
-    show_hint: bool = True,
-    leading_blank: bool = False,
-    header: AnyFormattedText | None = None,
-    page_size: int | None = None,
-    input=None,
-    output=None,
-) -> Application[str | None]:
-    """Build an arrow-key select menu.
-
-    `on_cycle_approval_mode` is invoked when the user presses Shift+Tab. When
-    it returns True (i.e. the new approval mode covers the current tool), the
-    menu exits with "approve" so the in-flight tool approval is granted in one
-    keystroke. When None, Shift+Tab is not bound.
-
-    `header` is transient context rendered above the menu inside the same
-    dynamic region (e.g. an approval panel), erased together with the menu on
-    exit. Pass prompt_toolkit formatted text — Rich content goes through
-    `ANSI(...)` first.
-    """
-    selected = max(0, min(default_index, len(choices) - 1))
-    effective_page_size = page_size if page_size is not None and page_size > 0 and len(choices) > page_size else None
-    max_digit_count = min(effective_page_size or len(choices), 9)
-    kb = KeyBindings()
-
-    def _page_count() -> int:
-        if effective_page_size is None:
-            return 1
-        return (len(choices) + effective_page_size - 1) // effective_page_size
-
-    def _page_index() -> int:
-        if effective_page_size is None:
-            return 0
-        return selected // effective_page_size
-
-    def _visible_range() -> tuple[int, int]:
-        if effective_page_size is None:
-            return 0, len(choices)
-        start = _page_index() * effective_page_size
-        return start, min(start + effective_page_size, len(choices))
-
-    def _visible_choices() -> list[tuple[int, tuple[str, str]]]:
-        start, end = _visible_range()
-        return list(enumerate(choices[start:end], start=start))
-
-    def get_fragments() -> AnyFormattedText:
-        fragments: list[tuple[str, str]] = []
-        if leading_blank:
-            fragments.append(("", "\n"))
-        if header is not None:
-            fragments.append(("", "\n"))
-            fragments.extend(to_formatted_text(header))
-            fragments.append(("", "\n\n"))
-        if title:
-            # An empty title packs the options right under the header — the
-            # header already tells the user a decision is being asked for.
-            fragments.extend(
-                [
-                    ("class:menu.title", f"  {title}\n"),
-                    ("", "\n"),
-                ]
-            )
-        visible_choices = _visible_choices()
-        for i, (_value, label) in visible_choices:
-            if i == selected:
-                fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
-                fragments.append(("class:menu.selected", f" {label} "))
-            else:
-                fragments.append(("class:muted", "    "))
-                fragments.append(("class:menu.item", f" {label} "))
-            fragments.append(("", "\n"))
-        if show_hint:
-            fragments.append(("", "\n"))
-            digit_count = min(len(visible_choices), 9)
-            confirm_keys = f"1-{digit_count} / Enter" if digit_count > 1 else "Enter"
-            parts = [f"{confirm_keys} confirm"]
-            if effective_page_size is not None:
-                parts.append(f"←/→ page {_page_index() + 1}/{_page_count()}")
-            if on_cycle_approval_mode is not None:
-                parts.append("Shift+Tab mode")
-            parts.append(f"Esc {cancel_hint}")
-            fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
-        return fragments
-
-    control = FormattedTextControl(get_fragments, focusable=True)
-
-    @kb.add("up")
-    @kb.add("k")
-    def _up(event):
-        nonlocal selected
-        start, end = _visible_range()
-        selected = end - 1 if selected <= start else selected - 1
-        event.app.invalidate()
-
-    @kb.add("down")
-    @kb.add("j")
-    def _down(event):
-        nonlocal selected
-        start, end = _visible_range()
-        selected = start if selected >= end - 1 else selected + 1
-        event.app.invalidate()
-
-    @kb.add("left")
-    def _previous_page(event):
-        nonlocal selected
-        if effective_page_size is None or _page_index() == 0:
-            return
-        offset = selected % effective_page_size
-        selected = max(0, (_page_index() - 1) * effective_page_size + offset)
-        event.app.invalidate()
-
-    @kb.add("right")
-    def _next_page(event):
-        nonlocal selected
-        if effective_page_size is None or _page_index() >= _page_count() - 1:
-            return
-        offset = selected % effective_page_size
-        next_start = (_page_index() + 1) * effective_page_size
-        selected = min(next_start + offset, len(choices) - 1)
-        event.app.invalidate()
-
-    @kb.add("enter")
-    def _confirm(event):
-        event.app.exit(result=choices[selected][0])
-
-    @kb.add("c-c")
-    @kb.add("escape")
-    def _cancel(event):
-        event.app.exit(result=None)
-
-    # Digit keys pick the numbered option directly (one keystroke to confirm).
-    for digit_index in range(max_digit_count):
-
-        @kb.add(str(digit_index + 1))
-        def _pick(event, index=digit_index):
-            visible = _visible_choices()
-            if index >= len(visible):
-                return
-            event.app.exit(result=visible[index][1][0])
-
-    if on_cycle_approval_mode is not None:
-
-        @kb.add("s-tab")
-        def _toggle(event):
-            if on_cycle_approval_mode():
-                event.app.exit(result="approve")
-            else:
-                event.app.invalidate()
-
-    return Application(
-        layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
-        key_bindings=kb,
-        style=PROMPT_STYLE,
-        full_screen=False,
-        erase_when_done=erase_when_done,
-        input=input,
-        output=output,
-    )
+async def run_question_wizard_fallback(
+    specs: list[dict[str, object]],
+    read_prompt: Callable[[str], Awaitable[str]],
+) -> list[tuple[list[str], str]] | None:
+    """Non-tty path: ask each question in order via line input."""
+    results: list[tuple[list[str], str]] = []
+    for index, spec in enumerate(specs, start=1):
+        options = spec["options"]
+        multiple = spec["multiple"]
+        title = str(spec["question"].get("question") or "").strip() or "answer question"
+        custom_index = len(options) + 1
+        labels = " ".join(f"[{n}]{option_label(o)}" for n, o in enumerate(options, start=1))
+        prompt = f"{index}/{len(specs)} {title} {labels} [{custom_index}]输入你的看法"
+        while True:
+            try:
+                raw = (await read_prompt(prompt)).strip()
+            except (EOFError, KeyboardInterrupt):
+                return None
+            picked: list[str] = []
+            wants_custom = False
+            valid = bool(raw)
+            for token in raw.replace(",", " ").split():
+                try:
+                    idx = int(token)
+                except ValueError:
+                    valid = False
+                    break
+                if idx == custom_index:
+                    wants_custom = True
+                elif 1 <= idx <= len(options):
+                    picked.append(option_id(options[idx - 1]))
+                else:
+                    valid = False
+                    break
+            if not valid:
+                continue
+            if not multiple and len(picked) > 1:
+                picked = picked[:1]
+            custom = ""
+            if wants_custom:
+                try:
+                    custom = (await read_prompt("your view ")).strip()
+                except (EOFError, KeyboardInterrupt):
+                    custom = ""
+            if not multiple and custom:
+                # Single-select is mutually exclusive: a custom answer wins,
+                # so a preset option is never returned alongside it.
+                picked = []
+            if not picked and not custom:
+                continue
+            results.append((picked, custom))
+            break
+    return results
 
 
 def build_question_wizard_app(

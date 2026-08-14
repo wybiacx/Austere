@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
-from austere.tui.events import on_event_v2, reset_event_stream_v2, suppress_next_write_result_detail
+from austere.tui.stream import on_event_v2, reset_event_stream_v2, suppress_next_write_result_detail
 from tests.helpers.tui_events import _event
 
 # update_file result text is diff-less now; the diff rides the completed event

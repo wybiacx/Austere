@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.runtime.event import EventKind
 from austere.tui import display as v2_display
-from austere.tui.events import on_event_v2
+from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _bullet_triplet, _event
 
 

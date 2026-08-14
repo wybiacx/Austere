@@ -10,7 +10,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.replay import print_run_replay
+from austere.tui.stream import print_run_replay
 from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.tui_styles import fg_sgr
 

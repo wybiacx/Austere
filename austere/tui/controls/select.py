@@ -1,0 +1,187 @@
+"""箭头选择菜单。
+
+审批、`/resume` 选单、rollback 范围三处共用；`header` 是与菜单同生共死的瞬态
+上下文（审批面板经 `ANSI(...)` 传进来）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from prompt_toolkit.application import Application
+from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Layout
+from prompt_toolkit.layout.containers import Window
+from prompt_toolkit.layout.controls import FormattedTextControl
+
+from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.layout import LABEL_SEP
+from austere.tui.theme import GLYPHS
+
+
+def build_select_app(
+    title: str,
+    choices: list[tuple[str, str]],
+    default_index: int = 0,
+    *,
+    on_cycle_approval_mode: Callable[[], bool] | None = None,
+    cancel_hint: str = "cancel",
+    erase_when_done: bool = True,
+    show_hint: bool = True,
+    leading_blank: bool = False,
+    header: AnyFormattedText | None = None,
+    page_size: int | None = None,
+    input=None,
+    output=None,
+) -> Application[str | None]:
+    """Build an arrow-key select menu.
+
+    `on_cycle_approval_mode` is invoked when the user presses Shift+Tab. When
+    it returns True (i.e. the new approval mode covers the current tool), the
+    menu exits with "approve" so the in-flight tool approval is granted in one
+    keystroke. When None, Shift+Tab is not bound.
+
+    `header` is transient context rendered above the menu inside the same
+    dynamic region (e.g. an approval panel), erased together with the menu on
+    exit. Pass prompt_toolkit formatted text — Rich content goes through
+    `ANSI(...)` first.
+    """
+    selected = max(0, min(default_index, len(choices) - 1))
+    effective_page_size = page_size if page_size is not None and page_size > 0 and len(choices) > page_size else None
+    max_digit_count = min(effective_page_size or len(choices), 9)
+    kb = KeyBindings()
+
+    def _page_count() -> int:
+        if effective_page_size is None:
+            return 1
+        return (len(choices) + effective_page_size - 1) // effective_page_size
+
+    def _page_index() -> int:
+        if effective_page_size is None:
+            return 0
+        return selected // effective_page_size
+
+    def _visible_range() -> tuple[int, int]:
+        if effective_page_size is None:
+            return 0, len(choices)
+        start = _page_index() * effective_page_size
+        return start, min(start + effective_page_size, len(choices))
+
+    def _visible_choices() -> list[tuple[int, tuple[str, str]]]:
+        start, end = _visible_range()
+        return list(enumerate(choices[start:end], start=start))
+
+    def get_fragments() -> AnyFormattedText:
+        fragments: list[tuple[str, str]] = []
+        if leading_blank:
+            fragments.append(("", "\n"))
+        if header is not None:
+            fragments.append(("", "\n"))
+            fragments.extend(to_formatted_text(header))
+            fragments.append(("", "\n\n"))
+        if title:
+            # An empty title packs the options right under the header — the
+            # header already tells the user a decision is being asked for.
+            fragments.extend(
+                [
+                    ("class:menu.title", f"  {title}\n"),
+                    ("", "\n"),
+                ]
+            )
+        visible_choices = _visible_choices()
+        for i, (_value, label) in visible_choices:
+            if i == selected:
+                fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
+                fragments.append(("class:menu.selected", f" {label} "))
+            else:
+                fragments.append(("class:muted", "    "))
+                fragments.append(("class:menu.item", f" {label} "))
+            fragments.append(("", "\n"))
+        if show_hint:
+            fragments.append(("", "\n"))
+            digit_count = min(len(visible_choices), 9)
+            confirm_keys = f"1-{digit_count} / Enter" if digit_count > 1 else "Enter"
+            parts = [f"{confirm_keys} confirm"]
+            if effective_page_size is not None:
+                parts.append(f"←/→ page {_page_index() + 1}/{_page_count()}")
+            if on_cycle_approval_mode is not None:
+                parts.append("Shift+Tab mode")
+            parts.append(f"Esc {cancel_hint}")
+            fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
+        return fragments
+
+    control = FormattedTextControl(get_fragments, focusable=True)
+
+    @kb.add("up")
+    @kb.add("k")
+    def _up(event):
+        nonlocal selected
+        start, end = _visible_range()
+        selected = end - 1 if selected <= start else selected - 1
+        event.app.invalidate()
+
+    @kb.add("down")
+    @kb.add("j")
+    def _down(event):
+        nonlocal selected
+        start, end = _visible_range()
+        selected = start if selected >= end - 1 else selected + 1
+        event.app.invalidate()
+
+    @kb.add("left")
+    def _previous_page(event):
+        nonlocal selected
+        if effective_page_size is None or _page_index() == 0:
+            return
+        offset = selected % effective_page_size
+        selected = max(0, (_page_index() - 1) * effective_page_size + offset)
+        event.app.invalidate()
+
+    @kb.add("right")
+    def _next_page(event):
+        nonlocal selected
+        if effective_page_size is None or _page_index() >= _page_count() - 1:
+            return
+        offset = selected % effective_page_size
+        next_start = (_page_index() + 1) * effective_page_size
+        selected = min(next_start + offset, len(choices) - 1)
+        event.app.invalidate()
+
+    @kb.add("enter")
+    def _confirm(event):
+        event.app.exit(result=choices[selected][0])
+
+    @kb.add("c-c")
+    @kb.add("escape")
+    def _cancel(event):
+        event.app.exit(result=None)
+
+    # Digit keys pick the numbered option directly (one keystroke to confirm).
+    for digit_index in range(max_digit_count):
+
+        @kb.add(str(digit_index + 1))
+        def _pick(event, index=digit_index):
+            visible = _visible_choices()
+            if index >= len(visible):
+                return
+            event.app.exit(result=visible[index][1][0])
+
+    if on_cycle_approval_mode is not None:
+
+        @kb.add("s-tab")
+        def _toggle(event):
+            if on_cycle_approval_mode():
+                event.app.exit(result="approve")
+            else:
+                event.app.invalidate()
+
+    return Application(
+        layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
+        key_bindings=kb,
+        style=PROMPT_STYLE,
+        full_screen=False,
+        erase_when_done=erase_when_done,
+        input=input,
+        output=output,
+    )

@@ -12,8 +12,8 @@ from prompt_toolkit.input import DummyInput
 from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.controls import build_question_wizard_app, build_select_app
 from austere.tui.display import ReadBatchView, WebActivityView, get_display
-from austere.tui.prompt import build_question_wizard_app, build_select_app
 from tests.helpers.tui_input_app import _expand_chip
 from tests.helpers.tui_snapshot.harness import FIXED_MONOTONIC, SizedDummyOutput, render_app_grid
 from tests.helpers.tui_snapshot.registry import scenario

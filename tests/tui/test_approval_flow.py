@@ -7,6 +7,7 @@ from austere.core.tools.flow.policy import ApprovalMode
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers import RiskLevel
 from austere.tui import adapter as v2_adapter
+from austere.tui import approval as v2_approval
 from tests.helpers.tui_approval import _frontend, _invocation
 
 
@@ -37,7 +38,7 @@ async def test_update_file_approve_registers_result_diff_suppression(recording_c
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
-        v2_adapter,
+        v2_approval,
         "suppress_next_write_result_detail",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
@@ -58,7 +59,7 @@ async def test_cancel_choice_returns_to_human(recording_console, monkeypatch):
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
-        v2_adapter,
+        v2_approval,
         "suppress_next_write_result_detail",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
@@ -81,7 +82,7 @@ async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypa
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
-        v2_adapter,
+        v2_approval,
         "suppress_next_write_result_detail",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )

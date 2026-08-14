@@ -76,19 +76,19 @@ austere/
 │   ├── session.py              # AgentSession command/query protocol
 │   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
-│   ├── adapter.py              # TerminalAdapter（AgentSession 的终端适配器）
+│   ├── adapter.py              # TerminalAdapter：协议实现、turn 生命周期与 ticker、后台面板与 kill 派发
+│   ├── approval.py             # 审批面板、bash / exit_plan 选单分支、scrollback 里的决策记录
 │   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell PNG·Bitmap）
 │   ├── console.py              # Rich Console singleton
 │   ├── display.py              # streaming/thinking DisplayManager
-│   ├── events.py               # EventKind dispatch handlers + EventStreamState（批次/held block/抑制集）
-│   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Alt+V / Ctrl+V 图片粘贴
 │   ├── blocks/                 # 块语法原语：clamp / diff / lang / result
+│   ├── controls/               # prompt_toolkit 控件：style / completion / history / select / wizard / input_app / input_keys
 │   ├── layout/                 # left-rule layout primitives：rules / counting / naming / text（counting 持唯一的计数短语与时长格式化器）
+│   ├── live/                   # live region 渲染：view（帧结构体）/ region / animation / head / tool_tail / overlays / panels / status
 │   ├── markdown/               # markdown 渲染族：document / wrap / stream
 │   ├── messages/               # 文案目录（与 theme 平级）：locale 解析 + 词形数据（复数形式 / 时态词对）；用户可见文案由阶段 9C 迁入
-│   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / build_select_app
-│   ├── replay.py               # 回放编排：录制事件喂回事件流，非事件条目交给 screens
 │   ├── screens/                # static screens + 回放条目块：banner / listings / replay / notices
+│   ├── stream/                 # 事件 → 块的编排：state / commit / call_blocks / tool_events / read_batch / tool_output / paths / notifications / turn / dispatch / replay
 │   ├── theme.py                # Rich theme and palette
 │   └── tools/                  # tool renderer registry：base / registry / renderers/<域>
 └── logging.py
@@ -118,7 +118,7 @@ TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输
 
 `austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `ResumeHintView` 等）和对应 `build_*` 构造器。构造器名跟着返回形状走，不都叫 `_view`：返回单个 view model 的是 `build_stats_view` / `build_resume_hint` 这类，直接返回行元组的是 `build_task_panel_rows` / `build_shell_task_rows` / `build_subagent_panel_rows` —— 只被当作行集合消费的投影不套一层单字段容器。`ReplayToolResult` 把持久化工具结果的 `display_diff` 与 `display_metadata` 带到 replay；live completed event 与 replay 都经 `ToolRenderContext` 进入同一 renderer，保证 UI-only 载荷在实时与恢复展示中一致。
 
-`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；两个方向都由 `tests/integration/test_layer_boundaries.py` 守住：子进程 import 验证 runner 与 session/events/interactions/views 四件套都不会拉入 TUI，源码扫描验证消费 app 层数据的每个 TUI 模块（renderer / adapter / events / tool_renderers）不读 runtime/history/provider 内部。
+`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；两个方向都由 `tests/integration/test_layer_boundaries.py` 守住：子进程 import 验证 runner 与 session/events/interactions/views 四件套都不会拉入 TUI，源码扫描验证消费 app 层数据的每个 TUI 模块（`adapter.py` / `approval.py` 两个固定条目，加 `screens/`、`blocks/`、`tools/`、`stream/`、`live/`、`controls/` 六个包按目录收集的实现文件）不读 runtime/history/provider 内部。
 
 ## First-party 工具模块
 
