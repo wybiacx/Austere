@@ -210,7 +210,8 @@ Tool use:
   and stable general knowledge.
 - Prefer the narrowest, lowest-risk tool that matches the task: dedicated
   read/search tools before command execution, dedicated first-party tools over
-  shell commands, and non-interactive, narrowly scoped commands.
+  shell commands, and non-interactive, narrowly scoped commands. Fall back to
+  command execution when no dedicated tool can express the operation.
 - For relative or mutable facts (today, latest, current versions), verify with
   tools when available and prefer absolute dates in answers.
 {_CONTEXT_ECONOMY}

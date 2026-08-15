@@ -233,6 +233,8 @@ def test_grep_skips_binary_files(tmp_path):
     assert [match["relative_path"] for match in result["matches"]] == ["text.txt"]
     assert result["skipped_binary"] == 1
     assert result["skipped_too_large"] == 0
+    # Binary skips stay count-only and never raise the coverage notice.
+    assert "notice" not in result
 
 
 def test_grep_skips_files_over_size_cap(tmp_path, monkeypatch):
@@ -249,6 +251,13 @@ def test_grep_skips_files_over_size_cap(tmp_path, monkeypatch):
     assert result["skipped_too_large"] == 1
     assert result["skipped_too_large_files"] == ["big.txt"]
     assert result["skipped_binary"] == 0
+    # The reactive notice carries the incomplete-coverage semantics to the
+    # model, capability-neutral (no shell or tool names — the gated
+    # instruction bullet owns the fallback options).
+    assert "Skipped 1 file exceeding the search size cap" in result["notice"]
+    assert "skipped_too_large_files" in result["notice"]
+    for capability_word in ("bash", "shell", "read_file"):
+        assert capability_word not in result["notice"]
 
 
 def test_grep_single_oversized_file_is_listed_as_skipped(tmp_path, monkeypatch):
@@ -265,6 +274,26 @@ def test_grep_single_oversized_file_is_listed_as_skipped(tmp_path, monkeypatch):
     assert result["matched"] is False
     assert result["skipped_too_large"] == 1
     assert result["skipped_too_large_files"] == ["big.log"]
+    assert "not evidence of no match" in result["notice"]
+
+
+def test_grep_notice_names_the_truncated_skip_listing(tmp_path, monkeypatch):
+    import austere.core.tools.implementations.filesystem.search as fs_search
+
+    _use_host_workspace(tmp_path)
+    monkeypatch.setattr(fs_search, "_GREP_MAX_FILE_SIZE", 16)
+    for i in range(12):
+        (tmp_path / f"big{i:02d}.txt").write_text("filler " * 10 + "needle\n", encoding="utf-8")
+
+    # The count is unbounded but the path listing caps at 10: "inspect each
+    # one" over a silently partial list would recreate the exact misread the
+    # notice exists to prevent, so it must name the truncation.
+    result = json.loads(grep("needle", path="."))
+
+    assert result["skipped_too_large"] == 12
+    assert len(result["skipped_too_large_files"]) == 10
+    assert "skipped_too_large_files lists only the first 10" in result["notice"]
+    assert "unlisted" in result["notice"]
 
 
 def test_grep_non_ascii_and_class_escape_patterns_use_text_path(tmp_path):

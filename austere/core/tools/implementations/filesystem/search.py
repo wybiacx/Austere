@@ -269,34 +269,57 @@ def grep(
         for match in matches:
             if isinstance(match.get("file"), str):
                 match["file"] = _display_path_for_resource(match["file"], path)
-    return _json_result(
-        {
-            "pattern": pattern,
-            "literal": literal,
-            "path": display_path,
-            "include": include_patterns,
-            "exclude": exclude_patterns,
-            "no_default_exclude": no_default_exclude,
-            "max_depth": max_depth,
-            "context_lines": context_lines,
-            "matched": bool(matches),
-            "match_count_returned": len(matches),
-            "truncated": truncated,
-            "skipped_binary": skip_counts["binary"],
-            "skipped_too_large": skip_counts["too_large"],
-            "skipped_too_large_files": skip_counts["too_large_files"],
-            "matches": matches,
-        }
-    )
+    payload = {
+        "pattern": pattern,
+        "literal": literal,
+        "path": display_path,
+        "include": include_patterns,
+        "exclude": exclude_patterns,
+        "no_default_exclude": no_default_exclude,
+        "max_depth": max_depth,
+        "context_lines": context_lines,
+        "matched": bool(matches),
+        "match_count_returned": len(matches),
+        "truncated": truncated,
+        "skipped_binary": skip_counts["binary"],
+        "skipped_too_large": skip_counts["too_large"],
+        "skipped_too_large_files": skip_counts["too_large_files"],
+    }
+    if skip_counts["too_large"]:
+        # Capability-neutral on purpose: the tool layer cannot see the
+        # surface's tool list, so the notice states the coverage gap without
+        # naming a shell or another tool — the gated instruction bullet owns
+        # the fallback options. When the bounded listing dropped paths, the
+        # notice must say so: "inspect each one" over a silently partial list
+        # would recreate the exact misread it exists to prevent.
+        noun = "file" if skip_counts["too_large"] == 1 else "files"
+        listed = skip_counts["too_large_files"]
+        if len(listed) < skip_counts["too_large"]:
+            listing = f"skipped_too_large_files lists only the first {len(listed)}"
+            remedy = (
+                "inspect or search each one individually, re-querying narrower subtrees to locate the unlisted rest"
+            )
+        else:
+            listing = "see skipped_too_large_files"
+            remedy = "inspect or search each one individually"
+        payload["notice"] = (
+            f"Skipped {skip_counts['too_large']} {noun} exceeding the search size cap "
+            f"({listing}): not searched, so absence from matches is "
+            f"not evidence of no match — {remedy}."
+        )
+    payload["matches"] = matches
+    return _json_result(payload)
 
 
 _GREP_MAX_FILE_SIZE = 10 * 1024 * 1024
 _BINARY_SNIFF_BYTES = 8192
-# Oversized skips are listed by path so the agent can fall back (read_file with offset/limit,
-# bash grep) instead of misreading matched=false as "no match". Bounded so a pathological
-# directory cannot bloat the result; the counts stay authoritative. Binary skips stay
-# count-only: they are pervasive in ordinary repos and listing them would add noise to
-# nearly every call.
+# Oversized skips are listed by path and flagged by an in-result notice so the
+# agent never misreads matched=false as "no match"; the fallback options live in
+# the execution-gated instruction bullet, not here. The listing is bounded so a
+# pathological directory cannot bloat the result; the counts stay authoritative,
+# and the notice names the truncation whenever the listing dropped paths.
+# Binary skips stay count-only: they are pervasive in ordinary repos and listing
+# them would add noise to nearly every call.
 _GREP_MAX_SKIPPED_FILES = 10
 # \w-class escapes fold to ASCII-only on bytes; \xHH, \N{...}, and octal/backreference
 # digit escapes name code points in str patterns but raw byte values in bytes patterns

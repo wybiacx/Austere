@@ -76,6 +76,31 @@ def filesystem_read_instruction(
                     "listings, file searches, text searches, and metadata."
                 )
             )
+    # Escape hatch (mirrors the git-family fallback bullet): the preference
+    # above is a default, not a prohibition — without this, capability gaps
+    # (multiline patterns, result caps, mtime/size discovery, non-UTF-8
+    # content) leave the model no sanctioned path. Examples render per listed
+    # tool so the bullet never claims a gap of an absent tool, and the
+    # enumeration commands name whichever search binary is actually on PATH.
+    # Gated on `present` like every other bullet: "the dedicated tools" must
+    # not be referenced on a surface that lists none of them.
+    if execution_available and present:
+        gap_examples: list[str] = []
+        if search_tool in present:
+            count_commands = "`rg -l` / `rg -c`" if search_tool == "rg" else "`grep -rl` / `grep -c`"
+            gap_examples.append("patterns spanning multiple lines")
+            gap_examples.append(f"exhaustive match or file enumeration beyond the result caps ({count_commands})")
+        if "find_files" in present:
+            gap_examples.append("file discovery by modification time or size")
+        if "read_file" in present:
+            gap_examples.append("binary or non-UTF-8 content read_file cannot decode")
+        example_text = f" — e.g. {oxford_join(gap_examples, 'or')}" if gap_examples else ""
+        lines.append(
+            wrap_bullet(
+                "- Use bash/shell for reads and searches only when the dedicated "
+                f"tools do not cover the needed operation{example_text}."
+            )
+        )
     # Scoping params follow their tools (context economy): include/max_results
     # belong to find_files; the search tool caps with max_matches and filters
     # with glob (rg) or include (grep).
@@ -92,6 +117,24 @@ def filesystem_read_instruction(
                 "smallest relevant subtree and cap results — "
                 f"{oxford_join(scope_parts, 'and')} — widening only when a "
                 "scoped query comes back truncated or inconclusive."
+            )
+        )
+    # Incomplete-coverage semantics: truncation (and, for the pure-Python
+    # grep, the skipped_too_large_files listing) must not be read as "no
+    # match". The clauses render per listed tool, and the shell fallback tail
+    # only where a shell exists.
+    if search_tool in present:
+        skipped_clause = ", or any file listed in skipped_too_large_files," if search_tool == "grep" else ""
+        coverage_tail = ""
+        if "read_file" in present:
+            coverage_tail += ", or inspect specific files with read_file (offset/limit)"
+        if execution_available:
+            coverage_tail += ", or fall back to a bash/shell search for the uncovered files"
+        lines.append(
+            wrap_bullet(
+                f"- A search result with truncated=true{skipped_clause} means "
+                "incomplete coverage, not absence of matches: re-query with a "
+                f"narrower path or file filter{coverage_tail}."
             )
         )
     # The default-exclude behavior belongs to find_files (and the grep tool,
