@@ -110,6 +110,48 @@ def test_compact_tool_lines_pack_in_normal_mode_too(recording_console):
     assert second == first + 1  # no blank between consecutive compact tool lines
 
 
+def test_bulleted_one_line_block_does_not_pack_with_a_following_compact_line(recording_console):
+    """带 ● 的块即使只有一行也是一次独立事件,后面的只读 2b 行不能贴上去。
+
+    后台 spawn 确认(`● Explore · … · background`)是这类块里唯一常见的一行形态:
+    紧排会让它读成 2b 行所属块的头行,而两者是两次行为。
+    """
+    spawn_args = {"task": "核对配置来源的完整规格", "task_summary": "核对配置来源", "run_in_background": True}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=spawn_args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=spawn_args,
+            status="ok",
+            text="spawned",
+            display_metadata={"subagent_background": {"task_id": "f0a6fe9f3bbf"}},
+        )
+    )
+    # 下一个非 explore 事件封口 spawn 折叠,随后的读折成一条 2b 行。
+    read_args = {"file_path": "/ws/a.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=read_args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments=read_args,
+            status="ok",
+            text="ok",
+        )
+    )
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    spawn_line = next(i for i, line in enumerate(lines) if "Explore" in line)
+    read_line = next(i for i, line in enumerate(lines) if "Read 1 file" in line)
+    assert lines[spawn_line + 1] == ""
+    assert read_line == spawn_line + 2
+
+
 def test_tool_line_then_text_keeps_single_blank_separator(recording_console):
     args = {"file_path": "/ws/a.py"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))

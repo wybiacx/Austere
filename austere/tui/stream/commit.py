@@ -17,7 +17,11 @@ from austere.tui.theme import GLYPHS
 
 def print_tool_renderable(renderable: RenderableType, *, bullet_style: str | None = None) -> None:
     console = get_console()
-    if get_display().transcript_gap_before_tool(_is_compact_tool_renderable(renderable)):
+    # 带 ● 的 renderable 一律按块计（D10：● 标一个事件），哪怕它只有一行——
+    # 后台 spawn 确认 `● Explore · … · background` 就是这样一行，它与紧随其后的
+    # 只读 2b 行本是两次行为，紧排会读成同一块的两行。
+    compact = bullet_style is None and _is_compact_tool_renderable(renderable)
+    if get_display().transcript_gap_before_tool(compact):
         console.print()
     if bullet_style is not None:
         # A ● bullet in the far-left gutter of the first line (the head): green
