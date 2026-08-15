@@ -59,6 +59,7 @@ austere                                  # 或：uv run --project path/to/Auster
 | [`doc/tui_contract.md`](doc/tui_contract.md) | `austere/tui/` 分层、token 层、i18n 契约、渲染快照流程 |
 | [`doc/test_suite_layout.md`](doc/test_suite_layout.md) · [`doc/gitlab_ci.md`](doc/gitlab_ci.md) | 测试归属规则 · CI 流水线与发布流程 |
 | [`AGENTS.md`](AGENTS.md) | 注入给编码 agent 的仓库约束，以及常用命令 |
+| [`doc/notes/`](doc/notes/) | 非权威归档：设计笔记与已完成的计划，留存当时的决策——记录历史，不代表当前行为 |
 | [`release_note/`](release_note/) | 各版本更新日志（中英文） |
 
 ## 项目结构

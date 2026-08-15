@@ -62,6 +62,7 @@ Then just talk to it. `/help` lists every command, `/exit` quits.
 | [`doc/tui_contract.md`](doc/tui_contract.md) | `austere/tui/` layering, token layer, i18n contract, snapshot workflow |
 | [`doc/test_suite_layout.md`](doc/test_suite_layout.md) · [`doc/gitlab_ci.md`](doc/gitlab_ci.md) | Test ownership rules · CI pipeline and release flow |
 | [`AGENTS.md`](AGENTS.md) | Repository constraints injected into coding agents, plus the common commands |
+| [`doc/notes/`](doc/notes/) | Non-authoritative archive: design notes and finished plans, kept for their decisions — history, not current behavior |
 | [`release_note/`](release_note/) | Per-version changelogs (English and Chinese) |
 
 ## Project layout

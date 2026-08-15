@@ -248,3 +248,7 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   that must not be deduped.
 - `doc/gitlab_ci.md`: pipeline stages, runner setup, the release flow, and the
   build-job constraints that keep wheels manylinux-compatible.
+- `doc/notes/`: NON-authoritative archive (`proposed/` / `implemented/` /
+  `archived/`) of design notes and finished plans, kept for the decisions
+  behind them. It records history, not current behavior — never cite it for how
+  the code works today, and expect stale paths and renamed symbols in it.
