@@ -22,7 +22,8 @@
 - **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；三档审批模式（manual / auto edits / auto）随时切换，auto edits 档对 shell 命令做 LLM 安全审查（manual 档不做审查，未被你显式记忆的命令一律人工审批）。
 - **可回滚** — first-party 文件写入记录可逆 mutation，`/rollback` 精确还原；其余副作用如实警告，不假装可逆。
 - **可恢复** — run 默认持久化到 SQLite，node-boundary 粒度 `--resume`；工具调用 journal 保证崩溃后不盲目重试。
-- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task / plan 工具；外部 MCP 按需显式追加。
+- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search·web_fetch / skill / task / plan 工具；外部 MCP 按需显式追加。
+- **只读探索子 agent** — `explore` 把大范围侦察外包给复用同一套 runtime 的只读子 agent（无写/执行/联网，无人类信道），主 agent 只收结论；交互式终端下默认后台并行、完成时主动通知。
 - **Python SDK** — `austere.ask()` / `Client` headless 嵌入，与 CLI 走同一套 runtime 与策略。
 
 ## Quickstart
@@ -133,14 +134,14 @@ uv run --project path/to/Austere austere
 ### 常用 CLI flag
 
 ```bash
---tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
---workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用）
+--tool-mode host|sandbox          # 内建工具模式；默认 Windows host，Linux/macOS sandbox（无后端时降级 host）
+--workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用），默认当前目录
 --sandbox-writable ~/.gradle,/opt/cache # sandbox 模式额外可写目录（逗号分隔，仅 sandbox 生效）
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
 --no-auto-plan                    # 关闭 agent 经 enter_plan_mode 自主进入 plan 模式（/plan、@planner 不受影响）
 --no-auto-wake                    # 关闭后台任务退出时自动唤醒 agent（完成通知改由下次用户消息/工具批送达）
---token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
+--token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek / Anthropic 默认 1M，其它默认 200K
 --compact-threshold 0.9           # 达到 budget 的多少比例触发
 --max-steps <N>                   # 可选调试保护：单轮自动执行节点预算
 --minimal-env --env-allow PATH    # bash/shell 工具只透传白名单 env
@@ -156,10 +157,11 @@ host 模式默认启用：
 - **filesystem** — read / write / update / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
 - **git（只读）** — `git_status` / `git_log` / `git_diff` / `git_show` / `git_refs`。
 - **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`；后台任务退出会主动通知模型（不必轮询 `*_output`），REPL 空闲时还会自动唤醒 agent，`--no-auto-wake` 可关。
-- **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
+- **web / skill / task** — `web_search` 显式联网搜索、`web_fetch` 抓取单个 HTTP(S) URL 转 Markdown（均 `NETWORK`，默认需审批）；按需加载 skill 指令手册；每 run 任务列表。
+- **子 agent** — `explore` 派生只读探索子 agent：完整 headless runtime + 只读工具面（`SAFE`/`READS_FS`）+ 无人类信道，超时也带部分结果回流；答案落只读的 `austere://subagent/<task-id>.md`。交互式 tty 下默认后台派生（可并行，完成后主动通知，`subagent_kill` 终止），headless / 管道输入默认同步。模型与预算见 setting.json 的 `subagent` 段。
 - **plan** — `enter_plan_mode`（agent 自主进入，`--no-auto-plan` 可关）与 plan 模式专属的 `write_plan` / `update_plan` / `exit_plan_mode`：在 `austere://plans/<name>.md` 起草修订计划并经审批出口提交，普通 ReAct 上下文不会列出后三者。
 
-`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；额外可写目录经 setting.json `sandbox.writable` 或 `--sandbox-writable` 配置（按 workspace root 对待，启动时 fail-closed 校验）。HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内（npm/yarn 缓存经 `npm_config_cache`/`YARN_CACHE_FOLDER` 重定向到 runtime 目录，故装包可在沙箱内跑）；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
+`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；额外可写目录经 setting.json `sandbox.writable` 或 `--sandbox-writable` 配置（按 workspace root 对待，启动时 fail-closed 校验）。HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内（npm/yarn 缓存经 `npm_config_cache`/`YARN_CACHE_FOLDER` 重定向到 runtime 目录，故装包可在沙箱内跑）；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；显式 `--tool-mode sandbox` 在无可用后端的主机上直接退出（fail-closed，不静默降级），只有 Linux/macOS 的隐式默认才会打印提示后降级 host。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
 
 > 命令 blocklist **不是安全边界**。host 模式没有 OS 隔离，真正的防线是逐条人工审批。
 
@@ -213,9 +215,9 @@ uv run python scripts/clean_build.py [--include-dist] [--dry-run]  # 清理
 ```bash
 uv run pytest                          # 全套
 uv run pytest tests/tui                # 仅 TUI
-uv run pytest tests/test_m1_graph.py   # 单文件
-uv run pytest -k app_views             # 按关键字
-uv run python tests/react_playground.py # 交互式 ReAct playground
+uv run pytest tests/core/orchestration/test_graph_engine.py  # 单文件
+uv run pytest -k views                 # 按关键字
+uv run python -m tests.playground.react_playground  # 交互式 ReAct playground
 uv run ruff check . && uv run ruff format .
 ```
 

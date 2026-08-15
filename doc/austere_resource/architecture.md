@@ -27,6 +27,10 @@ v1 已实现并硬化的范围：
 - `austere://tool-output/<basename>` 和 `austere://tool-output/`。
 - `austere://memory/`、`austere://memory/global/...` 和
   `austere://memory/projects/<project_id>/...` 的 Markdown file-like 资源。
+- `austere://plans/<name>.md` 与 `austere://subagent/<task-id>.md` 两个 run-scoped
+  只读命名空间：前者是 plan mode 的命名计划文件（唯一写入口是
+  `write_plan`/`update_plan`），后者是探索子 agent 的答案文件（由
+  `SubagentOutputStore` 写入，同步与后台派生共用同一份规范文本）。
 - 新输出文件名使用短格式 `<tool>-output-<digest12>.txt`，例如 `bash-output-b49184e50d02.txt`。
 - first-party local filesystem 工具支持按 capability 读取、搜索、列出和查询 metadata。
 - 写类 filesystem 工具拒绝 `tool-output` URI。
@@ -57,6 +61,7 @@ austere://<namespace>/<resource-id>
 austere://tool-output/<filename>
 austere://memory/<path>
 austere://plans/<name>.md
+austere://subagent/<task-id>.md
 ```
 
 语义：
@@ -75,6 +80,7 @@ Namespace：
 | `tool-output` | current run | read-only | 当前 run 的工具输出产物 |
 | `memory` | global/user + project | read/write `.md` | 全局和项目 Markdown 记忆 |
 | `plans` | current run | read-only | plan mode 的命名计划文件（唯一写入口是 `write_plan`/`update_plan`，handler 只读） |
+| `subagent` | current run | read-only | 探索子 agent 的答案文件（唯一写入口是 `SubagentOutputStore`，handler 只读；`/rollback` 的工具输出清理刻意跳过本命名空间） |
 | `artifact` | current run | system-write/read | run 内 artifact |
 | `object` | content-addressed | read-only | content-addressed object store |
 
@@ -128,15 +134,22 @@ class ResolvedResource:
     path: Path | None = None
 ```
 
-建议 resolver：
+实际 resolver（`austere/core/resources/resolver.py`）——按 capability 参数化，而不是每种能力一个方法：
 
 ```python
 class AustereResourceResolver:
-    def display_uri_for_path(self, path: str) -> str | None: ...
-    def resolve_read_text(self, uri: str) -> Path: ...
-    def resolve_list(self, uri: str) -> Path: ...
-    def resolve_write_text(self, uri: str) -> Path: ...
+    @classmethod
+    def for_runtime(cls, *, tool_output_store, current_run_id,
+                    memory_root=None, current_workspace_id=None,
+                    plan_file_store=None, subagent_output_store=None): ...
+    def is_resource_uri(self, value: str) -> bool: ...
+    def parse(self, uri: str) -> ResourceRef: ...
+    def resolve(self, uri: str, capability: ResourceCapability) -> ResolvedResource: ...
+    def display_uri_for_path(self, path: str | Path) -> str | None: ...
 ```
+
+`for_runtime` 只在对应 store / 上下文可用时注册该 namespace 的 handler；filesystem 工具在
+`paths._resolve()` 里带着自己需要的 capability 调用 `resolve()`。
 
 namespace handler 负责：
 
@@ -170,8 +183,11 @@ namespace handler 负责：
 
 - `write_text`
 
-`memory` namespace 仅把 Markdown 文件声明为 file-like text resource。目录可 list/search/metadata；
-`.md` 文件可 read/search/metadata/write。自动记忆维护、冲突处理、清洗和遗忘不是资源层能力。
+`memory` namespace 仅把 Markdown 文件声明为 file-like text resource。子目录（`global/`、
+`projects/<workspace_id>/`）可 list/search/metadata；`.md` 文件可 read/search/metadata/write。
+两个例外由 `_validate_capability_scope` 强制：`austere://memory/` 根不支持 list 与 search（只做
+metadata 与其下的具名访问），`austere://memory/projects/` 这一层完全不可访问——项目记忆只能经
+当前 workspace 的 id 进入。自动记忆维护、冲突处理、清洗和遗忘不是资源层能力。
 
 ## Tool Output Namespace
 
@@ -317,7 +333,7 @@ TUI 渲染应使用资源 resolver 的 display 规则：
 - memory 写入返回 `memory_mutation` metadata，不记录为 workspace rollback mutation。
 - runtime 启动时会补建基础目录和 index skeleton；只在缺失时创建，不覆盖已有文件。
 
-Bootstrap 创建（`_bootstrap_memory_store()`，`austere/app/runtime.py`）——只补建 root 与 global 两层：
+Bootstrap 创建（`bootstrap_memory_store()`，`austere/app/runtime/instructions.py`）——只补建 root 与 global 两层：
 
 ```text
 ~/.austere/memory/
@@ -405,6 +421,13 @@ TUI：
 - global/project scope
 - read/write Markdown file-like resource
 - memory 写入与 workspace rollback 隔离
+- `austere://plans/...`
+- current-run scope
+- 只读 file-like text resource，唯一写入口是 `write_plan` / `update_plan`
+- `austere://subagent/...`
+- current-run scope
+- 只读 file-like text resource（支持 search_text），唯一写入口是 `SubagentOutputStore`
+- `/rollback` 按 URI 前缀显式跳过 subagent 答案
 
 ## 核心原则
 
@@ -412,4 +435,4 @@ TUI：
 - 每个 namespace 必须显式声明 scope 和 capability。
 - 内部资源不污染 workspace 语义。
 - 可见文本优先短 URI，审计 metadata 保留真实路径。
-- 当前实现服务 tool output 和基础 Markdown memory；未来 namespace 仍需保持明确 scope 与 capability。
+- 当前实现服务 tool output、基础 Markdown memory、plan 文件与 subagent 答案；未来 namespace 仍需保持明确 scope 与 capability。

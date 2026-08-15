@@ -7,7 +7,21 @@ import sys
 # Sits in the first-party tool guidance block (58-64) before safety (70).
 SHELL_EXECUTION_PRIORITY = 61
 
-_SHELL_EXECUTION_GUIDANCE_POSIX = """\
+# Summary-first verification and the expensive-command exception are shared
+# verbatim between the POSIX and Windows guidance: they name no platform
+# tools, and tests only ever render the current platform's variant, so a
+# duplicated copy would drift unseen. The output-shaping bullet stays
+# per-platform — its filter examples (tail/head/grep vs
+# Select-Object/Select-String) must diverge.
+_SUMMARY_FIRST_DIAGNOSIS = """\
+- Verify with a summary first; if it fails or is inconclusive, re-run
+  narrowed to the failing files, tests, or targets with fuller output
+  instead of reading the whole log up front.
+- Exception: for expensive or non-repeatable commands, run once directly
+  and work from the capped tool output — the cap is a backstop, not the
+  default way to manage output size."""
+
+_SHELL_EXECUTION_GUIDANCE_POSIX = f"""\
 Bash execution guidelines (bash is available; use its \
 `run_in_background` argument for background commands; bash_output \
 and bash_kill are available for background tasks):
@@ -27,22 +41,30 @@ and bash_kill are available for background tasks):
   hard guards still run before execution. Avoid wrapping a remembered command
   with a leading `cd`, shell function, or launcher if you want the saved
   prefix to match.
-- If output may be long, run the command directly first and inspect the capped
-  tool output.
+- Before running a command that may produce long output (full test suites,
+  builds, installers, linters, big diffs or logs), shape the output in the
+  command itself: prefer native quiet/summary/filter flags first; if still
+  noisy, pipe through a filter that matches the output's structure — tail
+  for a trailing summary, head for leading errors, grep/awk/jq to extract
+  the relevant lines. Never blind-tail output whose signal may sit earlier.
+{_SUMMARY_FIRST_DIAGNOSIS}
 - Quote paths that contain spaces.
 - Avoid sleep-based waiting when a direct check is available. If a short wait
   is necessary, keep it brief and explain why.
-- For dev servers, watchers, and long-running commands, use
-  `run_in_background` instead of appending `&`. Read output with
+- Background a command (`run_in_background`) only when you do not need it to
+  finish before your next action; never append `&` instead. Read output with
   bash_output and stop tasks with bash_kill when needed.
 - When a background task exits you are notified automatically (with its exit
   code). Do not call bash_output in a loop just to wait for completion: after
   starting a task, continue other work or end your turn, and read the output
   when the notification arrives or when you need interim progress.
-- When you genuinely cannot continue without a background task's result, call
-  bash_output once with `wait` (seconds): it blocks until the task exits or the
-  wait elapses and returns status plus output in one observation. Use one wait
-  instead of chaining several, and never use it as a sleep."""
+- If you know before launching a command that you cannot continue without its
+  result, run it in the foreground with a sufficient timeout instead of
+  backgrounding it and waiting. When an already-backgrounded task's result
+  becomes necessary, call bash_output once with `wait` (seconds): it blocks
+  until the task exits or the wait elapses and returns status plus output in
+  one observation. Use one wait instead of chaining several, and
+  never use it as a sleep."""
 
 _SHELL_EXECUTION_GUIDANCE_WINDOWS = """\
 Shell execution guidelines (shell is available; use its \
@@ -71,34 +93,41 @@ and shell_kill are available for background tasks):
   continuations after that prefix. They only skip manual approval; shell
   hard guards still run before execution. Avoid wrapping a remembered command
   with a leading `cd` or launcher if you want the saved prefix to match.
-- If output may be long, run the command directly first and inspect the capped
-  tool output.
+- Before running a command that may produce long output (full test suites,
+  builds, installers, linters, big diffs or logs), shape the output in the
+  command itself: prefer native quiet/summary/filter flags first; if still
+  noisy, pipe through a filter that matches the output's structure —
+  Select-Object -Last for a trailing summary, Select-Object -First for
+  leading errors, Select-String to extract the relevant lines, or
+  ConvertFrom-Json piped into property selection (Select-Object
+  -ExpandProperty) for JSON. Never keep only the tail when the signal may
+  sit earlier.
+{summary_first_diagnosis}
 - Quote paths that contain spaces.
 - Avoid sleep-based waiting when a direct check is available. If a short wait
   is necessary, keep it brief and explain why.
-- For dev servers, watchers, and long-running commands, use
-  `run_in_background` instead of appending `&`. Read output with
+- Background a command (`run_in_background`) only when you do not need it to
+  finish before your next action; never append `&` instead. Read output with
   shell_output and stop tasks with shell_kill when needed.
 - When a background task exits you are notified automatically (with its exit
   code). Do not call shell_output in a loop just to wait for completion: after
   starting a task, continue other work or end your turn, and read the output
   when the notification arrives or when you need interim progress.
-- When you genuinely cannot continue without a background task's result, call
-  shell_output once with `wait` (seconds): it blocks until the task exits or the
-  wait elapses and returns status plus output in one observation. Use one wait
-  instead of chaining several, and never use it as a sleep."""
+- If you know before launching a command that you cannot continue without its
+  result, run it in the foreground with a sufficient timeout instead of
+  backgrounding it and waiting. When an already-backgrounded task's result
+  becomes necessary, call shell_output once with `wait` (seconds): it blocks
+  until the task exits or the wait elapses and returns status plus output in
+  one observation. Use one wait instead of chaining several, and
+  never use it as a sleep."""
 
 # PowerShell 7+ (pwsh) and cmd both support && / || pipeline-chain operators.
 _AMPERSAND_SYNTAX_SUPPORTED = "The `&&`, `||`, and `|` operators work in PowerShell."
-_AMPERSAND_USAGE_SUPPORTED = (
-    "use `&&` only for dependent steps and use separate tool calls for "
-    "independent work."
-)
+_AMPERSAND_USAGE_SUPPORTED = "use `&&` only for dependent steps and use separate tool calls for independent work."
 
 # Windows PowerShell 5.1 does not support && / ||.
 _AMPERSAND_SYNTAX_UNSUPPORTED = (
-    "`|` works in PowerShell; `&&`/`||` are not supported in Windows "
-    "PowerShell 5.1 (use `;` or separate tool calls)."
+    "`|` works in PowerShell; `&&`/`||` are not supported in Windows PowerShell 5.1 (use `;` or separate tool calls)."
 )
 _AMPERSAND_USAGE_UNSUPPORTED = (
     "do not use `&&` (unsupported in Windows PowerShell 5.1); use separate "
@@ -168,6 +197,7 @@ def _execution_guidance(*, sandboxed: bool = False) -> str:
         return _SHELL_EXECUTION_GUIDANCE_WINDOWS.format(
             ampersand_syntax=ampersand_syntax,
             ampersand_usage=ampersand_usage,
+            summary_first_diagnosis=_SUMMARY_FIRST_DIAGNOSIS,
         )
     guidance = _SHELL_EXECUTION_GUIDANCE_POSIX
     if sandboxed:

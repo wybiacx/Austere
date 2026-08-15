@@ -5,17 +5,16 @@ Owns the per-session UI state that used to live in module-level globals:
 - Status fields shown in the bottom toolbar (previously `tui.state.UI_STATUS_V2`)
 - Approval-mode display and shortcuts, routed through AgentSession when bound.
 
-The Rich `Console` and `DisplayManager` remain TUI-internal singletons because
-Rich requires a single Live owner per console; that limit is unrelated to the
-app/tui decoupling and stays out of the app protocol.
+The Rich `Console`, the `DisplayManager` and the event stream's
+`EventStreamState` remain TUI-internal singletons, each owned by its own module
+behind an accessor: Rich requires a single Live owner per console, and the
+stream's batches must survive across the handlers that read them. That limit is
+unrelated to the app/tui decoupling and stays out of the app protocol.
 """
 
 from __future__ import annotations
 
 import asyncio
-import inspect
-import math
-import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -25,25 +24,23 @@ from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
+from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
-from rich import box
-from rich.color import Color
-from rich.console import Group, RenderableType
-from rich.rule import Rule
-from rich.text import Text
 
 from austere.app.attachments import PromptSubmission
 from austere.app.session import AgentSession, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
+    ContextStatusView,
     MessagesView,
     ReplayView,
     RollbackScope,
     RunRow,
     RunsView,
+    ShellTaskRow,
     StatsView,
+    SubagentPanelRow,
     SummaryView,
     TaskPanelRow,
     ToolsView,
@@ -51,57 +48,56 @@ from austere.app.views import (
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
-from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
-from austere.core.tools.implementations.shell.bash_prefix_approval import (
-    BASH_APPROVAL_CANCEL_REASON,
-    derive_bash_approval_pattern,
-)
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.core.tools.implementations.user_question import (
     AskUserQuestionResult,
     normalize_ask_user_question_arguments,
 )
-from austere.tui import renderer as static_renderer
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console
-from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
-from austere.tui.events import (
-    _print_tool_renderable,
-    discard_deferred_tool_call,
-    flush_deferred_tool_call,
+from austere.tui import messages
+from austere.tui import screens as static_renderer
+from austere.tui.approval import request_tool_approval
+from austere.tui.controls import (
+    PROMPT_STYLE,
+    PanelNavState,
+    ReplInputController,
+    V2CommandCompleter,
+    answer_text,
+    build_question_wizard_app,
+    build_select_app,
+    create_input_history,
+    question_wizard_view,
+    run_question_wizard_fallback,
+)
+from austere.tui.display import get_display
+from austere.tui.layout import (
+    LABEL_SEP,
+)
+from austere.tui.live import (
+    LiveRegionView,
+    StatusRowView,
+    chip_panel_rows,
+    coerce_nonnegative_int,
+    exec_region,
+    status_row,
+)
+from austere.tui.stream import (
     flush_event_stream_v2,
-    hold_deferred_call_note,
-    hold_execution_call,
     on_event_v2,
+    print_run_replay,
     print_turn_finished,
     reset_event_stream_v2,
-    suppress_next_denied_trace,
-    suppress_next_write_result_detail,
 )
-from austere.tui.input_app import ReplInputController
-from austere.tui.layout import (
-    display_tool_name,
-    format_elapsed,
-    left_ruled,
-    read_only_tally_noun,
-    read_only_tally_verb,
-)
-from austere.tui.prompt import (
-    PROMPT_STYLE,
-    V2CommandCompleter,
-    _build_question_wizard_app,
-    _build_select_app,
-    create_input_history,
-)
-from austere.tui.theme import GLYPHS, PALETTE
-from austere.tui.tool_renderers import ToolRenderContext, _ClampedCommand, get_renderer
+from austere.tui.theme import GLYPHS
 
-_SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-_SPINNER_PERIOD = 0.12
+# Live-region repaint cadence. The fast rate drives everything that animates
+# between frames; the slow one only has to notice a background chip's count
+# changing, which is why it applies exactly when no panel is open and no turn
+# is running (see `_tick_interval`).
+_LIVE_TICK_SECONDS = 0.15
+_IDLE_CHIP_TICK_SECONDS = 1.0
 
 _DEFAULT_STATUS: dict[str, object] = {
-    "mode": "react-v2",
     "model": "",
     "reasoning": "default",
     "mcp": False,
@@ -109,31 +105,6 @@ _DEFAULT_STATUS: dict[str, object] = {
     "context_limit_tokens": 0,
     "context_overflow_tokens": 0,
     "task_panel": (),
-}
-_TASK_PANEL_MAX_ROWS = 4
-_TASK_PANEL_INDENT = "  "
-# Columns the committed transcript reserves around the command text: 2 left +
-# 2 right output margins plus a 2-column Padding indent. The live tail renders
-# the command through the SAME _ClampedCommand at (console width − this), so the
-# live and committed command wrap/truncate identically (no reflow on handoff).
-_COMMITTED_COMMAND_INSET = 6
-# Keep these markers ASCII-only. PowerShell's legacy Win32 output can render
-# checkbox/block glyphs through a fallback font whose cell width disagrees with
-# prompt_toolkit, making the pinned panel drift or leave redraw artifacts.
-_TASK_PANEL_GLYPHS = {
-    "completed": ("class:toolbar.done", "[x]"),
-    "in_progress": ("class:toolbar.spinner", "[>]"),
-    "pending": ("class:toolbar.status", "[ ]"),
-}
-_NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
-_CONTEXT_STATUS_RIGHT_PADDING = 4
-# Approval mode color, keyed by `approval_mode_label` output. Each mode is a
-# distinct hue: green (manual) → teal (auto edits) → red (full auto). See
-# PROMPT_STYLE `toolbar.mode.*`.
-_APPROVAL_MODE_STYLE = {
-    "manual": "class:toolbar.mode.manual",
-    "auto edits": "class:toolbar.mode.auto_edits",
-    "auto": "class:toolbar.mode.full_auto",
 }
 
 
@@ -159,6 +130,18 @@ class TerminalAdapter:
         self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
+        # Snapshot provider for the `subagent` background group, wired by cli.py
+        # when the runtime has a registry (cli maps the registry rows into
+        # ``SubagentPanelRow`` view models — the TUI never consumes core
+        # registry types). Pulled fresh every render (the turn ticker keeps
+        # elapsed moving); None = no panel.
+        self.subagent_rows_provider: Callable[[], tuple[SubagentPanelRow, ...]] | None = None
+        # Running background bash/shell tasks, wired by cli.py the same way from
+        # a pure-peek registry snapshot — reading it can never consume output or
+        # swallow the exit notification the model is still owed. One provider,
+        # not one per consumer: the turn marker's count and the chip's rows are
+        # the same fact, and two sources for it would drift.
+        self.shell_rows_provider: Callable[[], tuple[ShellTaskRow, ...]] | None = None
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._controller: ReplInputController | None = None
         # The spinner persists for a whole turn (not per node/mode) and times the
@@ -166,6 +149,9 @@ class TerminalAdapter:
         self._turn_active = False
         self._turn_started = 0.0
         self._turn_ticker: asyncio.Task[None] | None = None
+        # In-flight fire-and-forget kill invocations; held so no task is ever
+        # only weakly referenced by the loop (asyncio's documented GC hazard).
+        self._kill_tasks: set[asyncio.Task[None]] = set()
         # None = completed normally; otherwise "canceled" / "stopped".
         self._turn_outcome: str | None = None
         # Whether the current turn actually ran a graph (vs a REPL command).
@@ -186,6 +172,23 @@ class TerminalAdapter:
             return
         self._maybe_update_task_panel(event)
         on_event_v2(event)
+
+    def on_subagent_progress(self, event: Event) -> None:
+        """SubagentTaskRegistry progress listener: nudge a repaint so an open
+        `subagent` group tracks the latest action.
+
+        Delivered OUTSIDE the run event stream (never through
+        on_event/RunEventSink): progress keeps flowing while the main run
+        pauses at HumanNode, and the chips live across turns. The group's
+        content itself is pulled fresh from subagent_rows_provider at render
+        time, so this handler only invalidates — and makes sure the repaint
+        loop is up, since between two progress events (a subagent generating
+        can be silent for tens of seconds) nothing else would repaint the
+        group's clock and pulse while the prompt sits idle.
+        """
+        if self._controller is not None:
+            self._controller.invalidate()
+            self._ensure_live_ticker()
 
     def _maybe_update_task_panel(self, event: Event) -> None:
         """Live task panel: refresh from a task tool's roster as it completes."""
@@ -285,7 +288,7 @@ class TerminalAdapter:
             key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
             prompt_continuation=_prompt_continuation,
         )
-        static_renderer.print_user_message(text, label=label, trailing_blank=True)
+        static_renderer.print_user_message(text, label=label)
         return text
 
     async def wait_for_stop_signal(self) -> StopSignal:
@@ -326,7 +329,7 @@ class TerminalAdapter:
         if not choices:
             return None
         return await self._select_prompt(
-            "select run to load/resume",
+            messages.text("adapter.select.run.title"),
             choices,
             default_index=0,
             allow_approval_mode_cycle=False,
@@ -339,7 +342,7 @@ class TerminalAdapter:
         if not choices:
             return None
         selected = await self._select_prompt(
-            "select rollback point",
+            messages.text("adapter.select.checkpoint.title"),
             choices,
             default_index=0,
             allow_approval_mode_cycle=False,
@@ -354,11 +357,11 @@ class TerminalAdapter:
     async def select_rollback_scope(self) -> RollbackScope | None:
         get_display().hide()
         selected = await self._select_prompt(
-            "select rollback scope",
+            messages.text("adapter.select.rollback.title"),
             [
-                ("1", "conversation only · keep workspace files"),
-                ("2", "conversation + files · restore tracked file changes"),
-                ("3", "cancel"),
+                ("1", _rollback_scope_row("conversation")),
+                ("2", _rollback_scope_row("files")),
+                ("3", messages.text("adapter.select.rollback.cancel")),
             ],
             default_index=0,
             allow_approval_mode_cycle=False,
@@ -374,133 +377,7 @@ class TerminalAdapter:
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         # Auto-approval is handled upstream by ToolExecutor reading the shared
         # policy. If we got here, the current mode does not cover this call.
-        get_display().hide()
-
-        ctx = ToolRenderContext(
-            name=invocation.tool_name,
-            arguments=invocation.arguments,
-            display_arguments=self._display_arguments(invocation.arguments),
-            preview=invocation.preview,
-            execution_sandboxed=invocation.execution_sandboxed,
-        )
-        renderer = get_renderer(invocation.tool_name)
-        detail = renderer.render_approval_detail(ctx)
-        safety_line = _safety_review_line(invocation.safety_review)
-        if safety_line is not None:
-            detail = Group(detail, Text(), safety_line)
-
-        # Same separator density as the tool-line grammar; the decision record
-        # left in scrollback ("bash · … · accepted") is its sibling.
-        # No "approval" prefix — the menu below already says a decision is
-        # being asked for.
-        sep = f" {GLYPHS['label_sep']} "
-        title: RenderableType | None = renderer.render_approval_title(ctx)
-        if title is None:
-            head = Text()
-            head.append(display_tool_name(invocation.tool_name), style="approval.head")
-            suffix = renderer.approval_title_suffix(ctx)
-            if suffix:
-                head.append(sep, style="muted")
-                head.append(suffix, style="approval.head")
-            title = head
-
-        dangerous = _is_dangerous_safety_review(invocation.safety_review)
-        # Same head + left-rule grammar as tool blocks (tool blue, blank line
-        # after the head) — full-width horizontal rules and the accent orange
-        # broke the transcript's visual language. Shell commands drop the left
-        # rule entirely: the highlighted command reads better bare.
-        if renderer.approval_detail_ruled:
-            body: RenderableType = left_ruled(
-                detail,
-                rule_style="left_rule.danger" if dangerous else "left_rule.tool",
-            )
-            panel: RenderableType = Group(title, Text(), body)
-        else:
-            # Unruled details (shell commands) sit flush with the head: the
-            # tinted code strip provides the boundary, and a tool-blue top
-            # rule marks where the approval block begins.
-            top_rule = Rule(
-                style="left_rule.danger" if dangerous else "left_rule.tool",
-                characters=GLYPHS["section_rule"],
-            )
-            panel = Group(top_rule, title, Text(), detail)
-        title_bullet_style = renderer.approval_title_bullet_style(ctx)
-        if title_bullet_style is not None:
-            panel = OutputMargin(
-                panel,
-                OUTPUT_MARGIN_COLUMNS,
-                marker=GLYPHS["response_prefix"],
-                marker_style=title_bullet_style,
-            )
-        # The panel is transient interaction context: it lives in the dynamic
-        # region with the menu and is erased with it. Scrollback gets only the
-        # decision record. Fallback to the scrollback print when there is no
-        # dynamic region (non-tty) or the content is taller than the viewport
-        # (review needs terminal scrollback then).
-        header = _approval_panel_header(panel)
-        panel_in_scrollback = header is None
-        if panel_in_scrollback:
-            console = get_console()
-            console.print()
-            console.print(panel)
-            console.print()
-
-        # With the panel in the dynamic header the menu needs no title of its
-        # own; only the scrollback-panel fallback keeps one to anchor the menu.
-        menu_title = "select an action" if header is None else ""
-        feedback = ""
-        if _is_bash_approval_invocation(invocation):
-            choice = await self._request_bash_approval_choice(invocation, header=header, menu_title=menu_title)
-        elif invocation.tool_name == EXIT_PLAN_MODE_TOOL:
-            choice, feedback = await self._request_exit_plan_approval_choice(
-                invocation, header=header, menu_title=menu_title
-            )
-            if choice == "approve_auto_edits":
-                self._switch_approval_mode_to_auto_edits()
-                choice = "approve"
-        else:
-            choice = await self._select_prompt(
-                menu_title,
-                [
-                    ("approve", "approve · execute the tool"),
-                    ("cancel_to_human", "cancel · return to user"),
-                ],
-                default_index=1 if dangerous else 0,
-                approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
-                header=header,
-            )
-            choice = choice or "cancel_to_human"
-
-        _print_approval_decision(
-            invocation,
-            panel,
-            approved=choice == "approve",
-            revising=choice == "feedback",
-            panel_in_scrollback=panel_in_scrollback,
-        )
-
-        if choice == "approve":
-            suppress_next_write_result_detail(invocation.tool_name, invocation.arguments)
-            return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
-        if choice == "cancel_to_human":
-            self._turn_outcome = "canceled"
-            return ToolApprovalResult(
-                approved=False,
-                reason=BASH_APPROVAL_CANCEL_REASON,
-                continue_batch=False,
-                continue_graph=True,
-            )
-        if choice == "feedback":
-            # Collected inside the exit-plan menu loop (never empty here): an
-            # empty prompt returns to the menu instead of denying blind.
-            return ToolApprovalResult(
-                approved=False,
-                feedback=feedback,
-                continue_batch=False,
-                continue_graph=True,
-            )
-        self._turn_outcome = "canceled"
-        return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+        return await request_tool_approval(self, invocation)
 
     async def request_user_questions(self, invocation: ToolInvocation) -> AskUserQuestionResult:
         get_display().hide()
@@ -526,7 +403,7 @@ class TerminalAdapter:
         if sys.stdin.isatty():
             outcome = await self._run_question_wizard(specs)
         else:
-            outcome = await self._run_question_wizard_fallback(specs)
+            outcome = await run_question_wizard_fallback(specs, self.read_prompt)
         if outcome is None:
             return AskUserQuestionResult(answered=False, feedback="user question canceled", continue_graph=False)
 
@@ -539,164 +416,22 @@ class TerminalAdapter:
                 "mode": "multiple" if multiple else "single",
                 "selected": ids,
                 "custom": custom,
-                "text": _answer_text(spec["options"], ids, custom),
+                "text": answer_text(spec["options"], ids, custom),
             }
         return AskUserQuestionResult(answered=True, answers=answers, continue_graph=True)
 
     async def _run_question_wizard(self, specs: list[dict[str, object]]) -> list[tuple[list[str], str]] | None:
         """Drive every question in one live wizard; nothing reaches scrollback."""
-        view = [
-            {
-                "title": str(spec["question"].get("question") or "").strip(),
-                "why": str(spec["question"].get("why") or "").strip(),
-                "multiple": spec["multiple"],
-                "options": [(_option_id(option), _option_label(option)) for option in spec["options"]],
-            }
-            for spec in specs
-        ]
-        app = _build_question_wizard_app(view)
+        app = build_question_wizard_app(question_wizard_view(specs))
         async with self._modal():
             return await app.run_async()
-
-    async def _run_question_wizard_fallback(
-        self, specs: list[dict[str, object]]
-    ) -> list[tuple[list[str], str]] | None:
-        """Non-tty path: ask each question in order via line input."""
-        results: list[tuple[list[str], str]] = []
-        for index, spec in enumerate(specs, start=1):
-            options = spec["options"]
-            multiple = spec["multiple"]
-            title = str(spec["question"].get("question") or "").strip() or "answer question"
-            custom_index = len(options) + 1
-            labels = " ".join(f"[{n}]{_option_label(o)}" for n, o in enumerate(options, start=1))
-            prompt = f"{index}/{len(specs)} {title} {labels} [{custom_index}]输入你的看法"
-            while True:
-                try:
-                    raw = (await self.read_prompt(prompt)).strip()
-                except (EOFError, KeyboardInterrupt):
-                    return None
-                picked: list[str] = []
-                wants_custom = False
-                valid = bool(raw)
-                for token in raw.replace(",", " ").split():
-                    try:
-                        idx = int(token)
-                    except ValueError:
-                        valid = False
-                        break
-                    if idx == custom_index:
-                        wants_custom = True
-                    elif 1 <= idx <= len(options):
-                        picked.append(_option_id(options[idx - 1]))
-                    else:
-                        valid = False
-                        break
-                if not valid:
-                    continue
-                if not multiple and len(picked) > 1:
-                    picked = picked[:1]
-                custom = ""
-                if wants_custom:
-                    try:
-                        custom = (await self.read_prompt("your view ")).strip()
-                    except (EOFError, KeyboardInterrupt):
-                        custom = ""
-                if not multiple and custom:
-                    # Single-select is mutually exclusive: a custom answer wins,
-                    # so a preset option is never returned alongside it.
-                    picked = []
-                if not picked and not custom:
-                    continue
-                results.append((picked, custom))
-                break
-        return results
-
-    async def _request_bash_approval_choice(
-        self,
-        invocation: ToolInvocation,
-        *,
-        header: AnyFormattedText | None = None,
-        menu_title: str = "select an action",
-    ) -> str:
-        choices = [("approve", "accept · run once")]
-        if self.remember_bash_prefix_callback is not None:
-            try:
-                pattern = derive_bash_approval_pattern(invocation.arguments)
-                label = _format_bash_approval_prefix_label(pattern)
-                choices.append(("remember", f"remember · allow `{label} …` without asking"))
-            except ValueError:
-                pass
-        choices.append(("cancel_to_human", "cancel · return to user"))
-        # A dangerous safety-review verdict defaults the selection to cancel so
-        # a reflexive Enter never runs the flagged command.
-        default_index = len(choices) - 1 if _is_dangerous_safety_review(invocation.safety_review) else 0
-
-        while True:
-            choice = await self._select_prompt(
-                menu_title,
-                choices,
-                default_index=default_index,
-                approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
-                header=header,
-            )
-            if choice != "remember":
-                return choice or "cancel_to_human"
-            try:
-                saved = self.remember_bash_prefix_callback(invocation)
-                if inspect.isawaitable(saved):
-                    saved = await saved
-            except Exception as exc:
-                self.print_error(str(exc))
-                continue
-            self.print_info(f"remembered bash approval prefix: {_format_bash_approval_prefix_label(str(saved))}")
-            self.print_blank()
-            return "approve"
-
-    async def _request_exit_plan_approval_choice(
-        self,
-        invocation: ToolInvocation,
-        *,
-        header: AnyFormattedText | None = None,
-        menu_title: str = "select an action",
-    ) -> tuple[str, str]:
-        # Plan review is this tool's approval. "approve + auto-edits" closes
-        # the plan-approval/tool-approval gap: the user just reviewed the whole
-        # plan, so per-edit approvals during execution are usually noise.
-        # Feedback is collected inside the loop so an empty/canceled prompt
-        # returns to the menu instead of denying with nothing actionable.
-        while True:
-            choice = (
-                await self._select_prompt(
-                    menu_title,
-                    [
-                        ("approve", "approve · execute the plan"),
-                        ("approve_auto_edits", "approve + auto edits · switch approvals to auto edits"),
-                        ("feedback", "revise · give feedback (multi-line: Ctrl+J)"),
-                        ("cancel_to_human", "return to user · stay in plan mode"),
-                    ],
-                    default_index=0,
-                    header=header,
-                )
-                or "cancel_to_human"
-            )
-            if choice != "feedback":
-                return choice, ""
-            try:
-                feedback = (
-                    await self.read_prompt("feedback ", hint="Ctrl+J newline · Enter submit · empty to go back")
-                ).strip()
-            except (EOFError, KeyboardInterrupt):
-                feedback = ""
-            if feedback:
-                return "feedback", feedback
-            self.print_info("empty feedback — returning to the menu")
 
     def _switch_approval_mode_to_auto_edits(self) -> None:
         if self.session is not None:
             self.session.set_approval_mode(ApprovalMode.AUTO_EDITS)
         elif self.policy is not None:
             self.policy.approval_mode = ApprovalMode.AUTO_EDITS
-        self.print_info(f"approval mode: {self.approval_mode_label()}")
+        self.print_info(messages.text("adapter.approval_mode", mode=self.approval_mode_label()))
 
     # ── Screens ────────────────────────────────────────────────────────────
 
@@ -722,7 +457,7 @@ class TerminalAdapter:
         static_renderer.print_summary(view)
 
     def print_run_replay(self, view: ReplayView) -> None:
-        static_renderer.print_run_replay(view)
+        print_run_replay(view)
 
     def print_info(self, message: str) -> None:
         static_renderer.print_info(message)
@@ -750,7 +485,6 @@ class TerminalAdapter:
     def apply_status(self, status: SessionStatus) -> None:
         self._status.update(
             {
-                "mode": status.mode,
                 "model": status.model,
                 "reasoning": status.reasoning,
                 "mcp": status.mcp_enabled,
@@ -782,13 +516,13 @@ class TerminalAdapter:
     def _cycle_approval_mode_for_invocation(self, invocation: ToolInvocation) -> bool:
         self.cycle_approval_mode()
         if self.session is not None:
-            return self.session.runtime.policy.should_auto_approve(invocation)
+            return self.session.should_auto_approve(invocation)
         return bool(self.policy and self.policy.should_auto_approve(invocation))
 
     def _cycle_approval_mode_for_menu(self) -> bool:
         self.cycle_approval_mode()
         if self.session is not None:
-            return self.session.runtime.policy.auto_approve
+            return self.session.auto_approve
         return bool(self.policy and self.policy.auto_approve)
 
     def _plan_mode_active(self) -> bool:
@@ -798,6 +532,29 @@ class TerminalAdapter:
             except Exception:
                 return False
         return bool(self._status.get("plan_active"))
+
+    def _context_status(self) -> ContextStatusView:
+        """Context usage for the status row, read live from the session.
+
+        `apply_status` only fires at turn boundaries, so a snapshot would sit
+        frozen for the whole of a long turn — the numbers move at every node.
+        Same reasoning as `_plan_mode_active`: state that changes out-of-band
+        gets queried, not cached.
+
+        Safe on the render path because `_bottom_toolbar` runs synchronously on
+        the event loop and the projection behind `context_status()` never
+        awaits — it cannot observe a half-appended step list.
+        """
+        if self.session is not None:
+            try:
+                return self.session.context_status()
+            except Exception:
+                pass
+        return ContextStatusView(
+            context_tokens=coerce_nonnegative_int(self._status.get("context_tokens")),
+            compact_at_tokens=coerce_nonnegative_int(self._status.get("context_limit_tokens")),
+            context_overflow_tokens=coerce_nonnegative_int(self._status.get("context_overflow_tokens")),
+        )
 
     # ── internals ──────────────────────────────────────────────────────────
 
@@ -837,6 +594,9 @@ class TerminalAdapter:
             cycle_approval_mode=self.cycle_approval_mode,
             is_turn_active=lambda: self._turn_active,
             notify=self._notify_paste,
+            nav_chips=self._nav_chips,
+            panel_task_ids=self._panel_task_ids,
+            request_kill=self._request_kill,
         )
         get_display().set_redraw_hook(self._controller.invalidate)
         # raw=True: Rich already emits its own ANSI (force_terminal). With
@@ -847,6 +607,9 @@ class TerminalAdapter:
                 yield
             finally:
                 self._end_turn()
+                # _end_turn leaves the ticker alive for still-running subagents;
+                # the terminal is going away, so stop it unconditionally here.
+                self._stop_live_ticker()
                 await self._controller.stop()
                 get_display().set_redraw_hook(None)
                 self._controller = None
@@ -881,13 +644,56 @@ class TerminalAdapter:
         # AFTER the turn begins but before wait_for_stop_signal() starts is kept.
         if self._controller is not None:
             self._controller.stop_event.clear()
-        if self._turn_ticker is None or self._turn_ticker.done():
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                self._turn_ticker = None  # no loop (tests); spinner won't animate
-            else:
-                self._turn_ticker = loop.create_task(self._turn_tick())
+        self._ensure_live_ticker()
+
+    def _ensure_live_ticker(self) -> None:
+        """Start the live-region repaint loop unless it is already running."""
+        if self._turn_ticker is not None and not self._turn_ticker.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._turn_ticker = None  # no loop (tests); the region won't animate
+            return
+        self._turn_ticker = loop.create_task(self._turn_tick())
+
+    def _stop_live_ticker(self) -> None:
+        if self._turn_ticker is not None:
+            self._turn_ticker.cancel()
+            self._turn_ticker = None
+
+    def _wake_turn_imminent(self) -> bool:
+        """A background completion is already queued, so the REPL opens a wake
+        turn instead of idling.
+
+        The same predicate the REPL's wake race uses, so display and control
+        flow cannot disagree: false when wake is disabled (--no-auto-wake /
+        non-tty, where the session really does idle), and in plan mode it
+        counts subagents only (bash notices defer there). The sub-millisecond
+        window between this check and the race's own stays open by design —
+        closing it would mean not pausing at HumanNode at all.
+
+        Live-only on purpose: replay keeps the marker. The persisted stream
+        cannot tell "the wake replaced the pause" from "the session idled and
+        the completion landed later" — both are a `TURN_FINISHED` followed by
+        a `*_TASK_NOTIFIED`, and the second one is the common case (spawn,
+        idle, wake minutes later) whose marker is real. Deleting on that
+        adjacency loses real markers; showing one extra in the narrow
+        suppressed case is the cheaper side of an undecidable call.
+
+        Guarded like the two background queries `_end_turn` already makes: a
+        raising query must not abort the teardown below it, which would strand
+        the turn in the active state with the live region still spinning —
+        and, on the wake path, escape `_run_wake_turn`'s finally past its own
+        `except Exception` and take the REPL loop down with it. False degrades
+        to printing the marker, the behavior before this check existed.
+        """
+        if self.session is None:
+            return False
+        try:
+            return self.session.has_pending_background_wake()
+        except Exception:
+            return False
 
     def _end_turn(self) -> None:
         # Only a real graph execution gets a done marker; REPL commands
@@ -899,172 +705,213 @@ class TerminalAdapter:
             # 本地非 None 的 outcome 优先于事件 payload：审批菜单的 fallback
             # cancel（无 approval_canceled step outcome）只有 adapter 知道。
             outcome = self._turn_outcome or str(payload.get("outcome") or "ok")
-            duration_ms = payload.get("duration_ms")
-            if not isinstance(duration_ms, int) or duration_ms < 0:
-                # 无事件时（旧路径/异常兜底）退回本地 monotonic 计时。
-                duration_ms = int((time.monotonic() - self._turn_started) * 1000)
-            # Pinned task panel renders directly below in the live region: keep
-            # the marker hugging it (blank-less end) instead of pushing a blank
-            # between; the next turn still gets its leading gap via the mark.
-            print_turn_finished(
-                duration_ms,
-                outcome,
-                trailing_blank=not self._status.get("task_panel"),
-            )
+            # 成功路径上，唤醒已排队就整条不打：下一件事是继续（wake turn，
+            # 或用户已排队的那条消息——它在竞争里胜出，通知改并入那一轮），
+            # 不是等用户，标记会宣布一个不存在的停顿。失败/停止路径照打——
+            # 「后台还剩什么」与「这一轮怎么结束」是两件事，吞掉 ✕ 就等于
+            # 吞掉用户那次 Esc 的反馈。
+            if outcome != "ok" or not self._wake_turn_imminent():
+                duration_ms = payload.get("duration_ms")
+                if not isinstance(duration_ms, int) or duration_ms < 0:
+                    # 无事件时（旧路径/异常兜底）退回本地 monotonic 计时。
+                    duration_ms = int((time.monotonic() - self._turn_started) * 1000)
+                # Pinned task panel renders directly below in the live region: keep
+                # the marker hugging it (blank-less end) instead of pushing a blank
+                # between; the next turn still gets its leading gap via the mark.
+                # The SubAgent panel is blank-less too, but for the opposite reason:
+                # it wants a blank, and supplies its own (_exec_region) rather than
+                # committing one that a completion block would then double.
+                print_turn_finished(
+                    duration_ms,
+                    outcome,
+                    trailing_blank=not (self._status.get("task_panel") or self._chip_panel_rows()),
+                    background_explorations=len(self._running_subagent_rows()),
+                    background_commands=len(self._running_shell_rows()),
+                )
         self._turn_active = False
-        if self._turn_ticker is not None:
-            self._turn_ticker.cancel()
-            self._turn_ticker = None
+        # Background tasks outlive the turn and their chips tick, so the repaint
+        # loop only stops when nothing is left to animate; it exits on its own
+        # once the last one finishes.
+        if not self._has_background_tasks():
+            self._stop_live_ticker()
         if self._controller is not None:
             self._controller.invalidate()
 
     async def _turn_tick(self) -> None:
         try:
-            while self._turn_active:
+            while self._turn_active or self._has_background_tasks():
                 flushed_transcript = get_display().flush_deferred_markdown()
                 if self._controller is not None and not flushed_transcript:
                     self._controller.invalidate()
-                await asyncio.sleep(0.15)
+                await asyncio.sleep(self._tick_interval())
+            # The loop ends the moment the last background task finishes, and
+            # the frame still on screen is the one that counted it. Nothing else
+            # is guaranteed to repaint it away: bash exit notifications defer
+            # for the whole of plan mode, and --no-auto-wake turns the doorbell
+            # off entirely — either way the row would keep claiming a task that
+            # is over until the user happened to press a key.
+            if self._controller is not None:
+                self._controller.invalidate()
         except asyncio.CancelledError:
+            # Cancelled at teardown or by a new turn taking over; whoever
+            # cancelled owns the repaint from here.
             pass
 
+    def _tick_interval(self) -> float:
+        """How fast the live region has to be redrawn right now.
+
+        The fast rate exists for things that move between frames: the spinner,
+        the streaming tail, and an open background panel's pulse and clock. A
+        long-lived background task with every panel closed leaves only a static
+        chip count on screen, and its one pending change — the chip going away
+        when the task ends — is fine to notice a beat later. Without this an
+        idle prompt next to a dev server that has been up for hours would repaint
+        ~7 times a second forever, for a row that never changes.
+        """
+        if self._turn_active or self._panel_state().expanded_chip is not None:
+            return _LIVE_TICK_SECONDS
+        return _IDLE_CHIP_TICK_SECONDS
+
     def _exec_region(self):
-        """Live region rendered ABOVE the input box: tool tail + spinner + task panel.
+        """一帧 live region：装配视图结构体，渲染交给 `live/`。"""
+        return exec_region(self._live_region_view())
 
-        The volatile execution block (tool-output tail then spinner) floats at
-        the top; the pinned task panel (when there are tasks) sits at the bottom
-        hugging the input box across the whole session. The spinner/tail rows
-        exist only while a turn is executing; the done marker is printed to
-        scrollback by _end_turn().
+    def _live_region_view(self) -> LiveRegionView:
+        """这一帧要画什么。
+
+        provider 与面板导航状态在这里各取一次样：芯片与它的面板本来就各自取样、
+        允许相差一帧（见 `_background_chips`），一帧内统一成一次读取只会更自洽。
         """
-        rows: list[list[tuple[str, str]]] = []
-        if self._turn_active:
-            status = get_display().status_line()
-            label = status.label if status is not None else "working"
-            kind = status.kind if status is not None else None
-            elapsed = time.monotonic() - self._turn_started
-            tail = get_display().tool_tail()
-            if tail is not None:
-                rows.extend(_tool_tail_rows(tail, elapsed))
-                rows.append([])  # blank line between the tool output and the spinner row
-            read_batch = get_display().read_batch_view()
-            if read_batch is not None:
-                rows.extend(_read_batch_rows(read_batch, elapsed))
-                rows.append([])  # blank line between the read overlay and the spinner row
-            web_activity = get_display().web_activity_view()
-            if web_activity is not None:
-                rows.extend(_web_activity_rows(web_activity, elapsed))
-                rows.append([])  # blank line between the web overlay and the spinner row
-            rows.append(_execution_row(label, elapsed))
-            # The live region is "the next renderer" in the lazy-gap protocol:
-            # it supplies its own leading blank exactly when scrollback ends
-            # blank-less (tool line / text / user echo). thinking/streaming keep
-            # an unconditional blank — their transcript state can lag a beat
-            # behind the deferred markdown flush — but ONLY when the spinner is
-            # the top live row. With an overlay (tool tail / read batch / web)
-            # above it, the overlay is what abuts the transcript and commits via
-            # the lazy-gap protocol, so its leading gap follows owes() alone;
-            # forcing a blank there stacks a second one on the real blank a
-            # streaming hide() already left in scrollback.
-            has_overlay = tail is not None or read_batch is not None or web_activity is not None
-            force_spinner_blank = not has_overlay and kind in ("thinking", "streaming")
-            if force_spinner_blank or get_display().owes_transcript_gap():
-                rows.insert(0, [])
-        task_rows = self._task_panel_rows()
-        if task_rows:
-            rows.extend(task_rows)
-        if not rows:
-            return []
-        fragments: list[tuple[str, str]] = []
-        for index, row in enumerate(rows):
-            if index:
-                fragments.append(("", "\n"))
-            fragments.extend(row)
-        return fragments
+        return LiveRegionView(
+            turn_active=self._turn_active,
+            turn_elapsed=time.monotonic() - self._turn_started,
+            panel=self._panel_state(),
+            shell_rows=self._running_shell_rows(),
+            subagent_rows=self._running_subagent_rows(),
+            task_panel=tuple(self._status.get("task_panel") or ()),
+        )
 
-    def _task_panel_rows(self) -> list[list[tuple[str, str]]]:
-        """Pinned task list rendered above the input; empty when there are none.
+    def _running_subagent_rows(self) -> tuple[SubagentPanelRow, ...]:
+        provider = self.subagent_rows_provider
+        if provider is None:
+            return ()
+        try:
+            return tuple(row for row in provider() if row.status == "running")
+        except Exception:
+            return ()
 
-        Carries the same left margin as committed transcript blocks so the panel
-        aligns with the rest of the output instead of hugging the left edge.
+    def _running_shell_rows(self) -> tuple[ShellTaskRow, ...]:
+        provider = self.shell_rows_provider
+        if provider is None:
+            return ()
+        try:
+            return tuple(provider())
+        except Exception:
+            return ()
+
+    # ── background-task chips ──────────────────────────────────────────────
+
+    def _background_chips(self) -> list[tuple[str, int]]:
+        """`(key, running count)` per non-empty background group, in row order.
+
+        Counts are running-only, so a chip stops claiming work the moment it
+        ends. The chip and its panel read the same provider but take their own
+        snapshot of it, so a task exiting between the two reads can leave them
+        off by one for a frame; the next repaint settles it, which is cheaper
+        than caching a frame's worth of registry state to make a transient
+        count agree with itself.
         """
-        panel = self._status.get("task_panel") or ()
-        if not panel:
-            return []
-        margin = " " * OUTPUT_MARGIN_COLUMNS
-        # Preserve the task list's natural order. Only when the roster overflows
-        # the row cap do completed tasks get folded away — dropping the
-        # earliest-completed ones first so the remaining tasks keep their
-        # relative order and unfinished work stays visible.
-        max_rows = _TASK_PANEL_MAX_ROWS
-        if len(panel) <= max_rows:
-            visible = list(panel)
+        groups = [("shell", len(self._running_shell_rows())), ("subagent", len(self._running_subagent_rows()))]
+        return [group for group in groups if group[1] > 0]
+
+    def _nav_chips(self) -> tuple[str, ...]:
+        return tuple(key for key, _count in self._background_chips())
+
+    def _panel_state(self) -> PanelNavState:
+        if self._controller is None:
+            return PanelNavState(focused_chip=None, expanded_chip=None, selected_index=0, kill_confirm_task_id=None)
+        return self._controller.panel_state()
+
+    def _panel_task_ids(self, key: str) -> tuple[str, ...]:
+        """Ordered task ids of one group, from the same snapshot the panel
+        renders — the controller's row selection and the rendered rows must
+        never disagree about which task is which."""
+        if key == "shell":
+            return tuple(row.task_id for row in self._running_shell_rows())
+        if key == "subagent":
+            return tuple(row.task_id for row in self._running_subagent_rows())
+        return ()
+
+    def _request_kill(self, key: str, task_id: str) -> None:
+        """Fire-and-forget kill of a panel row (the confirmed second `x`).
+
+        The key handler must not block on the kill (a subagent settle can
+        take seconds), so the outcome comes back as a transcript echo; the
+        row itself disappears on the frame after the registry drops it.
+        """
+        if self.session is None:
+            return
+        task = asyncio.create_task(self._invoke_kill(key, task_id))
+        self._kill_tasks.add(task)
+        task.add_done_callback(self._kill_tasks.discard)
+
+    async def _invoke_kill(self, key: str, task_id: str) -> None:
+        session = self.session
+        if session is None:
+            return
+        try:
+            result = await session.kill_background_task(key, task_id)
+        except Exception as exc:
+            self.print_error(messages.text("adapter.kill_failed", error=exc))
+            return
+        finally:
+            if self._controller is not None:
+                self._controller.invalidate()
+        if result.status == "ok":
+            # Silent only when the session promises a `Killed by user` bubble
+            # (BACKGROUND_TASK_KILLED) will reach the transcript soon —
+            # echoing then would only say it twice. Without that promise the
+            # keypress would otherwise vanish without a trace.
+            if result.notice_expected:
+                return
+            self.print_info(result.message)
+        elif result.status == "noop":
+            # No notice is stashed (the task had already exited, or was
+            # already killed), so no bubble will ever come — this echo is the
+            # only answer the keypress gets.
+            self.print_info(result.message)
         else:
-            drop = len(panel) - max_rows
-            visible = []
-            for row in panel:
-                if drop > 0 and row.status == "completed":
-                    drop -= 1
-                    continue
-                visible.append(row)
-            visible = visible[:max_rows]
-        rows: list[list[tuple[str, str]]] = []
-        for row in visible:
-            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "[ ]"))
-            if row.status == "in_progress":
-                subject_style = "class:toolbar.value"
-            elif row.status == "completed":
-                subject_style = "class:toolbar.status strike"
-            else:
-                subject_style = "class:toolbar.status"
-            rows.append(
-                [
-                    ("", margin + _TASK_PANEL_INDENT),
-                    (style, f"{glyph} "),
-                    (subject_style, row.subject),
-                ]
-            )
-        remaining = len(panel) - len(visible)
-        if remaining > 0:
-            rows.append([("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", f"+{remaining} more")])
-        return rows
+            self.print_error(result.message)
+
+    def _has_background_tasks(self) -> bool:
+        """Anything running in the background — the repaint loop's liveness test.
+
+        Not "is a panel showing": the chips tick across turns whether or not
+        anything is expanded, and they have to stop counting a task the moment
+        it finishes.
+        """
+        return bool(self._background_chips())
+
+    def _chip_panel_rows(self) -> list[list[tuple[str, str]]]:
+        """展开的那一个后台分组的行；`_end_turn` 靠它判 turn 标记后要不要留空行。"""
+        return chip_panel_rows(self._live_region_view())
 
     def _bottom_toolbar(self):
-        approval = self.approval_mode_label()
-        mode_style = _APPROVAL_MODE_STYLE.get(approval, "class:toolbar.mode.manual")
-        sep = ("class:toolbar.sep", " · ")
-        toolbar: list[tuple[str, str]] = [
-            # 2-col left inset so the row aligns under the banner and never
-            # touches the terminal edge (the right keeps its own gap below).
-            ("", "  "),
-            # Mode leads, color-coded by autonomy; the model trails in a dim
-            # gray so the mode — the thing the user toggles — carries the eye.
-            (mode_style, approval),
-            ("", "   "),
-            ("class:toolbar.model", str(self._status.get("model", ""))),
-            sep,
-            ("class:toolbar.model", str(self._status.get("reasoning", "default"))),
-        ]
-        # Live query (like approval_mode_label): plan mode persists across
-        # turns, so the chip must track the session, not the last apply_status.
-        if self._plan_mode_active():
-            toolbar += [sep, ("class:toolbar.value", "plan")]
-        context = _context_status_fragments(
-            self._status.get("context_tokens"),
-            self._status.get("context_limit_tokens"),
-            self._status.get("context_overflow_tokens"),
-        )
-        if context:
-            width = shutil.get_terminal_size((80, 24)).columns
-            used = sum(len(fragment) for _style, fragment in toolbar) + sum(
-                len(fragment) for _style, fragment in context
+        """常驻状态栏：装配视图结构体，渲染交给 `live/`。"""
+        return status_row(
+            StatusRowView(
+                approval=self.approval_mode_label(),
+                model=str(self._status.get("model", "")),
+                reasoning=str(self._status.get("reasoning", "default")),
+                # Live query (like approval_mode_label): plan mode persists
+                # across turns, so the chip must track the session, not the
+                # last apply_status.
+                plan_active=self._plan_mode_active(),
+                panel=self._panel_state(),
+                context=self._context_status(),
+                chips=tuple(self._background_chips()),
             )
-            target_width = max(0, width - _CONTEXT_STATUS_RIGHT_PADDING)
-            toolbar += [
-                ("", " " * max(2, target_width - used)),
-                *context,
-            ]
-        return toolbar
+        )
 
     def _read_prompt_keys(self, *, allow_rollback_shortcut: bool = False) -> KeyBindings:
         kb = KeyBindings()
@@ -1101,7 +948,7 @@ class TerminalAdapter:
         approval_mode_callback=None,
         erase_when_done: bool = True,
         show_hint: bool = True,
-        cancel_hint: str = "cancel",
+        cancel_hint: str | None = None,
         leading_blank: bool = False,
         header: AnyFormattedText | None = None,
         page_size: int | None = None,
@@ -1112,7 +959,7 @@ class TerminalAdapter:
         if not sys.stdin.isatty():
             return await self._select_fallback(title, choices)
 
-        app = _build_select_app(
+        app = build_select_app(
             title,
             choices,
             default_index,
@@ -1149,418 +996,19 @@ class TerminalAdapter:
                 return shortcuts[answer]
 
 
-def _spinner_frame(elapsed: float) -> str:
-    return _SPINNER_FRAMES[int(elapsed / _SPINNER_PERIOD) % len(_SPINNER_FRAMES)]
-
-
-def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
-    frame = _spinner_frame(elapsed)
-    sep = f"  {GLYPHS['label_sep']}  "
-    # Capitalize the leading word (working → Working) without touching the rest.
-    label = label[:1].upper() + label[1:]
-    text = f"{label}{sep}{format_elapsed(elapsed)}{sep}Esc stop"
-    # The turning glyph stays a dim anchor; a soft light sweeps the text beside
-    # it, the same shimmer the read-only batch tally uses.
-    return [
-        ("class:toolbar.spinner.dim", f"{frame} "),
-        *_shimmer_fragments(text, elapsed),
-    ]
-
-
-# Read-batch tally shimmer: a soft light drifts left→right across the tally line
-# to signal "reads in progress". Brightness is a continuous RGB interpolation
-# between a dim base and a light peak, with a wide raised-cosine falloff — a
-# gentle glow, not a hard bright point. The whole line stays readable at base.
-_SHIMMER_SPEED = 9.0  # band travel, characters per second (float center = sub-char drift)
-_SHIMMER_WIDTH = 8.0  # glow half-width in chars; larger = softer, wider falloff
-_SHIMMER_TAIL = 14  # dwell past the right edge before the glow loops back
-_SHIMMER_BASE_RGB = (0x78, 0x73, 0x6A)  # dim readable base
-_SHIMMER_PEAK_RGB = (0xEA, 0xE4, 0xD6)  # soft warm light at the glow center
-
-
-def _shimmer_fragments(text: str, elapsed: float) -> list[tuple[str, str]]:
-    if not text:
-        return []
-    center = (elapsed * _SHIMMER_SPEED) % (len(text) + _SHIMMER_TAIL)
-    frags: list[tuple[str, str]] = []
-    for index, char in enumerate(text):
-        distance = abs(index - center)
-        # Raised-cosine bell: 1 at the center, easing smoothly to 0 at ±width.
-        intensity = 0.5 * (1.0 + math.cos(math.pi * distance / _SHIMMER_WIDTH)) if distance < _SHIMMER_WIDTH else 0.0
-        r, g, b = (
-            round(base + intensity * (peak - base))
-            for base, peak in zip(_SHIMMER_BASE_RGB, _SHIMMER_PEAK_RGB, strict=True)
-        )
-        frags.append((f"fg:#{r:02x}{g:02x}{b:02x}", char))
-    return frags
-
-
-# Live command bullet: a ● that pulses (fades dim↔bright) while a command runs,
-# signaling "in progress" before the transcript commits a green/red bullet on
-# completion. A sine over time gives a smooth breathing glow in the tool hue.
-# The crest is the theme's tool color and the trough a dimmed copy of it, so the
-# pulse tracks PALETTE["tool"] instead of drifting from a hardcoded literal.
-_PULSE_PERIOD = 1.1  # seconds per full dim→bright→dim breath
-_PULSE_DIM = 0.45  # trough brightness as a fraction of the crest
-_PULSE_PEAK_RGB = tuple(Color.parse(PALETTE["tool"]).get_truecolor())  # crest = tool hue
-_PULSE_BASE_RGB = tuple(round(channel * _PULSE_DIM) for channel in _PULSE_PEAK_RGB)  # dimmed trough
-
-
-def _pulse_bullet_fragment(elapsed: float) -> tuple[str, str]:
-    intensity = 0.5 * (1.0 - math.cos(2.0 * math.pi * elapsed / _PULSE_PERIOD))
-    r, g, b = (
-        round(base + intensity * (peak - base))
-        for base, peak in zip(_PULSE_BASE_RGB, _PULSE_PEAK_RGB, strict=True)
-    )
-    return (f"fg:#{r:02x}{g:02x}{b:02x}", GLYPHS["response_prefix"])
-
-
-def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str, str]]]:
-    # Live overlay for an in-flight read-only batch, sitting above the spinner.
-    # Up to four rows: the running "2b" tally (Read 6 files · Search 3 patterns ·
-    # Git 2 commands) with a light sweeping across it, the latest ≤2 ops in
-    # detail under a ⎿ branch, then a "+N more" footer for older ops already
-    # folded into the tally. All carry the transcript margin so they align with
-    # committed blocks. Ephemeral — replaced by a one-line 2b when the batch
-    # commits.
-    #
-    # The tally row leads with a pulsing ● (same gutter as the web/bash live
-    # tail): ● + space = OUTPUT_MARGIN_COLUMNS, so the tally text still lines up
-    # with the ⎿-branched op rows below. The committed 2b keeps the plain margin
-    # (no bullet) — the pulse signals "reads in flight", quiet history doesn't.
-    margin = " " * OUTPUT_MARGIN_COLUMNS
-    sep = f"  {GLYPHS['label_sep']}  "
-    branch = GLYPHS["sub_item"]
-    tally = sep.join(
-        f"{read_only_tally_verb(label, past=False)} {count}{read_only_tally_noun(label, count)}"
-        for label, count in view.summary
-    )
-    head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
-    rows: list[list[tuple[str, str]]] = [[*head_gutter, *_shimmer_fragments(tally, elapsed)]]
-    for op in view.recent:
-        rows.append([("", margin), ("class:toolbar.status", f"{branch} {op}")])
-    if view.overflow > 0:
-        # Align under the ⎿-branched op text (branch glyph + space = 2 cells).
-        rows.append([("", margin), ("class:toolbar.status", f"  +{view.overflow} more")])
-    return rows
-
-
-def _web_activity_rows(view: WebActivityView, elapsed: float) -> list[list[tuple[str, str]]]:
-    # Live overlay for an in-flight web_search/web_fetch: a pulsing ● (like the
-    # bash live tail) plus the activity line drawn with the same left→right
-    # shimmer as the read-only tally, signaling the network call is running. The
-    # transcript later commits a solid green/red ● in the same gutter. Ephemeral.
-    head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
-    return [[*head_gutter, *_shimmer_fragments(view.label, elapsed)]]
-
-
-def _clamped_command_lines(command: str) -> list[str]:
-    # Render the running command through the SAME _ClampedCommand primitive the
-    # committed transcript uses, at the SAME available width and via the SAME
-    # console — so the live command wraps and truncates to ≤2 lines identically,
-    # even on a narrow terminal or with wide characters. Extracting the rendered
-    # text guarantees the live→committed handoff is byte-for-byte, no reflow.
-    console = get_console()
-    inner = max(1, console.width - _COMMITTED_COMMAND_INSET)
-    options = console.options.update(width=inner, max_width=inner)
-    lines = console.render_lines(_ClampedCommand(command), options, pad=False)
-    return ["".join(segment.text for segment in line).rstrip() for line in lines]
-
-
-def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]]]:
-    # Mirror the committed merged-result grammar so the live→committed handoff
-    # never reflows: a pulsing ● + tool name in the head, the running command on
-    # its own line (col 4, width-matched to the transcript), then output hung
-    # under a ⎿ at the SAME column (col 4). The transcript later replaces the
-    # pulse ● with a solid green/red bullet in place. stdout and stderr render
-    # identically — no "[stderr]" marker, no distinct color.
-    sep = f" {GLYPHS['label_sep']} "
-    branch = GLYPHS["sub_item"]
-    name = display_tool_name(tail.name)
-    head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
-
-    rows: list[list[tuple[str, str]]] = []
-    if tail.command:
-        # Head is just the tool name; the command lives on its own line(s) so the
-        # ⎿ below hangs under the command like the committed block.
-        rows.append([*head_gutter, ("class:toolbar.tool.line", name)])
-        for command_line in _clamped_command_lines(tail.command):
-            rows.append([("", "    "), ("class:toolbar.tool.line", command_line)])
-    else:
-        # No command (non-merged streaming tool): keep the legacy `<tool> · output`
-        # head; the ⎿ output still hangs at col 4 to match the committed layout.
-        rows.append([*head_gutter, ("class:toolbar.tool.line", f"{name}{sep}output")])
-
-    for index, (_stream, line) in enumerate(tail.lines):
-        # First output line carries the ⎿ connector at col 4; continuation lines
-        # align two more cells in (col 6).
-        if index == 0:
-            rows.append([("", "    "), ("class:toolbar.tool.line", f"{branch} {line}")])
-        else:
-            rows.append([("", "      "), ("class:toolbar.tool.line", line)])
-    return rows
-
-
-def _option_id(option: dict[str, object]) -> str:
-    return str(option.get("id") or "").strip()
-
-
-def _option_label(option: dict[str, object]) -> str:
-    label = str(option.get("label") or "").strip()
-    description = str(option.get("description") or "").strip()
-    if description:
-        return f"{label} · {description}"
-    return label
-
-
-def _answer_text(options: list[dict[str, object]], selected_ids: list[str], custom: str) -> str:
-    labels = {str(option.get("id") or "").strip(): str(option.get("label") or "").strip() for option in options}
-    parts = [labels.get(option_id, option_id) for option_id in selected_ids if option_id]
-    if custom:
-        parts.append(f"自定义：{custom}")
-    return "；".join(part for part in parts if part)
-
-
-def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
-    if invocation.tool_name not in {"bash", "shell"}:
-        return False
-    command = invocation.arguments.get("command")
-    return isinstance(command, str) and bool(command.strip())
-
-
-# Rows the select menu needs below the panel (title, choices, hint, blanks)
-# plus a cushion — a header taller than this leaves the viewport and must fall
-# back to a scrollback print so it can be reviewed by scrolling.
-_APPROVAL_MENU_OVERHEAD_ROWS = 12
-
-# Tools whose post-approval ok line suppresses the change detail because "the
-# approval panel already showed it". With a transient panel that trace would
-# vanish, so the reviewed panel is committed to scrollback on accept instead.
-_APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file", EXIT_PLAN_MODE_TOOL})
-
-
-def _approval_panel_header(panel: RenderableType) -> AnyFormattedText | None:
-    """Render the approval panel for the dynamic select region.
-
-    Returns None when there is no dynamic region (non-tty) or the panel does
-    not fit the viewport together with the menu — callers print it to
-    scrollback then.
-    """
-    if not sys.stdin.isatty():
-        return None
-    console = get_console()
-    with console.capture() as capture:
-        console.print(panel)
-    ansi = capture.get()
-    if ansi.count("\n") > console.size.height - _APPROVAL_MENU_OVERHEAD_ROWS:
-        return None
-    return ANSI(ansi.rstrip("\n"))
-
-
-def _print_approval_decision(
-    invocation: ToolInvocation,
-    panel: RenderableType,
-    *,
-    approved: bool,
-    panel_in_scrollback: bool,
-    revising: bool = False,
-) -> None:
-    """Commit the durable trace of the approval to scrollback.
-
-    The interaction itself (panel + menu) is transient; what the transcript
-    keeps is the call block — held since TOOL_CALL_STARTED — with the decision
-    on its head line, and for write tools accepted off a transient panel, the
-    reviewed change detail, since the post-approval result line only reports
-    ok.
-
-    `revising` (exit_plan_mode feedback) is not a real cancel: the agent will
-    rewrite the plan and resubmit, so the held call block is dropped with no
-    `… · canceled` trace between the two attempts.
-    """
-    sep = f" {GLYPHS['label_sep']} "
-    if not approved:
-        # The TOOL_DENIED event that follows would only repeat this record.
-        suppress_next_denied_trace(invocation.tool_name, invocation.arguments)
-    if revising:
-        discard_deferred_tool_call()
-        return
-    # A plain approval is silent (the call block is the record; a write's diff
-    # commits below). Only a denial ("canceled") or a safety verdict the human
-    # overrode is loud enough to note.
-    note = Text()
-    if not approved:
-        note.append("canceled", style="warning")
-    review = invocation.safety_review
-    verdict: tuple[str, str] | None = None
-    if review is not None:
-        if review.unavailable:
-            verdict = ("safety review unavailable", "muted")
-        elif review.verdict == SafetyVerdict.DANGEROUS:
-            verdict = ("dangerous", "danger")
-        elif review.verdict == SafetyVerdict.UNCERTAIN:
-            verdict = ("uncertain", "warning")
-    if verdict is not None:
-        if note.plain:
-            note.append(sep, style="muted")
-        note.append(verdict[0], style=verdict[1])
-    if approved and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS and hold_deferred_call_note(note):
-        # Fast write tools: keep the block held so the completion handler prints
-        # one merged line (bare call head, no "accepted" ceremony) instead of
-        # two near-identical neighbors. The reviewed detail commits now.
-        if not panel_in_scrollback:
-            _print_tool_renderable(panel)
-        return
-    if approved and hold_execution_call(note):
-        # Merged-execution tools (bash/shell): the approval panel is already
-        # the reviewed record; the command stays in the live toolbar while it
-        # runs and the completion prints one merged block with the decision
-        # note folded into its head.
-        return
-    renderer = get_renderer(invocation.tool_name)
-    # suppress_call tools (web_search/web_fetch) never print a generic
-    # "approval · <tool>" line: a plain approval is SILENT (the result block
-    # below is the whole record), and a cancel commits the tool's OWN head
-    # (WebSearch · "query") led by a red ● — the same block shape as a result,
-    # not an approval-flavored line. Only a surfaced safety verdict falls back
-    # to the standalone line. Other tools keep their degenerate-fallback record.
-    if renderer.suppress_call and verdict is None:
-        if not approved:
-            # The tool's own head (WebSearch · "query"), led by a red ● and
-            # tagged "canceled" — the query rides the approval title suffix, so
-            # no misleading result count (nothing ran).
-            ctx = ToolRenderContext(name=invocation.tool_name, arguments=invocation.arguments)
-            head = Text()
-            head.append(display_tool_name(invocation.tool_name), style="label.tool")
-            suffix = renderer.approval_title_suffix(ctx)
-            if suffix:
-                head.append(sep, style="muted")
-                head.append(suffix, style="label.tool")
-            head.append(sep, style="muted")
-            head.append("canceled", style="warning")
-            _print_tool_renderable(head, bullet_style="danger")
-        return
-    silent_approve = approved and not note.plain and renderer.suppress_call
-    # A canceled deferred flush leads with a red ● (the "canceled" note rides
-    # the head), matching the cancel bullet on the suppress_call and standalone
-    # records below.
-    flush_bullet = "danger" if not approved else None
-    if not flush_deferred_tool_call(note, bullet_style=flush_bullet) and not silent_approve:
-        # Standalone decision record (approval requested outside the event flow):
-        # a cancel is a compact record led by a red ● (the bullet says
-        # "canceled", so the word is dropped); a safety verdict rides the line.
-        line = Text()
-        line.append("approval", style="label.tool")
-        line.append(sep, style="muted")
-        line.append(display_tool_name(invocation.tool_name), style="label.tool")
-        bullet_style: str | None = None
-        if not approved:
-            bullet_style = "danger"
-            if verdict is not None:
-                line.append(sep, style="muted")
-                line.append(verdict[0], style=verdict[1])
-        elif note.plain:
-            line.append(sep, style="muted")
-            line.append_text(note)
-        _print_tool_renderable(line, bullet_style=bullet_style)
-    if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
-        _print_tool_renderable(panel)
-
-
-def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:
-    return review is not None and review.verdict == SafetyVerdict.DANGEROUS
-
-
-def _safety_review_line(review: SafetyReviewResult | None) -> Text | None:
-    if review is None:
-        return None
-    line = Text()
-    if review.unavailable:
-        line.append("safety review unavailable", style="muted")
-        if review.unavailable_reason:
-            line.append(f" — {review.unavailable_reason}", style="muted")
-        return line
-    truncated_suffix = " · truncated command" if review.truncated else ""
-    if review.verdict == SafetyVerdict.DANGEROUS:
-        style = "danger"
-        line.append(f"safety review · DANGEROUS{truncated_suffix}", style=style)
-    elif review.verdict == SafetyVerdict.UNCERTAIN:
-        style = "warning"
-        line.append(f"safety review · uncertain{truncated_suffix}", style=style)
-    else:
-        return None
-    if review.reason:
-        line.append(f" — {review.reason}", style=style)
-    if review.categories:
-        line.append("\n")
-        line.append(f"categories · {', '.join(review.categories)}", style=style)
-    if review.evidence:
-        line.append("\n")
-        line.append("evidence · ", style=style)
-        line.append(review.evidence, style="muted")
-    return line
-
-
-def _format_bash_approval_prefix_label(pattern: str) -> str:
-    pattern = " ".join(pattern.strip().split())
-    if pattern.endswith(" *"):
-        return pattern[:-2].strip()
-    return pattern
+def _rollback_scope_row(name: str) -> str:
+    """回滚范围选单的一行：`<label> · <hint>`（两半各带各的样式，各是一条）。"""
+    label = messages.text(f"adapter.select.rollback.{name}.label")
+    hint = messages.text(f"adapter.select.rollback.{name}.hint")
+    return f"{label}{LABEL_SEP}{hint}"
 
 
 def _run_selection_label(run: RunRow) -> str:
-    summary = f" · {run.summary[:70]}" if run.summary else ""
-    return f"{run.run_id[:8]} · {run.status} · {_format_time(run.updated_at)}{summary}"
+    summary = f"{LABEL_SEP}{run.summary[:70]}" if run.summary else ""
+    return f"{run.run_id[:8]}{LABEL_SEP}{run.status}{LABEL_SEP}{_format_time(run.updated_at)}{summary}"
 
 
 def _format_time(ts: float) -> str:
     if ts <= 0:
         return "-"
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
-
-
-def _context_status_fragments(
-    context_tokens: object,
-    context_limit_tokens: object,
-    overflow_tokens: object = 0,
-) -> list[tuple[str, str]]:
-    used = _coerce_nonnegative_int(context_tokens)
-    limit = _coerce_nonnegative_int(context_limit_tokens)
-    overflow = _coerce_nonnegative_int(overflow_tokens)
-    if limit <= 0:
-        return []
-    ratio = used / limit
-    segments = 8
-    filled = max(1, min(segments, int(ratio * segments + 0.999))) if used else 0
-    level = _context_status_level(ratio, overflow)
-    pct = min(999, round(ratio * 100))
-    fragments = [("class:toolbar.key", "ctx ")]
-    # At 0% draw no bar — the row of empty ▱ reads as an unfinished placeholder.
-    if filled > 0:
-        fragments += [
-            (f"class:toolbar.ctx.{level}", "▰" * filled),
-            ("class:toolbar.ctx.empty", "▱" * (segments - filled)),
-            ("class:toolbar.value", f" {pct}%"),
-        ]
-    else:
-        fragments.append(("class:toolbar.value", f"{pct}%"))
-    if overflow > 0 or ratio >= 1:
-        fragments.append(("class:toolbar.ctx.danger", "!"))
-    return fragments
-
-
-def _context_status_level(ratio: float, overflow_tokens: int) -> str:
-    if overflow_tokens > 0 or ratio >= 1:
-        return "danger"
-    if ratio >= 0.8:
-        return "high"
-    if ratio >= 0.5:
-        return "mid"
-    return "low"
-
-
-def _coerce_nonnegative_int(value: object) -> int:
-    try:
-        number = int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return 0
-    return max(0, number)

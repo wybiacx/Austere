@@ -33,22 +33,15 @@ in memory; hide() force-flushes both.
 
 from __future__ import annotations
 
-import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from rich.text import Text
-
-from austere.tui.console import (
-    OUTPUT_MARGIN_COLUMNS,
-    OutputMargin,
-    get_console,
-    without_output_margin,
-)
-from austere.tui.layout import display_tool_name
-from austere.tui.markdown import CompactMarkdown
-from austere.tui.markdown_stream import (
+from austere.tui import messages
+from austere.tui.console import get_console
+from austere.tui.layout import LABEL_SEP, display_tool_name, rotate_word
+from austere.tui.markdown import (
+    CompactMarkdown,
     is_structural_block,
     split_committable_markdown,
     split_markdown_blocks,
@@ -59,15 +52,21 @@ _STREAM_STATUS_ROTATE_SECONDS = 10.0
 _STREAM_TRANSCRIPT_FLUSH_INTERVAL = 0.30
 _TOOL_OUTPUT_REDRAW_INTERVAL = 0.05
 _TOOL_TAIL_LINES = 8
-_STREAM_STATUS_WORDS = (
-    "scribbling",
-    "drafting",
-    "composing",
-    "weaving",
-    "shaping",
-    "spooling",
-    "unfolding",
+_STREAM_STATUS_WORD_KEYS = (
+    "display.status.word.scribbling",
+    "display.status.word.drafting",
+    "display.status.word.composing",
+    "display.status.word.weaving",
+    "display.status.word.shaping",
+    "display.status.word.spooling",
+    "display.status.word.unfolding",
 )
+
+
+def _stream_status_words() -> tuple[str, ...]:
+    """本次渲染时解析出的流式状态词表（D8 裁决保留轮换）。不做模块级常量：
+    那会把 locale 固化在 import 期，D12 的来源接线一落地就失效。"""
+    return tuple(messages.text(key) for key in _STREAM_STATUS_WORD_KEYS)
 
 
 @dataclass(frozen=True)
@@ -84,10 +83,21 @@ class ToolTail:
     """The rolling tail of a streaming tool's output, shown in the toolbar."""
 
     name: str
-    lines: tuple[tuple[str, str], ...]  # (stream, line)
+    # Plain lines: stdout and stderr render identically (D1 — no marker, no
+    # distinct colour), so the stream a line came from stops mattering once it
+    # IS a line. The stream tag survives only inside the events-side window,
+    # where it decides whether a partial chunk continues the pending line.
+    lines: tuple[str, ...]
     # The running command (merged-execution tools): shown in the tail head so
     # the transcript-side call block can wait for the merged completion.
     command: str = ""
+    # Head-line suffix owned by the renderer (bash: the model's explanation).
+    # The committed block's head already carries it, so without this the live
+    # head would be the only place that cannot say WHY the tool is running.
+    head_suffix: str = ""
+    # Tool calls counted so far in this tool's own output (the exploration
+    # subagent's `→ …` trail); 0 for every tool that has no countable stream.
+    tool_calls: int = 0
 
 
 @dataclass(frozen=True)
@@ -126,8 +136,10 @@ class DisplayManager:
         self._streaming_started: float | None = None
         self._tool_output_started: float | None = None
         self._tool_output_name: str = "tool"
-        self._tool_output_lines: list[tuple[str, str]] = []
+        self._tool_output_lines: list[str] = []
         self._tool_output_command: str = ""
+        self._tool_output_head_suffix: str = ""
+        self._tool_output_tool_calls: int = 0
         self._safety_review_started: float | None = None
         self._safety_review_name: str = "tool"
         # Read-only batch overlay: orthogonal to _mode, lives above the spinner
@@ -250,7 +262,14 @@ class DisplayManager:
 
     # ── tool output stream ─────────────────────────────────────────────────
 
-    def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]], command: str = "") -> None:
+    def show_tool_output_lines(
+        self,
+        name: str,
+        lines: Sequence[str],
+        command: str = "",
+        head_suffix: str = "",
+        tool_calls: int = 0,
+    ) -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
             self._deferred_markdown_chunks = []
@@ -259,11 +278,21 @@ class DisplayManager:
             self._stream_last_structural = False
             self._tool_output_started = time.time()
             self._tool_output_command = ""
+            self._tool_output_head_suffix = ""
+            self._tool_output_tool_calls = 0
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
+        # Both identifiers latch: only the first call (the held call block) knows
+        # them, and the output deltas that follow must not blank them out.
         if command:
             self._tool_output_command = command
+        if head_suffix:
+            self._tool_output_head_suffix = head_suffix
+        # The counter is the opposite case and must NOT latch: every delta
+        # carries the current tally, and 0 is its legitimate value (the beat
+        # before the subagent's first tool call).
+        self._tool_output_tool_calls = tool_calls
         self._request_tool_redraw()
 
     def _request_tool_redraw(self) -> None:
@@ -276,10 +305,7 @@ class DisplayManager:
         if self._redraw_hook is None:
             return
         now = time.monotonic()
-        if (
-            self._last_tool_redraw is not None
-            and now - self._last_tool_redraw < _TOOL_OUTPUT_REDRAW_INTERVAL
-        ):
+        if self._last_tool_redraw is not None and now - self._last_tool_redraw < _TOOL_OUTPUT_REDRAW_INTERVAL:
             return
         self._last_tool_redraw = now
         self._redraw_hook()
@@ -298,6 +324,8 @@ class DisplayManager:
         self._md_buffer = ""
         self._tool_output_lines = []
         self._tool_output_command = ""
+        self._tool_output_head_suffix = ""
+        self._tool_output_tool_calls = 0
         self._mode = "idle"
         if was_streaming:
             chunks = list(self._deferred_markdown_chunks)
@@ -313,15 +341,46 @@ class DisplayManager:
         self._stream_printed_any = False
         self._stream_last_structural = False
 
-    def reset(self) -> None:
-        """彻底清状态，REPL 每轮开始时调用。"""
+    def discard_stream(self) -> bool:
+        """Drop the unflushed stream tail WITHOUT committing it to scrollback.
+
+        Mid-stream retry path: the partial attempt is being discarded and the
+        request restarted, so the pending tail must not be committed as if it
+        were final output (hide() would). Text already flushed into scrollback
+        is irrevocable — returns True when such text exists, so the retry
+        notice can say so instead of claiming a full discard.
+        """
+        if self._mode != "streaming":
+            return False
+        scrollback_has_attempt_text = self._stream_printed_any
+        self._md_buffer = ""
+        self._deferred_markdown_chunks = []
+        self._last_transcript_flush = None
+        self._mode = "idle"
+        if self._stream_printed_any:
+            get_console().line(1)
+            self._transcript_tail = ""
+        self._stream_printed_any = False
+        self._stream_last_structural = False
+        return scrollback_has_attempt_text
+
+    def reset(self, *, keep_transcript_tail: bool = False) -> None:
+        """彻底清状态，REPL 每轮开始时调用。
+
+        ``keep_transcript_tail=True`` 保留 transcript tail：它记的是 scrollback
+        长什么样，而 scrollback 只增不改——轮次边界不改变最后打出去的是哪一行，
+        欠的空行也就必须跨过这次重置（见 ``reset_display_for_turn``）。只跳过
+        末尾那次无条件清零：``hide()`` 仍先跑，所以流已经落过盘、空行已经还过的
+        情形里它自己把 tail 清空，这里不会把还清的债又记回去。
+        """
         self.hide()
         self._md_buffer = ""
         self._deferred_markdown_chunks = []
         self._last_transcript_flush = None
         self._stream_printed_any = False
         self._stream_last_structural = False
-        self._transcript_tail = ""
+        if not keep_transcript_tail:
+            self._transcript_tail = ""
         self._read_batch = None
         self._web_activity = None
 
@@ -334,13 +393,16 @@ class DisplayManager:
         """Dynamic execution status for the bottom toolbar; None when idle."""
         now = time.time()
         if self._mode == "thinking":
-            return StreamStatus("thinking", "thinking", now - (self._thinking_started or now))
+            label = messages.text("display.status.thinking")
+            return StreamStatus("thinking", label, now - (self._thinking_started or now))
         if self._mode == "streaming":
             return StreamStatus("streaming", self._stream_status_label(now), now - (self._streaming_started or now))
         if self._mode == "tool_output":
-            return StreamStatus("tool_output", "running", now - (self._tool_output_started or now))
+            label = messages.text("display.status.running")
+            return StreamStatus("tool_output", label, now - (self._tool_output_started or now))
         if self._mode == "safety_review":
-            label = f"safety {GLYPHS['label_sep']} {display_tool_name(self._safety_review_name)}"
+            safety = messages.text("display.status.safety")
+            label = f"{safety}{LABEL_SEP}{display_tool_name(self._safety_review_name)}"
             return StreamStatus("safety_review", label, now - (self._safety_review_started or now))
         return None
 
@@ -351,6 +413,8 @@ class DisplayManager:
             self._tool_output_name,
             tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]),
             command=self._tool_output_command,
+            head_suffix=self._tool_output_head_suffix,
+            tool_calls=self._tool_output_tool_calls,
         )
 
     def transcript_gap_before_tool(self, compact: bool) -> bool:
@@ -390,6 +454,29 @@ class DisplayManager:
         Direct console prints bypass the tool/stream protocols; without this
         mark the tail state would still claim the transcript ends on a blank.
         """
+        self._transcript_tail = "text"
+
+    def begin_screen(self) -> None:
+        """Open a screen-level print (slash screens, banner, replay, notices).
+
+        Screens used to lead and trail with an unconditional blank of their own,
+        which double-spaced whenever the transcript already owed one and left
+        the tail state stale afterwards. They join the lazy-gap protocol here
+        instead: take the owed blank on the way in, hand a new debt back on the
+        way out (`end_screen`), and let whoever prints next settle it — the live
+        region, the input box, or the following screen.
+
+        The debt is taken on immediately, not at `end_screen`: a screen prints
+        content right after this call, so from here on the transcript ends
+        blank-less. Screens that nest (replay opens one, each entry inside opens
+        its own) depend on that — otherwise the first entry would read the state
+        as "already on a blank" and glue itself to the section rule above it.
+        """
+        self.flush_transcript_gap(include_text=True)
+        self._transcript_tail = "text"
+
+    def end_screen(self) -> None:
+        """Close a screen-level print: owe the trailing blank, don't print it."""
         self._transcript_tail = "text"
 
     def flush_deferred_markdown(self, *, force: bool = False, now: float | None = None) -> bool:
@@ -437,15 +524,11 @@ class DisplayManager:
             if is_first:
                 # First block of an assistant text segment carries the ● bullet
                 # in the left gutter (machine-view "tool" hue), like Claude Code.
-                with without_output_margin(console):
-                    console.print(
-                        OutputMargin(
-                            CompactMarkdown(block),
-                            OUTPUT_MARGIN_COLUMNS,
-                            marker=GLYPHS["response_prefix"],
-                            marker_style="tool",
-                        )
-                    )
+                console.print(
+                    CompactMarkdown(block),
+                    marker=GLYPHS["response_prefix"],
+                    marker_style="tool",
+                )
             else:
                 console.print(CompactMarkdown(block))
             self._transcript_tail = "text"
@@ -453,30 +536,16 @@ class DisplayManager:
             self._stream_last_structural = structural
 
     def _reset_stream_status(self, now: float) -> None:
-        self._stream_status_word = _choose_stream_status_word()
+        self._stream_status_word = rotate_word(_stream_status_words())
         self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
 
     def _stream_status_label(self, now: float) -> str:
         if not self._stream_status_word:
             self._reset_stream_status(now)
         elif now >= self._stream_status_next_rotate:
-            self._stream_status_word = _choose_stream_status_word(self._stream_status_word)
+            self._stream_status_word = rotate_word(_stream_status_words(), self._stream_status_word)
             self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
         return self._stream_status_word
-
-
-def _choose_stream_status_word(current: str | None = None) -> str:
-    choices = [word for word in _STREAM_STATUS_WORDS if word != current]
-    return random.choice(choices or list(_STREAM_STATUS_WORDS))
-
-
-def _stream_status_text(label: str, elapsed: float) -> Text:
-    text = Text(label, style="thinking")
-    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-    text.append(f"{elapsed:0.1f}s", style="muted")
-    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-    text.append("Esc stop", style="muted")
-    return text
 
 
 _display: DisplayManager | None = None
@@ -494,3 +563,28 @@ def reset_display() -> None:
     if _display is not None:
         _display.shutdown()
     _display = None
+
+
+def reset_display_for_turn() -> None:
+    """Turn-boundary reset: clears per-turn stream state IN PLACE.
+
+    Two things a turn boundary must not destroy, both of which replacing the
+    singleton (``reset_display``) does destroy:
+
+    - The transcript tail. It records what SCROLLBACK ends with, and scrollback
+      is append-only, so no turn boundary changes what the last printed line
+      was. The lazy-gap protocol depends on that debt outliving the turn that
+      took it on: a turn marker that ended blank-less (running subagent / task
+      panel below it) owes its separating blank to whatever prints next, and
+      for a background completion notice that "next" lands in the FOLLOWING
+      turn — on the far side of this reset. Lose the tail and the notice asks
+      ``flush_transcript_gap``, is told nothing is owed, and glues onto the
+      marker.
+    - The redraw hook. ``interactive_session`` registers it once against the
+      instance live at the time and never re-registers, so a swapped instance
+      leaves ``_request_tool_redraw`` a silent no-op for the rest of the
+      session and the tool-output tail falls back to ticker cadence alone.
+
+    ``reset_display`` stays the full teardown (session end, test isolation).
+    """
+    get_display().reset(keep_transcript_tail=True)

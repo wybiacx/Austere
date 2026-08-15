@@ -26,6 +26,12 @@ uv run python -m austere
     "model": "<别名>",
     "timeout_seconds": 12
   },
+  "subagent": {                                       // 可选:派生只读探索子 agent 的模型与预算,见下
+    "provider": "<别名>",
+    "model": "<别名>",
+    "timeout_seconds": 1200,
+    "max_concurrent": 8
+  },
   "providers": {
     "<别名>": {
       "type": "chat_completions | anthropic_messages | openai_responses",
@@ -181,11 +187,20 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 已知的正常 miss 场景:compact 触发后前缀重写(一次性);历史图片累计超过 12MiB 字节预算时最旧图片被移出上下文(每张图至多发生一次;预算内历史图片随稳定前缀重发、正常命中);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
 
 ### 3. runtime(框架自用,不进请求)
-`token_budget`、`compact_threshold`、`max_steps`。
+`token_budget`、`compact_threshold`、`max_steps`、`retry_delays`。
 
 - 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
 - `compact_threshold` ∈ [0, 1];缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。
-- `token_budget` 缺省按 adapter kind 取 `DEFAULT_TOKEN_BUDGETS`;`max_steps` 缺省 `None`。
+- `token_budget` 缺省查 `DEFAULT_TOKEN_BUDGETS`,查找键是 `preset or type`——写了 `preset` 的
+  alias 按 **preset 名**取(`preset: "deepseek"` → 1M),只写 `type` 的按 **adapter kind** 取
+  (`chat_completions` → 200K);`max_steps` 缺省 `None`。
+- `retry_delays`:LLM 流式请求的重试退避梯度,**正有限数**数组(秒;`1e309` 溢出为
+  +inf、`NaN` 字面量都会被拒绝),**数组长度即重试预算**
+  (最大重试次数 = 长度,总尝试次数 = 长度 + 1)。缺省用内置梯度
+  `[1, 2, 5, 5, 15, 15, 15, 30, 30]`(快启动吸收瞬时抖动,后段应对持续过载)。
+  响应带 `Retry-After` 头时优先采用(秒数与 HTTP-date 两种形式都支持,封顶 60 秒),
+  无头才按梯度。没有 CLI flag;SDK/headless 可用 `retry_delays` 显式参数覆盖本文件。
+  按 provider 稳定性调:过载频繁的服务可加长后段,如 `[1, 2, 5, 15, 30, 60, 60]`。
 - 注意:它们放在 `defaults` 里和生成参数混在一起没关系,解析时会被识别为 runtime 键、不会泄漏进 LLM 请求。
 
 ### 4. 能力 `capabilities`(model 级,可选)
@@ -224,7 +239,8 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 | `anthropic_messages` | `tool_calling=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=1000000` | `json_mode=false`, `structured_output=null`, `max_output_tokens=null` |
 | `openai_responses` | `tool_calling=true`, `json_mode=true`, `structured_output=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=200000` | `max_output_tokens=null` |
 
-`context_window` 会经 `_apply_llm_context_window` 收窄 `token_budget`(取两者较小值)。
+`context_window` 会在 runtime 启动时经 `apply_llm_context_window()`
+(`austere/app/runtime/assembly.py`) 将 `token_budget` 收窄为二者中的较小值。
 
 常见写法:
 
@@ -291,6 +307,41 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
   标准(默认 `uncertain`、正向确认制、路径经任何间接手段表达即 `uncertain`)下的判断——
   它是减少鉴权次数的便利过滤器,不是安全边界;逐命令人工审批才是边界。
 
+## `subagent` —— 派生只读探索子 agent 的模型与预算
+
+主 agent 可通过 `explore` 工具派生只读子 agent 做代码库探索(子 agent 复用完整 headless
+runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 使用的模型与预算上限。
+
+```jsonc
+"subagent": {
+  "provider": "<别名>",     // 可选:providers 下的别名,或内置 preset;省略时继承主会话 provider/model
+  "model": "<别名>",        // 可选:该 provider 下的 model 别名;设置时必须同时设置 provider
+  "timeout_seconds": 1200,  // 可选:单次派生的墙钟硬超时,默认 1200
+  "max_concurrent": 8       // 可选:同时在跑的后台子 agent 上限,默认 8
+}
+```
+
+- **整节可选,逐字段可选**:省略 provider/model 时子 agent 继承主会话已解析的选择;
+  与 `safety_review` 不同,可以只配预算字段不配模型。设置了 `provider` 则选择整体替换,
+  **不**沿用主会话的 model 别名(别名只在其 provider 内有意义)。探索型任务 token 消耗大
+  但对模型能力要求相对低,配置一个便宜模型可显著降低委托成本。
+- **key 缺失不阻断启动**:子 agent 的配置解析懒化到第一次派生时才发生;key 未设置时只有
+  真正调用 `explore` 才报错(以工具错误回流给模型)。文件结构错误(别名不存在、
+  `timeout_seconds`/`max_concurrent` 非正数、model 无 provider)在启动时报错。
+- **没有子 agent 专属的步数上限**:墙钟是唯一的派生级预算。引擎步数是图节点粒度,
+  不是用户能填对的单位,也不是有效的成本闸(实测一次 200 步的探索烧掉 500 万 token,
+  只用了 3 分 15 秒——步数闸永远先于墙钟触发,`timeout_seconds` 从未生效)。确实要
+  步数闸的话,子 run 会继承**子 agent 自己 provider/model 下的通用 `max_steps` 运行时
+  旋钮**(见「键的四个类别 → 3. runtime」,缺省 `None` 即不限制)。
+  **本段曾有 `max_steps` 字段,现已移除**:旧配置里残留的 `subagent.max_steps` 不报错也
+  不再生效(本段不校验未知键),需要步数闸请改用上述通用旋钮。
+- `max_concurrent` 只对**后台派生**生效:它是后台任务 registry 的并发闸,而 registry
+  只在前端能消费完成通知时才建(交互式 tty CLI,或 SDK 显式开
+  `subagent_background`)。同时在跑的后台子 agent 达到上限时,新的 `explore` 调用返回错误
+  结果并提示模型等到完成通知后再派,不排队也不阻塞。同步派生(无 registry 的表面)串在调用链
+  上,不受本项约束。
+- 超时的子 agent 不会整体作废:已完成的探索作为部分结果带失败原因回流。
+
 ## `sandbox` —— 沙箱工具模式的额外可写目录
 
 仅在 `--tool-mode sandbox` 下生效。`writable` 列出 OS 沙箱额外放开写权限的目录,
@@ -321,8 +372,9 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 ## 优先级
 
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
-- **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)> 文件(model > provider `defaults`)> 内置默认。
+- **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)或 SDK 显式参数(`retry_delays` 只有这一条显式通道,无 CLI flag)> 文件(model > provider `defaults`)> 内置默认。
 - **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
+- **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(1200 秒、后台并发 8)。
 
 ## 环境变量
 
@@ -355,3 +407,5 @@ SDK(`austere.ask` / `austere.Client` / `build_headless_runtime`)默认与 CLI �
 - `read_settings=False`:完全忽略文件,纯显式配置嵌入。
 - `settings_file=<路径>`:指向自定义文件(测试常用,保证 hermetic)。
 - 显式传入的 `provider` / `model` / `compact_threshold` 等优先于文件;不传(`None`)则跟随 `active` / 文件。
+- `tool_selection=ToolSelection(...)`:本文件没有对应键,它只走 SDK 参数——在 listing 层裁剪工具面
+  (被裁掉的工具不进 LLM 视野,也不注入对应指导),与 plan mode 的限制是**叠加**关系,不会放松它。

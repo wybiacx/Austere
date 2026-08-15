@@ -278,7 +278,7 @@ def _fetch(
                             "cross-host redirect requires explicit fetch\n"
                             f"URL: {current_url}\n"
                             f"Redirect-To: {redirect_to}"
-                    )
+                        )
                     current_url = redirect_to
                     continue
                 if not 200 <= response.status_code < 300:
@@ -405,8 +405,7 @@ def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedConten
             content_truncated=content_truncated,
         )
     raise ValueError(
-        "unsupported or binary content type: "
-        f"{fetched.content_type or 'unknown'} ({len(fetched.content)} bytes read)"
+        f"unsupported or binary content type: {fetched.content_type or 'unknown'} ({len(fetched.content)} bytes read)"
     )
 
 

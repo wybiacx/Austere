@@ -17,7 +17,7 @@ from austere.core.llm.capability_policy import (
     should_pass_parallel_tool_calls,
     should_pass_reasoning_option,
 )
-from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.errors import LLMProviderStreamError
 from austere.core.llm.messages import (
     ContentBlock,
     ImageBlock,
@@ -61,20 +61,6 @@ _RESPONSES_KWARGS = frozenset(
         "user",
     }
 )
-_TRANSPORT_ERROR_NAMES = frozenset(
-    (
-        "RemoteProtocolError",
-        "ReadError",
-        "ReadTimeout",
-        "ConnectError",
-        "ConnectTimeout",
-        "PoolTimeout",
-        "WriteError",
-        "WriteTimeout",
-        "APIConnectionError",
-        "APITimeoutError",
-    )
-)
 
 
 @dataclass
@@ -93,7 +79,7 @@ class OpenAIResponsesStreamParseState:
     output_items: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
-class OpenAIResponsesStreamError(RuntimeError):
+class OpenAIResponsesStreamError(LLMProviderStreamError):
     pass
 
 
@@ -231,11 +217,7 @@ def serialize_assistant_message_to_openai_responses(
 ) -> list[dict[str, Any]]:
     raw_items = _responses_output_items_from_metadata(message)
     if raw_items:
-        return [
-            item
-            for item in raw_items
-            if include_reasoning or item.get("type") != "reasoning"
-        ]
+        return [item for item in raw_items if include_reasoning or item.get("type") != "reasoning"]
 
     input_items: list[dict[str, Any]] = []
     if include_reasoning:
@@ -511,8 +493,10 @@ def parse_openai_responses_stream_event(
         if isinstance(response.get("usage"), dict):
             state.usage = normalize_openai_responses_usage(response["usage"])
     elif event_type in {"response.failed", "error"}:
-        message = _openai_responses_stream_error_message(raw)
-        raise OpenAIResponsesStreamError(message)
+        raise OpenAIResponsesStreamError(
+            _openai_responses_stream_error_message(raw),
+            error_code=_openai_responses_stream_error_code(raw),
+        )
     return chunks
 
 
@@ -650,6 +634,13 @@ def _openai_responses_stream_error_message(raw: dict[str, Any]) -> str:
     )
 
 
+def _openai_responses_stream_error_code(raw: dict[str, Any]) -> str:
+    error = raw.get("error") if isinstance(raw.get("error"), dict) else {}
+    response = raw.get("response") if isinstance(raw.get("response"), dict) else {}
+    response_error = response.get("error") if isinstance(response.get("error"), dict) else {}
+    return str(error.get("code") or response_error.get("code") or raw.get("code") or "")
+
+
 def finish_openai_responses_stream(state: OpenAIResponsesStreamParseState) -> StreamChunk:
     reasoning_details = state.reasoning_details if state.reasoning_details else None
     return StreamChunk(
@@ -681,16 +672,6 @@ def normalize_openai_responses_usage(raw: Any) -> dict[str, Any]:
         usage["cache_hit_tokens"] = cached_tokens
         usage["cache_miss_tokens"] = max(input_tokens - cached_tokens, 0)
     return usage
-
-
-def is_openai_responses_stream_transport_error(exc: Exception) -> bool:
-    cls = type(exc)
-    root_module = cls.__module__.split(".", 1)[0]
-    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "openai"}
-
-
-def is_model_stream_delta(chunk: StreamChunk) -> bool:
-    return chunk.delta_type in {"text", "reasoning", "tool_call"}
 
 
 _DEFAULT_CAPABILITIES = ModelCapabilities(
@@ -762,18 +743,25 @@ class OpenAIResponsesLLM(BaseLLM):
         )
         stream = await self.client.responses.create(**request.payload)
         state = OpenAIResponsesStreamParseState()
-        yielded_model_delta = False
         try:
             async for event in stream:
                 raw = event.model_dump() if hasattr(event, "model_dump") else dict(event)
                 for chunk in parse_openai_responses_stream_event(raw, state):
-                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
                     yield chunk
-        except Exception as exc:
-            if yielded_model_delta and (
-                is_openai_responses_stream_transport_error(exc) or isinstance(exc, OpenAIResponsesStreamError)
-            ):
-                raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
+        except openai.APIError as exc:
+            # The SDK pre-empts gateway-style top-level `{"error": ...}` SSE
+            # payloads on an established (HTTP 200) stream and raises the bare
+            # APIError class; native `error` / `response.failed` events reach
+            # the parser above instead. Exact-type check on purpose: subclasses
+            # (APIStatusError/APIConnectionError) keep their status/transport
+            # classification in the retry layer, which owns all
+            # retry/restart/pause decisions.
+            if type(exc) is openai.APIError:
+                raise OpenAIResponsesStreamError(
+                    str(exc),
+                    error_type=str(exc.type or ""),
+                    error_code=str(exc.code or ""),
+                ) from exc
             raise
 
         yield finish_openai_responses_stream(state)
@@ -829,14 +817,14 @@ def _llm_message_to_compat_raw(message: LLMMessage) -> dict[str, Any]:
     raw: dict[str, Any] = {"role": "assistant", "content": content}
     if message.tool_calls:
         raw["tool_calls"] = [
-                {
-                    "id": call.id,
-                    "type": "function",
-                    "function": {
-                        "name": call.name,
-                        "arguments": tool_call_wire_arguments(call),
-                    },
-                }
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": tool_call_wire_arguments(call),
+                },
+            }
             for call in message.tool_calls
         ]
     return raw

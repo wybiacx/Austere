@@ -16,7 +16,13 @@ from austere.core.runtime.step import Step
 from austere.core.tools.contracts.observation import ToolObservation
 
 
-def _result_from_run(run: Run, *, start_step_index: int = 0) -> AskResult:
+def result_from_run(run: Run, *, start_step_index: int = 0) -> AskResult:
+    """Project a Run into an AskResult.
+
+    Public shared helper: the SDK client uses it for the success path, and
+    app-layer embedders (the subagent spawn executor) use it to extract
+    partial results from a run whose execution raised.
+    """
     steps = run.state.steps[start_step_index:]
     answer = _latest_answer(run, steps)
     tool_calls = _tool_calls(steps)
@@ -159,6 +165,9 @@ def _usage(steps: list[Step]) -> SDKUsage:
         prompt_tokens=sum(step.usage.prompt_tokens for step in steps),
         completion_tokens=sum(step.usage.completion_tokens for step in steps),
         total_tokens=sum(step.usage.total_tokens for step in steps),
+        cache_hit_tokens=sum(step.usage.cache_hit_tokens for step in steps),
+        cache_miss_tokens=sum(step.usage.cache_miss_tokens for step in steps),
+        cache_write_tokens=sum(step.usage.cache_write_tokens for step in steps),
     )
 
 

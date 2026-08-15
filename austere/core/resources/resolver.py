@@ -6,10 +6,12 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from austere.core.persistence.plan_file import PlanFileStore
+from austere.core.persistence.subagent_outputs import SubagentOutputStore
 from austere.core.persistence.tool_outputs import ToolOutputStore
 from austere.core.resources.memory import MemoryResourceHandler
 from austere.core.resources.model import ResolvedResource, ResourceCapability, ResourceError, ResourceRef
 from austere.core.resources.plan import PlanResourceHandler
+from austere.core.resources.subagent import SubagentResourceHandler
 from austere.core.resources.tool_output import ToolOutputResourceHandler
 
 
@@ -36,6 +38,7 @@ class AustereResourceResolver:
         memory_root: Path | None = None,
         current_workspace_id: Callable[[], str] | None = None,
         plan_file_store: PlanFileStore | None = None,
+        subagent_output_store: SubagentOutputStore | None = None,
     ) -> AustereResourceResolver:
         handlers: list[ResourceHandler] = [
             ToolOutputResourceHandler(store=tool_output_store, current_run_id=current_run_id)
@@ -44,6 +47,8 @@ class AustereResourceResolver:
             handlers.append(MemoryResourceHandler(root=memory_root, current_workspace_id=current_workspace_id))
         if plan_file_store is not None:
             handlers.append(PlanResourceHandler(store=plan_file_store, current_run_id=current_run_id))
+        if subagent_output_store is not None:
+            handlers.append(SubagentResourceHandler(store=subagent_output_store, current_run_id=current_run_id))
         return cls(handlers)
 
     def is_resource_uri(self, value: str) -> bool:

@@ -66,6 +66,7 @@ class GraphMetadata:
             metadata["tool_mode"] = self.tool_mode
         return metadata
 
+
 def require_graph_metadata(metadata: GraphMetadata | None, *, owner: str = "graph metadata") -> GraphMetadata:
     if metadata is None:
         return GraphMetadata()

@@ -217,6 +217,11 @@ class GraphEngine:
             # 由 stub 携带的找回 URI 兜底(模型可 read_file 取回),2k~50k
             # 之间没有 URI 的走"确需再看就重跑/重读"的降级指引;顺带让
             # 压缩请求自身更小,兜底超大 transcript 撞 provider 请求上限。
+            # 相邻性契约:路由到 compact 时,这条 EVICTION 与 compact 步
+            # 落的 SUMMARY 在 history 中严格相邻(中间没有其他写入方)。
+            # app.subagent._context_pressure_count 按此把"淘汰不足→全量
+            # 压缩"计为同一次撞线;要在两者之间插入新条目,先改那里的
+            # 周期识别(test_eviction_route 的相邻断言会拦住无意的破坏)。
             run.history.append_eviction(result.eviction.to_content(), metadata=meta)
         if result.summary:
             # The summary paraphrase excludes reminders and projection reads

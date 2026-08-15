@@ -7,13 +7,11 @@ from rich.cells import cell_len
 from austere.tui import display as display_module
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
-    _STREAM_STATUS_WORDS,
     _STREAM_TRANSCRIPT_FLUSH_INTERVAL,
     _TOOL_OUTPUT_REDRAW_INTERVAL,
     _TOOL_TAIL_LINES,
     DisplayManager,
-    _choose_stream_status_word,
-    _stream_status_text,
+    _stream_status_words,
     get_display,
 )
 from austere.tui.theme import GLYPHS
@@ -43,7 +41,7 @@ def test_feed_markdown_transitions_to_streaming(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("hello")
     assert dm.mode == "streaming"
-    assert dm._stream_status_word in _STREAM_STATUS_WORDS
+    assert dm._stream_status_word in _stream_status_words()
     dm.hide()
     assert dm.mode == "idle"
 
@@ -130,7 +128,7 @@ def test_status_line_reports_streaming(recording_console):
     status = dm.status_line()
     assert status is not None
     assert status.kind == "streaming"
-    assert status.label in _STREAM_STATUS_WORDS
+    assert status.label in _stream_status_words()
     dm.hide()
 
 
@@ -156,8 +154,8 @@ def test_clear_safety_review_leaves_other_modes_alone():
 
 def test_tool_output_lines_status_and_tail():
     dm = DisplayManager()
-    lines = [("stdout", f"line {i}") for i in range(_TOOL_TAIL_LINES + 5)]
-    lines.append(("stderr", "boom"))
+    lines = [f"line {i}" for i in range(_TOOL_TAIL_LINES + 5)]
+    lines.append("boom")
     dm.show_tool_output_lines("bash", lines)
 
     assert dm.mode == "tool_output"
@@ -170,7 +168,7 @@ def test_tool_output_lines_status_and_tail():
     assert tail is not None
     assert tail.name == "bash"
     assert len(tail.lines) == _TOOL_TAIL_LINES
-    assert tail.lines[-1] == ("stderr", "boom")
+    assert tail.lines[-1] == "boom"
 
     dm.hide()
     assert dm.tool_tail() is None
@@ -185,15 +183,15 @@ def test_tool_output_command_survives_line_updates_and_clears_on_hide():
     assert tail is not None
     assert tail.command == "uv run pytest"
     # Later delta updates without a command must not clobber it.
-    dm.show_tool_output_lines("bash", [("stdout", "collecting...")])
+    dm.show_tool_output_lines("bash", ["collecting..."])
     tail = dm.tool_tail()
     assert tail is not None
     assert tail.command == "uv run pytest"
-    assert tail.lines == (("stdout", "collecting..."),)
+    assert tail.lines == ("collecting...",)
 
     dm.hide()
     # A fresh tool_output session starts with a clean command.
-    dm.show_tool_output_lines("bash", [("stdout", "x")])
+    dm.show_tool_output_lines("bash", ["x"])
     tail = dm.tool_tail()
     assert tail is not None
     assert tail.command == ""
@@ -208,34 +206,69 @@ def test_tool_output_redraw_hook_is_throttled(monkeypatch):
     monkeypatch.setattr(display_module.time, "monotonic", lambda: clock["now"])
 
     # First delta always redraws; rapid follow-ups inside the window are coalesced.
-    dm.show_tool_output_lines("bash", [("stdout", "a")])
-    dm.show_tool_output_lines("bash", [("stdout", "ab")])
+    dm.show_tool_output_lines("bash", ["a"])
+    dm.show_tool_output_lines("bash", ["ab"])
     clock["now"] += _TOOL_OUTPUT_REDRAW_INTERVAL / 2
-    dm.show_tool_output_lines("bash", [("stdout", "abc")])
+    dm.show_tool_output_lines("bash", ["abc"])
     assert len(calls) == 1
 
     # Past the throttle window the next delta redraws again.
     clock["now"] += _TOOL_OUTPUT_REDRAW_INTERVAL
-    dm.show_tool_output_lines("bash", [("stdout", "abcd")])
+    dm.show_tool_output_lines("bash", ["abcd"])
     assert len(calls) == 2
 
 
 def test_tool_output_redraw_hook_noop_without_hook():
     dm = DisplayManager()
     # No hook registered: updating the tail must not raise.
-    dm.show_tool_output_lines("bash", [("stdout", "a")])
+    dm.show_tool_output_lines("bash", ["a"])
     assert dm.mode == "tool_output"
 
 
-def test_stream_status_does_not_include_raw_markdown_body(recording_console):
+def test_turn_boundary_reset_keeps_the_redraw_hook_alive(recording_console):
+    # interactive_session registers the hook ONCE against the instance live at
+    # the time and never re-registers. A turn boundary that swaps the singleton
+    # would leave _request_tool_redraw a silent no-op for the rest of the
+    # session, dropping the tool-output tail back to ticker cadence alone.
+    calls: list[int] = []
+    display_module.get_display().set_redraw_hook(lambda: calls.append(1))
+    before = display_module.get_display()
+
+    display_module.reset_display_for_turn()
+
+    after = display_module.get_display()
+    assert after is before
+    after.show_tool_output_lines("bash", ["a"])
+    assert calls == [1]
+
+
+def test_turn_boundary_reset_does_not_re_owe_a_gap_the_stream_already_paid(recording_console):
+    # hide() (inside reset) commits the stream tail and prints the separating
+    # blank itself, settling the debt. Carrying a tail captured BEFORE that
+    # would re-owe it and the next static print would stack a second blank.
+    display = display_module.get_display()
+    display.feed_markdown("para one\n\npara two\n\n")
+    display.flush_deferred_markdown(force=True)
+    assert display.owes_transcript_gap()
+
+    display_module.reset_display_for_turn()
+
+    assert recording_console.export_text().endswith("\n")
+    assert not display_module.get_display().owes_transcript_gap()
+
+
+def test_turn_boundary_reset_carries_a_blank_less_marker_tail(recording_console):
+    # The debt the turn marker leaves behind is the one that MUST survive.
+    display_module.get_display().note_transcript_text()
+    display_module.reset_display_for_turn()
+    assert display_module.get_display().owes_transcript_gap()
+
+
+def test_feed_markdown_holds_incomplete_block_until_hide(recording_console):
     dm = DisplayManager()
     text = "# Title\n\n- item\n\nend"
     dm.feed_markdown(text)
 
-    status = _stream_status_text("composing", 1.2)
-    assert "composing" in status.plain
-    assert "1.2s" in status.plain
-    assert "chars" not in status.plain
     assert dm._md_buffer == "- item\n\nend"
     dm.hide()
     out = recording_console.export_text()
@@ -246,7 +279,9 @@ def test_stream_status_does_not_include_raw_markdown_body(recording_console):
 
 def test_stream_status_word_rotates_after_ten_seconds(monkeypatch):
     calls = iter(["composing", "weaving"])
-    monkeypatch.setattr("austere.tui.display.random.choice", lambda choices: next(calls))
+    # 轮换规则住在 layout.text.rotate_word（D8 单一实现）；这里只钉扎 display
+    # 自己的记账：何时换词、下次换词的时刻。
+    monkeypatch.setattr("austere.tui.layout.text.random.choice", lambda choices: next(calls))
 
     dm = DisplayManager()
     dm._reset_stream_status(100.0)
@@ -256,17 +291,20 @@ def test_stream_status_word_rotates_after_ten_seconds(monkeypatch):
     assert dm._stream_status_next_rotate == 120.0
 
 
-def test_choose_stream_status_word_avoids_current(monkeypatch):
+def test_stream_status_word_avoids_the_current_one(monkeypatch):
     captured = []
 
     def fake_choice(choices):
         captured.extend(choices)
         return choices[0]
 
-    monkeypatch.setattr("austere.tui.display.random.choice", fake_choice)
-    word = _choose_stream_status_word("composing")
+    monkeypatch.setattr("austere.tui.layout.text.random.choice", fake_choice)
+    dm = DisplayManager()
+    dm._stream_status_word = "composing"
+    dm._stream_status_next_rotate = 0.0
+    word = dm._stream_status_label(1.0)
 
-    assert word in _STREAM_STATUS_WORDS
+    assert word in _stream_status_words()
     assert "composing" not in captured
 
 

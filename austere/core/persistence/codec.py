@@ -4,13 +4,12 @@ import base64
 import logging
 import time
 from enum import Enum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
-from austere.core.instructions import InstructionBundle
 from austere.core.llm.messages import (
     ContentBlock,
     ImageBlock,
@@ -23,6 +22,13 @@ from austere.core.llm.messages import (
 )
 from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.errors import SnapshotVersionError
+
+if TYPE_CHECKING:
+    # 运行时导入推迟到 _decode_instruction_bundle 调用点，预防性解耦：
+    # persistence 包初始化期间的 instructions 运行时边会经
+    # resources→plan_file→store 绕回 codec 自身（潜在回边；当前不炸的
+    # 前提与不变式见 snapshot.py 的同类注释）。
+    from austere.core.instructions import InstructionBundle
 from austere.core.persistence.snapshot import (
     SNAPSHOT_SCHEMA_VERSION,
     RunSnapshot,
@@ -54,6 +60,10 @@ _LIVE_ONLY_EVENT_KINDS = {
     EventKind.TEXT_DELTA,
     EventKind.THINKING_DELTA,
     EventKind.TOOL_OUTPUT_DELTA,
+    # Defensive: the registry's progress listener never appends these to
+    # run.events in the first place (SUBAGENT_TASK_NOTIFIED, by contrast,
+    # is durable and replayed).
+    EventKind.SUBAGENT_PROGRESS,
 }
 
 
@@ -194,6 +204,8 @@ def _encode_instruction_bundle(bundle: InstructionBundle) -> dict[str, Any]:
 
 
 def _decode_instruction_bundle(data: Any) -> InstructionBundle:
+    from austere.core.instructions import InstructionBundle
+
     if not isinstance(data, dict):
         raise SnapshotVersionError("runtime_instructions must be an object")
     if "layers" not in data:

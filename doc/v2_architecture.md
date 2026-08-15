@@ -13,7 +13,7 @@ austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event / rollback
 austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / codec
-austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutputResourceHandler / MemoryResourceHandler
+austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutput / Memory / Plan / Subagent handler
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         HistoryStore / ContextBuilder / ContextWindow
@@ -31,12 +31,12 @@ austere/core/skills          SkillRegistry / SKILL.md 解析 / skill tool / mani
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 history 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化；`PolicySet` / `ApprovalMode` 在 `tools/flow/policy/`，跨工具共享的纯实现（calculator / regex / text utils）在 `tools/implementations/shared/`。
-- `resources/` 负责 `austere://` 资源 URI 解析、tool output resource handler 和 memory resource handler。
+- `resources/` 负责 `austere://` 资源 URI 解析与四个 namespace handler：`tool-output`、`memory`、`plans`、`subagent`；每个 handler 只在对应 store/上下文可用时才由 `AustereResourceResolver.for_runtime` 注册。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
 - provider/model/参数解析集中在 `austere.app.config`；LLM 配置统一来自 `~/.austere/setting.json`（`austere.app.settings_file`），core LLM adapter 只透传已解析的调用参数。setting.json 提供命名 provider 别名：`type`(API 形状:`chat_completions`/`anthropic_messages`/`openai_responses`,`chat_completions` 必填 `base_url`)/`base_url`/`api_key_env`、provider `defaults`、per-model `params`(raw 透传)/`capabilities`(per-field merge over LLM 类默认)/runtime 覆盖(`token_budget`/`compact_threshold`/`max_steps`)。`LLMFactory` 同时分发内置预设名(CLI 路径)与这 3 个 adapter kind(文件路径)。选择优先级 `--provider`/`--model` > `active` > 内置默认；参数优先级 **CLI flag > 文件 > 内置默认**。**参数类环境变量已废除**(仅保留 `*_API_KEY` 鉴权与 `*_BASE_URL` 传输回退)；runtime 三参由 `resolve_runtime_settings` 解析，文件缺失时退回内置默认。
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalAdapter` 外，app 层不 import `tui`：运行输出通过 `RunEventSink`，用户决策通过 `UserInteractionPort`，会话 command/query 通过 `AgentSession`。`NullRunEventSink` 和 `DenyUserInteractionPort` 是 headless/SDK 默认实现。
-- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
+- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；消费 app 层数据的 TUI 模块（`adapter.py` / `approval.py` 加 `screens/`、`blocks/`、`tools/`、`stream/`、`live/`、`controls/` 六个包）都不允许读 `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
 - 用户问题跨 app↔tui 的数据形状通过 `ask_user_question` 的工具回调结果承载，和普通工具 approval 是不同协议。plan review 没有独立协议：计划审阅就是 `exit_plan_mode` 工具调用的 approval（`ToolApprovalResult`，deny 可携 `feedback`）；planner 需要用户决策时统一调用 `ask_user_question`。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
@@ -75,7 +75,7 @@ plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子�
 `austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
 
 - `catalog.py` 保存 ROLE、compact、planner、repair 等 prompt 文本。
-- `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
+- `profiles.py` 定义 `react`、`compact`、`planner`、`explorer` 四类 profile，每个 profile 由有序 `PromptLayer` 组成。`explorer` 是探索子 agent runtime 的常驻 profile（由 `prompt_profile` 一次选定、会话内不切换），不是主会话的模式。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
 `ContextWindow` 仍然是 provider 调用边界，包含 `llm_messages`、`llm_tools`、`estimated_tokens` 和 `truncation_report`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
@@ -84,9 +84,9 @@ plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子�
 
 memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sources` 还会加入 `memory_instruction_source`，注入 memory 根（`austere://memory/`、`austere://memory/global/`、当前 project memory `austere://memory/projects/<workspace_id>/`）、index 摘要片段和使用规则（memory 仅 Markdown，相关时才读、用户明确要求才写）。memory 仅在 `memory_root` 和 `current_project_memory_uri` 都存在时注入；初始化失败时改为注入错误类名。详见 `## Memory`。
 
-skill 子系统（默认开启）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
+skill 子系统（默认开启；`AgentRuntimeV2.skills_enabled=False` 时 manifest 与 `skill` 工具一并关闭，子 agent 运行时即如此）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
-ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；plan-mode context builder 接收同一批共享 layers 外加 `exit_plan_mode` 指令层（write/shell/web 等 react-only 指导层不进入）；compact context 不注入项目指令。
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers。第一方工具指导层不进 bundle：`build_context_builders` 在 start 后按各 surface 实际列出的工具名推导（`first_party_tool_instruction_sources`）并逐面追加——react 面得到全量指导，plan 面因 planner 工具集更窄而只得到 read/git/ask 指导外加 `exit_plan_mode` 指令层，被 `tool_selection` 裁掉的工具其指导随之消失；主表面 profile 由 `AgentRuntimeV2.prompt_profile` 选定（react 或探索子 agent 的 explorer）；compact context 不注入项目指令。
 
 ## ReAct graph
 
@@ -185,10 +185,11 @@ filesystem/shell/web 行为；需要跨层协作时通过 `ToolDefinition.metada
 
 MCP 是外部扩展边界，不再承载 Austere first-party 工具的本地 stdio adapter。`load_mcp_server_configs()` 可从本地 JSON 配置（例如 ignored 的 `config/mcp.local.json`）加载混合 stdio / streamable-http / SSE 配置；`config/mcp.server.json.example` 提供可复制模板。只有用户加入 server 条目时才追加外部 MCP 工具。
 
-默认 first-party 工具组合：
+默认 first-party 工具组合（`build_first_party_provider`，`core/tools/assembly/first_party.py`）：
 
-- `host`：POSIX 为内建 `safe`、`filesystem`、`git`（只读）、`bash`；Windows 为内建 `safe`、`filesystem`、`git`（只读）、`shell`
-- `sandbox`：内建 first-party provider 按 tool mode 配置 filesystem / execution
+- 无条件装配：`user_question`、web（`web_search` / `web_fetch`）、`filesystem`、执行（POSIX `bash` / Windows `shell`，按 `tool_mode` 决定 host 还是 OS 沙箱）、`git`（只读五件套）
+- 条件装配，缺对应依赖即整族不出现在工具清单里：`skill`（有 `skill_registry`）、`explore` + `subagent_kill`（有 `subagent_executor`；后者还要有 `subagent_registry`）、task 系（有 `task_state_provider`）、plan 系（有 `plan_state_provider`，且必须同时给 `plan_file_store` 与 `current_run_id`，否则装配期报错）
+- 子 agent runtime 就是靠**不注入** `subagent_executor` 把派生嵌套结构性封顶在一层
 
 用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。外部 MCP 工具名和第一方工具名共享 namespace，重复名称会启动失败。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
 
@@ -216,25 +217,27 @@ filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provi
 
 ## First-party Providers
 
-Austere 默认使用内建 first-party provider，不启动本地 MCP server。默认 safe provider 只注册：
+Austere 默认使用内建 first-party provider，不启动本地 MCP server。默认 web provider 注册：
 
 ```text
 web_search
+web_fetch
 ```
 
-`web_search` 用于显式联网搜索，标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
+`web_search` 用于显式联网搜索，`web_fetch` 抓取单个 HTTP(S) URL 并转成 Markdown，两者都标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
 
-大型工具输出由 provider 在 `ToolDefinition.metadata` 中声明
-`OUTPUT_PERSISTENCE_KIND`：shell 前台输出声明 `foreground`，`bash_output` /
-`shell_output` 声明 `background`，`web_fetch` 声明 `web_fetch`；`web_search` 只
+大型工具输出由 provider 在 `ToolDefinition.output_handling.persistence`
+（`OutputPersistenceKind`，默认 `INLINE`）中声明：shell 前台输出与全部五个
+只读 git 工具声明 `FOREGROUND`，`bash_output` /
+`shell_output` 声明 `BACKGROUND`，`web_fetch` 声明 `WEB_FETCH`；`web_search` 只
 声明 web category，不声明输出持久化策略。`ToolExecutor` enrich invocation 时把
-definition metadata 带入 `ToolInvocation.metadata`，`ToolResultPreparer` 再按该
+该字段复制到 `ToolInvocation.output_handling`，`ToolResultPreparer` 再按该
 capability 决定是否保存完整输出、截断 context 文本，并剥离
 `web_fetch_full_content` / `web_fetch_content_truncated` 这类内部 metadata。
 
 执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 与 OS pid 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`MANAGES_PROCESS` 免审批，非只读：不进 planner，回滚审计计为未知副作用）管理。后台任务创建时从工具执行上下文记录 owner run id，output/kill 对归属其它 run 的任务一律拒绝（无上下文创建的任务不受限，兼容直连嵌入）。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程强制 `PYTHONUNBUFFERED=1`。`bash_output` / `shell_output` 另有可选 `wait`（秒，默认 0，上限 `background.MAX_WAIT_SECONDS` = 120）：阻塞到任务退出或等满预算，期间通过 `emit_tool_output_delta` 实时推增量（与前台 bash 同一通道，TUI 完成时仍落 companion 自己的块），等满未退出时状态标为 `running (wait timed out after Ns)`。任务存在性与归属在等待之前判定，未知/他 run 的任务立即报错。上限是硬约束而非装饰：工具体在 `asyncio.to_thread` 中不可取消，等待期间用户 stop 只能在返回后生效。由于工具体会活过它的 await 方，取消要在两侧都兜住：`ToolExecutionContext.cancel_event`（`ToolProviderInvoker` 在 `CancelledError` 分支置位，工具侧用 `tool_execution_canceled()` 读取）让进行中的等待在下一个轮询点结束；`commit_sink` / `defer_tool_commit()` 则把 `read_offset` 推进与 `exit_notified` 置位交给 invoker，在其最后一个取消点 `await asyncio.sleep(0)` 之后才应用——从该点到 tool node 追加 observation 全是同步代码，所以"已提交"等价于"结果已到达模型"。被取消的读取因此对任务状态是彻底的 no-op，否则一次 stop 会同时吞掉已消费的输出和该任务唯一的退出通知。无 invoker 时 `defer_tool_commit` 返回 False，调用方按原样就地提交。
 
-后台任务退出采用**主动通知**，工具指导明确要求模型不要为等待完成而轮询 `bash_output`。通知的唯一 drain 源在 `shell/background.py`：`pending_exit_notifications(run_id)` 是无副作用 peek（跨 facade registry、按 owner 过滤），`mark_exit_notified` 置位任务的 `exit_notified` 标志；`bash_output` 读到 exited 状态时同样置位（模型已见即不再重复），`bash_kill` 两条分支都抑制通知——确认 kill pop 任务，未确认的 still-terminating 分支置位 `exit_notified`——主动索取的退出永不再报。单一 reminder 构造器（`AgentRuntimeV2._background_completion_reminders`，plan mode 静默且不 drain——companions 不在 planner 面上）喂三条送达路径：begin_turn reminder 通道、工具批后通道（turn 中途）、以及空闲唤醒 turn（`begin_wake_turn()`：以完成 reminder 开头、**没有用户消息**的 turn；无 pending 时返回 `None` 零副作用）。低延迟来自每任务一个 daemon waiter 线程（`watch_task_exit`：`proc.wait()` → 进程级 listener）敲响 session 的通用唤醒门铃（`notify_wake` / `wait_for_background_wake`，先查后等防丢唤醒）；交互 REPL 仅在 UI 声明 `supports_background_wake` 时把空闲输入等待与门铃 race（type-ahead 排队优先于唤醒，半输入草稿保留在常驻输入框）。`--no-auto-wake` 只关唤醒，reminder 通道仍在下个注入点送达——这也是 headless / 非 tty 的行为。门铃是进程内 best-effort 信号，通知的正确性始终由 peek/mark drain 保证，与门铃无关。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
+后台任务退出采用**主动通知**，工具指导明确要求模型不要为等待完成而轮询 `bash_output`。通知的唯一 drain 源在 `shell/background.py`：`pending_exit_notifications(run_id)` 是无副作用 peek（跨 facade registry、按 owner 过滤），`mark_exit_notified` 置位任务的 `exit_notified` 标志；`bash_output` 读到 exited 状态时同样置位（模型已见即不再重复），`bash_kill` 两条分支都抑制通知——确认 kill pop 任务，未确认的 still-terminating 分支置位 `exit_notified`——主动索取的退出永不再报。共享 payload builder 是 `build_background_completion_reminder()`（`austere/app/runtime/reminders.py`）：begin_turn reminder 与工具批后通道（turn 中途）由 `background_completion_reminders()` 执行 peek/build/mark，plan mode 下静默且不 drain——companions 不在 planner 面上；空闲唤醒路径则由 `begin_wake_turn()` 围绕 checkpoint 直接调用同一 builder，创建以完成 reminder 开头、**没有用户消息**的 turn（无 pending 时返回 `None` 零副作用），它在 plan mode 下同样跳过 bash 源——三条路径都不会把 bash 退出 drain 进 planning session。低延迟来自每任务一个 daemon waiter 线程（`watch_task_exit`：`proc.wait()` → 进程级 listener）敲响 session 的通用唤醒门铃（`notify_wake` / `wait_for_background_wake`，先查后等防丢唤醒）；交互 REPL 仅在 UI 声明 `supports_background_wake` 时把空闲输入等待与门铃 race（type-ahead 排队优先于唤醒，半输入草稿保留在常驻输入框）。`--no-auto-wake` 只关唤醒，reminder 通道仍在下个注入点送达——这也是 headless / 非 tty 的行为。门铃是进程内 best-effort 信号，通知的正确性始终由 peek/mark drain 保证，与门铃无关。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
 
 ## Artifacts
 
@@ -244,7 +247,7 @@ capability 决定是否保存完整输出、截断 context 文本，并剥离
 
 memory 是跨 run 持久的 Markdown 存储，模型可读可写，默认开启（`memory_enabled=True`），`--no-memory` / SDK `memory_enabled=False` 可按 run 关闭（同时关闭 `austere://memory` 资源和 memory instruction 注入）。
 
-存储位于 `memory_root`，默认 `~/.austere/memory/`。`AgentRuntimeV2._bootstrap_memory_store()` 在启动时创建目录布局并补齐缺失的 `index.md`：
+存储位于 `memory_root`，默认 `~/.austere/memory/`。`bootstrap_memory_store()`（`austere/app/runtime/instructions.py`）在启动时创建目录布局并补齐缺失的 `index.md`：
 
 ```text
 austere://memory/                          memory 根目录
@@ -253,7 +256,7 @@ austere://memory/global/                   跨项目用户偏好和长期上下�
 austere://memory/projects/<workspace_id>/  按 workspace 区分的项目 memory
 ```
 
-`<workspace_id>` 为 `sha256(第一个 workspace 路径)[:16]`。
+`<workspace_id>` 为 `sha256(project identity path)[:16]`；identity path 由 `project_identity_path()` 取第一个 workspace 向上最近的含 `.git` 的祖先（即 git 根），不在仓库内才退回 workspace 自身——所以同一 checkout 的任意子目录共用同一份项目 memory。
 
 模型通过普通 filesystem 工具用 `austere://memory/...` URI 访问 memory（读走 `READS_FS`，写走 `write_file` / `update_file`）。`MemoryResourceHandler`（`austere.core.resources.memory`）把这些 URI 解析到 `memory_root` 下的真实文件，仅当 `memory_root` 和 `current_workspace_id` 都提供时才注册进 `AustereResourceResolver`。资源解析层是 memory 与 filesystem 工具的衔接点，工具本身不感知 memory 物理路径。
 
@@ -270,6 +273,18 @@ skill 是按需加载的指令手册（on-demand instruction manuals）。每个
 built-in/global skill root 位于 workspace 之外，所以 `AgentRuntimeV2._filesystem_readonly_roots()` 把它们暴露为只读 filesystem roots，让 `read_file` 能加载 skill 的 bundled files。project skill 已经在 workspace 内，不需要（也不应该）额外暴露——那会让它们变得不可写。
 
 当前随包发布的 built-in skill：`code-review`（审查代码改动，产出按严重性排序、带 file:line 证据的发现报告，report-only）、`skill-creator`（创建新 Austere skill）和 `skill-installer`（从本地路径/git/URL 安装外部 skill）。
+
+## 子 Agent（explore）
+
+`explore` 工具（`RiskLevel.READS_FS`，`core/tools/implementations/subagent/`）派生一个只读探索子 agent：完整 headless runtime，只读工具面（`SAFE` / `READS_FS`），没有人类信道。它的执行器由 app 层经 `FirstPartyToolConfig.subagent_executor` 注入（`austere/app/subagent.py`），core 不认识 app——**不注入就没有该工具**，这也是派生嵌套只有一层的结构性原因（子 runtime 以 `subagent_tool=False` 装配）。
+
+- **子 runtime 表面**：常驻 `explorer` prompt profile（`core/prompts/profiles.py`），指令带只有环境 + 项目 `AGENTS.md`，memory/skills/task 系工具关闭，git 根被 `git_confine_to_workspace` 限制在 workspace 内。审批请求由 `DENY_CONTINUE_USER_INTERACTION_PORT` 自动拒绝并以 observation 回流——一次拒绝不会终结子 run。
+- **失败与预算**：墙钟硬超时（默认 1200s）与预算收敛提醒由 app 层承担；超时/失败一律带部分结果回流，绝不向上抛。
+- **后台派生**：`subagent_background` 打开时（只有交互式 tty CLI 打开，headless/SDK/管道输入默认同步），`explore` 的 schema 增加 `run_in_background`（默认 true），并注册 `subagent_kill`。`SubagentTaskRegistry` 用全新的 `contextvars.Context` 起 asyncio 任务，因此用户 stop 不会取消它们；任务不跨 resume 存活。完成通知复用后台 bash 的 drain 纪律（单一 peek/mark 源），但与 bash 不同，**plan mode 期间照常投递**。
+- **答案落盘**：`SubagentOutputStore`（`core/persistence/subagent_outputs.py`）写入只读的 `austere://subagent/<task-id>.md`，同步与后台两条路径共用同一个 store；`/rollback` 按 URI 前缀显式跳过这些答案。
+- **事件**：`subagent_progress` 是 live-only 进度（绝不进 `run.events`），`subagent_task_notified` 是持久化的完成通知，见 `doc/frontend_integration.md` 的事件目录。
+
+完整契约（deny 名单、预算档位、通知 payload、TUI 面板）见 `doc/agent_reference.md` § Tools / MCP Details。
 
 ## Persistence
 
@@ -297,6 +312,8 @@ Tool invocation journal 是 node-boundary resume 的补充，而不是替代。�
 Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resume 指针。`AgentRuntimeV2` 在普通用户输入和 planner 输入前创建 `turn_start` checkpoint，在手动 save、rollback 成功后创建对应 checkpoint。SQLite autosave node boundary 只更新 resume projection，不进入 rollback 时间线。`/checkpoints` 默认只展示用户可见的 `turn_start` 对话回滚点。`ToolExecutor.execute()` 在 provider invoke 期间设置 `ToolExecutionContext`，内建 filesystem 的 `write_file` / `update_file` 借此记录 workspace mutation。`/rollback` 先预览 mutation，再让用户选择只恢复 conversation snapshot 或同时回放可逆 workspace mutation；选择文件回滚时，若当前文件内容不等于记录的 post-change hash，则标记冲突，无冲突或用户传 `--force` 后按反向顺序恢复 previous bytes 或删除新建文件。checkpoint 之后的非第一方 filesystem 写入、`RUNS_CODE`、`NETWORK`、`DANGEROUS` journal 记录会作为 unknown external side effects 展示。成功 rollback 会恢复 checkpoint snapshot，并 prune 目标 sequence 之后的 checkpoint/mutation，避免旧时间线继续参与 `/rollback --last-turn`。
 
 ## TUI event 策略
+
+`austere/tui/` 自身的分层、token 层（`theme.py` / `keys.py` / `messages/` 三个平级单一来源）、i18n 契约、以及 14 条设计不变量各由哪条 meta-test 守住，全部在 `doc/tui_contract.md`；本节只讲事件 → 渲染的映射策略。
 
 - `TEXT_DELTA`：进入 streaming markdown display；compact 节点输出绕过 markdown stream，直接打印。
 - `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。

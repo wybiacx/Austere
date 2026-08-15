@@ -5,11 +5,14 @@ from typing import Any
 from austere.core.runtime.event import EventKind
 
 _DURABLE_EVENT_KINDS = {
+    EventKind.BACKGROUND_TASK_KILLED.value,
     EventKind.BACKGROUND_TASK_NOTIFIED.value,
+    EventKind.LLM_RETRYING.value,
     EventKind.NODE_FAILED.value,
     EventKind.PHASE_TRANSITION.value,
     EventKind.RUN_PAUSED.value,
     EventKind.RUN_COMPLETED.value,
+    EventKind.SUBAGENT_TASK_NOTIFIED.value,
     EventKind.TOOL_INVOCATION_UNKNOWN.value,
     EventKind.TURN_FINISHED.value,
 }

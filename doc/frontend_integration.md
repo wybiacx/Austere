@@ -72,8 +72,87 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 - `reset_run_events()` 表示开始新的 turn stream。
 - `flush_run_events()` 表示当前 turn 已发出的事件已经交给 bridge。
 - 生命周期由 `AgentSession._run_turn` 驱动：`reset` → N × `on_event` → `flush`。turn 汇总事件 `TURN_FINISHED` 在正常结束（ok/stopped/canceled/error）的 turn 中是最后一个事件，但进程级中断（KeyboardInterrupt、外部取消）会跳过它——**关流信号必须用 `flush_run_events()`**，不要等 `TURN_FINISHED`。事件桥只需实现这三个方法，不需要自己判定 turn 边界。
+- `TURN_FINISHED` 也**不等于会话进入空闲**：后台完成（子代理 / bash 任务）已排队待通知时，下一个 wake turn 会紧接着开始。前端如果要渲染「本轮结束 / 轮到用户」这类标记，先问 `AgentSession.has_pending_background_wake()`——终端适配器就是这么做的（`TerminalAdapter._wake_turn_imminent`），否则标记会宣布一个不存在的停顿。这是**只有 live 能做的判断**：持久化的事件流里，「唤醒取代了停顿」与「空闲一段时间后才等到完成」同构（都是 `TURN_FINISHED` 紧跟一个 `*_TASK_NOTIFIED`），据此推断必然误删真实标记，所以回放一侧保守保留——`ReplayView` 与 live 在这一处不逐像素一致是有意的，同 `print_turn_finished` 的后台从句（回放同样不打）。
 
 事件桥可以 fan out 到多个 client，但必须为同一 session 保持每个 turn 内的事件顺序。
+
+## 事件目录
+
+事件类型定义在 `austere/core/runtime/event.py` 的 `EventKind`，下表是全量清单。`Event` 本身是
+`{run_id, step_id, node_id, kind, payload, ts}`：`step_id` 非空即 step scope（由 `GraphEngine._run_node`
+的 emit 闭包构造），空串即 run scope。
+
+持久化分三档，前端据此决定「实时渲染」与「回放渲染」能拿到什么：
+
+- **live-only**——`text_delta`、`thinking_delta`、`tool_output_delta`、`subagent_progress`
+  绝不写入快照（`core/persistence/codec.py` 的 `_LIVE_ONLY_EVENT_KINDS`），回放侧要么从 history
+  合成（正文），要么就没有。
+- **durable**——`core/persistence/event_policy.py` 的 `_DURABLE_EVENT_KINDS` 白名单，默认 SQLite
+  run store 只落这一组，`--resume` 与回放能原样拿回。
+- **进程内**——其余事件进快照结构，但默认 store 保存时被白名单过滤，重载后不可见；只有当前进程的
+  `RunEventSink` 看得到。
+
+### 流式
+
+| 事件 | payload 关键字段 | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `text_delta` | `text` | live-only（回放从 history 合成） | 必需：正文增量 |
+| `thinking_delta` | `text` | live-only | 必需：推理增量 |
+| `llm_retrying` | `attempt`、`max_retries`、`next_attempt`、`delay_seconds`、`error_type`、`phase`（`stream_setup_or_pre_delta` \| `mid_stream_after_delta`） | durable | 必需：重试状态；**`phase=="mid_stream_after_delta"` 是回放去重边界**，作废的 delta 必须丢弃（见 `views._drop_discarded_stream_deltas`） |
+| `llm_stream_interrupted` | `partial`、`reason`、`message` | 进程内 | 可选：中断提示 |
+
+`summarize_node` 的合规重试也发 `llm_retrying`，但 payload 只有 `reason`——消费方按 `phase` 判断即可。
+
+### 工具生命周期
+
+`tool_call_*` 是 tool node 层（含参数与脱敏后的 `display_arguments`），`tool_invocation_*` 是 provider
+调用层（含 `invocation_id`，服务 journal 与崩溃恢复）。审批交互本身不走事件，走 `UserInteractionPort`。
+
+| 事件 | payload 关键字段 | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `tool_call_started` | `name`、`arguments`、`display_arguments` | 进程内（回放可从 history/journal 合成） | 必需：工具块开头 |
+| `tool_call_completed` | `name`、`tool_call_id`、`invocation_id`、`status`、`text`，可选 `output`、`filesystem_effect`、`termination`、`provider_metadata`、`display_diff`、`display_metadata` | 进程内（同上） | 必需：工具块结局；`display_*` 是 UI-only 通道 |
+| `tool_denied` | 同上（`status=="denied"`） | 进程内 | 必需 |
+| `tool_output_delta` | `name`、`invocation_id`、`stream`（stdout/stderr/combined）、`text`、`sequence` | live-only | 必需：长任务实时输出 |
+| `policy_decided` | `decision`、`reason`、`rule`、`auto_approved`、`approval_mode`、`pending_safety_review` | 进程内 | 建议：审批面板 |
+| `safety_reviewed` | `command`、`verdict`、`reason`、`categories`、`model`、`unavailable`、`truncated` | 进程内 | 建议：仅 `auto_edits` 模式产生 |
+| `approval_required` | `name`、`arguments`、`reason`、`rule` | 进程内 | 可忽略：审批走交互桥，TUI 不渲染它 |
+| `tool_invocation_started` / `_completed` / `_failed` | `tool_call_id`、`invocation_id`、`status`、`error`、`exit_code`、`duration_ms` | 进程内 | 可忽略：审计用，TUI 不消费 |
+| `tool_invocation_unknown` | `name`、`arguments`、`risk`、`reason` | durable | 必需：崩溃后 journal 中已 started 未完成的调用，必须让用户看见 |
+
+### 节点与图
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `node_started` | `{}` | 进程内 | 可选：分段刷新 |
+| `node_completed` | `stop`、`duration_ms`、`context_build_ms` | 进程内 | 可选 |
+| `node_failed` | `error`、`duration_ms`、`context_build_ms` | durable | 必需：错误展示 |
+| `phase_transition` | `target`（llm/compact）、`reason`、`overflow_tokens`，有淘汰建议时另带 `eviction_count`、`eviction_tokens_saved` | durable | 可选：compact/淘汰可观测性 |
+| `run_paused` | `{}` | durable | 可选：等待用户输入 |
+| `run_completed` | `{}` | durable | 可选：图跑完 |
+
+### turn 与后台通知
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
+| `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
+| `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md` |
+| `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
+| `subagent_progress` | `task_id`、`phase`（spawned/tool_call/denied/node_failed/killing/finished/killed）、`action` | live-only，且**绝不进 `run.events`** | 可选：后台子代理实时面板；无 listener 时直接丢弃 |
+
+三个 `*_notified` / `*_killed` 事件共享同一套 scope 约定：`begin_turn` /
+`begin_wake_turn` 通道是 run scope（`step_id==""`），工具批次通道经 engine 的
+emit 闭包是 step scope——消费方两种都要认。`explanation` 是 UI-only 的人类可读
+说明（缺失时回落到 `command` / `label`）。`background_task_killed` 的
+`exit_code` 在 kill 的确认宽限内未观测到退出时是 `null`，**不得当作真实退出
+码**。
+
+### 非流式回退
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `content` | `text` | 进程内 | 可忽略：非流式路径的完整输出；与 `text_delta` 重复渲染会出双份，TUI 有意不处理 |
 
 ## Interaction Bridge
 
@@ -94,7 +173,7 @@ Web/GUI 交互桥应当：
 
 Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 的 tool approval（前端应为该工具渲染专用审阅面板与 revise/feedback 选项），不要让 approval auto-mode 绕过 `RiskLevel.USER_INPUT` question。
 
-无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现。
+无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现；若无人值守的 run 有自己的预算兜底、且希望在一次拒绝后继续存活（如 explore 子 run），用 `DenyContinueUserInteractionPort`（拒绝以 observation 回流，图不终结）。
 
 ## Slash Commands
 
@@ -114,7 +193,7 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 
 ## TerminalAdapter
 
-`TerminalAdapter` 当前在一个具体类中同时实现 `RunEventSink`、`UserInteractionPort`、REPL input、终端状态和静态终端渲染。这是可接受的，因为它是终端前端实现，不是平台边界。
+`TerminalAdapter` 在一个具体类中同时实现 `RunEventSink`、`UserInteractionPort`、REPL input 与终端状态。这是可接受的，因为它是终端前端实现，不是平台边界。渲染本身已不在它里面——块与屏在 `blocks/` / `screens/` / `tools/`，live region 在 `live/`，控件在 `controls/`，审批面板在 `approval.py`；`adapter.py` 只剩协议实现与 turn 生命周期编排（见 `doc/tui_contract.md`）。
 
 未来 GUI / WebUI 实现应实现自己的小 adapter，而不是 subclass 或 import `TerminalAdapter`。
 
@@ -122,12 +201,12 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 
 ## 应保留的边界测试
 
-以下约束应继续由测试覆盖：
+以下约束由 `tests/integration/test_layer_boundaries.py` 覆盖，新增前端能力时不要绕开：
 
 - `austere.app.runners` 不 import `austere.tui` 模块。
-- `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块。
+- `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块（子进程验证传递依赖，本进程 `sys.modules` 会被别的测试污染）。
 - fake 非终端 `RunEventSink` 和 `UserInteractionPort` 可以 headless 跑完整 turn。
-- Renderer tests 保持 TUI renderer 消费 app 层 view model，而不是直接读取 runtime 内部状态。
+- **消费 app 层数据的每个 TUI 模块**（固定条目 `adapter.py` / `approval.py`，加 `screens/`、`blocks/`、`tools/`、`stream/`、`live/`、`controls/` 六个包按目录收集的实现文件）只吃 typed event 与 view model：源码扫描禁止 `runtime.`、`history.items`、`list_saved_runs`、`executor.provider`、`HistoryItemKind`、`HistoryStore`、`Run)`。扫描前剔除 import 行——`from austere.core.runtime.event import ...` 是合法的事件契约导入。新增 TUI 模块若消费 app 层数据，要加进被扫列表。
 
 ## 暂不做
 

@@ -15,7 +15,8 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Literal
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
 from austere.core.tools.flow.execution_context import (
@@ -34,6 +35,11 @@ logger = logging.getLogger(__name__)
 MAX_WAIT_SECONDS = 120
 _WAIT_POLL_SECONDS = 0.1
 
+# Confirmation grace for a user-initiated kill. Deliberately far below the
+# tool path's 5s wait: the caller runs on the UI's worker thread, SIGKILL
+# cannot be caught, and the exit watcher thread reaps a straggler.
+_USER_KILL_GRACE_SECONDS = 1.0
+
 
 @dataclass
 class _BackgroundTask:
@@ -42,6 +48,10 @@ class _BackgroundTask:
     proc: subprocess.Popen[str]
     log_path: str
     task_dir: str
+    # Why the model started this command, for user-facing surfaces (panel row,
+    # user-kill bubble) that outlive the call block where it was rendered. The
+    # command stays the model-facing identity; this never replaces it.
+    explanation: str = ""
     read_offset: int = 0
     # Run that created the task. Empty when created outside a tool execution
     # context (direct embedding/tests); such tasks stay unrestricted.
@@ -50,6 +60,11 @@ class _BackgroundTask:
     # the completion reminder provider and by read_task_output when the model
     # reads an exited status. In-process only, like the registry itself.
     exit_notified: bool = False
+    # When the task was launched, for the frontend's elapsed display. A default
+    # factory rather than a facade argument: both platform facades construct
+    # this positionally, and "the moment the record exists" is the same instant
+    # as the spawn they wrap it around.
+    started_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass(frozen=True)
@@ -60,6 +75,33 @@ class BackgroundTaskExit:
     command: str
     pid: int
     exit_code: int
+    explanation: str = ""
+
+
+@dataclass(frozen=True)
+class BackgroundTaskRow:
+    """Display snapshot of one still-running background task."""
+
+    task_id: str
+    command: str
+    elapsed_seconds: float
+    explanation: str = ""
+
+
+@dataclass(frozen=True)
+class UserKillResult:
+    """Outcome of a user-initiated kill, for the app layer to act on.
+
+    `log_text` is the full log snapshot (from offset 0) taken after the
+    process was signalled: the kill reclaims the task dir, so this snapshot
+    is the only surviving copy of the output.
+    """
+
+    status: Literal["killed", "already_exited", "not_found", "not_owner"]
+    command: str = ""
+    exit_code: int | None = None
+    log_text: str = ""
+    explanation: str = ""
 
 
 # Every registry constructed in this process, so notification queries cover
@@ -83,6 +125,7 @@ def _task_exit_snapshot(task: _BackgroundTask, exit_code: int) -> BackgroundTask
         command=task.command,
         pid=task.proc.pid,
         exit_code=exit_code,
+        explanation=task.explanation,
     )
 
 
@@ -132,6 +175,46 @@ def pending_exit_notifications(run_id: str) -> tuple[BackgroundTaskExit, ...]:
                 continue
             pending.append(_task_exit_snapshot(task, code))
     return tuple(pending)
+
+
+def running_task_rows(run_id: str) -> tuple[BackgroundTaskRow, ...]:
+    """Still-running background tasks visible to ``run_id`` (pure peek).
+
+    Same ownership rule and same pure-peek discipline as
+    pending_exit_notifications; the frontend asks so a turn marker can say what
+    is still running instead of claiming the work is done, and so the status
+    row can show what the session left behind. NOT a notification path — it
+    never marks anything and never advances a read offset, so looking at a task
+    here can not consume output or swallow the exit notification the model is
+    still owed. An exited task simply stops appearing while its exit stays
+    pending for the one drain source.
+    """
+    now = time.monotonic()
+    rows: list[BackgroundTaskRow] = []
+    for registry in list(_REGISTRIES):
+        for task in list(registry.tasks.values()):
+            if task.owner_run_id and task.owner_run_id != run_id:
+                continue
+            if task.proc.poll() is not None:
+                continue
+            rows.append(
+                BackgroundTaskRow(
+                    task_id=task.task_id,
+                    command=task.command,
+                    elapsed_seconds=max(0.0, now - task.started_at),
+                    explanation=task.explanation,
+                )
+            )
+    return tuple(rows)
+
+
+def running_task_count(run_id: str) -> int:
+    """How many background tasks visible to ``run_id`` are still running.
+
+    Derived from running_task_rows so the ownership rule and the poll that
+    decides "still running" exist exactly once.
+    """
+    return len(running_task_rows(run_id))
 
 
 def mark_exit_notified(task_ids: Iterable[str]) -> None:
@@ -208,11 +291,26 @@ def _read_new_chunk(task: _BackgroundTask, offset: int, *, flush_partial: bool) 
     committed once, at the end of read_task_output, and only if the result
     survives.
     """
-    with open(task.log_path, "rb") as log_file:
-        log_file.seek(offset)
-        data = log_file.read()
+    try:
+        with open(task.log_path, "rb") as log_file:
+            log_file.seek(offset)
+            data = log_file.read()
+    except FileNotFoundError:
+        if _task_registered(task):
+            # Not the kill race: the only path that reclaims a log pops the
+            # task first, so a missing log under a REGISTERED task is some
+            # external cause and must keep erroring like any other OSError.
+            raise
+        # A user-initiated kill popped the task and reclaimed its dir while a
+        # reader was still polling; a missing file is "no new data" — the
+        # popped-task check in read_task_output owns the honest ending.
+        return "", offset
     chunk, consumed = decode_stream_chunk(data, flush_partial=flush_partial)
     return chunk, offset + consumed
+
+
+def _task_registered(task: _BackgroundTask) -> bool:
+    return any(registry.tasks.get(task.task_id) is task for registry in list(_REGISTRIES))
 
 
 def _wait_for_task_exit(task: _BackgroundTask, budget: float, offset: int) -> tuple[str, int, bool]:
@@ -301,6 +399,11 @@ def read_task_output(
         # commit nothing: the output stays readable for the next read and the
         # exit still owes its notification.
         return f"[background read of task '{task_id}' canceled]"
+    if registry.tasks.get(task_id) is not task:
+        # The user killed the task while this read was waiting: the log is
+        # gone with the task dir and the user-kill notice owns the exit story,
+        # so commit nothing and say what happened.
+        return f"[background task '{task_id}' was terminated by the user]"
     exited = exit_code is not None
     status = _status_text(exit_code)
     if not exited and wait_timed_out:
@@ -363,3 +466,65 @@ def kill_task(
     # exit.
     shutil.rmtree(task.task_dir, ignore_errors=True)
     return f"[killed background task '{task_id}'; exit code {code}]"
+
+
+def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
+    """Terminate a background task on the user's behalf (no tool context).
+
+    Unlike `kill_task` (the model's tool path, which suppresses the completion
+    notification because the model already knows), this path serves a kill the
+    MODEL did not ask for: the caller turns the returned data into a user-kill
+    notice. Searches every registry so both platform facades are covered, and
+    blocks (confirmation grace + file IO) — run it in a worker thread, never
+    on the event loop.
+
+    An already-exited task is left completely untouched, so its pending
+    completion notification flows instead of a kill notice claiming an exit
+    that was not the user's doing.
+    """
+    if not caller_run_id:
+        # Fail closed, like the subagent registry: a caller that cannot prove
+        # a run identity cannot own anything.
+        return UserKillResult(status="not_owner")
+    for registry in list(_REGISTRIES):
+        task = registry.tasks.get(task_id)
+        if task is None:
+            continue
+        if task.owner_run_id and task.owner_run_id != caller_run_id:
+            return UserKillResult(status="not_owner")
+        code = task.proc.poll()
+        if code is not None:
+            return UserKillResult(status="already_exited", command=task.command, exit_code=code)
+        # Suppress BEFORE the signal (kill_task's discipline for unconfirmed
+        # terminations): the exit watcher thread rings the wake doorbell the
+        # instant the process dies, and an idle REPL's wake peek can land in
+        # the window between the SIGKILL and the pop below — a dead-but-still-
+        # registered task would read as a normal exit and deliver a "killed by
+        # signal 9" completion notification alongside the user-kill notice.
+        task.exit_notified = True
+        # The registry-held callable is the same facade lambda kill_task takes
+        # as a parameter (deferring to the facade's module globals, so it
+        # stays monkeypatchable); shutdown() terminates through it the same
+        # way. No facade is in scope here to pass one explicitly.
+        registry._terminate(task.proc)
+        try:
+            task.proc.wait(timeout=_USER_KILL_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            log_text, _ = _read_new_chunk(task, 0, flush_partial=True)
+        except OSError:
+            log_text = ""
+        # Pop even when the exit is not confirmed yet: SIGKILL cannot be
+        # caught, the popped task can never notify, and the registry root is
+        # reaped at process exit. No "still terminating" retry state.
+        registry.tasks.pop(task_id, None)
+        shutil.rmtree(task.task_dir, ignore_errors=True)
+        return UserKillResult(
+            status="killed",
+            command=task.command,
+            exit_code=task.proc.poll(),
+            log_text=log_text,
+            explanation=task.explanation,
+        )
+    return UserKillResult(status="not_found")

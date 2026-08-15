@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from austere.core.context.history_metadata import HistoryMetadata
@@ -37,11 +37,13 @@ class LLMNode:
         *,
         purpose: str = "react",
         outcome_extractor: Callable[[str], str] | None = None,
+        retry_delays: Sequence[float] | None = None,
     ):
         self.id = id
         self.model_router = model_router
         self.purpose = purpose
         self.outcome_extractor = outcome_extractor
+        self.retry_delays = retry_delays
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         content = ""
@@ -59,6 +61,7 @@ class LLMNode:
             async for chunk in generate_stream_with_retries(
                 lambda: llm.generate_stream(llm_messages, tools or None),
                 on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
+                delays=self.retry_delays,
             ):
                 if chunk.delta_type == "text":
                     content += chunk.text
@@ -82,6 +85,17 @@ class LLMNode:
                     final_message = chunk.message or final_message
                     if not reasoning_metadata and chunk.reasoning_metadata:
                         reasoning_metadata = dict(chunk.reasoning_metadata)
+                elif chunk.delta_type == "retry_reset":
+                    # The retry layer discarded this attempt mid-stream and
+                    # re-requests from scratch: drop every accumulator so the
+                    # restarted stream lands clean instead of concatenating.
+                    content = ""
+                    reasoning = ""
+                    reasoning_metadata = {}
+                    reasoning_details = None
+                    tool_calls = {}
+                    usage = None
+                    final_message = None
         except asyncio.CancelledError:
             if ctx.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value):
                 reason = str(
@@ -237,9 +251,7 @@ def _tool_calls_from_stream_deltas(
         if not isinstance(args, dict):
             args = {"value": args}
         pending_tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=tc["arguments"]))
-        llm_tool_calls.append(
-            LLMToolCall(id=tc["id"], name=tc["name"], arguments=args, wire_arguments=tc["arguments"])
-        )
+        llm_tool_calls.append(LLMToolCall(id=tc["id"], name=tc["name"], arguments=args, wire_arguments=tc["arguments"]))
     return pending_tool_calls, llm_tool_calls
 
 

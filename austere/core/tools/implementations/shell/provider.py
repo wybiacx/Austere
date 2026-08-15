@@ -19,6 +19,16 @@ _BACKGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.BACKGROUN
 _PLANNING_UNAVAILABLE = ToolPlanning(available=False)
 
 
+def execution_tool_name() -> str:
+    """The platform's foreground execution tool name.
+
+    Registration below uses this same function, so predictions made against
+    it (e.g. deriving whether a ToolSelection lists the execution tool)
+    cannot drift from the registered name.
+    """
+    return "shell" if os.name == "nt" else "bash"
+
+
 def _preflight_bash(**arguments) -> ToolPreflight:
     sandbox = arguments.get("sandbox", True)
     if type(sandbox) is not bool:
@@ -52,7 +62,7 @@ def build_execution_provider(
         )
         provider = LocalToolProvider(provider_name="first_party")
         provider.register(
-            "shell",
+            execution_tool_name(),
             (
                 "Execute a Windows shell command from the tool-managed working directory and capture stdout, stderr, "
                 "and exit code."
@@ -102,7 +112,7 @@ def build_execution_provider(
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
-        "bash",
+        execution_tool_name(),
         "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
         _execution_schema(include_sandbox=mode == "sandbox"),
         toolset.bash,
@@ -157,8 +167,9 @@ def _execution_schema(*, include_sandbox: bool = False) -> dict:
                     "Command to execute from the tool-managed working directory. Use paths relative "
                     "to that directory when possible. Quote paths that contain spaces. Avoid "
                     "newline-separated commands. Verify parent directories before creating files or "
-                    "directories. Use run_in_background instead of shell-level backgrounding for long-running "
-                    "commands. For commands expected to use remembered approval prefixes, start the real command with "
+                    "directories. Never use shell-level backgrounding (`&`) inside the command; use the "
+                    "run_in_background parameter instead. "
+                    "For commands expected to use remembered approval prefixes, start the real command with "
                     "the prefix; pipelines, redirections, and multi-command continuations after that prefix "
                     f"can still match. Remembered prefixes only skip manual approval, not {hard_guard_term} hard "
                     "guards. Leading wrappers such as cd prevent the saved prefix from matching."
@@ -179,18 +190,20 @@ def _execution_schema(*, include_sandbox: bool = False) -> dict:
                 "maximum": 600,
                 "description": (
                     "Maximum execution time in seconds (default 30, capped at 600). On timeout the process is killed "
-                    "and any captured output is returned with a timeout marker. For tests, builds, installs, or other "
-                    "commands likely to exceed 30 seconds, set an explicit larger timeout such as 300 or 600, or use "
-                    "run_in_background=true."
+                    "and any captured output is returned with a timeout marker. For commands likely to exceed 30 "
+                    "seconds, set an explicit larger timeout such as 300 or 600. Prefer a generous foreground timeout "
+                    "over run_in_background when your next step depends on the result."
                 ),
             },
             "run_in_background": {
                 "type": "boolean",
                 "description": (
-                    "Set this to true to start the command in the background. Pass the command normally; do not use "
-                    "shell-level backgrounding inside the command. Read its output with "
-                    f"{output_tool} and stop it with {kill_tool}. Use this for long-running tests, builds, "
-                    "dev servers, watchers, and commands whose duration is uncertain. "
+                    "Set this to true only when you do not need the command to finish before your next action — "
+                    "processes that do not exit on their own (dev servers, watchers) or work you will check on later. "
+                    "If your next step depends on the result, run it in the foreground with a sufficient timeout "
+                    "instead — a generous timeout costs nothing when the command finishes early. Pass the command "
+                    "normally; do not use shell-level backgrounding inside the command. Read its output with "
+                    f"{output_tool} and stop it with {kill_tool}. "
                     "You are notified automatically when the task exits (with its exit code) — do not poll "
                     f"{output_tool} in a loop just to wait for completion."
                 ),

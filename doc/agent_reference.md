@@ -16,7 +16,9 @@ LLM parameters are resolved in `austere.app.config.resolve_config` from
 `~/.austere/setting.json`. **Parameter-class env vars have been abolished**; tune
 reasoning/thinking/max_tokens via the model's `params` (raw passthrough). Built-in
 defaults when unset: DeepSeek thinking `enabled` with reasoning effort `high`
-(thinking `disabled` sends no reasoning effort); OpenRouter reasoning effort
+(whether a reasoning option is sent at all is gated by
+`should_pass_reasoning_option` — `capabilities.reasoning=false` suppresses it,
+the `thinking` param does not); OpenRouter reasoning effort
 `medium` plus run-scoped `session_id`; Anthropic Messages prompt caching enabled
 (block-level `cache_control` breakpoints on the system tail and last cacheable
 message block — `params` key `cache_control: false` disables, a dict overrides
@@ -56,9 +58,11 @@ runs paused at normal nodes).
 ## Prompt And Instructions
 
 `austere.core.prompts` stores the static prompt catalog, profiles, and assembler
-that renders profile layers into provider-neutral `LLMMessage`s. Three profiles
-exist: `react`, `compact`, and `planner`, each composed of ordered
-`PromptLayer`s.
+that renders profile layers into provider-neutral `LLMMessage`s. Four profiles
+exist: `react`, `compact`, `planner`, and `explorer` — the resident profile of
+exploration subagent runtimes, selected once by `prompt_profile` and never
+switched within a session (see "Tools / MCP Details") — each composed of
+ordered `PromptLayer`s.
 
 `austere.core.instructions` normalizes runtime environment and project context
 into `PromptLayer`s via `InstructionSource` / `InstructionBundle`. Default
@@ -166,6 +170,61 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
 
+### Stream Retry / Restart / Pause
+
+`austere.core.llm.retry.generate_stream_with_retries` is the single owner of
+all retry decisions. Provider adapters only NORMALIZE: an in-band error
+arriving on an established (HTTP 200) stream becomes an
+`LLMProviderStreamError` subclass carrying the provider's structured
+`error_type` / `error_code` — they never convert to `LLMStreamInterrupted`
+and never track whether deltas were yielded. SDK shapes to know: the openai
+SDK raises the *bare* `APIError` class (no `status_code`) for gateway-style
+top-level `{"error": ...}` SSE payloads on both the chat-completions and
+responses paths (native Responses `error` / `response.failed` events reach
+Austere's parser instead), and the anthropic SDK maps in-stream `error`
+events through `_make_status_error` against the 200-status streaming
+response, so they arrive as the generic `APIStatusError(status_code=200)`.
+
+Classification: in-band stream errors default to retryable (the stream was
+established, so auth and request shape already passed) unless their
+`error_type`/`error_code` is on the non-retryable denylist
+(invalid_request/auth/permission/quota/content-filter classes plus permanent
+Responses/gateway codes like `invalid_prompt` and `context_length_exceeded`;
+the denylist is a safety valve, not a catalog — a missing permanent code
+costs one bounded run through the retry budget). Transport errors and
+retryable HTTP statuses classify as before. A server `Retry-After` header
+(delta-seconds or HTTP-date, both capped at 60s) overrides the scheduled
+delay.
+
+Decision matrix — pre-delta: retryable → back off and retry, non-retryable →
+raise, exhausted → `LLMRetryExhaustedError`. Post-delta: retryable → yield a
+`retry_reset` chunk and re-request from scratch (discard-and-restart);
+non-retryable or exhausted → `LLMStreamInterrupted` (graceful pause keeping
+the last attempt's partial). The `retry_reset` chunk is a hard consumer
+contract: every node that accumulates stream deltas (`LLMNode`,
+`LLMStructNode`, `SummarizeNode`) must drop all buffers on it, or a
+restarted stream concatenates onto the discarded attempt. The same contract
+extends to `run.events` consumers: discarded-attempt deltas stay in the
+in-memory event list (only persistence strips live-only kinds), so any view
+replaying deltas must treat the LAST mid-stream `LLM_RETRYING` event of a
+step (`phase == "mid_stream_after_delta"`, durable across persistence) as
+the discard boundary and drop that step's earlier text/thinking deltas —
+see `views._drop_discarded_stream_deltas`; otherwise live-process and
+restored replays tell different stories.
+
+The backoff schedule resolves as explicit `retry_delays`
+(SDK/`HeadlessRuntimeConfig`/`ask`/`Client` keyword — no CLI flag) >
+setting.json runtime knob (model > provider `defaults`) > built-in
+`1,2,5,5,15,15,15,30,30`; the array length IS the retry budget and every
+entry must be a positive finite number (1e309 parses as +inf and NaN passes
+naive sign checks — both are rejected so `asyncio.sleep` can never hang a
+turn). It is threaded
+runtime → `build_react_graph` / `build_manual_compact_graph` → node
+constructors → `generate_stream_with_retries(delays=...)`; subagent runtimes
+inherit through the same assembly. The safety-review `generate()` call
+deliberately has NO retry wrapper: reviewer failure degrades to manual
+approval, and a long backoff there would block the approval flow.
+
 ## SDK API
 
 External embedding should prefer `austere.ask` / `austere.Client` over direct
@@ -262,10 +321,22 @@ platform extensions (`.so` / `.pyd`). Top-level `austere/__init__.py` and
 `austere/__main__.py` are naturally `.py` because they fall outside every
 `COMPILED_PATTERNS` glob — they never reach the compilation pipeline.
 
-Remote CI should build only wheels and should reuse
-`scripts/check_platform_wheel.py` as the artifact gate. The checked-in
-`.github/workflows/build-wheels.yml` is a GitHub Actions/cibuildwheel example;
-Gitea or another CI may need a different release-upload step.
+Remote CI builds only wheels and reuses `scripts/check_platform_wheel.py` as the
+artifact gate. `.gitlab-ci.yml` is the live pipeline: `verify` (ruff + full
+pytest + `uv lock --check`), `build` (Cython wheel inside the
+`manylinux_2_28_x86_64` image, `auditwheel repair`, artifact gate, then a
+clean-venv install smoke test), and a tag-only `release` stage that uploads the
+wheel as a generic package and attaches it to a GitLab Release. CI covers
+**Linux x86_64 only** — macOS and Windows wheels still come from a local
+`scripts/build_wheel.py` run.
+
+Two constraints the build job encodes: `UV_PYTHON` must pin the image's
+`/opt/python/cp312-cp312/bin/python` (with `--no-python-downloads`), otherwise
+uv fetches its own managed interpreter and the extensions lose manylinux
+compatibility; and `auditwheel repair` is required because `uv build` tags the
+wheel `linux_x86_64`, which pip refuses to install from an index.
+`scripts/check_version_tag.py` fails a tag pipeline whose tag does not match
+`[project].version` before any compilation starts.
 
 ## Persistence Details
 
@@ -372,6 +443,253 @@ unfinished batch.
 
 ## Tools / MCP Details
 
+The `explore` tool (`austere/core/tools/implementations/subagent/`, category
+SUBAGENT, risk READS_FS, plan-mode listable) spawns a read-only exploration
+subagent: a full headless runtime with a `SAFE`/`READS_FS`-only tool surface
+(plus name-denies for `explore` itself, the taskless `bash_output`, `skill`,
+and the four task tools), an in-memory run store, and no human channel. The
+core tool only knows the `SubagentExecutor` protocol; the app-layer
+implementation
+(`austere/app/subagent.py`, wired by `factory.py`/`cli.py` through
+`AgentRuntimeV2.subagent_executor` → `FirstPartyToolConfig.subagent_executor`)
+builds the sub-runtime per spawn, always host + manual + the deny-continue
+interaction port (`DENY_CONTINUE_USER_INTERACTION_PORT`), never inheriting
+`env_file`. The port auto-denies every approval-requiring call (so escalated
+out-of-workspace access never executes and its content never reaches the
+sub-LLM) but returns `continue_batch=True, continue_graph=True`: the denial
+flows back as an observation, batch siblings still run, and the sub-run
+keeps going instead of dying over one rejected detour
+(`issues/013-headless-subagent-denial-kills-run.md`) — deny→stop is
+interactive-run semantics, and an unattended run bounded by the wall clock
+must survive a denial it can adjust to. The sub-runtime's prompt surface is the
+resident `explorer` profile (`prompt_profile="explorer"`; layers in
+`core/prompts/catalog.py`/`profiles.py`): identity, read-only boundaries,
+method (real-read anchors, Open questions), reporting rules (lead with the
+conclusion, answer in the TASK's language), and the shared secrets/prompt-
+disclosure red lines — the per-spawn message carries only TASK + OUTPUT
+CONTRACT (`subagent/prompts.py`). Its instruction band is minimal by design
+(subagent_design.md §6): environment facts without shell lines
+(`_execution_tools_enabled` derives from the selection), project AGENTS.md,
+and read/git tool guidance only (in their execution-less variants: no
+bash/shell fallback, approval-path, or sandbox wording on a surface without
+a shell) — `memory_enabled=False` and `skills_enabled=False` keep memory and
+the skills manifest (and the `skill` tool, gated together) out.
+The explorer prompt/surface invariant is enforced fail-closed by the
+`AgentRuntimeV2` constructor itself (`_validate_explorer_surface`, so direct
+construction cannot bypass it): a tool_selection with allow_risks ⊆
+{SAFE, READS_FS} that also removes `bash_output` and the task tools, plus
+`plan_mode_tool=False` (the selection-exempt plan-drafting tools are a write
+path), `memory_enabled=False`, `skills_enabled=False`, and no subagent
+executor. Failures and the wall-clock timeout flow back as partial results
+with the failure reason and an
+explored-trail; sync-path sub-run progress streams through
+`emit_tool_output_delta`. Nesting is capped at one level structurally
+(`HeadlessRuntimeConfig(subagent_tool=False)` for sub-runtimes means the tool
+is never registered there). Model/budget overrides live in the setting.json
+`subagent` section (default: inherit the parent's resolved provider/model,
+1200s, `max_concurrent` 8). There is no spawn-specific step cap — the wall
+clock is the only spawn-level budget, and sub-runs inherit the generic
+`max_steps` runtime knob resolved for their own provider/model (unset by
+default). Both bounds are still hard kills, but no longer blind ones
+(`issues/012-subagent-budget-wind-down.md`): a per-spawn budget reminder
+provider (`build_subagent_budget_reminder_provider`) injects two escalating
+one-shot runtime reminders — wind down at 75% of the wall clock, 75% of the
+context compaction line, or the first compaction/eviction; finalize at 90%
+wall clock or repeated (two or more) compaction/eviction events, the
+runaway-exploration signature. The reflux carries only the run's final
+message — deliberately no salvage of mid-run narration: a sub-run that never
+wrote a final message comes back with "(no draft answer was produced)", and
+the reminders exist to keep it from getting there. Timeout classification
+uses `asyncio.timeout()` + `expired()`, so a cancellation absorbed or
+replaced during unwinding still reports `timeout`, never a mislabeled
+`partial`.
+`task_summary` is a required display label in the user's language and never
+reaches the subagent (only `task` + `expected_output` do): it is the spawn's
+name on every human-facing surface — the live tail head, the expanded
+`subagent` status-row group (see Background Chips below), the spawn and
+completion blocks' heads, and the model-facing completion
+reminder's header (via the registry's `task_brief`, whose `TASK_BRIEF_LIMIT`
+is the single bound the TUI shares). The `task` text itself has no display
+slot; it stays in the tool journal and the approval panel. A blank or missing
+summary is an error result, not a fallback; the TUI keeps one only for
+replaying runs saved before the argument existed.
+Both live surfaces carry the same running `N tools`: the background group
+pulls it from the registry, and the sync tail counts `SUBAGENT_TOOL_CALL_MARKER`
+lines off the tool's own output stream (its only channel to a frontend).
+Graph steps are a settlement-time number — they appear in the completion
+block's cost line, never live.
+
+### Background Chips
+
+Both kinds of background work — `run_in_background` bash tasks and background
+subagents — surface as counted chips on the persistent status row
+(`manual  model · max · 1 shell · 2 subagents`). Only non-empty groups appear,
+counts are running-only, and the chips ride the same width budget as the
+context gauge: they are placed first and the gauge's existing degradation
+ladder absorbs the pressure.
+
+The chips are the always-on summary; details are opt-in. `↓` past the newest
+history entry moves focus from the input box to the first chip, `←`/`→` cycle
+the highlight with wraparound, `Enter` opens the focused group as a MODAL
+panel, and `↑`/`Esc` return to the input. Focus, expansion, row selection, and
+an armed kill are all reconciled against the live chip/task listing on read,
+so a task finishing never leaves any of them pointing at something that is
+gone. All of it lives inside the one persistent `Application`; nothing opens a
+second one.
+
+The expanded panel is modal — one function at a time: while a group is open
+the input sandwich (rules included) hides behind a `ConditionalContainer`
+filter reading the same reconciled state, exactly one group can be open, and
+the status row shows the key legend. Inside the panel `↓`/`↑` move the row
+selection (clamped, no wraparound), `←`/`→` switch which group the panel
+shows (selection and any armed kill reset), `Enter`/`Esc` close it, and `x`
+pressed twice kills the selected task through
+`AgentSession.kill_background_task` (fire-and-forget; the row leaves on the
+frame after the registry drops it, and the outcome echoes to scrollback
+unless `BackgroundKillResult.notice_expected` promises a `Killed by user`
+bubble instead — see below). The
+kill confirmation is keyed by task_id, never row index — a list that drifted
+between the two presses re-arms on the row now selected instead of killing
+whatever slid under the cursor — and it retracts on movement, Esc, group
+switch, or a 2s timeout. A catch-all binding swallows self-insert away from
+the hidden buffer, and the text-inserting EXACT defaults — bracketed paste
+and the emacs yank, which outrank any catch-all in prompt_toolkit's match
+order — carry their own panel-mode swallow bindings; the remaining exact
+editing defaults are no-ops on the guaranteed-empty hidden buffer. `Esc`
+unwinds one layer per press — armed kill, open panel, chip focus — ahead of
+its older meanings, so it never costs more than one press per layer to get
+back to typing.
+
+Two states refuse the `↓` handoff: a chip is already focused (`↓` is the way
+in, so it is spent once inside), and the input holds a draft. The second is a
+correctness rule, not a preference — `↓` on the newest history entry used to be
+a plain no-op, so taking focus there would turn the very next `Enter` from
+"send this message" into "open a panel", with nothing but a chip's background
+color to explain why.
+
+The repaint loop follows what actually animates: `_LIVE_TICK_SECONDS` while a
+turn runs or any panel is open (spinner, streaming tail, a group's pulse and
+clock), and `_IDLE_CHIP_TICK_SECONDS` when only the static chip counts are on
+screen. Without the second rate an idle prompt beside a dev server that has
+been up for hours would repaint several times a second forever.
+
+Both group snapshots are pure peeks —
+`shell/background.running_task_rows` and `SubagentTaskRegistry.rows_for_display`
+— so looking at a task can never consume its output or mark its exit seen.
+Expansion is deliberately opt-in: a session can hold background work for
+minutes, and pinning it unprompted is what made the earlier always-on subagent
+panel crowd the prompt.
+
+The one frontend mutation is the explicit user kill, and it never touches a
+registry from the TUI: the confirmed `x` goes through
+`AgentSession.kill_background_task` → `app/runtime/task_control`, which owns
+the whole "terminate → persist → stash" sequence. Model-side kills
+(`bash_kill`/`subagent_kill`) suppress the completion notification because the
+model already knows; the user path inverts that — the model does NOT know, so
+the kill (which equally suppresses the completion path) stashes a one-shot
+`UserKillNotice` in the runtime mailbox, drained into the
+`background_task_user_killed` reminder by begin_turn AND the tool-batch
+channel (mid-turn kills reach the model at the next batch boundary). The
+notice is not plan-gated — it only references `read_file` — and a successful
+kill rings the wake doorbell: the kill suppressed the completion
+notification the agent may be idle-waiting on, so the stashed notice opens a
+wake turn immediately instead of deadlocking until the next user message
+(the mailbox is the third wake source in `begin_wake_turn`, drained by the
+trailing reminder pass after the checkpoint — a checkpoint failure keeps it
+stashed). Bash
+residual output is snapshotted from offset 0 before the task dir is
+reclaimed and persisted to `austere://tool-output/bash-killed-<sha12>.txt`
+(no journal record, so rollback pruning never touches it; a missing store
+degrades to an inline tail). An already-exited bash task or an
+already-completed subagent refuses the kill and lets its completion
+notification flow — a kill notice must never claim an exit the user did not
+cause. The subagent reminder line keeps the `[killed subagent task '<id>']`
+marker verbatim: it is a lost-scan resolution marker, and without it a
+restart would re-report the killed task as lost. The
+`EventKind.BACKGROUND_TASK_KILLED` display event is durable and replayed, and
+is the transcript record of a successful kill. The keypress-time echo is
+suppressed only against a positive promise that the bubble will arrive:
+`_stash_notice` reports whether the notice actually reached the mailbox
+(`UserKillCommandOutcome.notice_stashed` — false when the run switched
+mid-kill), and the session turns that plus `background_wake` into
+`BackgroundKillResult.notice_expected`. That predicate is deliberately
+conservative — it counts only auto-wake, not the tool channel that also
+drains mid-turn — so with `--no-auto-wake` a kill during a turn may both echo
+and bubble; the reverse (silence) is the failure that matters. The promise
+can still be broken after the fact, because `/clear`, `/load` and `/rollback`
+drop the whole mailbox (`_reset_turn_notices`) without draining it: those
+three commands read the pending kill ids BEFORE the reset and append a note
+to their own result, so the kill keeps a record either way. The bubble (and
+the expanded shell panel row, and the ordinary completion notice) identifies
+a bash task by the call's `explanation`, recorded on the background task at
+spawn and carried through `UserKillResult` / `BackgroundTaskExit` → notice →
+payload, with the command as fallback — the command itself is already in the
+call block, and all three surfaces are one line wide. Model-facing reminder
+text keeps quoting the command: that is how the model identifies a task.
+
+Backgrounding is frontend-gated: `AgentRuntimeV2.subagent_background`
+(default False) builds the registry only where notifications are actually
+consumed — the CLI passes `sys.stdin.isatty()` (the tty REPL has reminder
+channels + wake doorbell; piped stdin has no wake consumer and an EOF-time
+`close()` would cancel a tail-turn spawn, so it stays sync); headless/SDK
+runtimes stay sync so a one-shot `austere.ask()` gets the exploration
+answer instead of a spawn confirmation whose notification would die with
+`close()`. `HeadlessRuntimeConfig.
+subagent_background` is the embedder opt-in, with the caveat that
+completions surface only at the next turn's begin_turn. The tool surface
+follows the gate (capability honesty): without a registry the schema drops
+`run_in_background`, and the description/guidance carry no background
+promise.
+
+With the registry present, spawns default to `run_in_background=true`: the
+call returns a task id immediately and the sub-run continues as an asyncio
+task owned by the per-runtime `SubagentTaskRegistry`
+(`subagent/background.py`), created in a fresh `contextvars.Context` so the
+spawn call's `ToolExecutionContext` (and its dead `stream_sink`) never leaks
+into the background task. Parallelism falls out of this: the serial tool
+batch only pays the spawn cost per call.
+The registry is the single drain source (`pending_completion_notifications`
+peek + `mark_notified`), feeding one payload builder
+(`build_subagent_completion_reminder()` in
+`austere/app/runtime/reminders.py`) across the same three delivery paths as
+bash task exits — begin_turn and the engine's tool-batch hook drain through
+`subagent_completion_reminders()`, `begin_wake_turn` peeks/marks around its
+own checkpoint (the registry's completion listener is the wake doorbell's
+second producer). Unlike bash, plan mode does NOT defer the drain: `explore`
+is planner-listable, so completions must reach a planning session. The
+completion path persists the canonical answer text (`outcome_to_text`,
+identical to the sync tool-result text) to the read-only
+`austere://subagent/<task-id>.md` namespace BEFORE the notification fires —
+`SubagentOutputStore` mirrors the plan-file store's dual mode (runs_root
+beside persisted run data, mkdtemp for memory stores). Sync completions
+(`run_in_background=false`, or any explore call on a registry-less surface)
+persist the same canonical text to the same namespace when the store is
+wired (`FirstPartyToolConfig.subagent_output_store`; all outcome statuses —
+executor exceptions fold into an error outcome exactly like the background
+`_run` — empty `run_id` skips, write failure degrades to a warning): the
+answer URI rides `result.output.persisted`, and `/rollback`'s tool-output
+pruning explicitly skips the `austere://subagent/` namespace (answer files
+are deliberately kept, matching the background settlement) — so the
+microcompaction eviction stub carries a `read_file` recovery URI instead of
+"re-run the tool", and the standing-guidance re-read bullet (`persists`
+flag on `subagent_tool_instruction`) follows the store, not the registry.
+The URI is metadata-only at completion time (the sync result text stays
+identical to `outcome_to_text`), so the guidance also points at grepping
+the namespace by content for answers whose file name has left context. Reminders inline
+answers at or under ~2KB and otherwise ship a head preview plus the URI
+(tag-defused via `defuse_reminder_tags`, never display-truncated). A user
+stop leaves background subagents running (the spawn task is outside the turn
+task's cancel tree); `subagent_kill` (MANAGES_PROCESS, owner-scoped,
+planner-unlisted like `bash_kill`), `clear_history`, and `runtime.close()`
+are the kill paths. Tasks and their registry never survive a restart:
+`load_run` scans the restored history's stable text markers (spawn line,
+completion header, kill line, prior lost notice) and stashes a one-shot
+lost-subagent notice pointing at any answers that reached disk. Live
+progress reaches the frontend only through the registry's progress listener
+(`SUBAGENT_PROGRESS`, live-only, bypasses the `RunEventSink` turn lifecycle);
+the durable `SUBAGENT_TASK_NOTIFIED` display event carries per-task
+status/URI/summary/cost and replays like `BACKGROUND_TASK_NOTIFIED`.
+
 The default first-party web provider exposes `web_search` and `web_fetch`
 (both NETWORK). Helper builtins
 (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`,
@@ -441,8 +759,8 @@ The tools package is split by responsibility:
 - `austere.core.tools.providers`: local/composite/MCP provider adapters, plus
   `FilteredToolProvider` + `ToolSelection` for listing-layer tool subsetting.
 - `austere.core.tools.implementations`: first-party concrete toolsets
-  (`filesystem`, `shell`, `git`, `web`, `user_question`, `tasks`, `builtins`,
-  `shared`).
+  (`filesystem`, `shell`, `git`, `web`, `user_question`, `tasks`, `plan_mode`,
+  `subagent`, `builtins`, `shared`).
 - `austere.core.tools.assembly`: first-party provider composition.
 
 The `ask_user_question` tool is also always available as a first-party user-input
@@ -669,7 +987,8 @@ best-effort basis. The filesystem provider implements previews for
 `update_file`/`write_file` by reusing the tool's own validation and diff path,
 so preview cannot disagree with execution.
 
-User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env
+User MCP config JSON supports `stdio`, `streamable-http` and the legacy `sse`
+transport (both HTTP transports require `url`), bearer auth, env
 placeholders, server default risk, and per-tool risk overrides. External MCP
 tool names share the first-party namespace and duplicate names fail startup.
 TUI also has a `run_bash` renderer for compatibility with older/local tool
@@ -1002,19 +1321,23 @@ per-task `exit_notified` flag, `bash_output` reading an exited status flips
 it too (the model already saw the exit), and `bash_kill` suppresses the
 announcement on both branches — a confirmed kill pops the task, an
 unconfirmed still-terminating kill marks it notified — so an asked-for exit
-is never announced. One reminder builder
-(`AgentRuntimeV2._background_completion_reminders`, silent in plan mode
-without draining — the companions are planner-unavailable) feeds three
-delivery paths: the begin_turn reminder channel, the tool-batch channel
-(mid-turn), and the idle wake turn (`begin_wake_turn()`: a turn opened by the
-completion reminder with no user message; `None` when nothing is pending).
+is never announced. The shared payload builder is
+`build_background_completion_reminder()` in
+`austere/app/runtime/reminders.py`. The begin-turn and tool-batch paths drain
+through `background_completion_reminders()` (silent in plan mode without
+draining — the companions are planner-unavailable), while the idle wake path
+calls the same builder directly around its checkpoint-controlled peek/mark
+sequence (`begin_wake_turn()`: a turn opened by the completion reminder with
+no user message; `None` when nothing is pending) — and skips the bash source
+in plan mode just like the other two, so no path drains a bash exit into a
+planning session.
 A daemon waiter thread per task (`watch_task_exit`) fires a process-global
 exit listener that rings the session's wake doorbell; the interactive REPL
 races the idle prompt against the doorbell when the UI declares
 `supports_background_wake` (queued type-ahead outranks a wake). The
-`--no-auto-wake` CLI flag disables only the wake; the reminder channels keep
-delivering at the next injection point, which is also the headless/non-tty
-behavior. The doorbell is best-effort in-process signaling — notification
+`--no-auto-wake` CLI flag disables only the wake (bash exits and subagent
+completions alike); the reminder channels keep delivering at the next
+injection point, which is also the headless/non-tty behavior. The doorbell is best-effort in-process signaling — notification
 correctness always rests on the peek/mark drain.
 
 `bash_output`/`shell_output` also take a `wait` (seconds, default 0, capped at
@@ -1073,12 +1396,14 @@ Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
 
 Long-output persistence is capability-driven rather than name-driven. Providers
-set `metadata[OUTPUT_PERSISTENCE_KIND]` on the relevant `ToolDefinition`:
-foreground shell output uses `foreground`, background output readers use
-`background`, and `web_fetch` uses `web_fetch`; `web_search` must not set this
-kind. `ToolResultPreparer` uses that metadata to store full output in
-`ToolOutputStore`, return a readable truncated context result, and strip
-internal web-fetch full-content metadata before journal/audit persistence.
+set `ToolDefinition.output_handling.persistence` (an `OutputPersistenceKind`,
+default `INLINE`): foreground shell output and all five read-only git tools
+use `FOREGROUND`, background output readers
+use `BACKGROUND`, and `web_fetch` uses `WEB_FETCH`; `web_search` must not set a
+kind. `ToolExecutor` copies the field onto the `ToolInvocation`, and
+`ToolResultPreparer` reads it to store full output in `ToolOutputStore`, return
+a readable truncated context result, and strip internal web-fetch full-content
+metadata before journal/audit persistence.
 
 Windows test runs may skip symlink-specific filesystem coverage when Developer
 Mode/elevated privileges are unavailable. Keep platform behavior tests explicit:
@@ -1090,30 +1415,62 @@ cross-platform logic.
 Five first-party read-only git tools are registered as `READS_FS` (zero-approval
 in default policy) and usable in plan mode. All accept an optional `repo_path` to
 a directory inside a git repository; absolute paths may point to read-only
-repositories outside the workspace.
+repositories outside the workspace, but an out-of-workspace `repo_path`
+escalates to `DANGEROUS` via `GitToolset.resolve_out_of_scope_risk` (shared
+containment primitives in `implementations/shared/path_scope.py`, judged on the
+argument target so a workspace nested inside a larger repository can still walk
+up to its own root). That means manual approval in `manual`/`auto_edits`, an
+outright deny in plan mode and in read-only subagent runs (where the denial
+flows back as an observation and the sub-run continues), and auto-approval
+only under `auto` — the same semantics as out-of-scope filesystem reads.
+With `confine_to_workspace` (set by subagent runtimes via
+`git_confine_to_workspace`) the DISCOVERED git root is checked as well: a
+default call from a workspace nested inside a larger repository escalates
+instead of walking up, so the sub-run's read boundary stays the workspace
+rather than "the repository containing it"; interactive runtimes keep the
+walk-up (it is the normal monorepo-subdirectory workflow).
 
 | Tool | Description |
 | --- | --- |
 | `git_status` | Structured working-tree status (JSON) |
-| `git_log` | Commit history with author, message, date-range, path, and branch filters |
-| `git_diff` | Unified diff with unstaged, staged, and inter-ref modes |
-| `git_show` | Single-commit metadata and diff |
+| `git_log` | Commit history with author, message, date-range, path, and branch filters; commit message bodies omitted unless `include_body=true` |
+| `git_diff` | Unified diff with unstaged, staged, and inter-ref modes; `stat=true` returns the file-level summary instead of the patch |
+| `git_show` | Single-commit metadata, stat summary, and full patch; `stat=true` omits the patch |
 | `git_refs` | Branches and tags with current/tracking info |
 
 The `GitToolset` is workspace-bound: `build_git_provider(workspace=...)` resolves
 the default git root from the runtime workspace. The tools are composed into
-`CompositeToolProvider` via `build_first_party_provider()`. TUI rendering uses
-`json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
-branch/tag labels in tool call summary lines.
+`CompositeToolProvider` via `build_first_party_provider()`. Each tool has its
+own TUI renderer (`GitStatusRenderer` … `GitRefsRenderer` in
+`tui/tools/renderers/git.py`), all `quiet_result_on_ok`: the call head carries the
+distinguishing argument (`git_log` a ref or `from..to` range plus a non-default
+`n=` and `include_body` when set, `git_diff` `--staged` or the range plus
+`--stat` when set, `git_show` the
+ref plus `--stat` when set, `git_refs` a
+non-default `ref_type`) and only errors render a result block, so a read-only
+git batch stays a compact tree.
 
-Large outputs are bounded in two layers. `git_diff` and `git_show` degrade
-in-tool when raw output exceeds 50k chars: a multi-file diff is replaced by a
-`--numstat` file-level summary (full paths, insertion/deletion counts) plus a
+Large outputs are bounded in two layers, and the in-tool degradation threshold
+(`_DEGRADE_OUTPUT_CHARS`, 20k chars) is deliberately decoupled from — and well
+below — the 50k `FOREGROUND` persistence cap. `git_diff` and `git_show` degrade
+in-tool when raw output exceeds the threshold: a multi-file diff is replaced by
+a `--numstat` file-level summary (full paths, insertion/deletion counts) plus a
 hint to re-query with the `path` parameter; a single-file diff (or a failed
-summary command) is returned raw. As the backstop, `git_diff`, `git_show`, and
-`git_log` are registered with `FOREGROUND` output handling, so anything still
-over the context limit is truncated by `ToolResultPreparer` with the full text
-persisted to a run output file and a `read_file` continue-read hint.
+summary command) is returned raw. `git_diff`'s `stat=true` mode returns that
+same summary form directly without generating the patch; `git_show`'s
+`stat=true` returns git's native `--stat` block (commit header plus per-file
+histogram) instead. Both are exempt from degradation (already summary-shaped). `git_log` never emits truncated JSON at
+the tool layer: with `include_body=true` an over-threshold result is
+re-serialized without commit bodies behind a plain-text notice pointing at
+`max_count` (runtime notices stay surface-neutral — recommending sibling tools
+is the instruction layer's job, since `tool_selection` may subset the family);
+the default bodyless output is returned whole even when
+over the threshold (nothing left to drop). As the backstop, all five tools are
+registered with `FOREGROUND` output handling, so anything still over the
+context limit is truncated by `ToolResultPreparer` with the full text persisted
+to a run output file and a `read_file` continue-read hint — the documented
+residuals being an over-limit diff returned raw (single file, or the summary
+command failed) and a pathological bodyless `git_log` past 50k.
 
 Revision arguments are constrained before invoking git. `git_log.ref`,
 `git_diff.from_ref`, `git_diff.to_ref`, and `git_show.ref` reject option-like
@@ -1197,14 +1554,18 @@ is enabled by default (`memory_enabled=True`) and disabled per run with the CLI
 off both the `austere://memory` resources and the memory instruction injection.
 
 The store lives under `memory_root`, defaulting to `~/.austere/memory/`. On
-startup `AgentRuntimeV2._bootstrap_memory_store()` creates the layout and seeds
-`index.md` files if missing:
+startup `bootstrap_memory_store()` in `austere/app/runtime/instructions.py`
+creates the layout and seeds `index.md` files if missing:
 
 - `austere://memory/` — memory root (directory)
 - `austere://memory/index.md` — root index file
 - `austere://memory/global/` — cross-project user preferences and durable context
 - `austere://memory/projects/<workspace_id>/` — per-workspace memory, where
-  `<workspace_id>` is `sha256(first workspace path)[:16]`
+  `<workspace_id>` is `sha256(project identity path)[:16]`. The identity path
+  (`project_identity_path`) is the nearest ancestor of the first workspace root
+  that contains a `.git` — i.e. the git root — and falls back to the workspace
+  root itself only outside a repository, so any subdirectory of one checkout
+  resolves to the same project memory
 
 The model accesses memory through the ordinary filesystem tools using
 `austere://memory/...` URIs (read via `READS_FS` tools, write via

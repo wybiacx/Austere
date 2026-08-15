@@ -1,0 +1,287 @@
+# TUI 契约
+
+`austere/tui/` 的**现状**：分层与依赖方向、token 层的三个单一来源、i18n 契约，
+以及 14 条设计不变量各自由什么守住。
+
+正文只描述今天的仓库。每条约束**为什么**长成这样、否决过哪个方案，压在文末的
+「附录：裁决表」里——源码与测试注释按 `D<n>` 编号引用它。统一重构的阶段台账
+（原 `doc/tui_unification.md`）在重构收尾后已删除，过程记录留在 git history。
+
+## 分层与依赖方向
+
+75 个源文件、约 13.6k 行，八个包加七个根文件。依赖严格自上而下，同层之间可以
+互相 import 但不得成环。
+
+```text
+austere/tui/
+│
+├── theme.py              ① token：颜色、字形、分隔符、省略号
+├── keys.py               ① token：键位名的写法与对应的 prompt_toolkit 绑定
+├── messages/             ① 文案目录：用户可见字符串（en/ 默认、zh_CN/ 部分翻译）
+│         ↓
+├── layout/               ② 布局原语与 locale 敏感的格式化器
+├── markdown/             ② markdown 渲染族：document / wrap / stream
+│         ↓
+├── blocks/               ③ 块语法原语：result / clamp / diff / lang
+├── tools/                ③ 工具块语法：base / registry / renderers/<域>
+├── screens/              ③ 静态屏与回放条目：banner / listings / replay / notices
+│         ↓
+├── stream/               ④ 事件 → 块的编排（12 个模块）
+│         ↓
+├── live/                 ⑤ live region 渲染（9 个模块）
+├── controls/             ⑤ prompt_toolkit 控件（9 个模块）
+├── clipboard.py          ⑤ 剪贴板读取
+│         ↓
+├── approval.py           ⑥ 审批面板、选单分支与决策记录
+└── adapter.py            ⑥ TerminalAdapter：协议实现与 turn 生命周期编排
+```
+
+### `console.py` 与 `display.py` 是跨层服务，不在编号里
+
+两者是**单例服务**而不是某一层的成员：`get_console()` 是唯一的 Rich Console，
+`get_display()` 是流式状态协调器。`screens/`、`stream/`、`live/`、`approval.py`、
+`adapter.py` 都直接消费它们——按编号排会把箭头画反，所以它们不参与编号。
+
+真正的边界是另一条，而且更强：
+
+> **`blocks/`、`layout/`、`markdown/`、`messages/`、`tools/` 是纯 renderable
+> 生产者——给输入、返回可渲染对象，不自己往终端打，也不问「现在有没有 live
+> region」。它们对 `console` / `display` 零依赖。**
+
+由 `test_pure_renderable_packages_do_not_import_the_console_services` 守住。
+它保证这些包可以被单测直接调用、被非终端前端复用，也保证块始终是**值**。
+
+`controls/` 今天同样零依赖，但它是 prompt_toolkit 那一侧、将来未必，未纳入断言。
+
+### 文件粒度
+
+判据是**一个文件应当只有一个被读取的理由**：改 bash 审批面板的人（或 coding
+agent）应该只读那一个文件，而不是把整个 renderer 注册表连同 diff 算法一起载入。
+800 行是这条判据的下游指标，不是目的——一个 300 行但混着三个关注点的文件同样要拆。
+
+`test_no_tui_module_exceeds_the_review_threshold` 是这条的棘轮，配一张**具名豁免
+表**（`_LINE_BUDGET_EXEMPTIONS`），只许缩不许长；
+`test_the_line_budget_exemptions_are_still_needed` 反向守住豁免本身，缩到阈值
+以下后那条豁免必须删掉。
+
+当前唯一豁免：`adapter.py`（1014 行）。它是协议门面——`RunEventSink` /
+`PromptIO` / `ApprovalUI` 三套协议实现加 turn 生命周期编排；渲染职责已下沉到
+`live/` 与 `controls/`，审批分支下沉到 `approval.py`。再长只能拆类。
+
+## token 层：三个平级的单一来源
+
+三者性质相同——渲染期按 key 取值、进程启动即确定、运行期不变——所以平级而不是
+从属。分成三个而不是一个，是因为它们各自解析的东西不同，混在一起会让「换主题」
+「改键位」「换语言」耦合成一件事。
+
+| 模块 | 拥有什么 | 守卫 |
+|---|---|---|
+| `theme.py` | `PALETTE`（颜色）、`GLYPHS`（字形/分隔符/省略号）、Rich 主题 | `test_no_color_literals_outside_the_token_layer`、`test_no_bare_glyph_literals_outside_the_token_layer`、`test_glyph_table_has_no_unrecorded_duplicate_values` |
+| `keys.py` | `KEY_NAMES`（写法）+ `KEY_BINDINGS`（按键序列）、`KEY_ALTERNATIVE_SEP`、`digit_range()` | `tests/tui/test_keys.py` 全部；目录侧由 `test_no_raw_key_spellings_in_the_catalog` 棘轮 |
+| `messages/` | 每个 locale 一个包：`catalog.py` 整句条目 + `wordforms.py` 词形数据 | 见下节 |
+
+`controls/style.py`（prompt_toolkit 样式表）**由 `PALETTE` 派生**，不并列手写；
+`test_style_sheets_share_no_conflicting_key_names` 守住两套样式表没有同名不同义
+的 key。
+
+键位名的排版约定（D22）：Title case、`+` 连接修饰键、裸箭头对——`Esc` / `Enter` /
+`Ctrl+J` / `Shift+Tab` / `Alt+V` / `↑↓` / `←→`。目录条目只写占位符（`{esc}`），
+由 `messages.hint()` 注入。
+
+## i18n 契约
+
+范围：**只有 `austere/tui/` 的终端展示字符串**。`austere/core/` 与 `austere/app/`
+的工具描述、prompt、错误消息属于模型上下文或运行时协议，不在其中。
+
+### 目录形状
+
+```text
+messages/
+├── __init__.py     locale 解析 + 访问器：text() / hint() / plural_forms() / tense_forms()
+├── en/             默认 locale：catalog.py（整句条目）+ wordforms.py（PLURALS / TENSES / plural_category）
+└── zh_CN/          部分翻译：只有 catalog.py
+```
+
+承载形式是**模块内常量表**（D11），不用 JSON 资源或 gettext：本仓发 Cython
+wheel，JSON 要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲。
+加一个 locale 就是加一个子包，`packages.find` 自动收录，不需要改打包配置。
+
+### 访问与回退
+
+- `messages.text(key, /, *, locale=None, **params)` —— `key` 是**仅位置**形参
+  （否则 `{key}` 占位符会撞名）。
+- 缺 key：先在当前 locale 找，再回退默认 locale；两级都没有就把 key 本身上屏
+  （可见但不崩）。
+- 缺参：占位符原样保留（含格式说明符，`{rate:.0%}` 保持 `{rate:.0%}`），不炸掉
+  整块渲染。
+- `zh-CN` 只翻了一半是**正常状态**：未翻的键逐 key 回退英文，缺席的整张词形表
+  回退默认 locale 的复数规则。
+
+### 值与规则的分工
+
+> 目录存**值**（可被翻译替换的字符串），`layout/` 存**规则**（把数字、时长、
+> 宽度变成字符串的算法）。
+
+`format_duration`、截断、计数短语三者都需要按 locale 分支，但分支逻辑是代码不是
+资源——把算法塞进资源文件，翻译者就得写代码。目录只提供规则所需的词形数据。
+
+**一处有意的例外**：`plural_category(n)` 住在 locale 模块里。一个名词在 n=2 时
+用哪一栏是语言语法而不是排版取舍，gettext 的 `Plural-Forms:` 头同样把它交给
+翻译者。数据形状与 CLDR 兼容（`{"one": …, "other": …}`），将来加俄语只需该
+locale 补 `few`/`many` 并换自己的规则函数，**调用点一行不动**（D14）。
+
+### 刻意不进目录的字符串
+
+| 什么 | 为什么 |
+|---|---|
+| 工具显示名（`Read` / `Bash` / `GitLog`，`layout/naming.py`）| 标识符的展示形式，不是句子。同一批名字喂审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变（D13） |
+| 模型侧串（`user question canceled`、wizard 答案文本的 `custom: ` / `; `）| 拼进工具结果喂模型并被持久化，同上（D24） |
+| 历史条目的种类名与角色名（`user` / `assistant` / `tool` / …）| 与数据里的 `item.role` 同词汇 |
+| 键位名 | 住 `keys.py`，目录里只有占位符（D22） |
+| `/help` 左列的命令写法 | 标识符，同工具显示名 |
+
+这些例外逐条登记在 `tests/tui/test_tui_structure.py` 的
+`_ALLOWED_NON_MESSAGE_TEXT` 里，每条带理由。
+
+### locale 的来源：已裁决，未接线
+
+D12 定为 `~/.austere/setting.json` 的运行期 knob（不开 `LANG` 探测、不加 CLI
+flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`，`zh-CN` 只能
+由 `locale=` 实参选中。接线要改 `app/config.py` 与 `cli.py`。
+
+接线时要知道的两件事：`zh-CN` 有守卫保证它不腐坏，但**没有任何测试或快照证明它
+在真实会话里好用**（中文比英文宽，wizard 的图例与进度行右对齐都可能撞线）；
+千位分隔恒用 `,`，`count_phrase(grouped=True)` 是第一个要回访的点。
+
+## 14 条设计不变量：各由什么守住
+
+「结构」= `tests/tui/test_tui_structure.py` 的静态断言。
+
+| # | 不变量 | 守卫 |
+|---|---|---|
+| 1 | 单一 token 源 | 结构：`test_no_color_literals_outside_the_token_layer`、`test_no_bare_glyph_literals_outside_the_token_layer`；`test_layout_text.py::test_text_primitives_are_backed_by_the_glyph_tokens`（省略号 / 分隔符派生自 `GLYPHS`）；`test_palette_has_no_ansi_named_colors` |
+| 2 | 无同名不同义 | `test_prompt_toolbar_styles.py::test_style_sheets_share_no_conflicting_key_names`（交集限于 `{muted, rule}` 且两侧同源） |
+| 3 | 单一实现 | 结构：`test_block_grammar_is_built_only_by_the_block_constructors`、`test_duration_is_formatted_only_by_the_counting_module`、`test_pure_renderable_packages_do_not_import_the_console_services`；导航侧走 handler **同一性**断言（`test_prompt_select_app.py` / `test_prompt_question_wizard.py` 的 `vim_keys_share_the_arrow_handlers`） |
+| 4 | 依赖单向无环 | 结构：`test_no_function_level_tui_imports`、`test_module_level_import_graph_is_acyclic` |
+| 5 | 无跨模块私有名导入 | 结构：`test_no_cross_package_private_name_imports`（按**目录**判同包） |
+| 6 | 状态归属对象 | 结构：`test_event_stream_state_lives_on_the_state_object`（整个 `stream/` 包只许两个模块级持有者） |
+| 7 | 字形规则按区域一致 | **部分**。`test_task_panel.py::test_task_panel_glyphs_share_the_turn_marker_vocabulary` 守住 live region 与 transcript 共用词汇；区域边界本身只有文档 |
+| 8 | 一符一义 | **部分**。结构：重复值必须逐组登记 + 字形不得手打。语义本身静态判不出 |
+| 9 | 导航语义共享 | **部分**。结构：`test_shared_navigation_keys_are_bound_on_every_list_control` / `..._are_discoverable_in_help`；边界条款由 `test_panel_kill.py::test_chip_focus_leaves_letters_and_digits_to_the_input_buffer` 与 `test_arrows_move_the_selection_with_clamping` 覆盖 |
+| 10 | 文案外置 | 结构：`test_no_prose_literals_in_the_render_layer`（**部分**，见下） |
+| 11 | 形态不硬编码 | 结构：`test_count_phrase_nouns_are_all_in_the_catalog`、`test_no_bracketed_plural_forms`、`test_no_bare_counted_nouns_outside_the_formatter`、`..._in_the_catalog`；加 `test_layout_counting.py` 的两条源表断言 |
+| 12 | 拼接不产生新语义 | 结构：`test_message_keys_are_all_in_the_catalog`、`test_no_orphan_message_keys`；`test_messages.py::test_translations_carry_the_same_placeholders_as_the_default_entry` |
+| 13 | 提示与绑定一致 | 结构（**单向**）：`test_key_placeholders_are_bound_on_the_surface_that_shows_them`、`test_help_key_rows_are_bound_on_the_input_app`、`test_no_raw_key_spellings_in_the_catalog` |
+| 14 | 一个文件一个被读取的理由 | 结构：`test_no_tui_module_exceeds_the_review_threshold` + `test_the_line_budget_exemptions_are_still_needed`（行数那一半） |
+
+### 只能靠人工评审的部分，以及为什么
+
+1. **不变量 13 的反方向（「绑了没说」）。** 守卫守的是「说了没绑」。反方向要
+   枚举「哪些绑定值得写进 `/help`」——那是产品判断不是结构事实，`/help` 的键位
+   节因此是一份人工维护的表。唯一的例外是共享导航约定那两条（`h j k l` /
+   `1-9`），它们没有别的可发现处，被钉成必须在场。
+2. **不变量 8 的「义」。** 一个字形承担几个语义，代码里没有这个信息。守卫只能
+   守它的必要条件：重复值要登记、字形不许手打。
+3. **不变量 7 的区域边界。** 「哪些渲染路径属于同一个区域」是人的划分。
+4. **不变量 14 的「一个关注点」那一半。** 行数可以数，关注点不能。
+5. **不变量 10 的两处缺口。** `_looks_like_prose` 的判据是「含 CJK，或含空格且
+   有 ≥2 个字母词」，所以 1 词短标签（`(empty)`、`new file`）不被守住；动态拼
+   key 的族（`_field("graph")` 这类）只锚定前后缀，中段传错值静态判不出。
+6. **包内的依赖方向。** 结构守卫按目录放行私有名，所以 `stream/` 12 个模块之间
+   互读私有名不会被拦。今天的方向是 `dispatch → tool_events/notifications/turn
+   → call_blocks/read_batch/tool_output → commit/state/paths`，无环，加边前要
+   自己确认。
+7. **属性访问不受守卫管。** `approval.py` 与 `controls/input_keys.py` 都读同目录
+   兄弟模块的私有成员（`ui._select_prompt`）；守卫只管 import。
+
+## 渲染约定
+
+- **console 不解析 rich markup**（D27）。打出去的每个裸 `str` 都是数据——命令
+  写法、路径、工具参数、模型输出——`[...]` 一律按字面输出。要样式就用 `Text` +
+  `theme.py` 的样式名，或 `Syntax`。
+- **块装配只有一个构造点**：`blocks/result.py` 的 `block()` / `branch_row()` /
+  `labeled_block()`。四种体形态按两条轴（挂什么连接符、头行后隔不隔空行）：
+  `branch`（`⎿`，紧贴）、`rule`（`│`，隔空行）、`rule_flush`（`│`，紧贴）、
+  `bare`（无连接符，隔空行）。
+- **两套行语法并存且边界成文**（D10）：transcript 是事件流（一块 = 一次行为，
+  `●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序）。不并轨。
+- **间距只有惰性协议一套**（D21）：屏前按欠账补、屏尾只记账；`begin_screen` /
+  `end_screen` 是屏的唯一进出口。
+- **margin 是 `print` 的一等参数**：`margin=False` 顶格，`marker=` 在首行
+  左 gutter 放块头字形。没有逃逸上下文管理器。
+
+## 验收：改 TUI 之后跑什么
+
+```bash
+uv run pytest tests/tui
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+```
+
+外观是否变了，由**渲染快照**回答（快照是可再生成的产物，不入库）：
+
+```bash
+uv run python -m tests.helpers.tui_snapshot --out /tmp/a   # 改动前，在其 commit 现场
+# ...改动...
+uv run python -m tests.helpers.tui_snapshot --out /tmp/b
+diff -r /tmp/a /tmp/b
+```
+
+168 个场景 / 331 份产物，覆盖 transcript 块、slash 屏、审批面板、live region、
+markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守恒：新增一个
+事件 handler 或一个 tool renderer 而没有对应场景，会当场报红。
+
+纯重构要求 `diff -r` 零输出；有意的外观变更要能逐条对应到下面裁决表里的一条
+决策（或一条当场做出并补进表里的新裁决），对应不上的差异按缺陷处理。
+
+## 附录：裁决表
+
+统一重构期间做出的、今天仍然成立的设计裁决。保留它们不是为了记录历史，而是因为
+每一条都否决过一个看起来同样合理的方案——不写下来，下一个人会把否决过的方案当
+新想法重提。正文里的约束是**结论**，这里是**为什么不是另一种**。
+
+`D<n>` 是源码与测试注释唯一还在引用的编号。新增裁决在表尾续编号，已裁决的条目
+不改写——要推翻就新加一条并注明它替代了谁。
+
+| 编号 | 裁决（日期） |
+|---|---|
+| D1 | live tail 中 stderr **不单独着色**（2026-08-13）。删掉零消费者的 `toolbar.tool.stderr`，认可渲染层统一渲染的现状；那个 key 断言的着色约定早已被渲染层否定 |
+| D2 | markdown 标题两级口径（2026-08-14）。h1 = bold underline（章级），h2–h6 维持 bold 同貌（节级）。不引入颜色阶梯，未选「语法前缀显层级」方案 |
+| D3 | 只恢复链接、不恢复斜体（2026-08-14）。链接文字加 underline（`hyperlinks=True` 下活着的 key 是 `markdown.link_url`）；`*斜体*` 维持与正文同貌，因为 CJK 斜体在终端字体下不可靠 |
+| D4 | live region **全 Unicode**（2026-08-14）。废除 `_TASK_PANEL_GLYPHS` 的 ASCII-only 规则——同一多行区域的 `●`/`⎿`/`›`/盲文 spinner 已长期稳定，规则事实上唯一的遵守者是面板自身。任务面板并轨 transcript 的 turn-marker 词汇（`✓` done、`◐` running、新增 `○` pending）。代价是接受 legacy Win32 PowerShell 字体的宽度误判风险 |
+| D5 | 默认 locale = `en`（2026-08-14）。wizard 原有的中文条目先逐字节进默认目录（让搬迁阶段的快照零差异成立），再由后续的外观阶段归位到 `zh_CN/` 并给 `en` 补英文 |
+| D6 | `/messages` 与 `/tools` **保留原始工具名** + 屏级标记（2026-08-14）。两屏在 section rule 之后各加一行 muted 说明。理由：`/tools` 列的是注册表，原始名就是工具身份——MCP 配置、模型看到的名字、审批标题与审计记录用的都是它，curated 表只是终端显示层的转换 |
+| D7 | 列表导航越界**统一钳位**（2026-08-14）。审批菜单的首尾常是「批准」与「取消」，环绕过去正是最危险的相邻；面板本来就钳位，理由是任务完成时行会自己漂移，边缘按键会跳到远端。落在四个表面：select 页内、wizard 的行与题步、面板的行与分组、状态栏芯片 |
+| D8 | turn 完成词与流式状态词的**随机轮换保留**（2026-08-14），登记为有意设计；两处避重复的实现收敛为 `layout/text.rotate_word` 一份 |
+| D9 | accent 橙**禁止用作数据高亮**（2026-08-14）。收紧为「人类视角 + 非交互静态标记」（横幅、`/help` key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
+| D10 | slash 屏**不并入** transcript 块语法（2026-08-14）。transcript 是事件流（一块 = 一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同。落地形态：`/messages` 的元数据并轨 `key=value`（`assistant → tools ['read_file']` 改为 `assistant  tools=read_file`，去 Python repr），序号前缀 `[i]` 作为列表语法保留 |
+| D11 | 文案目录承载形式 = **模块内常量表**（2026-08-14），文案条目与词形数据同形。不换 JSON 资源或 gettext：本仓发 Cython wheel，JSON 要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲 |
+| D12 | locale 来源 = `~/.austere/setting.json` 的运行期 knob（2026-08-14）。不开 `LANG` 探测例外（仓库已废除参数类环境变量）、不加 CLI flag。**至今未接线**：`resolve_locale(None)` 恒返回 `en`，接线要改 `app/config.py` 与 `cli.py` |
+| D13 | 工具显示名（`Read`/`Bash`/`GitLog`）**不可翻译**（2026-08-14），留在 `layout/naming.py`。它们是标识符的展示形式而不是句子；同一批名字喂审批标题、安全审查与审计记录，翻译会让审计记录随 locale 变 |
+| D14 | 复数 = **CLDR 类别键 + per-locale 规则函数**（2026-08-14）。条目写成 `{"one": …, "other": …}`，每个 locale 模块自带 `plural_category(n)`。不引入 babel/ICU（多一个运行期依赖要进 Cython 打包链路，且当下无第二种语言可验证），但数据形状与 CLDR 兼容：将来加俄语只需该 locale 补 `few`/`many` 并换规则函数，**调用点一行不动**。前例是 gettext 的 `Plural-Forms:` 头本就由翻译者提供规则表达式 |
+| D15 | 省略号统一 `…`（2026-08-13），入 `GLYPHS["ellipsis"]` 作唯一定义点；单行截断按 **cell** 计数，落 `layout/text.py` |
+| D16 | 时长**整秒制**单一格式化器（2026-08-13）：`0 → 0s`；`<1s → Nms`；`<60s → Ns`；`≥60s → Nm Ns` |
+| D17 | prompt_toolkit 的具名 ANSI 色**统一为 truecolor**（2026-08-14）：`control_bright`→`#eae4d6`、`control_completion_accent`→`#dcb870`、`control_ghost`→`#6a655d`。具名色的实际颜色随终端主题浮动且 rich 不可解析，两套颜色词汇并存会让色板失去单一来源的意义 |
+| D18 | 钳制预算单位**统一视觉行**，各表面的数字各自保留（2026-08-14）。源行预算拦不住单行 1000 字符撑开的块；预算值本身是各表面自己的取舍 |
+| D19 | 省略脚注**两族按方向对称并各带精确计数**（2026-08-14）：下方省略 `… N more line(s)`、上方省略 `… N earlier line(s) omitted`。无计数变体消亡——流式窗口一直在精确累加滚动丢弃的行数，只是渲染处把它布尔化了 |
+| D20 | `⎿` 统一 2 列缩进 + 统一不补行尾空白（2026-08-14）；`│` 与 `⎿` **两形态保留**——前者是附属于块的结构体（参数表/diff/写入预览），后者是从头行长出来的输出，语义不同不并轨 |
+| D21 | 屏级间距**全交惰性协议**（2026-08-14）：屏前按欠账补、屏尾只记账不打空行。「空 live region + 输入框」纳入协议（无内容但欠账时补一行空），屏与输入框的空隙由协议而非屏自己提供 |
+| D22 | 键位名排版 = **Title case + `+` 连接修饰键 + 裸箭头对**（2026-08-14）：`Esc` / `Enter` / `Ctrl+J` / `Shift+Tab` / `Alt+V`、`↑↓` / `←→`。**大小写已由 D34 改判为全小写**，其余两半仍然有效。与 `/help` 左列既有写法一致，选它就不必连带改那一列。键位名住 `keys.py`，目录条目只以具名占位符引用 |
+| D23 | 常驻提示与键位**单一键位表 + `/help` 列全**（2026-08-14）。banner 保持精选一行（选进哪几条已由 D33 改判为「固定两条 + 轮换一条」）；`/help` 拆「命令」「键位」两节。「列全」的口径：键位节覆盖常驻输入框的全部绑定，加上三个列表控件**共享的**导航约定（`h j k l`、`1-9`）；模态控件自己的确认/取消键由各自图例说明，不在这一节重复 |
+| D24 | wizard 答案文本与展示标点**分家**（2026-08-15）。`answer_text` 拼出的串会进工具结果喂模型并被持久化，同 D13 对审计记录的顾虑——自定义前缀与连接符是渲染层固定英文常量（`custom: ` / `; `）；`interaction.py` 的 `：` 相反，纯粹是屏上排版，进目录成为 per-locale 条目 |
+| D25 | **建** `messages/zh_CN/`（2026-08-15），哪怕 D12 未接线、暂时没人能选中它。i18n 接口在只有一份目录的条件下会被设计成事实上的常量表，一份真实的、只翻了一半的 locale 是唯一能证伪它的东西。结构守卫同时扩展到非默认 locale：键必须是 `en` 的子集、模板可渲染、不得出现裸键位写法 |
+| D26 | wizard 内联编辑器 = **`Document` 建模 + 显式绑定**（2026-08-15）。保留 `FormattedTextControl` 渲染，把「光标跳哪、一次删除吃掉哪段」交给 prompt_toolkit 的 `Document`（纯函数、不需要 app），词边界不写第二份实现。不改真 `Buffer` + `BufferControl`：能白拿整张 emacs 默认表，但滚动锚点、行数记账与吞噬层全部要重做，渲染必然改。多行粘贴**折成空格 + 提示一行**——改写过就必须说出来，静默改写与它替换掉的那个静默丢弃是同一类沉默 |
+| D27 | `AustereConsole` **不解析 rich markup**（2026-08-15）：`create_console()` 带 `markup=False`。这个 console 打出去的每个裸 `str` 都是数据（命令写法、路径、工具参数、模型输出），而 rich 默认把 `[...]` 读成样式标记，全仓零处有意的 markup 字符串——这项功能只会吃掉内容。取 console 单点而不是让某个原语走 `Text()`：那只堵一个原语，`/stats`、`/runs` 的字段值与工具参数值同样在裸 `str` 路径上。不影响显式的 `Text.from_markup` 与 `Syntax` |
+| D28 | 失败块的**正文回 `body`**（2026-08-15）。状态色只由头行与轨道承载，四个 `ClampedOutput(style="danger")` 调用点（`blocks/result.py`、`tools/renderers/execution.py`、`tools/renderers/subagent.py` 两处）统一。否决「正文继续染红」：失败信号已由头行（红 `●` + 结局词 + `exit N`）与 `left_rule.danger` 轨道各说一遍，第三遍的代价是最该读的诊断文字最难读，且盖掉正文自带的颜色（diff、路径）。`tail=True`（失败保留末尾行）是另一条正交的取舍，不受影响 |
+| D29 | turn 级 `✕` **按结局分色**（2026-08-15）：`error` → `danger`，用户主动停下的 `stopped`/`canceled` 保留 `warning`。原实现三值同色，使「我停的」与「它炸了」不可分；而工具级失败早已用 danger，turn 级更轻等于把升级方向倒过来。着色只落在字形上，结局词维持 `muted`——`✓` 那条路径的词同样是 muted，字形承载结局是既有结构，不为这条改它。结局域是封闭四值（`core/runtime/event.py` 的 payload 约定） |
+| D30 | `control_ghost` **从 `subtle` 分家**（2026-08-15），取 `#888277`，替代 D17 给它定的 `#6a655d`。D17 只统一了 control_* 的**色彩空间**（truecolor），没定值；theme.py 原注释把「是否合并按消费面裁量」挂起——auto-suggestion 是要读的**正文**而不是结构字形，这就是那个消费面。`subtle` 承担的竖条/分节线/分隔符在 3:1 够用，正文要按 WCAG AA 的 4.5:1 算（原值对 `code_bg` 仅 3.00）。新值保 `subtle` 的色相与饱和只提明度：对 `code_bg` 4.55、对纯黑 5.51，且仍明显暗于 `muted`，`ghost < muted < body` 的层次不变 |
+| D31 | live region 的**边界线封满整行**（2026-08-15）。wizard 顶线与审批面板的顶线不再守 transcript 的 2 列边距——它们与常驻输入框上下那两条（`controls/input_app.py` 的 `Window(char=…)`）是同一种线，而那两条一直是通栏的，两种写法并存正是要消灭的分歧。落地形态：wizard 直接按终端宽度铺字形；审批面板把顶线从 `panel` 里拆出来，单独走 `console.print(margin=False)`——留在 `panel` 里就会被 `OutputMargin` 两边各缩 2 列。区分口径是**边界 vs 正文**：`layout/section_rule()` 那一族（`/help`、`/stats`、`/runs` 的分节线）是屏内容，继续守边距 |
+| D32 | wizard 选项行的续行**挂在文本列下**并由渲染层**自己预折**（2026-08-15）。续行原本回到 4 列 gutter，折下来的文字跑到编号与 mark 的下方，读起来像新的一条而不是同一条的延续；改为挂在该行首字符所在列（光标槽 4 + 编号与 mark 5 = 9），宽度从字形现算，不硬编码。预折而不用 Window 的软换行，是因为 `UIContent.get_height_for_line` 用整除估算行高，而真实渲染逐字符换行——2 格宽的 CJK 字跨不过边界，每行浪费 1 格；缩进越深剩余宽度越窄、误差累积越快（36 列 / 缩进 9 的中文选项估 5 行、实渲 6 行），滚动按错的高度算，↓ 到自定义行时光标会整个滚出视野。标题与 why 一直是自己预折的，选项是最后一个依赖软换行的静态行。仍在编辑中的自定义行保留软换行（`[SetCursorPosition]` 夹在文本中间，预折会打断锚点），它的续行缩进走按逻辑行号登记的映射 |
+
+| D33 | 启动横幅 = **固定两条 + 轮换一条 + 自带开屏空行**（2026-08-15），修订 D23 的「精选一行」的**内容**而非行数。固定的是每次会话都真的会用到的 `/help` 与 `/exit`；其余按「不说就发现不了」进轮换池（`newline` / `clear_input` / `paste` / `approval`），每次启动露一条，走 `rotate_word`（与流式状态词同一原语，快照 harness 对 `layout.text.random` 的桩因此同样把它钉死）。判据是**一堵墙会被整体略过，一条会被读完**：九条并排时用户一条都没读，轮换几次会话就走遍全池。Esc 家族三条**退出横幅**——`stop` 由 spinner 的 `live.exec.stop_hint` 在真正用得上的那一刻原样说一遍，横幅里是纯重复；`retract` / `rollback` 随它退到 `/help` 的键位节（全表本就在那儿），三条目录条目一并删除。装箱规则落 `layout/text.pack_label_rows`（按**条目**而非按词——Rich 的自动换行会把 `ctrl+j newline` 劈成两半、`·` 孤零零留在行尾）。提示行与竖条块一样**顶格**（`margin=False`），不吃 transcript 的 2 列边距——缩进过一版，读起来像竖条块漏掉了自己那根竖条；赤陶竖条只圈身份那两行，accent 仍只干一件事。分隔符同时从 `muted` 退到 `subtle`（结构字形那一档）。开屏空行是 D21 惰性协议的补充而非例外：横幅通常是会话第一次打印，上面紧挨着用户的 shell 提示行，此时无账可还，于是**只在没有欠账时**自己打一行；前面有通知行时照旧由 `begin_screen` 还，不叠加 |
+| D34 | 键位名排版**改判全小写**（2026-08-15），推翻 D22 的 Title case：`esc` / `enter` / `ctrl+j` / `shift+tab` / `alt+v`。D22 的其余两半（`+` 连接修饰键、裸箭头对、键位名只住 `keys.py`）不变，改的只是大小写。理由是同一行里的大小写分歧：`ctrl+j newline`、`/help for commands` 中键位写法与它周围的提示正文、命令写法本是同一档信息，Title case 让键位在每行里跳出来一次，而它并不比它解释的动作更重要。小写与键帽上实际印的字无关——那从来不是取值依据（`kill` 一直写 `x`）。**代价**已登记：`test_no_raw_key_spellings_in_the_catalog` 对 `enter` / `space` / `tab` 三个词的棘轮松了一档（手写的 `enter` 现在与真键位名同形，扫不出来）。没有改成大小写不敏感是因为那会把 "enter plan mode"、"space between" 这类正当条目全判成违规，而一条误报的守卫会被加白名单加到失效；修饰键前缀与 `esc` 仍是全覆盖的，它们才是高频项 |
+
+**一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
+进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签
+PascalCase 三者维持现状——它们跨审批面板 / 状态栏 / 工具标签三层，收敛需要一条
+「哪类文本用什么大小写」的新裁决。`layout/text.py` 的大小写原语槽位为此留空。

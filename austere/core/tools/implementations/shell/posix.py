@@ -439,7 +439,7 @@ _background_registry = BackgroundRegistry(terminate=lambda proc: _terminate_proc
 _background_tasks = _background_registry.tasks
 
 
-def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
+def _run_background(command: str, explanation: str, state: _ExecutionState, sandbox: bool) -> str:
     task_id = uuid.uuid4().hex[:12]
     task_dir = os.path.join(_background_registry.root(), task_id)
     os.makedirs(task_dir, exist_ok=True)
@@ -480,6 +480,7 @@ def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
         proc,
         log_path,
         task_dir,
+        explanation=explanation,
         owner_run_id=ctx.run_id if ctx is not None else "",
     )
     _background_tasks[task_id] = task
@@ -604,7 +605,7 @@ def bash(
         return f"Error: {e}"
 
     if run_in_background:
-        return _run_background(command, state, sandbox_mode)
+        return _run_background(command, explanation, state, sandbox_mode)
 
     max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox_mode else _MAX_TIMEOUT_HOST
     timeout = min(timeout, max_timeout)

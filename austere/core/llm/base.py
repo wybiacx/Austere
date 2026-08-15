@@ -18,7 +18,10 @@ def resolve_default_headers(user_agent: str | None = None) -> dict[str, str] | N
 
 @dataclass
 class StreamChunk:
-    delta_type: str  # "text" | "reasoning" | "tool_call" | "done"
+    # "retry_reset" is emitted only by generate_stream_with_retries when a
+    # mid-stream retry discards the partial attempt; consumers that accumulate
+    # deltas MUST drop their buffers on it (see austere.core.llm.retry).
+    delta_type: str  # "text" | "reasoning" | "tool_call" | "done" | "retry_reset"
     text: str = ""
     tool_index: int = 0
     tool_id: str = ""

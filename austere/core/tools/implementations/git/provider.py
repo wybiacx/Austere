@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from typing import Any
 
 from austere.core.tools.contracts.provider import (
     OutputPersistenceKind,
@@ -19,6 +21,7 @@ from austere.core.tools.implementations.git.commands import (
     git_show,
     git_status,
 )
+from austere.core.tools.implementations.shared.path_scope import is_path_inside_any
 from austere.core.tools.providers.local import LocalToolProvider
 
 _FOREGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.FOREGROUND)
@@ -27,16 +30,24 @@ _REPO_PATH_SCHEMA = {
     "type": "string",
     "description": (
         "Optional path to a directory inside the target git repository. Defaults to the current workspace. "
-        "Absolute paths may point to read-only repositories outside the workspace."
+        "Absolute paths may point to repositories outside the workspace; out-of-workspace access escalates "
+        "to approval."
     ),
 }
 
 
 class GitToolset:
-    def __init__(self, *, workspace: list[str] | None = None):
+    def __init__(self, *, workspace: list[str] | None = None, confine_to_workspace: bool = False):
         self.workspace = [Path(path).expanduser().resolve(strict=False) for path in (workspace or [])]
         if not self.workspace:
             self.workspace = [Path.cwd().resolve()]
+        # Strict scope for unattended surfaces (read-only subagent runs): the
+        # DISCOVERED git root must also stay inside the workspace, so a
+        # workspace nested in a larger repository cannot walk up and expose
+        # sibling content. The default keeps the interactive behavior, where
+        # operating on the repository that contains the workspace is the
+        # normal monorepo-subdirectory workflow.
+        self.confine_to_workspace = confine_to_workspace
 
     def git_status(self, repo_path: str = "") -> str:
         try:
@@ -58,6 +69,7 @@ class GitToolset:
         until: str = "",
         path: str = "",
         all_branches: bool = False,
+        include_body: bool = False,
     ) -> str:
         try:
             root = self._repo_root(repo_path)
@@ -74,6 +86,7 @@ class GitToolset:
             until=until,
             path=path,
             all_branches=all_branches,
+            include_body=include_body,
             repo_root=str(root),
         )
 
@@ -84,19 +97,20 @@ class GitToolset:
         from_ref: str = "",
         to_ref: str = "",
         path: str = "",
+        stat: bool = False,
     ) -> str:
         try:
             root = self._repo_root(repo_path)
         except GitError as e:
             return f"Error: {e}"
-        return git_diff(staged=staged, from_ref=from_ref, to_ref=to_ref, path=path, repo_root=str(root))
+        return git_diff(staged=staged, from_ref=from_ref, to_ref=to_ref, path=path, stat=stat, repo_root=str(root))
 
-    def git_show(self, ref: str, path: str = "", repo_path: str = "") -> str:
+    def git_show(self, ref: str, path: str = "", stat: bool = False, repo_path: str = "") -> str:
         try:
             root = self._repo_root(repo_path)
         except GitError as e:
             return f"Error: {e}"
-        return git_show(ref=ref, path=path, repo_root=str(root))
+        return git_show(ref=ref, path=path, stat=stat, repo_root=str(root))
 
     def git_refs(self, ref_type: str = "all", remote: bool = False, repo_path: str = "") -> str:
         try:
@@ -122,9 +136,55 @@ class GitToolset:
             raise GitError(f"repo_path '{repo_path}' is not a valid directory.")
         return resolved
 
+    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+        """Escalate a repo_path outside every workspace root to DANGEROUS so it
+        needs manual approval; in-scope or absent repo_path falls back to the
+        tool's static risk (None). Same rationale as the filesystem resolver:
+        an out-of-scope read (READS_FS) would otherwise auto-approve and
+        exfiltrate another repository's content — including in read-only
+        subagent runs, which have no human to notice.
 
-def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvider:
-    toolset = GitToolset(workspace=workspace)
+        By default this judges the argument target, not the discovered git
+        root: a workspace that is a subdirectory of a larger repository
+        legitimately walks up past the workspace to find its own root. With
+        ``confine_to_workspace`` the discovered root is checked too — an
+        in-scope target whose repository root lies outside the workspace also
+        escalates, closing the walk-up channel for unattended runs.
+
+        Must never raise: the executor's risk-resolution step falls back to
+        the static risk on resolver errors (fail-open), so any failure here is
+        answered with DANGEROUS instead of an exception.
+        """
+        target = arguments.get("repo_path")
+        start = str(self.workspace[0])  # absent/invalid target = default repo
+        if isinstance(target, str) and target:
+            try:
+                expanded = os.path.expanduser(target)
+                if not os.path.isabs(expanded):
+                    expanded = os.path.join(start, expanded)
+                if not is_path_inside_any(expanded, [str(root) for root in self.workspace]):
+                    return RiskLevel.DANGEROUS
+                start = expanded
+            except Exception:
+                return RiskLevel.DANGEROUS
+        if not self.confine_to_workspace:
+            return None
+        try:
+            root = _find_git_root(start)
+        except GitError:
+            return None  # not a repository: the tool body reports that itself
+        except Exception:
+            return RiskLevel.DANGEROUS
+        try:
+            if is_path_inside_any(root, [str(ws) for ws in self.workspace]):
+                return None
+        except Exception:
+            pass
+        return RiskLevel.DANGEROUS
+
+
+def build_git_provider(*, workspace: list[str] | None = None, confine_to_workspace: bool = False) -> LocalToolProvider:
+    toolset = GitToolset(workspace=workspace, confine_to_workspace=confine_to_workspace)
     provider = LocalToolProvider(provider_name="first_party")
 
     # ── git_status ──
@@ -144,7 +204,9 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_status,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.GIT,
+        output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
 
     # ── git_log ──
@@ -153,7 +215,8 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         description=(
             "Return structured commit history from a git repository. "
             "Supports filtering by author, message content, date range, "
-            "file path, and branch scope."
+            "file path, and branch scope. Commit message bodies are omitted "
+            "unless include_body is set."
         ),
         parameters={
             "type": "object",
@@ -185,7 +248,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
                 },
                 "grep": {
                     "type": "string",
-                    "description": "Filter commits whose message contains this string.",
+                    "description": "Filter commits whose message (subject or body) contains this string.",
                 },
                 "since": {
                     "type": "string",
@@ -206,10 +269,21 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
                         "(the range already defines the commit set)."
                     ),
                 },
+                "include_body": {
+                    "type": "boolean",
+                    "description": (
+                        "Include each commit's full message body in the output. Default false — "
+                        "entries carry hash/author/date/subject only. Prefer git_show <hash> for "
+                        "one commit's full message over enabling this for a whole history. If the "
+                        "bodied result would be too large for context, bodies are dropped and a "
+                        "notice preceding the JSON explains how to re-query."
+                    ),
+                },
             },
         },
         func=toolset.git_log,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.GIT,
         output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
@@ -242,10 +316,19 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
                     "type": "string",
                     "description": "Only show changes for this file or directory.",
                 },
+                "stat": {
+                    "type": "boolean",
+                    "description": (
+                        "Return a file-level summary (per-file insertions/deletions) instead of "
+                        "the patch. Default false. Scout with stat=true, then re-query with "
+                        "`path` for a specific file's patch."
+                    ),
+                },
             },
         },
         func=toolset.git_diff,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.GIT,
         output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
@@ -254,8 +337,9 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
     provider.register(
         name="git_show",
         description=(
-            "Show a single commit's full metadata (hash, author, date, message) "
-            "and its unified diff. Equivalent to running `git show <ref>` in the shell."
+            "Show a single commit's full metadata (hash, author, date, message), "
+            "a file-level stat summary, and its full patch. Equivalent to running "
+            "`git show --stat -p <ref>` in the shell. Set stat=true to omit the patch."
         ),
         parameters={
             "type": "object",
@@ -269,11 +353,19 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
                     "type": "string",
                     "description": "Only show changes for this file or directory.",
                 },
+                "stat": {
+                    "type": "boolean",
+                    "description": (
+                        "Omit the patch: return commit metadata and the file-level stat "
+                        "summary only. Default false (full patch included)."
+                    ),
+                },
             },
             "required": ["ref"],
         },
         func=toolset.git_show,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.GIT,
         output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
@@ -301,7 +393,9 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_refs,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.GIT,
+        output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
 
     return provider

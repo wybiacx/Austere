@@ -51,7 +51,7 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 2. **子 agent 零互联，嵌套一层封顶，且没有通向人类的信道**（不可 `ask_user_question`）。人类注意力是独占资源；子 agent 的疑问只能作为结果回流，由主 agent 分诊是否值得消耗一次人类查询。
 3. **三层资源，优先级严格**：人类注意力（最稀缺，一切组织围绕它）> 主 agent context（靠委托保卫）> 子 agent context（消耗品）。
 4. **角色不对称**（外科手术团队，非 N 个平等通用体）：角色 = 稳定的 spec 模板 + 收窄的工具面（listing 层过滤——模型不会调用它看不见的工具）。
-5. **v1 默认只读**，写权子 agent 留待真实用例（第二系统效应纪律：v1 = 一个派生工具 + 星形 + 只读 + 结构化回流，其余不做）。派生走 `ToolExecutor` 单一入口，策略/审批/journal 语义全部继承。
+5. **v1 默认只读**，写权子 agent 留待真实用例（第二系统效应纪律：v1 = 一个派生工具 + 星形 + 只读 + 结构化回流，其余不做）。派生走 `ToolExecutor` 单一入口，策略/审批/journal 语义全部继承——唯一的收窄是审批拒绝的后果：无人值守的子 run 用 deny-continue 端口，拒绝以 observation 回流、图继续，而不是交互 run 的"拒绝可终结图"（issues/013）。
 
 子 agent 只有三种存在理由：
 
@@ -106,11 +106,11 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 ## 8. 遗留问题
 
 - **回流侧验收的度**：品味余项由主 agent 自验到什么程度、何时值得消耗一次人类查询——落在分诊（难逆 × 压线）与节奏（判别队列水位）的交点上，待实践校准。
-- **实现层悬案**（明确搁置）：结果 schema 的具体形状、探针产出的呈现载体。原第一悬案"子 agent 复用完整 runtime 还是轻量循环"已由 §9 的原型判决关闭：复用完整 headless runtime。
+- **实现层悬案**（明确搁置）：结果 schema 的具体形状、探针产出的呈现载体。原第一悬案"子 agent 复用完整 runtime 还是轻量循环"已由 §9 的原型判决关闭：复用完整 headless runtime。结果 schema 悬案已由 §10 的 v1 落地以 `SubagentOutcome` + `expected_output` 产出契约参数关闭。
 
 ## 9. 原型验证记录（2026-08）
 
-一次性 A/B 原型（`tests/subagent_prototype.py`，保留备查，不属于演进方向；pytest 不收集）验证隔离收益。方法：同一探查任务（"找出仓库所有路径解析/校验/越界检查位置，回流 file:line + 职责"）跑两遍——solo（主 agent 用完整第一方工具面自己做）vs delegate（注入 `spawn_explorer` 工具并指示委托；子 agent = `austere.ask` 复用完整 headless runtime + 只读 `ToolSelection`（SAFE/READS_FS）+ 内存 run store，无人类信道）。
+一次性 A/B 原型（`tests/playground/subagent_prototype.py`，保留备查，不属于演进方向；pytest 不收集）验证隔离收益。方法：同一探查任务（"找出仓库所有路径解析/校验/越界检查位置，回流 file:line + 职责"）跑两遍——solo（主 agent 用完整第一方工具面自己做）vs delegate（注入 `spawn_explorer` 工具并指示委托；子 agent = `austere.ask` 复用完整 headless runtime + 只读 `ToolSelection`（SAFE/READS_FS）+ 内存 run store，无人类信道）。
 
 | 指标 | solo | delegate |
 |---|---|---|
@@ -132,3 +132,53 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 - **回流 schema 需要 cache 感知的用量字段**（结论 2 的直接推论）。
 - **委托触发未测**：原型靠 prompt 强指示委托；自发委托依赖派生工具的描述设计，是 v1 独立课题。
 - **子 agent 过程不可见**：主 agent 侧 145 秒静默等待；呈现层（§5 的 D 放大器）需要给派生调用一个进度载体。
+
+## 10. v1 落地记录（2026-08）
+
+只读探索子 agent 已落地为第一方 `explore` 工具：core 层
+`austere/core/tools/implementations/subagent/`（契约/工具体/子 agent prompt/主 agent 指导），
+app 层 `austere/app/subagent.py`（spawn executor：完整 headless runtime + 只读
+`ToolSelection` + 内存 run store + 无人类信道）。§9 列出的五项实现输入全部处理：
+第一方注册走 `FirstPartyToolConfig.subagent_executor` 扩展点；失败/超时带部分结果与
+失败原因回流（绕开公开 `ask()`，异常分支直接从 run state 提取）；回流用量含
+cache 三字段（`SDKUsage` 同步补齐）；进度经 `emit_tool_output_delta` 流式转发；
+自发委托靠工具描述与 `subagent_tool` 指令层引导（实效待实践观察）。嵌套一层封顶是
+结构性的（子 runtime 不注册派生工具）。子 agent 模型/预算可经 setting.json 顶层
+`subagent` 段覆盖，默认继承主会话（见 `doc/setting_json/README.md`）。
+
+后续的 prompt 治理落地（2026-08）把子 agent 表面收敛为独立声部：子 runtime 的
+system prompt 从复用完整 react profile 改为常驻 explorer profile
+（`core/prompts/catalog.py` 的 EXPLORER_* 层：身份/只读边界/方法/汇报规则 + 共享
+安全红线），原 user message 里的 spec 前导升入该 profile，逐次消息只剩 TASK 与
+OUTPUT CONTRACT——§6 的「最小背景禀赋」由此机制化：指令带只保留环境事实（无
+shell 块）与项目 AGENTS.md，`memory_enabled=False`/`skills_enabled=False` 裁掉
+memory 与 skills（manifest 与 skill 工具同门同灭），task 系工具按名裁掉。同时全
+系统的工具指导层改为按各表面实际列出的工具名条件注入
+（`first_party_tool_instruction_sources`），被 `tool_selection` 裁掉的工具其指导
+随之消失——能力诚实从约定变成机制，受益方不限于子 agent。
+
+## 11. v1 之后的实现漂移（本文不再是当前行为的权威）
+
+§1–§8 是设计推导，§9/§10 是当日的落地记录；此后实现继续演进，本文没有同步。以下几块
+只存在于代码与权威文档中，读本文时请以它们为准（`AGENTS.md` 的 bullet 是索引，完整契约在
+`doc/agent_reference.md` § Tools / MCP Details，架构位置在 `doc/v2_architecture.md` § 子 Agent）：
+
+- **后台派生**：`explore` 在交互式 tty 下增加 `run_in_background`（默认 true）与配套的
+  `subagent_kill`，可并行；`SubagentTaskRegistry` 管理任务、并发上限默认 8，完成经
+  runtime reminder 通知（plan mode 期间也投递）。headless / SDK / 管道输入默认同步。
+- **生命周期**：用户 stop 不杀后台子代理，任务不跨 resume 存活（重载后由 lost-subagent
+  notice 兜底指向已落盘答案），run 切换与 rollback 会结算未完成任务。
+- **答案落盘**：结论写入只读的 `austere://subagent/<task-id>.md`（`SubagentOutputStore`），
+  同步与后台共用同一 store；`/rollback` 不清理这些答案。
+- **预算**：墙钟硬超时默认 1200s（setting.json `subagent` 段可配），另有两档 budget
+  wind-down 提醒；§9 关于"限步要么不设、要么设远大于直觉值"的结论最终落成**不设**
+  子 agent 专用步数预算，只继承通用 `max_steps` 旋钮。
+- **进度载体**：§10 写的 `emit_tool_output_delta` 只覆盖同步路径；后台路径改用 live-only 的
+  `subagent_progress` 事件驱动 TUI 面板（见 `doc/frontend_integration.md` 事件目录）。
+
+拒绝语义修正（2026-08，issues/013）：v1 最初沿用 DENY 端口的"拒绝即终结图"，
+一次真实 explore 因一笔越界读被静默拒绝而全损（686k token 无答案回流）。现改用
+deny-continue 端口（`DENY_CONTINUE_USER_INTERACTION_PORT`）：需审批的调用仍被
+自动拒绝、内容照旧不到达子 LLM，但拒绝以 observation 回流、同批调用与图继续——
+deny→stop 是"有人可回"的交互语义，被墙钟与预算提醒（issues/012）兜底的无人值守
+run 需要的是"被拒后继续"。explorer boundaries 层同步写明该行为。

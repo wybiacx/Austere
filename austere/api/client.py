@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.api.errors import AustereConfigurationError, AustereExecutionError
-from austere.api.results import _result_from_run
+from austere.api.results import result_from_run
 from austere.api.types import AskResult
 from austere.app.attachments import AttachmentInput
 from austere.app.factory import (
@@ -34,6 +34,7 @@ async def ask(
     max_steps: int | None = None,
     token_budget: int | None = None,
     compact_threshold: float | None = None,
+    retry_delays: Sequence[float] | None = None,
     minimal_env: bool = False,
     env_allow: Sequence[str] | None = None,
     sandbox_writable: Sequence[str] | None = None,
@@ -57,6 +58,7 @@ async def ask(
         max_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
+        retry_delays=retry_delays,
         minimal_env=minimal_env,
         env_allow=env_allow,
         sandbox_writable=sandbox_writable,
@@ -86,6 +88,7 @@ class Client:
         max_steps: int | None = None,
         token_budget: int | None = None,
         compact_threshold: float | None = None,
+        retry_delays: Sequence[float] | None = None,
         minimal_env: bool = False,
         env_allow: Sequence[str] | None = None,
         sandbox_writable: Sequence[str] | None = None,
@@ -109,6 +112,7 @@ class Client:
             max_steps=max_steps,
             token_budget=token_budget,
             compact_threshold=compact_threshold,
+            retry_delays=retry_delays,
             minimal_env=minimal_env,
             env_allow=env_allow,
             sandbox_writable=sandbox_writable,
@@ -186,7 +190,7 @@ class Client:
                 f"Austere SDK run {run_id} failed: {type(exc).__name__}: {exc}",
                 run_id=run_id,
             ) from exc
-        return _result_from_run(run, start_step_index=start_step)
+        return result_from_run(run, start_step_index=start_step)
 
     def _require_runtime(self) -> AgentRuntimeV2:
         if self._runtime is None:

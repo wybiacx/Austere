@@ -1,0 +1,176 @@
+# Austere GitLab CI/CD
+#
+# verify -> build -> release
+#
+#   verify   ruff + 全量 pytest + uv.lock 一致性（秒级，快速反馈）
+#   build    Cython 平台 wheel + 产物校验 + 干净环境安装冒烟
+#   release  仅 tag 触发：wheel 上传到 generic package registry 并挂到 GitLab Release
+#
+# 为什么 build 阶段必须存在：测试跑的是源码树，而发布物是编译 wheel。setup.py 的
+# COMPILED_PATTERNS、__init__.py 保留规则、package-data 里的内置 skill Markdown 任何一条
+# 坏掉，测试都会全绿而 wheel 已损坏。scripts/check_platform_wheel.py 是唯一能抓到这类回归的门禁。
+#
+# 覆盖范围：只出 Linux x86_64 wheel。macOS / Windows wheel 仍由本地 scripts/build_wheel.py 产出。
+
+stages:
+  - verify
+  - build
+  - release
+
+variables:
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  # docker executor 下 uv 的硬链接会跨文件系统失败，copy 更稳。
+  UV_LINK_MODE: copy
+  PYTHON_IMAGE: "python:3.12"
+  # manylinux_2_28 = glibc 2.28 基线，向下兼容 Ubuntu 22.04（glibc 2.35）。
+  MANYLINUX_IMAGE: "quay.io/pypa/manylinux_2_28_x86_64"
+  MANYLINUX_PYTHON: "/opt/python/cp312-cp312/bin/python"
+  # 国内网络如需加速，取消下面两行注释并换成你的镜像源：
+  # PIP_INDEX_URL: "https://mirrors.aliyun.com/pypi/simple/"
+  # UV_DEFAULT_INDEX: "https://mirrors.aliyun.com/pypi/simple/"
+
+# 只在 MR、默认分支、tag 上跑；feature 分支裸 push 不触发，避免和 MR pipeline 双跑。
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.uv-env:
+  image: $PYTHON_IMAGE
+  interruptible: true
+  before_script:
+    - pip install --quiet uv
+    - uv sync --frozen
+  cache:
+    key:
+      files:
+        - uv.lock
+      prefix: verify
+    paths:
+      - .cache/uv
+      - .cache/pip
+
+verify:static:
+  extends: .uv-env
+  stage: verify
+  script:
+    - uv run ruff check .
+    - uv run ruff format --check .
+    # 防止改了 pyproject.toml 却忘记同步 uv.lock（--frozen 只是不更新 lock，并不校验）。
+    - uv lock --check
+
+verify:test:
+  extends: .uv-env
+  stage: verify
+  script:
+    # 不需要任何 API key：没有测试依赖真实 provider，git 测试自带 repo-local user 配置。
+    - uv run pytest -q
+
+# tag 打错版本号时，在编译 wheel 之前就失败。纯标准库，不需要装依赖。
+verify:version:
+  image: $PYTHON_IMAGE
+  stage: verify
+  interruptible: true
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - python scripts/check_version_tag.py "$CI_COMMIT_TAG"
+
+build:wheel:
+  stage: build
+  image: $MANYLINUX_IMAGE
+  interruptible: true
+  variables:
+    AUSTERE_BUILD_CYTHON: "1"
+    # 必须锁死容器自带的 cp312：否则 uv 会下载自己托管的可移植 Python，
+    # 编译出的扩展将失去 manylinux 兼容性。
+    UV_PYTHON: "$MANYLINUX_PYTHON"
+  cache:
+    key:
+      files:
+        - uv.lock
+      prefix: build
+    paths:
+      - .cache/uv
+      - .cache/pip
+  before_script:
+    - export PATH="/opt/python/cp312-cp312/bin:$PATH"
+    - python -V
+    - pip install --quiet uv
+  script:
+    - uv build --wheel --no-python-downloads --out-dir build/wheel-raw
+    # uv build 产出的 tag 是 linux_x86_64，pip 不会从索引安装这种 tag；
+    # repair 把它重写成 manylinux_2_28_x86_64。
+    - auditwheel repair build/wheel-raw/*.whl --wheel-dir dist
+    - python scripts/check_platform_wheel.py dist
+    # 干净环境冒烟：wheel 装得上、编译模块导入得了、CLI 入口可用。
+    - python -m venv /tmp/smoke
+    - /tmp/smoke/bin/pip install --quiet dist/*.whl
+    - /tmp/smoke/bin/python -c "import austere; import austere.app.factory"
+    - /tmp/smoke/bin/austere --help > /dev/null
+  artifacts:
+    name: "austere-wheel-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - dist/*.whl
+    expire_in: 1 week
+
+release:upload:
+  stage: release
+  image: $PYTHON_IMAGE
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs:
+    - job: build:wheel
+      artifacts: true
+  script:
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - PACKAGE_BASE="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/austere/${VERSION}"
+    - |
+      : > release.env
+      for wheel in dist/*.whl; do
+        name="$(basename "${wheel}")"
+        echo "uploading ${name}"
+        curl --fail --silent --show-error \
+             --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+             --upload-file "${wheel}" \
+             "${PACKAGE_BASE}/${name}"
+        # 供 release:create 通过 dotenv 引用（release: 关键字读不到 script 里的 shell 变量）。
+        echo "WHEEL_NAME=${name}" >> release.env
+        echo "WHEEL_URL=${PACKAGE_BASE}/${name}" >> release.env
+      done
+  artifacts:
+    reports:
+      dotenv: release.env
+
+release:create:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs:
+    - job: release:upload
+      artifacts: true
+  script:
+    - echo "publishing GitLab Release for ${CI_COMMIT_TAG} (${WHEEL_NAME})"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Austere $CI_COMMIT_TAG"
+    description: |
+      Linux x86_64 平台 wheel（CPython 3.12 / manylinux_2_28）。
+
+      macOS 与 Windows wheel 仍由本地 `uv run python scripts/build_wheel.py` 产出。
+    assets:
+      links:
+        - name: $WHEEL_NAME
+          url: $WHEEL_URL
+# 如果自建环境拉不到 release-cli 镜像，可以删掉 release:create，
+# 并在 release:upload 的 script 末尾追加等价的 API 调用：
+#
+#   curl --fail --request POST --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+#        --header "Content-Type: application/json" \
+#        --data "{\"name\":\"Austere ${CI_COMMIT_TAG}\",\"tag_name\":\"${CI_COMMIT_TAG}\",
+#                 \"description\":\"Linux x86_64 wheel\",
+#                 \"assets\":{\"links\":[{\"name\":\"${name}\",\"url\":\"${PACKAGE_BASE}/${name}\"}]}}" \
+#        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"

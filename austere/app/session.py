@@ -24,8 +24,10 @@ from austere.app.runners import (
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2, ManualCompactTier
 from austere.app.views import (
     CheckpointsView,
+    ContextStatusView,
     MessagesView,
     ReplayView,
+    ResumeHintView,
     RollbackDraft,
     RunsView,
     StatsView,
@@ -33,15 +35,17 @@ from austere.app.views import (
     TaskPanelRow,
     ToolsView,
     build_checkpoints_view,
+    build_context_status_view,
     build_messages_view,
     build_replay_view,
     build_resumable_runs_view,
     build_resume_candidates_view,
+    build_resume_hint,
     build_rollback_draft,
     build_runs_view,
     build_stats_view,
     build_summary_view,
-    build_task_panel_view,
+    build_task_panel_rows,
     build_tools_view,
 )
 from austere.core.persistence import PersistenceError, RunCheckpoint
@@ -51,6 +55,7 @@ from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.rollback import RollbackPreview
 from austere.core.runtime.run import Run
 from austere.core.skills import SkillDescriptor, load_skill_body, render_skill_body
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode, approval_mode_label
 from austere.core.tools.implementations.shell import background as shell_background
 
@@ -73,12 +78,26 @@ class SessionCommandResult:
 
 
 @dataclass(frozen=True)
+class BackgroundKillResult(SessionCommandResult):
+    """A user-initiated kill's outcome, plus whether the frontend can stay quiet.
+
+    `notice_expected` answers one question the frontend cannot answer itself:
+    is a `BACKGROUND_TASK_KILLED` bubble guaranteed to reach the transcript
+    soon? Only then may the keypress go without an echo. It is False whenever
+    the notice never reached the mailbox (the run switched mid-kill) or
+    nothing will drain it until the user speaks again (--no-auto-wake), so a
+    successful kill can never end in silence.
+    """
+
+    notice_expected: bool = False
+
+
+@dataclass(frozen=True)
 class SessionStatus:
     mode: str
     model: str
     reasoning: str
     mcp_enabled: bool
-    approval_mode: ApprovalMode
     context_tokens: int
     context_limit_tokens: int
     context_overflow_tokens: int
@@ -197,6 +216,12 @@ class AgentSession:
                 pass
 
         shell_background.set_task_exit_listener(_on_task_exit)
+        registry = self.runtime.subagent_registry
+        if registry is not None:
+            # Same doorbell, second producer. Subagent completions fire on
+            # the event loop (asyncio task completion path), so no
+            # call_soon_threadsafe hop is needed.
+            registry.set_completion_listener(lambda _completion: self.notify_wake())
         self._background_wake_enabled = True
 
     def notify_wake(self) -> None:
@@ -207,12 +232,29 @@ class AgentSession:
     def has_pending_background_wake(self) -> bool:
         if not self.background_wake or self._turn_active():
             return False
+        # A stashed user-kill notice wakes unconditionally: the kill
+        # suppressed a completion notification the agent may be idle-waiting
+        # on, and the notice is not plan-gated.
+        user_kill_pending = bool(self.runtime._user_kill_notices)
+        subagent_pending = self._subagent_completions_pending()
         if self.plan_mode_active():
-            # The output/kill companions are planner-unavailable; the reminder
-            # provider defers the drain, so reporting False here keeps the
-            # wait/submit pair from busy-looping during plan-mode idle.
+            # Bash notifications defer during plan mode (their output/kill
+            # companions are planner-unavailable; the reminder provider defers
+            # the drain, so answering for them would busy-loop the wait/submit
+            # pair). Subagent completions wake a planning session normally —
+            # explore is planner-listable and its results feed the plan.
+            return subagent_pending or user_kill_pending
+        return (
+            subagent_pending
+            or user_kill_pending
+            or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+        )
+
+    def _subagent_completions_pending(self) -> bool:
+        registry = self.runtime.subagent_registry
+        if registry is None:
             return False
-        return bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+        return bool(registry.pending_completion_notifications(self.runtime.run.id))
 
     async def wait_for_background_wake(self) -> None:
         """Return when a wake-worthy background completion is pending.
@@ -291,7 +333,30 @@ class AgentSession:
             )
         )
 
+    def _pending_kill_task_ids(self) -> tuple[str, ...]:
+        """Kill notices still waiting in the mailbox, newest last.
+
+        Read BEFORE a command that replaces the run: `_reset_turn_notices`
+        drops the whole mailbox, so anything listed here is about to lose its
+        `Killed by user` bubble.
+        """
+        return tuple(notice.task_id for notice in self.runtime._user_kill_notices.values())
+
+    @staticmethod
+    def _dropped_kill_notice_note(task_ids: Sequence[str]) -> str:
+        """User-facing line for kills whose notice died with the old run.
+
+        The frontend stayed quiet at keypress time on the promise of a bubble
+        (`BackgroundKillResult.notice_expected`); a run reset breaks that
+        promise after the fact, so this is the kill's only surviving record.
+        """
+        if not task_ids:
+            return ""
+        listed = ", ".join(f"'{task_id}'" for task_id in task_ids)
+        return f"note: the pending kill notice for {listed} went with it — the agent was never told."
+
     async def load_run(self, run_id: str) -> SessionCommandResult:
+        dropped = self._pending_kill_task_ids()
         try:
             snapshot = self.runtime.load_latest_run() if run_id == "latest" else self.runtime.load_run(run_id)
         except FileNotFoundError:
@@ -304,6 +369,9 @@ class AgentSession:
         status = _snapshot_status(self.runtime, snapshot)
         node = snapshot.state.get("current_node") or "-"
         messages = [f"loaded run: {snapshot.run_id} ({status}, node={node})"]
+        note = self._dropped_kill_notice_note(dropped)
+        if note:
+            messages.append(note)
         if run_id == "latest" and self.runtime.latest_run_used_workspace_fallback:
             messages.append("no saved run matched the current workspace; loaded the latest saved run globally.")
         messages.extend(f"warning: {warning}" for warning in self._resume_warnings(snapshot))
@@ -321,8 +389,13 @@ class AgentSession:
         return SessionCommandResult("ok", f"saved run: {snapshot.run_id}", self.runtime.run)
 
     def clear_conversation(self) -> SessionCommandResult:
+        dropped = self._pending_kill_task_ids()
         self.runtime.clear_history()
-        return SessionCommandResult("ok", "conversation cleared.", self.runtime.run)
+        message = "conversation cleared."
+        note = self._dropped_kill_notice_note(dropped)
+        if note:
+            message = f"{message}\n{note}"
+        return SessionCommandResult("ok", message, self.runtime.run)
 
     def delete_run(self, run_id: str) -> SessionCommandResult:
         if run_id == "latest":
@@ -359,6 +432,50 @@ class AgentSession:
     def cycle_approval_mode(self) -> ApprovalMode:
         return self.runtime.policy.cycle_approval_mode()
 
+    def should_auto_approve(self, invocation: ToolInvocation) -> bool:
+        """Whether the current mode already covers this call.
+
+        The approval panel asks after cycling the mode, to decide whether the
+        pending call can go through without another keypress. Frontends must
+        not read the policy object themselves — the mode is runtime state, not
+        UI state, and a second reader would drift from the one the executor
+        actually consults.
+        """
+        return self.runtime.policy.should_auto_approve(invocation)
+
+    @property
+    def auto_approve(self) -> bool:
+        """Whether the current mode approves everything (full auto)."""
+        return self.runtime.policy.auto_approve
+
+    async def kill_background_task(self, kind: str, task_id: str) -> BackgroundKillResult:
+        """User-initiated kill of a background task (bash/shell or subagent).
+
+        Allowed while a turn is active: the kill notice reaches the model
+        through the tool-batch channel mid-turn, or begin_turn otherwise.
+        """
+        try:
+            outcome = await self.runtime.kill_background_task(kind, task_id)
+        except Exception as exc:
+            return BackgroundKillResult("error", f"kill failed: {exc}")
+        if outcome.status == "ok":
+            # The kill suppressed the task's completion notification forever;
+            # an agent idle-waiting on it would deadlock until the next user
+            # message. Ring the doorbell so the stashed kill notice opens a
+            # wake turn immediately (harmless when wake is disabled).
+            self.notify_wake()
+        # Auto-wake is what makes the delivery timely, whether the notice
+        # goes out through the tool-batch channel of a running turn or a wake
+        # turn started by the doorbell above. With it off, the notice waits
+        # for a turn the user may never start, so the frontend has to speak.
+        notice_expected = outcome.status == "ok" and outcome.notice_stashed and self.background_wake
+        return BackgroundKillResult(
+            outcome.status,
+            outcome.message,
+            self.runtime.run,
+            notice_expected=notice_expected,
+        )
+
     def request_stop(self, reason: str = "user requested to stop the current turn") -> bool:
         if self._active_task is None or self._active_task.done():
             return False
@@ -377,6 +494,7 @@ class AgentSession:
         restore_workspace: bool,
         force: bool = False,
     ) -> SessionCommandResult:
+        dropped = self._pending_kill_task_ids()
         try:
             preview = self.runtime.preview_rollback(checkpoint_id)
         except FileNotFoundError:
@@ -396,22 +514,60 @@ class AgentSession:
             message = f"rollback applied: {len(result.restored_paths)} file operation(s) restored."
         else:
             message = "rollback applied: conversation restored; workspace files unchanged."
+        note = self._dropped_kill_notice_note(dropped)
+        if note:
+            message = f"{message}\n{note}"
         return SessionCommandResult("ok", message, self.runtime.run)
 
     # Queries
 
+    @property
+    def current_run(self) -> Run:
+        """The live run object, replaced on load/resume — read it fresh."""
+        return self.runtime.run
+
+    @property
+    def history_length(self) -> int:
+        """Item count of the conversation history.
+
+        Frontends compare it across a command to answer one question: did the
+        user's message actually land? A turn that raised before the message
+        entered history must not consume the attachments bound to it.
+        """
+        return len(self.runtime.history)
+
+    def can_resume(self) -> bool:
+        """Whether the current run has a resumable paused graph state."""
+        return self.runtime.can_resume()
+
+    def latest_turn_checkpoint_id(self) -> str | None:
+        """Checkpoint id for ``/rollback --last-turn``; None if there is none.
+
+        Returns the id rather than the record: the id is all a rollback
+        target needs, and handing out the persistence record would put a
+        store type back into the frontend contract.
+        """
+        checkpoint = self.runtime.latest_turn_checkpoint()
+        return checkpoint.checkpoint_id if checkpoint is not None else None
+
+    def resume_hint(self) -> ResumeHintView:
+        """How (or whether) this run can be resumed in a later process."""
+        return build_resume_hint(self.runtime)
+
     def status(self) -> SessionStatus:
-        stats = self.stats_view()
+        # Deliberately NOT stats_view(): this runs on every idle prompt and on
+        # every Shift+Tab (approval-mode cycle), and the full StatsView build
+        # is far more work than the three numbers below need.
+        context = self.context_status()
         return SessionStatus(
             mode=self.mode,
             model=self.model,
             reasoning=self.reasoning,
             mcp_enabled=self.mcp_enabled,
-            approval_mode=self.runtime.policy.approval_mode,
             plan_active=self.plan_mode_active(),
-            context_tokens=stats.context_tokens,
-            context_limit_tokens=stats.compact_at_tokens,
-            context_overflow_tokens=stats.context_overflow_tokens,
+            context_tokens=context.context_tokens,
+            context_limit_tokens=context.compact_at_tokens,
+            context_overflow_tokens=context.context_overflow_tokens,
             tasks=self.task_rows(),
         )
 
@@ -423,6 +579,14 @@ class AgentSession:
 
     def stats_view(self) -> StatsView:
         return build_stats_view(self.runtime)
+
+    def context_status(self) -> ContextStatusView:
+        """Context usage alone — the query the persistent status row polls.
+
+        Separate from `stats_view()` because the toolbar re-reads it on every
+        repaint; see `ContextStatusView`.
+        """
+        return build_context_status_view(self.runtime)
 
     def tools_view(self) -> ToolsView:
         return build_tools_view(self.runtime)
@@ -456,7 +620,7 @@ class AgentSession:
         return build_rollback_draft(checkpoint, self.runtime.history)
 
     def task_rows(self) -> tuple[TaskPanelRow, ...]:
-        return build_task_panel_view(self.runtime).rows
+        return build_task_panel_rows(self.runtime)
 
     def approval_mode_label(self) -> str:
         return approval_mode_label(self.runtime.policy.approval_mode)

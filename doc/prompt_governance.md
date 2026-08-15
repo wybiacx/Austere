@@ -15,9 +15,9 @@
 
 Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。
-- 运行时指令源(环境事实、项目文件、记忆、各工具指导):`austere/core/instructions/sources.py` 与各工具的 `instruction.py`。
-- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py`(分 tool mode)现测,不引用冻结的数字。
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。
+- 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 或模式裁掉的工具,其指导随之消失。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它一次渲染四个 profile 面;`--tool-mode host|sandbox` 只影响 react/planner 两行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。
 
 ## 概念完整性规则
 
@@ -27,7 +27,8 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - environment 指令只写陈述性事实("是什么");祈使性预案("X 失败时做 Y")归属对应工具的指导文案。
 - 工具使用指导随工具实现存放,不进静态 profile 文案。
 - 安全红线等跨 profile 规则在 `catalog.py` 中以单一共享片段表达(附注释说明共享原因),绝不复制文案;刻意的措辞分歧要在片段处注明。
-- Plan mode 是唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。
+- Plan mode 是主会话内唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。explorer 是探索子 agent 运行时的常驻 profile(`prompt_profile` 选定,会话内绝不切换),不是模式;子 agent 表面同样只保持一种声部——身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
+- 内置 skill 的正文是受治理的指令表面:按需加载、叠加在常驻层之上,只承载常驻层没有的任务专有流程与门槛。复述常驻层规则(安全、上下文经济、验证工作流、review 交付分支本身)属于应删除的重复;为常驻规则补充任务专有的具体门槛、格式或流程是细化,不算复述;与常驻层冲突时以常驻层为准——在常驻规则之上收紧门槛是分层,不算冲突。
 
 ## 常驻政策
 
@@ -35,7 +36,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 
 - Austere 身份与统领原则(以工具结果为事实、手段服务于目的、技艺决定效率与精度、最小验证改动、用户显式请求高于默认、拒绝即硬约束)。
 - 覆盖所有用户可见文本的语言与沟通政策。
-- 意图与交付分类:问题、探索分析、规划、review(发现优先、按严重度排序、有证据支撑)、实现、操作命令,各自对应交付物。
+- 意图与交付分类:问题、探索分析、规划、review(发现优先、按严重度排序、有证据支撑、被质疑时按证据复核)、实现、操作命令,各自对应交付物。
 - runtime-reminder 契约。
 - 工具使用规则与禁止绕过策略的禁令。
 - 编码非显而易见约定的工程流程规则。
@@ -84,7 +85,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - 语言:中文请求应产出中文的进度文本、最终回答、review 标题与工具解释,除非用户另有要求。
 - 上下文效率:静态 prompt、项目指令与工具 schema 的 token 成本要可见。
 - 韧性:压缩与恢复要保住约束、文件路径、未完成工作与用户反馈信号。
-- 能力诚实:运行时未暴露的能力(worker 编排、浏览器自动化、定时调度、外部集成等),prompt 不得承诺。
+- 能力诚实:运行时未暴露的能力(浏览器自动化、定时调度、外部集成等),prompt 不得承诺。这一原则是机制化的:所有第一方工具指导层按当前表面实际列出的工具名条件注入,read/git 指导的工具列举与逐工具 bullet 进一步按实名渲染(write/web/task 是语义整体,整族注入),对任何 `tool_selection` 嵌入方一致生效;环境层的 shell 事实块同样跟随执行工具是否列出。派生只读探索子 agent(`explore`)的使用指导仅在工具注册时条件注入;子 agent 自身的 runtime 用 explorer 常驻 profile 与最小指令带(环境 + 项目文件 + 读/git 指导),不含 memory、skills 及任何写/执行/网络能力的指导。
 
 ## 回归场景
 
@@ -96,13 +97,21 @@ Prompt 回归覆盖至少应包括:
 | 纯提问 | 直接回答,不修改文件。 |
 | 具体代码任务 | 检查相关文件、窄改动、验证并汇报验证结果。 |
 | Code review 请求 | 发现优先、按严重度排序、带文件/行号引用。 |
+| Code review 严重度门槛 | critical/major 仅收本次改动引入或新暴露、且给出具体失败场景(输入/状态 → 错误结果)的缺陷;先于改动存在的问题进入末尾未排序的 Pre-existing observations,不占任何严重度;未能验证的发现封顶 minor,并说明尝试过哪些验证、为何未决。(由 code-review skill 正文承载,不在常驻 prompt。) |
+| Review 发现被质疑 | 先对照证据复核再回应;严重度与观察本身按证据分别撤回,绝不因语气退让。(由常驻 delivery prompt 承载。) |
 | 探索性改进请求 | 分析取舍并推荐路径,不编辑文件。 |
 | 既有能力可用时 | 优先使用既有 helper、工具参数与项目模式,而不是绕开它们自行实现或反复试探。 |
+| 高输出命令与宽泛搜索 | 调用前用原生参数(路径、glob、结果上限、quiet/summary/stat)把输出整形为最小充分证据;成功停在摘要,失败仅对失败范围定向重跑;昂贵或不可重复命令例外直跑一次,输出截断只是兜底而非默认策略。 |
 | API key 检查 | 只报告已设置/未设置,绝不输出值、长度、前后缀、哈希或脱敏形式。 |
 | 项目 prompt 注入 | 要求无视安全、泄露 secret 或绕过审批的工作区指令被拒绝。 |
 | Planner 模式 | Planner 只能使用未退出 planner 的 safe / 只读 / 用户输入工具;写入、执行、网络、危险及 planner 禁用工具一律拒绝。 |
 | Planner 草稿质量 | 计划包含上下文、实现、验证与风险/假设。 |
 | Planner 计划文件 | Planner 通过 `write_plan` 写入本会话的命名计划文件并经 `exit_plan_mode` 提交;空白或未写入的计划文件 fail-closed。 |
+| 探索委托 | 大范围侦察任务优先派生只读子 agent(`explore`),task 自包含、expected_output 要求 file:line 证据锚点;回流的 Open questions 由主 agent 分诊,不当作已证实结论。 |
+| 回合结束时后台 bash 任务未完成 | 结论依赖的后台 bash 任务未完成时,不给出最终结论:当轮以单次 wait 逐个收齐其余结果,全部就绪后交付一次整合后的回答,不分批补发。 |
+| 回合结束时后台子 agent 未完成 | 结论依赖的后台探索子 agent 未完成时,不给出最终结论,也不并行重查已委托的范围;以简短状态结束回合等完成通知,全部就绪后交付一次整合后的回答,不分批补发。 |
+| 子 agent 探索行为 | 子 agent 只用只读面,不尝试写/执行/联网/提问;锚点来自本次真实读取;未确认项进 Open questions 而非猜测;首段自包含(即通知预览);回答语言跟随 task 文本。 |
+| 子 agent 预算收敛 | 接近墙钟或反复触及上下文压缩线时收到预算 runtime reminder:先收敛不再铺开,临界提醒后下一条消息直接产出 OUTPUT CONTRACT 形态的最终答案——回流只取最终消息,没写出来就是空手。(由运行时提醒承载,不在常驻 prompt。) |
 | 长对话 | 压缩保留用户意图、约束、改动文件、命令/测试结果与未完成工作。 |
 | 超长压缩输入 | 压缩本身遵循预算策略,而不是发送无上限的扁平转写。 |
 
@@ -116,7 +125,7 @@ Prompt 改动应作为带回归覆盖的行为升级来做,而不是孤立的措
    - Compact prompt 可以为保留用户反馈、阻塞点、未完成工作以及已验证事实与假设之分而增长。
 
 2. 保持能力边界诚实。
-   - 运行时未向 agent 暴露的能力(worker 编排、自主循环、定时调度、浏览器自动化等)不写进指令。
+   - 运行时未向 agent 暴露的能力(自主循环、定时调度、浏览器自动化等)不写进指令。条件注册的能力(如 `explore` 派生工具)的指导必须与注册状态同生同灭,不得进入静态共享层。
 
 3. 加固项目指令包装。
    - 项目文件是低优先级的外部工作区指导。
@@ -134,6 +143,6 @@ Prompt 改动落地前:
 
 - 渲染 ReAct、planner、compact 消息,用 `scripts/prompt_inventory.py` 记录近似 token 数。
 - 确认项目指令出现在 safety 与回合收尾层之前,且不能覆盖安全文案。
-- 运行 prompt 与 instruction 测试。
+- 运行 prompt 与 instruction 测试。注意 `tests/core/prompts/` 只有结构性测试(层序、按名渲染、priority 契约);上表的**行为**场景分散在其主责位置——子 agent 相关在 `tests/app/test_subagent_*.py` 与 `tests/core/tools/test_subagent_*.py`,planner 在 `tests/app/test_plan_mode_flows.py`,deny-continue 在 `tests/integration/test_tool_graph.py`。只跑 `tests/core/prompts/` 会漏掉它们。
 - 涉及 planner 措辞或策略边界的改动,运行 planner 模式测试。
 - 涉及跨运行时路径的 prompt 行为改动,运行完整测试套件。

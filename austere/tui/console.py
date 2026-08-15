@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 from rich.cells import cell_len
@@ -21,23 +19,52 @@ OUTPUT_MARGIN_COLUMNS = 2
 
 
 class AustereConsole(Console):
-    """Rich Console with Austere's transcript margin applied centrally."""
+    """Rich Console with Austere's transcript margin applied centrally.
+
+    margin/marker 是 print 的一等参数：`margin=False` 顶格打印（banner、
+    info/error、turn 完成行等非 transcript 块），`marker=` 在首行左 gutter 放
+    块头字形（`●` 响应/工具/审批头）。不再有逃逸上下文管理器——margin 的取舍
+    在每个调用点自明。
+    """
 
     output_margin_columns = OUTPUT_MARGIN_COLUMNS
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._output_margin_disabled = 0
-
-    def print(self, *objects: Any, **kwargs: Any) -> None:
-        if self._should_indent(objects):
+    def print(
+        self,
+        *objects: Any,
+        margin: bool = True,
+        marker: str | None = None,
+        marker_style: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if marker is not None:
+            # marker 语义上就是「带标记的 margin 首行」：与 margin=False 矛盾，
+            # 只对单一 renderable 有意义，且不接受已包裹的 OutputMargin/Control
+            # （普通路径对它们静默跳过是历史防双包；marker 路径两份指令冲突，
+            # 静默任何一边都藏 bug，直接拒绝）。
+            if not margin:
+                raise ValueError("marker requires the margin; margin=False contradicts it")
+            if len(objects) != 1:
+                raise ValueError("marker requires exactly one renderable")
+            if isinstance(objects[0], (Control, OutputMargin)):
+                raise ValueError("marker requires an unwrapped renderable")
+            super().print(
+                OutputMargin(
+                    objects[0],
+                    self.output_margin_columns,
+                    marker=marker,
+                    marker_style=marker_style,
+                ),
+                **kwargs,
+            )
+            return
+        if margin and self._should_indent(objects):
             objects = tuple(OutputMargin(renderable, self.output_margin_columns) for renderable in objects)
         super().print(*objects, **kwargs)
 
     def _should_indent(self, objects: tuple[Any, ...]) -> bool:
         return (
             bool(objects)
-            and self._output_margin_disabled == 0
             and self.output_margin_columns > 0
             and not any(isinstance(renderable, (Control, OutputMargin)) for renderable in objects)
         )
@@ -84,10 +111,10 @@ class OutputMargin:
         return Segment(text, style)
 
 
-_console: Console | None = None
+_console: AustereConsole | None = None
 
 
-def get_console() -> Console:
+def get_console() -> AustereConsole:
     global _console
     if _console is None:
         # Pass no file so Rich resolves sys.stdout dynamically on every write.
@@ -113,26 +140,29 @@ def create_console(**kwargs: Any) -> AustereConsole:
     kwargs.setdefault("force_terminal", None)
     kwargs.setdefault("soft_wrap", False)
     kwargs.setdefault("highlight", False)
+    # markup off (D27): everything this console prints is either a `Text`/
+    # renderable the render layer built, or data — a command spelling, a path,
+    # a tool argument, a model's output. Rich's default is to read `[...]` in a
+    # bare `str` as a style tag, so `/rollback [id|--last-turn]` reached the
+    # screen as `/rollback ` and a `Table.add_row(str)` silently ate any
+    # bracket in its data. Nothing in `austere/tui/` writes markup on purpose,
+    # so the feature only ever cost content. Styling stays explicit: `Text`,
+    # style names from `theme.py`, and `Syntax` for code.
+    kwargs.setdefault("markup", False)
     return AustereConsole(
         **kwargs,
     )
 
 
-@contextmanager
-def without_output_margin(console: Console | None = None) -> Iterator[None]:
-    console = console or get_console()
+def set_console(console: AustereConsole) -> None:
+    """Test hook：替换底层 console（用于捕获输出）。
+
+    渲染层调用 `print(margin=..., marker=...)`，所以替身必须是 AustereConsole
+    （经 `create_console(record=True)` 构造即可）；装入时即拒绝，免得错误
+    推迟到第一次顶格打印才以难解的 TypeError 现形。
+    """
     if not isinstance(console, AustereConsole):
-        yield
-        return
-    console._output_margin_disabled += 1
-    try:
-        yield
-    finally:
-        console._output_margin_disabled -= 1
-
-
-def set_console(console: Console) -> None:
-    """Test hook：替换底层 console（用于捕获输出）。"""
+        raise TypeError("set_console requires an AustereConsole (use create_console(...))")
     global _console
     _console = console
 

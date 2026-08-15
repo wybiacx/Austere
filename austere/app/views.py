@@ -34,7 +34,6 @@ _REPLAY_EVENT_KINDS = {
     EventKind.TOOL_CALL_COMPLETED,
     EventKind.TOOL_DENIED,
     EventKind.APPROVAL_REQUIRED,
-    EventKind.TOOL_RESULT,
     EventKind.TOOL_INVOCATION_STARTED,
     EventKind.TOOL_INVOCATION_COMPLETED,
     EventKind.TOOL_INVOCATION_FAILED,
@@ -91,21 +90,62 @@ class TaskPanelRow:
 
 
 @dataclass(frozen=True)
-class TaskPanelView:
-    rows: tuple[TaskPanelRow, ...]
-
-
-@dataclass(frozen=True)
 class WakeTaskRow:
     task_id: str
     command: str
     # Negative values are signal terminations (POSIX subprocess convention).
     exit_code: int
+    explanation: str = ""
 
 
 @dataclass(frozen=True)
 class WakeNoticeView:
     tasks: tuple[WakeTaskRow, ...]
+
+
+@dataclass(frozen=True)
+class SubagentNoticeTask:
+    """一个后台子代理完成通知条目;每条渲染为独立的 ● 块(与 WakeNoticeView
+    的单块多行形态不同构,所以没有对应的 View 容器)。"""
+
+    task_id: str
+    status: str
+    uri: str
+    task: str
+    summary: str
+    # ``outcome_cost_metadata`` 形状(model/steps/tool_calls/duration_ms/usage)。
+    cost: dict
+
+
+@dataclass(frozen=True)
+class SubagentPanelRow:
+    """钉住的 SubAgent 面板一行:一个运行中的后台子代理的实时快照。
+
+    cli 从注册表快照逐字段映射而来——TUI 消费的是这里的视图模型,不
+    duck-type core 的注册表行(SubagentNoticeTask 的同族边界约定)。"""
+
+    task_id: str
+    status: str
+    task_brief: str
+    latest_action: str
+    elapsed_seconds: float
+    # 已开始的工具调用数;0 表示子 agent 还在第一次 LLM 调用里,面板此时不
+    # 显示这一段。
+    tool_calls: int = 0
+
+
+@dataclass(frozen=True)
+class ShellTaskRow:
+    """后台 shell 组的一行:一个仍在运行的 bash/shell 后台任务的快照。
+
+    与 SubagentPanelRow 同族的边界约定:cli 从 core 注册表的纯 peek 快照
+    逐字段映射而来。只列运行中的任务——状态栏 chip 的计数与展开后的行数
+    必须是同一个集合。"""
+
+    task_id: str
+    command: str
+    elapsed_seconds: float
+    explanation: str = ""
 
 
 @dataclass(frozen=True)
@@ -123,6 +163,20 @@ class RunRow:
 @dataclass(frozen=True)
 class RunsView:
     runs: tuple[RunRow, ...]
+
+
+@dataclass(frozen=True)
+class ResumeHintView:
+    """Whether this run survives the process, and the argv that brings it back.
+
+    `command_argv` is unquoted argv, not a command line: quoting is a platform
+    rendering decision (POSIX vs Windows) that belongs to the frontend. Empty
+    whenever `resumable` is False.
+    """
+
+    run_id: str
+    resumable: bool
+    command_argv: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -157,6 +211,26 @@ class NodeTimingRow:
     total_ms: int
     avg_ms: int
     max_ms: int
+
+
+@dataclass(frozen=True)
+class ContextStatusView:
+    """The three context-usage numbers the persistent status row needs.
+
+    Split out of `StatsView` because the toolbar re-reads this on every
+    repaint — a ticker runs at ~7Hz while a turn executes, and prompt_toolkit
+    also rebuilds the row on every keystroke. `build_stats_view` walks the step
+    list six times, scans history for summaries, copies the artifact index, and
+    sorts node timings; none of that reaches the 15-column gauge.
+
+    `compact_at_tokens` keeps `StatsView`'s name rather than `SessionStatus`'s
+    `context_limit_tokens`: the number is the compaction trigger, and a third
+    spelling would only widen the drift.
+    """
+
+    context_tokens: int
+    compact_at_tokens: int
+    context_overflow_tokens: int
 
 
 @dataclass(frozen=True)
@@ -321,13 +395,48 @@ def build_tools_view(runtime: AgentRuntimeV2) -> ToolsView:
     )
 
 
-def build_task_panel_view(runtime: AgentRuntimeV2) -> TaskPanelView:
+def build_task_panel_rows(runtime: AgentRuntimeV2) -> tuple[TaskPanelRow, ...]:
     items = runtime.run.state.data.get("tasks", {}).get("items", {})
-    rows = tuple(
-        TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"])
-        for task in items.values()
+    return tuple(TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"]) for task in items.values())
+
+
+# The two builders below are the ONLY frontend read path for live background
+# work, and both must stay a pure peek: `running_task_rows` and
+# `rows_for_display` are the registries' declared non-consuming entries.
+# Reaching for anything else here (a drain, a read, an exit mark) would let a
+# glance at the status row swallow the notification the model is still owed.
+# Read fresh per render — `runtime.run` is replaced on load/resume.
+
+
+def build_shell_task_rows(runtime: AgentRuntimeV2) -> tuple[ShellTaskRow, ...]:
+    from austere.core.tools.implementations.shell import background as shell_background
+
+    return tuple(
+        ShellTaskRow(
+            task_id=row.task_id,
+            command=row.command,
+            elapsed_seconds=row.elapsed_seconds,
+            explanation=row.explanation,
+        )
+        for row in shell_background.running_task_rows(runtime.run.id)
     )
-    return TaskPanelView(rows=rows)
+
+
+def build_subagent_panel_rows(runtime: AgentRuntimeV2) -> tuple[SubagentPanelRow, ...]:
+    registry = runtime.subagent_registry
+    if registry is None:
+        return ()
+    return tuple(
+        SubagentPanelRow(
+            task_id=row.task_id,
+            status=row.status,
+            task_brief=row.task_brief,
+            latest_action=row.latest_action,
+            elapsed_seconds=row.elapsed_seconds,
+            tool_calls=row.tool_calls,
+        )
+        for row in registry.rows_for_display()
+    )
 
 
 def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:
@@ -347,6 +456,22 @@ def build_resume_candidates_view(runtime: AgentRuntimeV2) -> RunsView:
         runtime.list_loadable_run_records(),
         newest_first=True,
         limit=None,
+    )
+
+
+def build_resume_hint(runtime: AgentRuntimeV2) -> ResumeHintView:
+    # Imported here, not at module scope: `factory` pulls the whole runtime
+    # assembly (providers, MCP, settings) and views must stay cheap to import
+    # for frontends that only want the dataclasses.
+    from austere.app.factory import InMemoryRunStore
+
+    run_id = runtime.run.id
+    if isinstance(runtime.run_store, InMemoryRunStore):
+        return ResumeHintView(run_id=run_id, resumable=False)
+    return ResumeHintView(
+        run_id=run_id,
+        resumable=True,
+        command_argv=(*runtime.resume_command_base, "--resume", run_id),
     )
 
 
@@ -440,15 +565,28 @@ def _build_runs_view_from_records(records, *, newest_first: bool, limit: int | N
     return RunsView(runs=tuple(rows))
 
 
+def build_context_status_view(runtime: AgentRuntimeV2) -> ContextStatusView:
+    """Project just the context-usage numbers, cheaply enough for a render path.
+
+    `build_stats_view` composes this so the two can never report different
+    numbers for the same run.
+    """
+    context_step = _latest_context_step(runtime.run.state.steps)
+    report = context_step.inputs.truncation_report if context_step is not None else None
+    return ContextStatusView(
+        context_tokens=context_step.inputs.estimated_tokens if context_step is not None else 0,
+        compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
+        context_overflow_tokens=report.overflow_tokens if report is not None else 0,
+    )
+
+
 def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
     run = runtime.run
     steps = run.state.steps
     steps_by_node: dict[str, int] = {}
     for step in steps:
         steps_by_node[step.node_id] = steps_by_node.get(step.node_id, 0) + 1
-    context_step = _latest_context_step(steps)
-    context_tokens = context_step.inputs.estimated_tokens if context_step is not None else 0
-    report = context_step.inputs.truncation_report if context_step is not None else None
+    context = build_context_status_view(runtime)
     cache_hit_tokens = sum((step.usage.cache_hit_tokens if step.usage else 0) for step in steps)
     cache_miss_tokens = sum((step.usage.cache_miss_tokens if step.usage else 0) for step in steps)
     cache_measured_tokens = cache_hit_tokens + cache_miss_tokens
@@ -464,9 +602,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         cache_miss_tokens=cache_miss_tokens,
         cache_write_tokens=sum((step.usage.cache_write_tokens if step.usage else 0) for step in steps),
         cache_hit_rate=(cache_hit_tokens / cache_measured_tokens) if cache_measured_tokens else None,
-        context_tokens=context_tokens,
-        compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
-        context_overflow_tokens=report.overflow_tokens if report is not None else 0,
+        context_tokens=context.context_tokens,
+        compact_at_tokens=context.compact_at_tokens,
+        context_overflow_tokens=context.context_overflow_tokens,
         token_budget=runtime.token_budget,
         compact_threshold=runtime.compact_threshold,
         steps_by_node=steps_by_node,
@@ -496,6 +634,12 @@ def _aggregate_node_timings(steps) -> tuple[NodeTimingRow, ...]:
 
 
 def _latest_context_step(steps) -> Any | None:
+    # The first loop is effectively O(1) on the react graph: every cycle
+    # re-enters `gate`, so the hit is within a step or two of the tail. That
+    # matters because the status row calls this on every repaint. The second
+    # loop is the fallback for graphs with no gate/llm node at all (e.g. the
+    # manual-compact graph) — keep it, but a new gate-less graph would turn
+    # this into a full scan on the render path.
     for step in reversed(steps):
         if step.node_id in {"gate", "llm"}:
             return step
@@ -523,12 +667,45 @@ def build_replay_view(
     return _build_history_replay_view(run_or_history, tool_records=tool_records)
 
 
+def _drop_discarded_stream_deltas(events: list[Event]) -> list[Event]:
+    """Drop stream deltas that a mid-stream retry discarded.
+
+    The retry layer restarts the request from scratch after deltas were
+    yielded; history keeps only the surviving attempt, but in-memory
+    ``run.events`` still holds every attempt's deltas. Without this filter the
+    live-process replay would concatenate discarded and final attempts, while
+    a persisted-and-restored run (whose live-only deltas were stripped) shows
+    only the final text. The mid-stream LLM_RETRYING event is the durable
+    discard boundary (it survives persistence, unlike the deltas): per step,
+    everything streamed before the LAST such event was discarded.
+    """
+    last_reset_index: dict[str, int] = {}
+    for index, event in enumerate(events):
+        if (
+            event.kind == EventKind.LLM_RETRYING
+            and event.step_id
+            and event.payload.get("phase") == "mid_stream_after_delta"
+        ):
+            last_reset_index[event.step_id] = index
+    if not last_reset_index:
+        return events
+    return [
+        event
+        for index, event in enumerate(events)
+        if not (
+            event.kind in (EventKind.TEXT_DELTA, EventKind.THINKING_DELTA)
+            and event.step_id in last_reset_index
+            and index < last_reset_index[event.step_id]
+        )
+    ]
+
+
 def _build_run_replay_view(
     run: Run,
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView:
-    events = _events_for_replay(run)
+    events = _drop_discarded_stream_deltas(_events_for_replay(run))
     if not has_display_replay_events(events):
         semantic_view = _build_semantic_event_replay_view(run, tool_records=tool_records)
         if semantic_view is not None:
@@ -638,7 +815,11 @@ def _build_semantic_event_replay_view(
         if event.kind is EventKind.TURN_FINISHED and not event.step_id:
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
-        elif event.kind is EventKind.BACKGROUND_TASK_NOTIFIED:
+        elif event.kind in (
+            EventKind.BACKGROUND_TASK_NOTIFIED,
+            EventKind.SUBAGENT_TASK_NOTIFIED,
+            EventKind.BACKGROUND_TASK_KILLED,
+        ):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
             display_markers += 1
@@ -972,9 +1153,7 @@ def _tool_result_payload(result) -> dict[str, Any]:
                 "column": output.truncation.column,
                 "continue_read_offset": output.truncation.continue_read_offset,
             }
-        payload["output"] = {
-            key: value for key, value in output_payload.items() if value is not None and value != ""
-        }
+        payload["output"] = {key: value for key, value in output_payload.items() if value is not None and value != ""}
     filesystem_effect = getattr(result, "filesystem_effect", None)
     if filesystem_effect is not None:
         payload["filesystem_effect"] = {

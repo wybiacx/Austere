@@ -300,7 +300,7 @@ _background_registry = BackgroundRegistry(terminate=lambda proc: _terminate_proc
 _background_tasks = _background_registry.tasks
 
 
-def _run_background(command: str, state: _ExecutionState) -> str:
+def _run_background(command: str, explanation: str, state: _ExecutionState) -> str:
     task_id = uuid.uuid4().hex[:12]
     task_dir = os.path.join(_background_registry.root(), task_id)
     os.makedirs(task_dir, exist_ok=True)
@@ -335,6 +335,7 @@ def _run_background(command: str, state: _ExecutionState) -> str:
         proc,
         log_path,
         task_dir,
+        explanation=explanation,
         owner_run_id=ctx.run_id if ctx is not None else "",
     )
     _background_tasks[task_id] = task
@@ -407,7 +408,7 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
         return f"Error: {exc}"
 
     if run_in_background:
-        return _run_background(command, state)
+        return _run_background(command, explanation, state)
 
     timeout = min(timeout, _MAX_TIMEOUT_HOST)
     cwd = state.workspace[0]

@@ -17,17 +17,11 @@ TASK_CREATE_SCHEMA: dict[str, Any] = {
     "properties": {
         "subject": {
             "type": "string",
-            "description": (
-                "Brief imperative title for one user-visible work unit, "
-                "e.g. 'Fix login bug'."
-            ),
+            "description": ("Brief imperative title for one user-visible work unit, e.g. 'Fix login bug'."),
         },
         "description": {
             "type": "string",
-            "description": (
-                "Specific outcome for this work unit; avoid using one umbrella task "
-                "for a complex effort."
-            ),
+            "description": ("Specific outcome for this work unit; avoid using one umbrella task for a complex effort."),
         },
         "activeForm": {
             "type": "string",
@@ -235,9 +229,7 @@ class TaskToolset:
         if wants_claim:
             prospective = list(task["blockedBy"]) + new_blocked_by
             blocking = [
-                dep
-                for dep in prospective
-                if items.get(dep) is not None and items[dep]["status"] != "completed"
+                dep for dep in prospective if items.get(dep) is not None and items[dep]["status"] != "completed"
             ]
             if blocking:
                 return ToolResult(
@@ -353,10 +345,7 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
     )
     provider.register(
         name="task_get",
-        description=(
-            "Get full details of one task by id, including its blocks and blockedBy "
-            "dependencies."
-        ),
+        description=("Get full details of one task by id, including its blocks and blockedBy dependencies."),
         parameters=TASK_GET_SCHEMA,
         func=toolset.task_get,
         risk=RiskLevel.SAFE,

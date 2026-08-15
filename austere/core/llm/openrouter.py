@@ -43,11 +43,7 @@ class OpenRouterLLM(ChatCompletionsCompatibleLLM):
         default_extra_body = self.kwargs.get("extra_body")
         call_extra_body = kwargs.get("extra_body")
 
-        if not (
-            session_id
-            or isinstance(default_extra_body, dict)
-            or isinstance(call_extra_body, dict)
-        ):
+        if not (session_id or isinstance(default_extra_body, dict) or isinstance(call_extra_body, dict)):
             return kwargs
         if call_extra_body is not None and not isinstance(call_extra_body, dict):
             return kwargs

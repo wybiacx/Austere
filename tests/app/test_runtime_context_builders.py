@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import pytest
+
+from austere.app.runtime import AgentRuntimeV2
+from austere.core.instructions import InstructionBundle
+from austere.core.llm import ModelCapabilities, StreamChunk
+from austere.core.llm.messages import (
+    ImageBlock,
+    TextBlock,
+)
+from austere.core.skills import builtin_skills_root
+from austere.core.tools.contracts.provider import RiskLevel, ToolPlanning
+from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.providers.filtered import FilteredToolProvider, ToolSelection
+from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.llm_messages import llm_from_dict
+from tests.helpers.runtime import _make_runtime
+
+
+def _guidance_probe_provider(*, skip: frozenset[str] = frozenset()) -> LocalToolProvider:
+    """A provider listing one representative anchor tool per guidance family,
+    mirroring the real tools' static risks and planner listability."""
+    provider = LocalToolProvider()
+
+    async def _noop(**_kwargs) -> ToolResult:
+        return ToolResult(status="ok", text="")
+
+    registrations = (
+        ("read_file", RiskLevel.READS_FS, None),
+        ("git_status", RiskLevel.READS_FS, None),
+        ("ask_user_question", RiskLevel.USER_INPUT, None),
+        ("write_file", RiskLevel.WRITES_FS, None),
+        ("bash", RiskLevel.RUNS_CODE, None),
+        ("web_search", RiskLevel.NETWORK, None),
+        # Task tools are SAFE but planner-unlisted, like the real ones.
+        ("task_create", RiskLevel.SAFE, ToolPlanning(available=False)),
+        # Flag-gated tools whose guidance must also follow the listing.
+        ("explore", RiskLevel.READS_FS, None),
+        ("enter_plan_mode", RiskLevel.SAFE, None),
+    )
+    for name, risk, planning in registrations:
+        if name in skip:
+            continue
+        kwargs = {"risk": risk}
+        if planning is not None:
+            kwargs["planning"] = planning
+        provider.register(name, f"{name} probe", {"type": "object", "properties": {}}, _noop, **kwargs)
+    return provider
+
+
+class CapabilityOnlyLLM:
+    capabilities = ModelCapabilities(context_window=128)
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="done")
+
+
+def test_runtime_v2_bundle_carries_no_tool_guidance(tmp_path):
+    # Tool guidance follows each surface's actual tool listing (appended in
+    # build_context_builders); the runtime-owned bundle keeps only
+    # environment/project/memory/skills layers.
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+    )
+
+    layer_names = {layer.name for layer in runtime.instruction_layers}
+    assert not any(
+        name in layer_names
+        for name in (
+            "instructions.filesystem_read",
+            "instructions.git_tools",
+            "instructions.ask_user_question",
+            "instructions.filesystem_write",
+            "instructions.shell_execution",
+            "instructions.web_tools",
+            "instructions.task_tools",
+        )
+    )
+    assert "instructions.environment" in layer_names
+
+
+def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+    )
+
+    runtime.executor = ToolExecutor(_guidance_probe_provider())
+    llm_context, _compact_context = runtime.build_context_builders()
+
+    # React lists the full probe set, so every guidance family appears.
+    react_names = {layer.name for layer in llm_context.react.instruction_layers}
+    assert "instructions.filesystem_read" in react_names
+    assert "instructions.git_tools" in react_names
+    assert "instructions.ask_user_question" in react_names
+    assert "instructions.filesystem_write" in react_names
+    assert "instructions.shell_execution" in react_names
+    assert "instructions.web_tools" in react_names
+    assert "instructions.task_tools" in react_names
+
+    # The planner listing keeps only safe/read-only/user-input tools, so its
+    # guidance shrinks to read/git/ask plus the exit contract.
+    plan_names = {layer.name for layer in llm_context.plan.instruction_layers}
+    assert "instructions.filesystem_read" in plan_names
+    assert "instructions.git_tools" in plan_names
+    assert "instructions.ask_user_question" in plan_names
+    assert "instructions.filesystem_write" not in plan_names
+    assert "instructions.shell_execution" not in plan_names
+    assert "instructions.web_tools" not in plan_names
+    assert "instructions.task_tools" not in plan_names
+    assert "instructions.exit_plan_mode" in plan_names
+
+
+def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
+    # Capability honesty for any tool_selection embedder: a filtered-out tool
+    # takes its usage guidance with it.
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+    )
+
+    selection = ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}))
+    runtime.executor = ToolExecutor(FilteredToolProvider(_guidance_probe_provider(), selection))
+    llm_context, _compact_context = runtime.build_context_builders()
+
+    react_names = {layer.name for layer in llm_context.react.instruction_layers}
+    assert "instructions.filesystem_read" in react_names
+    assert "instructions.git_tools" in react_names
+    assert "instructions.filesystem_write" not in react_names
+    assert "instructions.shell_execution" not in react_names
+    assert "instructions.web_tools" not in react_names
+    assert "instructions.ask_user_question" not in react_names
+
+
+def test_runtime_v2_plan_and_subagent_guidance_follow_listing(tmp_path):
+    # The flag-gated guidance layers (enter_plan_mode, explore) must ALSO
+    # follow the listing: a ToolSelection denying those tools by name takes
+    # their guidance with it, or the model keeps calling absent tools.
+    async def fake_spawn(request, *, on_event=None):  # pragma: no cover - never invoked
+        raise NotImplementedError
+
+    def react_layer_names(selection):
+        runtime = AgentRuntimeV2(
+            llm_config={
+                "provider": "chat_completions",
+                "model_name": "test",
+                "api_key": "not-needed",
+                "base_url": "http://127.0.0.1/v1",
+            },
+            mcp_mode="sandbox",
+            instruction_cwd=tmp_path,
+            tool_selection=selection,
+            subagent_executor=fake_spawn,
+        )
+        provider = _guidance_probe_provider()
+        runtime.executor = ToolExecutor(
+            FilteredToolProvider(provider, selection) if selection is not None else provider
+        )
+        llm_context, _compact_context = runtime.build_context_builders()
+        return {layer.name for layer in llm_context.react.instruction_layers}
+
+    unrestricted = react_layer_names(None)
+    assert "instructions.plan_mode_tool" in unrestricted
+    assert "instructions.subagent_tool" in unrestricted
+
+    denied = react_layer_names(ToolSelection(deny_names=frozenset({"explore", "enter_plan_mode"})))
+    assert "instructions.plan_mode_tool" not in denied
+    assert "instructions.subagent_tool" not in denied
+
+
+def test_runtime_v2_read_only_selection_drops_shell_environment_facts(tmp_path):
+    # A selection without RUNS_CODE cannot list bash/shell, so the environment
+    # layer must not describe a shell environment (capability honesty for any
+    # tool_selection embedder, most importantly the explore subagent runtime).
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="host",
+        instruction_cwd=tmp_path,
+        tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})),
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "first-party tools: enabled" in rendered
+    assert "shell env:" not in rendered
+    assert "workspace paths:" not in rendered
+    assert "Commands start at the workspace root" not in rendered
+
+
+def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="host",
+        minimal_env=True,
+        env_allow=["PATH"],
+        instruction_cwd=tmp_path,
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert "tool mode: host" in rendered
+    assert "external MCP: disabled" in rendered
+    assert "shell env: minimal" in rendered
+    assert "shell env allowlist additions: PATH" in rendered
+
+
+@pytest.mark.asyncio
+async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch, tmp_path):
+    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **_kwargs: CapabilityOnlyLLM())
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        instructions=InstructionBundle(),
+        token_budget=1000,
+        run_store_path=tmp_path,
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        assert runtime.token_budget == 128
+    finally:
+        await runtime.close()
+
+
+def test_runtime_exposes_skill_roots_as_readonly(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        instructions=InstructionBundle(),
+        memory_enabled=False,
+        run_store_path=tmp_path,
+    )
+
+    roots = runtime._filesystem_readonly_roots()
+
+    # Built-in and global skill roots are exposed read-only so read_file can load
+    # bundled files that live outside the workspace.
+    assert str(builtin_skills_root()) in roots
+    assert str(runtime._skills_root_path()) in roots
+
+
+@pytest.mark.asyncio
+async def test_context_builder_replays_historical_image_attachments(tmp_path):
+    # Historical images stay in the projection: rewriting a past user message
+    # would mutate the prompt prefix and break provider prompt caching.
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    runtime = _make_runtime()
+    runtime.begin_turn("describe image", attachments=[image_path])
+    runtime.history.append_message(llm_from_dict({"role": "assistant", "content": "ok"}))
+    runtime.begin_turn("no attachment this time")
+
+    window = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id)
+    user_messages = [message for message in window.llm_messages if message.role == "user"]
+    historical = next(message for message in user_messages if "describe image" in message.content[0].text)
+    current = user_messages[-1]
+
+    assert any(isinstance(block, ImageBlock) for block in historical.content)
+    assert any(isinstance(block, TextBlock) and block.text.startswith("Attachments:\n") for block in historical.content)
+    assert not any(isinstance(block, ImageBlock) for block in current.content)

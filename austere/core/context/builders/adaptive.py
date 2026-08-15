@@ -111,9 +111,7 @@ def _message_blocks(message: LLMMessage) -> list[ContentBlock]:
 
 
 def _message_image_bytes(message: LLMMessage) -> int:
-    return sum(
-        _image_block_raw_bytes(block) for block in _message_blocks(message) if isinstance(block, ImageBlock)
-    )
+    return sum(_image_block_raw_bytes(block) for block in _message_blocks(message) if isinstance(block, ImageBlock))
 
 
 def _image_block_raw_bytes(block: ImageBlock) -> int:

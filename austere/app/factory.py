@@ -17,6 +17,7 @@ from austere.app.config import (
 )
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
+from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
 from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import require_graph_metadata
 from austere.core.persistence import (
@@ -55,6 +56,9 @@ class HeadlessRuntimeConfig:
     max_steps: int | None = None
     token_budget: int | None = None
     compact_threshold: float | None = None
+    # LLM retry backoff schedule; None follows setting.json (`retry_delays`
+    # runtime key) or the built-in schedule. The length is the retry budget.
+    retry_delays: Sequence[float] | None = None
     minimal_env: bool = False
     env_allow: Sequence[str] | None = None
     # Extra sandbox-writable roots. None follows setting.json sandbox.writable
@@ -71,9 +75,30 @@ class HeadlessRuntimeConfig:
     # review plans — or with approval="auto", which auto-approves the plan
     # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
+    # Resident prompt profile for the main surface (see
+    # AgentRuntimeV2.prompt_profile). Subagent runtimes select "explorer".
+    prompt_profile: Literal["react", "explorer"] = "react"
+    # Register the explore spawn tool (read-only exploration subagents).
+    # Subagent runtimes themselves are built with False, which is what caps
+    # spawn nesting at one level; embedders can also opt out.
+    subagent_tool: bool = True
+    # Background spawn capability. Default OFF for headless runtimes: there
+    # is no wake doorbell here, so completion notifications surface only at
+    # the NEXT turn's begin_turn — a one-shot ask() would end with a spawn
+    # confirmation and cancel the exploration at close(). Long-lived
+    # multi-turn embedders may opt in with that delivery caveat in mind;
+    # with it off every explore call runs synchronously.
+    subagent_background: bool = False
+    # Strict git scope: escalate git calls whose discovered repository root
+    # lies outside the workspace. Subagent runtimes set True so a workspace
+    # nested in a larger repository cannot expose sibling content.
+    git_confine_to_workspace: bool = False
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
+    # Skill tool + Available Skills manifest, gated together (see
+    # AgentRuntimeV2.skills_enabled). Subagent runtimes set False.
+    skills_enabled: bool = True
     autosave: bool = True
     env_file: str | Path | None = None
     llm_options: dict[str, Any] | None = None
@@ -229,6 +254,9 @@ class InMemoryRunStore(IncrementalRunStore):
 
 
 def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
+    # The explorer prompt/surface invariant is enforced by the AgentRuntimeV2
+    # constructor itself (see _validate_explorer_surface) so a directly
+    # constructed runtime cannot bypass it; this factory adds nothing.
     if config.env_file is not None:
         load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
 
@@ -236,11 +264,12 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(config.provider, config.model, settings)
     # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
-    token_budget, compact_threshold, max_steps = resolve_runtime_settings(
+    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
         provider,
         token_budget=config.token_budget,
         compact_threshold=config.compact_threshold,
         max_steps=config.max_steps,
+        retry_delays=config.retry_delays,
         settings=settings,
         model=model,
     )
@@ -270,6 +299,19 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     if config.tool_mode != "sandbox":
         sandbox_writable = []
 
+    subagent_executor = (
+        build_subagent_spawn_executor(
+            settings=settings,
+            parent_provider=provider,
+            parent_model=model,
+            workspaces=[str(path) for path in workspaces],
+            read_settings=config.read_settings,
+            settings_file=config.settings_file,
+        )
+        if config.subagent_tool
+        else None
+    )
+
     return AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -281,16 +323,23 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
+        retry_delays=retry_delays,
         minimal_env=config.minimal_env,
         env_allow=list(config.env_allow or []),
         sandbox_writable=sandbox_writable,
         autosave=config.autosave,
         run_store_path=run_store_path,
         memory_enabled=config.memory_enabled,
+        skills_enabled=config.skills_enabled,
         run_store=_build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
+        prompt_profile=config.prompt_profile,
+        subagent_executor=subagent_executor,
+        subagent_background=config.subagent_background,
+        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
+        git_confine_to_workspace=config.git_confine_to_workspace,
     )
 
 

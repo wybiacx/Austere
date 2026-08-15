@@ -51,9 +51,7 @@ class MCPServerConfig:
         }
         for legacy_name, replacement in legacy_fields.items():
             if legacy_name in config:
-                raise ValueError(
-                    f"MCP server config field '{legacy_name}' was removed; use '{replacement}' instead."
-                )
+                raise ValueError(f"MCP server config field '{legacy_name}' was removed; use '{replacement}' instead.")
         return cls(
             name=config["name"],
             command=config.get("command", ""),

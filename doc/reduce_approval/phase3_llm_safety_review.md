@@ -1,5 +1,10 @@
 # Phase 3: `fs_auto_safety` 审批档 + LLM 命令安全审查
 
+> 历史计划稿(2026-07),保留当时的命名。落地后审批档合并为三档
+> **manual → auto_edits → auto**(`ApprovalSetting`,`austere/app/factory.py`):
+> 本文的 `fs_auto` / `fs_auto_safety` 都对应今天的 `auto_edits`——LLM 安全审查只在该档运行。
+> 按本文的旧名去代码里搜是搜不到的。
+
 ## 目标
 
 在 phase 1(git 只读工具)和 phase 2(prefix 动态风险)之后,静态机制的剩余盲区是**复合命令**:管道、`&&` 链、子 shell、混淆载荷。`resolve_command_risk()` 遇到 shell 元字符即放弃解析、回落静态 `RUNS_CODE`,这些命令只能逐条人工审批。

@@ -4,10 +4,12 @@ import unicodedata
 
 import pytest
 from rich.cells import cell_len
+from rich.default_styles import DEFAULT_STYLES
 from rich.style import Style
 
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.markdown import CompactMarkdown
+from austere.tui.theme import PALETTE, THEME_STYLES
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
@@ -28,23 +30,100 @@ def _rendered_lines_at_width(recording_console, markdown: str, width: int) -> li
     return [line.rstrip() for line in recording_console.export_text(clear=True).splitlines()]
 
 
-def test_compact_markdown_uses_plain_inline_styles(recording_console):
-    styles = _rendered_styles(
-        recording_console,
-        "# Heading\n\n"
-        "Plain *emphasis* **strong** [link](https://example.com) `inline_code`.\n\n"
-        "> quoted text\n\n"
-        "- list item\n\n"
-        "---\n",
+def test_compact_markdown_inline_styles_match_adjudicated_theme(recording_console):
+    # D2/D3 口径：下划线恰好出现在 h1（章级标记）与链接文字上；*斜体* 维持
+    # 与正文同貌（D3 裁决保留压平），行内代码仍是唯一带色的行内元素。
+    lines = recording_console.render_lines(
+        CompactMarkdown(
+            "# Heading\n\n"
+            "Plain *emphasis* **strong** [link](https://example.com) `inline_code`.\n\n"
+            "> quoted text\n\n"
+            "- list item\n\n"
+            "---\n"
+        ),
+        recording_console.options,
+        pad=False,
     )
+    segments = [seg for line in lines for seg in line if seg.text.strip() and seg.style is not None]
 
-    assert all(not style.italic for style in styles)
-    assert all(not style.underline for style in styles)
-    # Inline code (`…`) is styled via markdown.code (tool blue bold);
-    # other inline elements (emphasis, strong, link) remain plain.
-    non_code = [s for s in styles if s.color is None or s.color.name == "default"]
-    assert len(non_code) >= len(styles) - 2, "only inline code may have color"
-    assert all(s.bgcolor is None for s in styles)
+    assert segments
+    assert all(not seg.style.italic for seg in segments)
+    assert {seg.text for seg in segments if seg.style.underline} == {"Heading", "link"}
+    colored = [seg.text for seg in segments if seg.style.color is not None and seg.style.color.name != "default"]
+    assert colored == ["inline_code"], "only inline code may have color"
+    assert all(seg.style.bgcolor is None for seg in segments)
+
+
+def test_markdown_headings_are_two_tier_h1_underlined():
+    # D2 两级口径：h1 = bold underline（章级），h2–h6 = bold（节级同貌）。
+    assert THEME_STYLES["markdown.h1"] == "bold underline"
+    assert all(THEME_STYLES[f"markdown.h{level}"] == "bold" for level in range(2, 7))
+
+
+def test_markdown_kbd_joins_inline_code_family_and_strike_is_pinned(recording_console):
+    # <kbd> 键位归行内代码族（不再泄漏 rich 默认 bold
+    # bright_yellow），~~删除线~~ 钉住 rich 默认 strike（零外观变化）。
+    assert THEME_STYLES["markdown.kbd"] == THEME_STYLES["markdown.code"]
+    assert THEME_STYLES["markdown.s"] == "strike"
+
+    lines = recording_console.render_lines(
+        CompactMarkdown("按 <kbd>Ctrl</kbd> 键，~~删除~~。"), recording_console.options, pad=False
+    )
+    # (text, style) 列表而非按文本建字典——同文本片段不互相覆盖断言力。
+    spans = [(seg.text, seg.style) for line in lines for seg in line if seg.style is not None]
+    kbd = [style for text, style in spans if text == "Ctrl"]
+    struck = [style for text, style in spans if text == "删除"]
+    assert kbd and all(s.bold and s.color is not None and s.color.name == PALETTE["inline_code"] for s in kbd)
+    assert struck and all(s.strike for s in struck)
+
+
+def test_rich_markdown_defaults_have_no_uncovered_leak(recording_console):
+    # 主题闭合的机器检查，两层：
+    # 1) 集合相等（不是子集）：rich 默认表里的每个 markdown.* key 要么被
+    #    THEME_STYLES 覆盖，要么在不可达清单里——抓「rich 升级给默认表
+    #    新增 key」。清单依据（rich 15.0.0）：h1.border / list / text 源码
+    #    零消费；h7 —— markdown-it 把 7 个 # 解析为普通段落，标题只有
+    #    h1–h6。
+    unreachable = {"markdown.h1.border", "markdown.h7", "markdown.list", "markdown.text"}
+    rich_defaults = {key for key in DEFAULT_STYLES if key.startswith("markdown.")}
+    ours = {key for key in THEME_STYLES if key.startswith("markdown.")}
+    assert rich_defaults - ours == unreachable
+
+    # 2) 渲染证据：集合相等看不见「rich 恢复消费既有 key」（消费事实不改
+    #    默认表）。渲染无序列表 + 7 个 #，断言无色、无 dim/italic——抓的
+    #    是这两个渲染面上未被 item 层 default 钉扎中和的着色与 dim/italic：
+    #    h7（dim italic）复活即现形；list（cyan）则被 markdown.item /
+    #    item.bullet 的 default（显式默认前景）盖掉，复活与否均无视觉影响
+    #    （实测外层施色被中和）；text / h1.border 默认 none，复活也无泄漏。
+    #    当前 7 个 # 渲染为样式 None 的普通段落片段（被下面的过滤器丢弃），
+    #    非空断言由列表半句独自承担。
+    lines = recording_console.render_lines(
+        CompactMarkdown("- 列表项\n\n####### 深层标题"), recording_console.options, pad=False
+    )
+    styles = [seg.style for line in lines for seg in line if seg.text.strip() and seg.style is not None]
+    assert styles
+    assert all(style.color is None or style.color.name == "default" for style in styles)
+    assert all(not style.dim and not style.italic for style in styles)
+
+
+def test_fenced_code_blocks_share_the_transcript_background(recording_console):
+    # `markdown.code_block` 定义了 `default on code_bg`，但 `CompactCodeBlock` 走
+    # `background_color=None`，刻意不消费它——代码块与正文同底，只靠语法高亮区分。
+    # 那条 key 存在只为中和 rich 的 `cyan on black` 默认（见 theme.py）。
+    #
+    # 上面的闭合守卫只看 key 集合，看不见「消费与否」；没有这条断言，谁把
+    # `background_color` 接上，theme.py 那段注释就又变成谎话。带 lexer 与裸围栏
+    # 各测一次：后者 lexer 是 `text`，走的是 `Syntax` 里另一条路径。
+    assert THEME_STYLES["markdown.code_block"] == f"default on {PALETTE['code_bg']}"
+
+    fences = (("```python\ndef main() -> int:\n    return 0\n```", "return"), ("```\nplain\n```", "plain"))
+    for markdown, body in fences:
+        lines = recording_console.render_lines(CompactMarkdown(markdown), recording_console.options, pad=False)
+        segments = [seg for line in lines for seg in line if seg.text.strip()]
+        # 裸围栏（lexer=text）的片段样式是 None，所以过滤器不能按 `style is not
+        # None` 收——那样这一半会连同证据一起被丢掉，断言恒真。
+        assert body in "".join(seg.text for seg in segments), markdown
+        assert all(seg.style is None or seg.style.bgcolor is None for seg in segments), markdown
 
 
 def test_compact_markdown_adds_single_blank_line_before_tables_after_content(recording_console):

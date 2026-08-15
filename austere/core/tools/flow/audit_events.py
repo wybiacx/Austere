@@ -92,9 +92,7 @@ class ToolAuditEventFactory:
         invocation_id: str | None = None,
     ) -> ToolAuditEvent:
         kind = (
-            ToolAuditKind.TOOL_INVOCATION_COMPLETED
-            if result.status == "ok"
-            else ToolAuditKind.TOOL_INVOCATION_FAILED
+            ToolAuditKind.TOOL_INVOCATION_COMPLETED if result.status == "ok" else ToolAuditKind.TOOL_INVOCATION_FAILED
         )
         return ToolAuditEvent(
             kind,

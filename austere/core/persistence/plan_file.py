@@ -40,9 +40,7 @@ def normalize_plan_file_name(name: str) -> str:
     if len(name) > _MAX_PLAN_NAME_LENGTH:
         raise ValueError(f"plan file name exceeds {_MAX_PLAN_NAME_LENGTH} characters: {name!r}")
     if _PLAN_NAME_RE.fullmatch(name) is None:
-        raise ValueError(
-            f"invalid plan file name: {name!r} (use letters, digits, '.', '_', '-')"
-        )
+        raise ValueError(f"invalid plan file name: {name!r} (use letters, digits, '.', '_', '-')")
     return name
 
 
@@ -64,9 +62,7 @@ class PlanFileStore:
     """
 
     def __init__(self, runs_root: Path | str | None) -> None:
-        self._runs_root = (
-            Path(runs_root).expanduser().resolve(strict=False) if runs_root is not None else None
-        )
+        self._runs_root = Path(runs_root).expanduser().resolve(strict=False) if runs_root is not None else None
         self._fallback_root: Path | None = None
 
     def plan_dir(self, run_id: str) -> Path:

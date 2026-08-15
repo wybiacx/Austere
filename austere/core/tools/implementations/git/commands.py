@@ -21,10 +21,12 @@ class GitError(Exception):
     """Raised when a git-specific precondition is not met."""
 
 
-# Diff-shaped outputs larger than this degrade to a file-level summary so a
-# huge diff never lands in the LLM context whole. Mirrors the shell tools'
-# _MAX_OUTPUT_CHARS and the FOREGROUND context limit.
-_MAX_OUTPUT_CHARS = 50_000
+# In-tool degradation threshold for diff-shaped / log outputs. Deliberately
+# below the FOREGROUND persistence limit (EXECUTION_CONTEXT_OUTPUT_LIMIT,
+# 50_000 in flow/result_preparer.py), which stays as the durable backstop:
+# these tools degrade to a summary form well before persistence truncation so
+# a full patch or commit-body dump never lands in the LLM context whole.
+_DEGRADE_OUTPUT_CHARS = 20_000
 
 
 def _validate_git_revision_arg(value: str, *, field: str) -> str:
@@ -134,7 +136,7 @@ def _safe_git_env() -> dict[str, str]:
 
 
 def _parse_git_log_output(stdout: str) -> list[dict[str, str | None]]:
-    """Parse NUL-delimited / delimiter-terminated ``git log`` / ``git show`` output.
+    """Parse NUL-delimited / delimiter-terminated ``git log`` output.
 
     Expected format (per commit)::
 
@@ -171,6 +173,11 @@ def _parse_git_log_output(stdout: str) -> list[dict[str, str | None]]:
     return entries
 
 
+def _strip_bodies(entries: list[dict[str, str | None]]) -> list[dict[str, str | None]]:
+    """Return entries with the ``body`` key omitted entirely (not nulled)."""
+    return [{key: value for key, value in entry.items() if key != "body"} for entry in entries]
+
+
 def _json_result(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
 
@@ -199,6 +206,20 @@ def _parse_numstat(stdout: str) -> tuple[int, int, int]:
     return files, insertions, deletions
 
 
+def _numstat_summary(numstat_out: str) -> tuple[int, str]:
+    """Format ``--numstat`` output as the shared file-level summary block.
+
+    Returns the file count alongside the text so callers can fall back to
+    raw output when narrowing further is impossible.
+    """
+    files, insertions, deletions = _parse_numstat(numstat_out)
+    text = (
+        f"File-level summary ({files} files changed, +{insertions} insertions, -{deletions} deletions):\n"
+        f"\n{numstat_out.strip()}"
+    )
+    return files, text
+
+
 def _degrade_large_output(
     output: str,
     numstat_cmd: list[str],
@@ -216,13 +237,12 @@ def _degrade_large_output(
     numstat_out = _run_git(numstat_cmd, cwd=root)
     if numstat_out.startswith("Error:"):
         return output
-    files, insertions, deletions = _parse_numstat(numstat_out)
+    files, summary = _numstat_summary(numstat_out)
     if files <= 1:
         return output
     return (
-        f"{label} too large for context ({len(output)} chars > {_MAX_OUTPUT_CHARS} limit).\n"
-        f"File-level summary ({files} files changed, +{insertions} insertions, -{deletions} deletions):\n"
-        f"\n{numstat_out.strip()}\n"
+        f"{label} too large for context ({len(output)} chars > {_DEGRADE_OUTPUT_CHARS} limit).\n"
+        f"{summary}\n"
         f"\n{requery_hint}"
     )
 
@@ -433,6 +453,7 @@ def git_log(
     until: str = "",
     path: str = "",
     all_branches: bool = False,
+    include_body: bool = False,
     repo_root: str = "",
 ) -> str:
     """Return structured commit history.
@@ -444,12 +465,16 @@ def git_log(
             from_ref..to_ref (to_ref defaults to HEAD), overriding ref.
         to_ref: Ending ref for the range. Used with from_ref.
         author: Filter by author name (substring).
-        grep: Filter by commit message (substring).
+        grep: Filter by commit message (substring, matches subject and body).
         since: ISO date. Only commits after this date.
         until: ISO date. Only commits before this date.
         path: Only commits touching this file/directory.
         all_branches: Include all branches. Default false. Ignored in range mode
             (when from_ref is set), where the range defines the commit set.
+        include_body: Include each commit's full body text. Default false —
+            entries carry hash/short_hash/author/author_email/date/subject only.
+            When the bodied result would exceed the context threshold, bodies
+            are dropped and a plain-text notice precedes the bodyless JSON.
     """
     try:
         root = repo_root or _find_git_root()
@@ -501,7 +526,26 @@ def git_log(
         return proc_stdout
 
     entries = _parse_git_log_output(proc_stdout)
-    return _json_result(entries)
+    if not include_body:
+        # Bodyless output over the threshold has nothing left to drop and is
+        # returned whole (documented residual; FOREGROUND bounds it past 50k).
+        return _json_result(_strip_bodies(entries))
+    serialized = _json_result(entries)
+    if len(serialized) <= _DEGRADE_OUTPUT_CHARS:
+        return serialized
+    # Never return truncated/unparseable JSON: drop the bodies and say how to
+    # get them back. FOREGROUND persistence remains the backstop for the
+    # pathological still-over-limit case. Like every runtime requery hint, the
+    # notice stays surface-neutral (self-parameter advice only): tool_selection
+    # may subset the git family, and only the instruction layer knows which
+    # sibling tools are actually listed. Static schema descriptions keep their
+    # cross-tool mentions — they document the default surface.
+    notice = (
+        f"Note: commit bodies omitted — full git_log output too large for context "
+        f"({len(serialized)} chars > {_DEGRADE_OUTPUT_CHARS} limit).\n"
+        "Re-query with a lower max_count to read fewer commits with their full messages."
+    )
+    return f"{notice}\n\n{_json_result(_strip_bodies(entries))}"
 
 
 def git_diff(
@@ -509,6 +553,7 @@ def git_diff(
     from_ref: str = "",
     to_ref: str = "",
     path: str = "",
+    stat: bool = False,
     repo_root: str = "",
 ) -> str:
     """Return a unified diff.
@@ -520,6 +565,9 @@ def git_diff(
         from_ref: Starting ref. If to_ref is empty, diff from this ref to working tree.
         to_ref: Ending ref. Used with from_ref for ``git diff <from>..<to>``.
         path: Only show changes for this file or directory.
+        stat: Return the file-level summary (per-file insertions/deletions)
+            instead of the patch, in the same format as the automatic
+            large-diff degradation. Default false.
     """
     try:
         root = repo_root or _find_git_root()
@@ -540,8 +588,17 @@ def git_diff(
     if path:
         cmd.extend(["--", path])
 
+    if stat:
+        # Stat mode never generates the patch just to discard it. The summary
+        # is already the degraded form, so no further in-tool degradation
+        # applies; FOREGROUND persistence bounds pathological many-file repos.
+        numstat_out = _run_git(cmd[:1] + ["--numstat"] + cmd[1:], cwd=root)
+        if numstat_out.startswith("Error:") or not numstat_out.strip():
+            return numstat_out  # an empty diff stays "" like the non-stat mode
+        return _numstat_summary(numstat_out)[1]
+
     output = _run_git(cmd, cwd=root)
-    if output.startswith("Error:") or len(output) <= _MAX_OUTPUT_CHARS:
+    if output.startswith("Error:") or len(output) <= _DEGRADE_OUTPUT_CHARS:
         return output
 
     numstat_cmd = cmd[:1] + ["--numstat"] + cmd[1:]
@@ -557,15 +614,23 @@ def git_diff(
 def git_show(
     ref: str,
     path: str = "",
+    stat: bool = False,
     repo_root: str = "",
 ) -> str:
-    """Show a single commit's metadata and diff.
+    """Show a single commit's metadata, stat summary, and patch.
 
-    Equivalent to running ``git show --stat <ref>`` in the shell.
+    Default output is the commit metadata, a file-level stat summary, and the
+    full patch — equivalent to ``git show --stat -p <ref>``. With ``stat=True``
+    the patch is omitted (``git show --stat <ref>``): metadata and stat summary
+    only, for scouting before requesting a specific file via ``path``. Unlike
+    ``git_diff``'s stat mode, the summary is git's native ``--stat`` block
+    (per-file histogram), not the numstat degradation form.
 
     Args:
         ref: Commit hash, branch, tag, or relative ref like ``HEAD~1``.
         path: Only show changes for this file or directory.
+        stat: Omit the patch: metadata and file-level stat summary only.
+            Default false.
     """
     if not ref or not ref.strip():
         return "Error: ref is required."
@@ -579,12 +644,18 @@ def git_show(
     except GitError as e:
         return f"Error: {e}"
 
-    cmd = ["show", "--stat", "-p", "--no-ext-diff", "--no-textconv", "--end-of-options", ref]
+    cmd = ["show", "--stat"]
+    if not stat:
+        cmd.append("-p")
+    cmd.extend(["--no-ext-diff", "--no-textconv", "--end-of-options", ref])
     if path:
         cmd.extend(["--", path])
 
     output = _run_git(cmd, cwd=root)
-    if output.startswith("Error:") or len(output) <= _MAX_OUTPUT_CHARS:
+    # Stat output is already summary-shaped — degrading it to --numstat would
+    # not shrink it (same per-file line count); FOREGROUND persistence bounds
+    # the pathological many-file case.
+    if stat or output.startswith("Error:") or len(output) <= _DEGRADE_OUTPUT_CHARS:
         return output
 
     # --numstat output keeps the commit header, so metadata survives degradation.
@@ -596,9 +667,7 @@ def git_show(
         numstat_cmd,
         root,
         label="Commit diff",
-        requery_hint=(
-            "Re-run git_show with the `path` parameter, or git_diff with from_ref/to_ref, to view a specific file."
-        ),
+        requery_hint="Re-run git_show with the `path` parameter to view a specific file.",
     )
 
 

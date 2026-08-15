@@ -7,9 +7,8 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import (
@@ -48,6 +47,10 @@ from austere.core.tools.flow.journal import (
     encode_approval_result,
     encode_policy_result,
 )
+
+if TYPE_CHECKING:
+    # 仅注解用途；模块级急切导入会依赖包外导入顺序，见 snapshot.py 的注释。
+    from austere.core.instructions import InstructionBundle
 
 
 class RunDataStore:

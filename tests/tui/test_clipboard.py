@@ -441,6 +441,7 @@ def test_read_clipboard_routes_wsl_before_native_linux(monkeypatch):
     monkeypatch.setattr(
         clip, "_read_wsl", lambda: ClipboardContent(kind="image", data=PNG_BYTES, mime_type="image/png")
     )
+
     def _fail_native() -> ClipboardContent:
         pytest.fail("native linux path must not run when WSL interop wins")
 

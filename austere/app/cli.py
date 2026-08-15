@@ -38,6 +38,8 @@ from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
+from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
+from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
@@ -156,9 +158,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-auto-wake",
         action="store_true",
         help=(
-            "Do not wake the agent automatically when a background bash task "
-            "exits while the REPL is idle; completion notices then arrive with "
-            "the next user message or tool batch instead"
+            "Do not wake the agent automatically while the REPL is idle when "
+            "a background bash task exits or a background subagent completes; "
+            "completion notices then arrive with the next user message or "
+            "tool batch instead"
         ),
     )
     parser.add_argument(
@@ -250,7 +253,7 @@ async def _run(
     # Selection precedence: --provider/--model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(args.provider, args.model, settings)
     # Runtime knobs precedence: CLI arg > setting.json (model > provider defaults) > default.
-    token_budget, compact_threshold, max_steps = resolve_runtime_settings(
+    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
         provider,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
@@ -259,6 +262,7 @@ async def _run(
         model=model,
     )
     llm_config = resolve_config(provider, model, settings=settings)
+
     # Deferred: resolved inside the reviewer's lazy factory so a missing
     # reviewer API key never blocks startup — it degrades to "safety review
     # unavailable" when a command review actually runs.
@@ -278,6 +282,12 @@ async def _run(
     if resolved_sandbox_writable and tool_mode != "sandbox":
         adapter.print_info("sandbox.writable is ignored in host mode (writes are unrestricted there)")
         resolved_sandbox_writable = []
+    subagent_executor = build_subagent_spawn_executor(
+        settings=settings,
+        parent_provider=provider,
+        parent_model=model,
+        workspaces=workspace,
+    )
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -289,6 +299,7 @@ async def _run(
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
+        retry_delays=retry_delays,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
         sandbox_writable=resolved_sandbox_writable,
@@ -298,9 +309,27 @@ async def _run(
         run_store=_run_store(args),
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
+        subagent_executor=subagent_executor,
+        # The interactive (tty) REPL is the notification consumer (reminder
+        # channels + wake doorbell), so backgrounding is honest there. Piped
+        # stdin has no wake consumer and EOF-then-close would cancel any
+        # spawn still running in the final line's turn — sync explore keeps
+        # the results in the pipe output instead (headless discipline).
+        subagent_background=sys.stdin.isatty(),
+        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
+    # Both providers project core registry snapshots into app/views row models
+    # (the TUI never consumes core registry types) and are called fresh at
+    # render time — the run object is replaced on resume.
+    adapter.shell_rows_provider = lambda: build_shell_task_rows(runtime)
+    if runtime.subagent_registry is not None:
+        # Live subagent chip / expanded group: progress bypasses the
+        # RunEventSink on purpose — background tasks keep acting while the main
+        # run pauses at HumanNode.
+        adapter.subagent_rows_provider = lambda: build_subagent_panel_rows(runtime)
+        runtime.subagent_registry.set_progress_listener(adapter.on_subagent_progress)
     if runtime.bash_approval_prefix_store.last_error:
         adapter.print_error(runtime.bash_approval_prefix_store.last_error)
     session = AgentSession(
