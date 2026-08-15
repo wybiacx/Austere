@@ -5,8 +5,9 @@
   - delegate: 注入 spawn_explorer 工具，指示主 agent 把探查整体委托给只读子 agent
               （子 agent = austere.ask 复用完整 headless runtime）。
 
-打印两侧的 context 大小 / token / 耗时 / 答案对比，回答 doc/subagent_design.md
-搁置的三个问题：隔离收益是否成立、成本是否可接受、回流结论是否可直接使用。
+打印两侧的 context 大小 / token / 耗时 / 答案对比，回答
+doc/notes/implemented/2026-07-24-subagent_design.md 搁置的三个问题：
+隔离收益是否成立、成本是否可接受、回流结论是否可直接使用。
 
 用法：
     uv run python -m tests.playground.subagent_prototype [--mode solo|delegate|both]

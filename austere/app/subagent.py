@@ -3,7 +3,8 @@
 The core tool implementation (austere/core/tools/implementations/subagent/)
 only knows the SubagentExecutor protocol; this module is the app-layer
 implementation that assembles a full headless runtime per spawn. Known v1
-limits, accepted by design (doc/subagent_design.md §4/§9):
+limits, accepted by design
+(doc/notes/implemented/2026-07-24-subagent_design.md §4/§9):
 
 - Sub-run usage reaches the parent only via the tool result's
   display_metadata/journal data; it is not folded into the parent's /stats.
@@ -172,8 +173,8 @@ def build_subagent_spawn_executor(
                 # boundaries, and reporting rules; the per-spawn message
                 # carries only TASK + OUTPUT CONTRACT.
                 prompt_profile="explorer",
-                # Minimal background endowment (subagent_design.md §6): the
-                # instruction band keeps environment facts + project
+                # Minimal background endowment (2026-07-24-subagent_design.md
+                # §6): the instruction band keeps environment facts + project
                 # AGENTS.md only. Memory is user-preference context and its
                 # write guidance is unactionable here; skills routinely
                 # instruct write/execute actions a read-only surface denies.

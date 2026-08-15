@@ -38,7 +38,8 @@ class ExploreRenderer(ToolRenderer):
     explore 本来就是「跑很久、流进度、产出一段文本」的工具:`task_summary` 占 bash
     的 explanation 位(头行、紧跟工具名),结论挂 ⎿,子 run 成本
     (model/steps/tools/tokens/cache/时长,来自 display_metadata["subagent"])占头部的
-    exit/耗时位——委托成本必须对用户可见(doc/subagent_design.md §9 结论 2 的计量
+    exit/耗时位——委托成本必须对用户可见
+    (doc/notes/implemented/2026-07-24-subagent_design.md §9 结论 2 的计量
     失真教训),失败与超时的部分回流同样带价签。进度行只是运行期表面,结论由这个
     块承载。
 

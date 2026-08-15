@@ -120,6 +120,11 @@ record is a `HistoryItemKind.EVICTION` marker in history:
   absorbed into summaries, and retrieval rides the stub's persisted URI when
   one exists. `force_compact` lands no marker.
 
+The design derivation behind this tier — why eviction precedes summarization,
+which thresholds were chosen and why, and the status table of the compaction
+improvements not yet started — is in
+`doc/notes/proposed/2026-08-01-compact_strategy.md`.
+
 ### Historical images
 
 Historical image blocks are NOT stripped from the projection — rewriting a
@@ -468,7 +473,8 @@ method (real-read anchors, Open questions), reporting rules (lead with the
 conclusion, answer in the TASK's language), and the shared secrets/prompt-
 disclosure red lines — the per-spawn message carries only TASK + OUTPUT
 CONTRACT (`subagent/prompts.py`). Its instruction band is minimal by design
-(subagent_design.md §6): environment facts without shell lines
+(doc/notes/implemented/2026-07-24-subagent_design.md §6): environment facts
+without shell lines
 (`_execution_tools_enabled` derives from the selection), project AGENTS.md,
 and read/git tool guidance only (in their execution-less variants: no
 bash/shell fallback, approval-path, or sandbox wording on a surface without
@@ -1030,7 +1036,7 @@ isolated in this layer — the sandbox shares the host
 network namespace so a coding agent can reach host 127.0.0.1 services (dev
 servers, DBs, proxies); external hosts are reachable too. Controlled network (a
 domain allowlist) is a separate, later piece; see
-`doc/sandbox_default_mode_plan.md`. Backend selection is fail-closed for an
+`doc/notes/implemented/2026-07-07-sandbox_default_mode_plan.md`. Backend selection is fail-closed for an
 explicit request — an explicit `--tool-mode sandbox` with no available backend
 makes the bash tool configuration fail instead of silently degrading (the error
 points the user at `--tool-mode host`). The CLI's implicit default (no

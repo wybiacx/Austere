@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the OS-sandbox writable set (doc/sandbox_default_mode_plan.md step 1a).
+"""Audit the OS-sandbox writable set (doc/notes/implemented/2026-07-07-sandbox_default_mode_plan.md step 1a).
 
 Runs representative coding commands under the *real* sandbox wrapper + env (the
 same code path bash() uses) and reports which filesystem writes the sandbox
@@ -72,7 +72,8 @@ def _git_probes(workspace: str) -> list[tuple[str, str]]:
     metadata. Reads must stay ok; metadata writes must DENY. `git init` of a
     NEW repo diverges by design: Seatbelt's structural regex denies it on
     macOS, while bwrap only ro-binds paths discovered at spec-build time, so
-    on Linux it succeeds (known residual, doc/sandbox_default_mode_plan.md).
+    on Linux it succeeds (known residual,
+    doc/notes/implemented/2026-07-07-sandbox_default_mode_plan.md).
     """
     import shutil as _shutil
     import subprocess as _subprocess

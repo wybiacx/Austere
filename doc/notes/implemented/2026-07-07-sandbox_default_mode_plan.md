@@ -1,7 +1,13 @@
 # Sandbox 转日常默认模式 —— 演进规划（草案）
 
-> 状态：**方向已按优先级偏序定案（见 §1.1）**，尚待拆解为实施计划。本文档只记录方向
-> 与取舍，不含已排期的实施承诺；§6 列已定决策与仍需拍板项，具体实施步骤另行布置。
+> 创建 2026-07-07 · 最后修改 2026-08-15
+
+> 状态：**主体已落地**——§5.1 / §5.2 是实施进度记录，§6 #5（SDK/headless 默认、跨主机
+> resume）是唯一仍待办项，§7 是明确不做项及其触发条件。本文档保留当时的方向推导与取舍，
+> 不是当前行为的权威：具体行为以代码与 `doc/v2_architecture.md` § Bash sandbox 为准。
+>
+> 命名提示：正文写于四档审批时期，`fs_auto` 与 `fs_auto_safety` 后来合并为 `auto_edits`
+> （`austere/core/tools/flow/policy/set.py`），按旧名检索代码会一无所获。
 
 ## 1. 背景与目标
 
@@ -95,7 +101,7 @@ review 定为 **C（沙箱内先跑 → 因越界失败 → LLM 裁决是否放�
 - 沙箱内命令**免审批自动跑**——把 OS 沙箱从"限制爆炸半径的可选层"升级为"免打断
   自动执行的主边界"，LLM 从唯一防线退居只裁决出界请求。
 - 只有**出界**操作（写 workspace 外、疑似外泄的网络）才触发 LLM 裁决 / 人工审批。
-- 与 `doc/reduce_approval/phase3` 的设想一致：接入沙箱后 `fs_auto_safety` **演进为**
+- 与 LLM 安全审查那一版计划的设想一致：接入沙箱后 `auto_edits` **演进为**
   沙箱内自动 + LLM 仅裁决出界请求（倾向演进现档而非新造 `ApprovalMode`）。
 
 ### 3.1 现状 vs 目标：一次关系倒转
@@ -227,7 +233,9 @@ sandbox 改成"文件不预审 + 命令预筛（破坏/外泄）"。
   需要 host 访问且不存在沙箱内替代方案时，agent 才可用它发起审批；不得为图方便、绕过未解释
   的失败或替代可行的沙箱内方案而设置。命中即：
   - 按 **DANGEROUS 风险**处理，danger 框、明示"⚠ 这条将在沙箱**外**以 host 权限运行"；
-  - 批准后以 host / 放宽 spec 跑，journal 记 `sandbox_escaped`。
+  - 批准后以 host / 放宽 spec 跑；逃逸本身由工具参数 `sandbox=false` 留痕——journal 原样
+    记录调用参数（`ToolInvocationRecord.arguments`），审批与渲染侧由
+    `ToolInvocation.execution_sandboxed` 标出"沙箱外"，没有单独的 journal 字段。
 - **不做持久化 host-escape allowlist**——只 per-call，一条一授权。
 
 **硬不变量（钉死）**：逃逸 = 主动移除物理隔离，是**唯一不能靠"沙箱兜"的地方**：
@@ -319,7 +327,7 @@ out-of-scope **写**，读随 `READS_FS` 放行。
    （方案 b，§3.3 命令预筛）——复用现有审查器、把提示词收窄到"破坏 + 外泄"两类；host
    模式保持全维度预执行审查不变。
 5. **沙箱逃逸入口（§3.5，per-call）**：`bash` 加可选逃逸信号；命中即按 DANGEROUS 走审批、
-   **复用第 3 点的 host / 放宽 spec 重跑通道**，journal 记 `sandbox_escaped`。命令预筛
+   **复用第 3 点的 host / 放宽 spec 重跑通道**，逃逸以工具参数 `sandbox=false` 留痕。命令预筛
    （第 4 点）不得把逃逸判成 safe-auto；`auto` 档随全局自动，其余档强制人工。
 
 **⚠ 次序坑（#1 ↔ #4，必须先解）**：`executor.py` 现在是"安全审查**只在未 auto-approve
@@ -486,7 +494,7 @@ gVisor/VM —— 摩擦大增，与"低摩擦默认模式"冲突。**倾向不�
    渲染/审计，见 §4 P0.5）。
 5. **默认模式切换的兼容**：CLI 隐式默认已切 sandbox（无后端降级 host，见 §5.1 阶段4）。
    **仍待办**：SDK/headless 默认（当前仍 `host`）是否同步、跨主机 resume（沙箱模式 resume 到
-   无后端主机是否也降级而非报错；含 `sandbox_escaped` 历史条目的重放语义）的行为。
+   无后端主机是否也降级而非报错；含 `sandbox=false` 逃逸调用的历史条目如何重放）的行为。
 
 ## 7. 明确不做的 & 未来触发条件
 

@@ -1,8 +1,10 @@
 # Stage 0 实验记录 —— remote-bash 多分支经验压缩
 
+> 创建 2026-06-24 · 最后修改 2026-06-24
+
 日期:2026-06-24
 
-本文记录 `doc/future_direction.md` 中 Stage 0 的一次离线验证。实验目标不是实现编排,而是验证一个核心假设:
+本文记录 `doc/notes/proposed/2026-06-23-future_direction.md` 中 Stage 0 的一次离线验证。实验目标不是实现编排,而是验证一个核心假设:
 
 > 多个子 agent 从同一个 git node 出发后,它们的真实 git 结果能否被压缩成 master / 人可以据以行动的经验报告?
 

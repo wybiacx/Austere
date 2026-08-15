@@ -712,7 +712,8 @@ async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tm
 
 def test_default_timeout_is_far_above_intuition():
     # The wall clock is the only spawn-level budget, so it must be generous
-    # enough for a real exploration (doc/subagent_design.md §9).
+    # enough for a real exploration
+    # (doc/notes/implemented/2026-07-24-subagent_design.md §9).
     assert DEFAULT_SUBAGENT_TIMEOUT_SECONDS >= 600
 
 

@@ -1,5 +1,7 @@
 # Austere 未来方向 —— 分叉探索 / 品味驱动的 agent 模式
 
+> 创建 2026-06-23 · 最后修改 2026-08-02
+
 本文不是 feature roadmap,而是一篇**方向探索**:在 Austere 这块「可回滚、可分叉、可回放」的地基上,长出一个**让 agent 真正变强、且别人没做过**的行动模式。
 
 它是三条北极星的合流:
@@ -209,7 +211,7 @@ master 拿到所有交付后,逐个判断 git node 是否达成要求:
 - 不新增任何 graph 节点。纯实验,目的是在投入前把命门 de-risk。
 - **验证**:压缩报告是否够 master/人剪掉坏方向、选下一步?失败分支的障碍地图是否真的有信息量?
 
-实验记录:`doc/experiments/stage0_remote_bash.md` 记录了一次 remote-bash 项目上的 Stage 0 离线验证。结论是通过:三个子分支的 evidence 经蒸馏后足以指导剪枝和下一轮整合,且“干净心智 + 提纯先验”的整合分支最终达到 `cargo test` 72 passed、`cargo fmt --check` 和 `cargo clippy -- -D warnings` 通过。
+实验记录:`doc/notes/archived/2026-06-24-stage0_remote_bash.md` 记录了一次 remote-bash 项目上的 Stage 0 离线验证。结论是通过:三个子分支的 evidence 经蒸馏后足以指导剪枝和下一轮整合,且“干净心智 + 提纯先验”的整合分支最终达到 `cargo test` 72 passed、`cargo fmt --check` 和 `cargo clippy -- -D warnings` 通过。
 
 ### Stage 1 —— 单分支闭环(N=1):派发 → 验收 → merge / 再委派
 

@@ -1,5 +1,7 @@
 # Austere 设计方向
 
+> 创建 2026-05-18 · 最后修改 2026-08-15
+
 本文记录 Austere 作为独立 runtime-first agent 框架的设计方向。当前仓库的主要代码路径为：
 
 ```text
@@ -67,7 +69,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - provider: `deepseek`
 - model: provider-specific 默认；内置 preset 只有 DeepSeek (`deepseek-v4-pro`) 和 OpenRouter (`openai/gpt-5.4-mini`)；local / Anthropic / OpenAI 通过 `setting.json` alias 配置
 - external MCP: 默认不启用；内建 first-party safe / filesystem / git（只读）/ execution / skill 工具默认启用
-- tool mode: `host`
+- tool mode: CLI 隐式默认在 Linux / macOS 优先 `sandbox`，无 OS 沙箱后端时降级 `host` 并打印一条 info；Windows 落 `host`。显式 `--tool-mode sandbox` 在无后端主机仍 fail-closed 报错而不降级。SDK / headless（`AgentRuntimeV2`）默认仍是 `host`
 - workspace: 当前目录
 - run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
 - memory: 默认开启，存储在 `~/.austere/memory/`，模型经 `austere://memory/` 资源读写；可用 `--no-memory` 关闭
