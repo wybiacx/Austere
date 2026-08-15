@@ -98,7 +98,7 @@ def test_input_arrow_white_history_arrow_dim():
     assert PALETTE["control_bright"] in rules["prompt"]
     assert PALETTE["accent"] not in rules["prompt"]
     # The echoed/replayed user-message arrow (Rich) recedes to dim gray under
-    # its own name — the Rich theme no longer overrides `prompt` (C1).
+    # its own name — the Rich theme no longer overrides `prompt`.
     assert "prompt" not in THEME_STYLES
     history_arrow = THEME_STYLES["user_message.prompt"]
     assert PALETTE["subtle"] in history_arrow
@@ -119,12 +119,12 @@ def test_style_sheets_share_no_conflicting_key_names():
 
 def test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim():
     rules = _style_rules()
-    # C7：「进行中」的语义色是 tool 蓝——任务面板 ◐ 与面板 ● 脉冲同色；
+    # 「进行中」的语义色是 tool 蓝——任务面板 ◐ 与面板 ● 脉冲同色；
     # spinner 字形是非语义锚点，保持 subtle 灰（扫光文字才是进行中信号）。
     assert PALETTE["tool"] in rules["toolbar.running"]
     assert PALETTE["accent"] not in rules["toolbar.running"]
     assert PALETTE["subtle"] in rules["toolbar.spinner"]
-    # C8：旧名清零；后台面板的选中光标有自己的 key，钉「派生自共享 focus
+    # 旧名清零；后台面板的选中光标有自己的 key，钉「派生自共享 focus
     # 常量」而非与 menu.marker 恒等——面板不是菜单，两者后续可独立取色。
     assert "toolbar.spinner.dim" not in rules
     assert "toolbar.canceled" not in rules
@@ -132,13 +132,13 @@ def test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim():
 
 
 def test_diff_gap_marker_is_muted_not_warning():
-    # C4：diff 的 ⋮ 是跳段/省略标记，与省略脚注同族灰；旧名 diff.hunk 清零。
+    # diff 的 ⋮ 是跳段/省略标记，与省略脚注同族灰；旧名 diff.hunk 清零。
     assert "diff.hunk" not in THEME_STYLES
     assert THEME_STYLES["diff.gap"] == PALETTE["muted"]
 
 
 def test_palette_has_no_ansi_named_colors():
-    # D17 + C4 之后全色板单一 truecolor 词汇，ANSI 具名色清零。
+    # D17 之后全色板单一 truecolor 词汇，ANSI 具名色清零。
     assert not [k for k, v in PALETTE.items() if str(v).startswith("ansi")]
 
 

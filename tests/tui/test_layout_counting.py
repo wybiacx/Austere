@@ -49,7 +49,7 @@ def test_count_phrase_groups_thousands_only_when_asked():
 
 
 def test_count_phrase_leaves_an_unknown_key_verbatim():
-    # 目录里没有的词条不静默造 `widgets`——那正是本阶段要消灭的第二种复数写法。
+    # 目录里没有的词条不静默造 `widgets`——那就是在代码里造第二份复数规则。
     # 词条齐全由 test_tui_structure 的穷尽守卫保证，不由运行期猜测保证。
     assert count_phrase(1, "widget") == "1 widget"
     assert count_phrase(2, "widget") == "2 widget"
@@ -59,7 +59,7 @@ def test_count_phrase_normalizes_digit_strings_from_json_results():
     # 工具结果是外部 JSON：`"1"` 必须选到单数栏，否则 `1 chars` 会从那一侧漏回来。
     assert count_phrase("1", "char") == "1 char"
     assert count_phrase("7", "char") == "7 chars"
-    # 读不出数的值原样渲染并按 other 走，与本阶段之前逐字一致。
+    # 读不出数的值原样渲染并按 other 走。
     assert count_phrase("abc", "char") == "abc chars"
     assert count_phrase(None, "char") == "None chars"
 

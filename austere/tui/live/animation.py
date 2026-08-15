@@ -1,7 +1,7 @@
 """live region 的三种动效：spinner 帧、shimmer 扫光、pulse 呼吸。
 
 三者都只吃一个 `elapsed`，所以每一帧的画面由时间唯一决定——渲染是纯函数，
-重画多少次都一样。端点颜色一律派生自 `PALETTE`，不写裸 RGB（阶段 4/5）。
+重画多少次都一样。端点颜色一律派生自 `PALETTE`，不写裸 RGB。
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """markdown 族 — CompactMarkdown 主题闭合现状与流式分块。
 
-阶段 6（markdown 主题）与阶段 3（截断/换行）的验收对照面：h1–h6 现状同貌、
-斜体与正文无差异、删除线走 rich 默认等，都如实入快照。
+markdown 主题与截断/换行的对照面：h1–h6 现状同貌、斜体与正文无差异、删除线
+走 rich 默认等，都如实入快照。
 """
 
 from __future__ import annotations

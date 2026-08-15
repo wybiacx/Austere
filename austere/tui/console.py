@@ -21,7 +21,7 @@ OUTPUT_MARGIN_COLUMNS = 2
 class AustereConsole(Console):
     """Rich Console with Austere's transcript margin applied centrally.
 
-    margin/marker 是 print 的一等参数（S6）：`margin=False` 顶格打印（banner、
+    margin/marker 是 print 的一等参数：`margin=False` 顶格打印（banner、
     info/error、turn 完成行等非 transcript 块），`marker=` 在首行左 gutter 放
     块头字形（`●` 响应/工具/审批头）。不再有逃逸上下文管理器——margin 的取舍
     在每个调用点自明。

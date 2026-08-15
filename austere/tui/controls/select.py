@@ -119,7 +119,7 @@ def build_select_app(
 
     control = FormattedTextControl(get_fragments, focusable=True)
 
-    # 共享导航约定（阶段 10，I1/D7）：hjkl 与方向键等价，越界一律钳位。
+    # 共享导航约定（D7）：hjkl 与方向键等价，越界一律钳位。
     # 钳位而不是环绕，是因为这个菜单的首尾常常是「批准」与「取消」——一次
     # 越界的 ↑ 环绕过去就是最危险的相邻。
     @kb.add("up")

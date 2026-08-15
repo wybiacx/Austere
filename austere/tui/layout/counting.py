@@ -13,8 +13,8 @@ from austere.tui.layout.text import ELLIPSIS
 def _plural_form(noun: str, count: int | None, *, locale: str | None = None) -> str:
     """`count` 下名词 `noun` 的词形；目录里没有这条时原样返回 key。
 
-    不做「加 s」的兜底：那正是本阶段要消灭的第二种复数写法，静默造词只会让一个
-    缺失的词条看起来像是有意为之。词条齐全由结构守卫保证，不由运行期猜测保证。
+    不做「加 s」的兜底：静默造出目录里没有的复数形式，只会让一个缺失的词条
+    看起来像是有意为之。词条齐全由结构守卫保证，不由运行期猜测保证。
     `count=None` 表示计数不可判读（见 `_as_count`），按 `other` 走。
     """
     forms = messages.plural_forms(noun, locale=locale)
@@ -28,7 +28,7 @@ def _as_count(count: int | str) -> int | None:
     """选类别用的整数；拿不准就返回 `None`（调用方按「非 1」处理）。
 
     工具结果是模型/外部工具产的 JSON，`data.get("characters", 0)` 可能是 `"7"`
-    甚至 `None`。字面量原样渲染这条不变（与本阶段之前逐字一致），但数字字符串
+    甚至 `None`。字面量原样渲染这条不变，但数字字符串
     必须能选到单数栏——`"1" == 1` 在 Python 里是假，不归一的话 `1 chars` 这个
     正要被消灭的写法会从 JSON 那一侧漏回来。
     """

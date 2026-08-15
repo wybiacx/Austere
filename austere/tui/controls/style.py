@@ -77,11 +77,11 @@ PROMPT_STYLE = Style.from_dict(
         # Execution status row + streaming tool-output tail (the live region).
         # The turning spinner glyph on the exec row: a quiet dark anchor while
         # the light sweeps the text beside it (see adapter._execution_row) —
-        # deliberately NOT the in-progress color (C7 口径：进行中的语义色是
-        # tool 蓝，这个字形是非语义锚点)。
+        # deliberately NOT the in-progress color (进行中的语义色是 tool 蓝，
+        # 这个字形是非语义锚点)。
         "toolbar.spinner": PALETTE["subtle"],
         # Task-panel in_progress marker `[>]`: machine at work, tool blue —
-        # the same hue as the panels' breathing ● pulse (C7).
+        # the same hue as the panels' breathing ● pulse.
         "toolbar.running": f"{PALETTE['tool']} bold",
         "toolbar.done": f"{PALETTE['success']} bold",
         "toolbar.status": PALETTE["muted"],

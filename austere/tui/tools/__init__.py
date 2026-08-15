@@ -6,7 +6,7 @@
 包门面只做再导出与注册触发：import 各 renderer 模块使其模块尾部的
 `register(...)` 在导入期填充注册表——漏 import 一个模块即缺一批注册名，
 由 `tests/tui/test_snapshot_facility.py` 的 fixtures/注册表相等断言守住。
-门面只导出公开 API（阶段 9 私有名提升）：需要注册表本身或某个 renderer 的
+门面只导出公开 API：需要注册表本身或某个 renderer 的
 内部常量的测试，从属主模块（`tools.registry` / `tools.renderers.*`）直接取。
 """
 

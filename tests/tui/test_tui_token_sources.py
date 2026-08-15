@@ -85,8 +85,8 @@ _GLYPH_LITERAL_EXEMPT_MODULES = (f"{_PREFIX}.markdown.wrap",)
 
 def test_glyph_table_has_no_unrecorded_duplicate_values():
     # 「一符一义」里的**义**不在代码里，静态判不出。可以判的是它的必要条件：
-    # 两个 token 取到同一个字符时，必须有人说过为什么。T7（`●` 一符二义）就是
-    # 这条不成立的样子。
+    # 两个 token 取到同一个字符时，必须有人说过为什么。`●` 曾同时当块头与
+    # wizard 进度点，就是这条不成立的样子。
     by_value: dict[str, list[str]] = {}
     for name, value in GLYPHS.items():
         by_value.setdefault(value, []).append(name)
@@ -165,9 +165,9 @@ _INLINE_DURATION = re.compile(r"\{\}\s*(?:ms|s)\b")
 
 
 def test_duration_is_formatted_only_by_the_counting_module():
-    # T3 是「同一次 bash 调用在 transcript 与 spinner 里格式不同」——四份实现，
-    # 谁都不知道自己不是唯一一份。3B 折成一个格式化器后没有守卫，第二份随时
-    # 可以再长出来。
+    # 这条防的是「同一次 bash 调用在 transcript 与 spinner 里格式不同」——曾有
+    # 四份实现，谁都不知道自己不是唯一一份。折成一个格式化器后没有守卫，第二
+    # 份随时可以再长出来。
     offenders = []
     for module, (_path, tree) in render_modules().items():
         if module in _DURATION_OWNERS or module in _DURATION_EXEMPT_MODULES:

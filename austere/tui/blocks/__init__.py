@@ -1,6 +1,6 @@
 """块语法原语的包门面：clamp / diff / lang / result。
 
-全部符号是公开 API（阶段 9 私有名提升）：消费方是 tools 域、screens、事件流
+全部符号是公开 API：消费方是 tools 域、screens、事件流
 与 adapter，跨模块使用的名字不再带下划线。
 """
 

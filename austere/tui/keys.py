@@ -51,10 +51,9 @@ KEY_NAMES: dict[str, str] = {
     "left_right": "←→",
     # 面板里杀掉选中任务的字母键。小写是键帽本身的写法，不受 Title case 约束。
     "kill": "x",
-    # 共享导航约定的两条（阶段 10，I1）：三个无文本缓冲的列表控件都认。它们
-    # 不出现在任何控件自己的图例里（那几行要跟 context 量表抢列），所以
-    # `/help` 的键位节是它们唯一的可发现处——少了这两条，本阶段的主要交付物
-    # 对用户就是不可见的。
+    # 共享导航约定的两条（D7）：三个无文本缓冲的列表控件都认。它们不出现在
+    # 任何控件自己的图例里（那几行要跟 context 量表抢列），所以 `/help` 的
+    # 键位节是它们唯一的可发现处——少了这两条，这套约定对用户就是不可见的。
     "vim": "h j k l",
     "digits": digit_range(9),
 }
@@ -104,6 +103,6 @@ def hint_tokens() -> dict[str, str]:
     键位名之外还有 `key_alt_sep`：横幅的 `{alt_v}{key_alt_sep}{ctrl_v}` 与
     `/help` 左列的 `key_syntax("alt_v", "ctrl_v")` 表达的是同一个「任选其一」
     关系，让它们共用一个常量，两处才不会漂成 `Alt+V/Ctrl+V` 与
-    `Alt+V / Ctrl+V` 两种写法（那正是 I2 那一族）。
+    `Alt+V / Ctrl+V` 两种写法——排版分歧正是这里要消灭的东西。
     """
     return {**KEY_NAMES, "key_alt_sep": KEY_ALTERNATIVE_SEP}

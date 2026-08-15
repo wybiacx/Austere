@@ -53,7 +53,7 @@ def test_execution_row_capitalizes_label_dims_glyph_and_shimmers():
     from austere.tui.live.animation import _execution_row
 
     frags = _execution_row("working", 3.0)
-    # The turning glyph is a dim non-semantic anchor (C7) — the semantic
+    # The turning glyph is a dim non-semantic anchor — the semantic
     # in-progress hue is tool blue on `toolbar.running` / the panel pulse.
     assert frags[0][0] == "class:toolbar.spinner"
     assert frags[0][1].endswith(" ")

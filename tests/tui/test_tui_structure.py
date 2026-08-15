@@ -10,14 +10,13 @@
 - 不变量 5「无跨模块私有名导入」：跨包使用的名字必须是属主包的公开 API。测试
   可以读内部符号，但只能从属主模块直接取，不能靠包门面再导出。
 - 不变量 6「状态归属对象」：事件流的可变状态住在 `EventStreamState` 里，整个
-  `stream/` 包的模块级只留一个持有者（阶段 9D 拆包后覆盖面由 1 个模块扩到全包）。
+  `stream/` 包的模块级只留一个持有者（覆盖整个包，不是某一个模块）。
 - 不变量 11「形态不硬编码」：计数短语只能由 `layout/counting.count_phrase` 生成，
-  名词词形只能来自 `austere/tui/messages`——渲染层不得出现第二种复数写法
-  （阶段 9B）。
+  名词词形只能来自 `austere/tui/messages`——渲染层不得出现第二种复数写法。
 - 不变量 12「文案在目录里成句」：用户可见的整句住在 `messages/en/catalog.py`，
-  渲染层只持有 key；目录里不留没人引用的孤儿条目（阶段 9C）。
+  渲染层只持有 key；目录里不留没人引用的孤儿条目。
 - 不变量 13「提示与绑定一致」：键位名只有 `keys.py` 一个来源，目录里以占位符
-  引用；提示里写到的每个键都在对应控件上真的绑过（阶段 10）。
+  引用；提示里写到的每个键都在对应控件上真的绑过。
 """
 
 from __future__ import annotations
@@ -107,8 +106,8 @@ _MUTABLE_FACTORIES = frozenset({"list", "dict", "set", "defaultdict", "deque", "
 
 
 def test_event_stream_state_lives_on_the_state_object():
-    # 事件流的可变状态只允许有一个模块级持有者。阶段 9D 把 `events.py` 拆成
-    # `stream/` 之后，这条断言的覆盖面从 1 个模块扩到整个包——拆包本身正是它要
+    # 事件流的可变状态只允许有一个模块级持有者。`events.py` 拆成 `stream/`
+    # 之后，这条断言扫的是整个包而不是一个模块——拆包本身正是它要
     # 防的那件事：多一个模块级可变量，进程级全局就变成跨模块全局，读写点散到
     # 十几个文件，且 import 顺序开始有意义。
     mutable = []
@@ -179,9 +178,9 @@ def test_count_phrase_nouns_are_all_in_the_catalog():
 
 
 def test_no_bracketed_plural_forms():
-    # `line(s)` / `match(es)` 是 T10 的括号式写法：一个字符串同时装单复数，读者
-    # 得自己挑。阶段 9B 后它在渲染路径上不该再出现（含 docstring 里的示例——
-    # 示例写着旧形态，下一个人就会照抄）。
+    # `line(s)` / `match(es)` 是括号式写法：一个字符串同时装单复数，读者得
+    # 自己挑。它在渲染路径上不该再出现（含 docstring 里的示例——示例写着旧
+    # 形态，下一个人就会照抄）。
     pattern = re.compile(r"\((?:s|es)\)")
     offenders = []
     for module, (_path, tree) in tui_modules().items():
@@ -193,8 +192,8 @@ def test_no_bracketed_plural_forms():
 
 def test_no_bare_counted_nouns_outside_the_formatter():
     # 「插值 + 空格 + 词形表里的名词」就是手写计数短语——`f"{n} chars"` 这种
-    # 「恒复数」写法在 n=1 时读作 `1 chars`，正是本阶段消灭的第五套写法。判据只
-    # 认词形表里的词，所以 `n={max_count}`、`{ms}ms`、`+{n} more` 这些 key=value
+    # 「恒复数」写法在 n=1 时读作 `1 chars`，是最容易漏掉的一种。判据只认词
+    # 形表里的词，所以 `n={max_count}`、`{ms}ms`、`+{n} more` 这些 key=value
     # 与单位读数不会误伤。
     vocabulary = {form for forms in en.PLURALS.values() for form in forms.values()}
     pattern = re.compile(r"\}\s*(" + "|".join(sorted(map(re.escape, vocabulary), key=len, reverse=True)) + r")\b")
@@ -211,8 +210,8 @@ def test_no_bare_counted_nouns_outside_the_formatter():
 
 
 def test_no_bare_counted_nouns_in_the_catalog():
-    # 阶段 9C 把 f-string 搬成了目录里的普通 str，上面那条只扫 `JoinedStr` 的守卫
-    # 会从此看不见它们——手写计数短语只要挪进目录就能溜过去。判据同上，扫的是
+    # 文案进目录后 f-string 变成了普通 str，上面那条只扫 `JoinedStr` 的守卫
+    # 从此看不见它们——手写计数短语只要挪进目录就能溜过去。判据同上，扫的是
     # `MESSAGES` 的**值**（`PLURALS`/`TENSES` 仍是词形数据本身，不在此列）。
     vocabulary = {form for forms in en.PLURALS.values() for form in forms.values()}
     pattern = re.compile(r"\}\s*(" + "|".join(sorted(map(re.escape, vocabulary), key=len, reverse=True)) + r")\b")
@@ -224,7 +223,7 @@ def test_no_bare_counted_nouns_in_the_catalog():
     assert offenders == [], f"hand-written count phrases in the catalog (pass count_phrase in): {offenders}"
 
 
-# ── 文案目录（阶段 9C，不变量 12） ──────────────────────────────────────────
+# ── 文案目录（不变量 12） ───────────────────────────────────────────────────
 
 
 def _fstring_key_pattern(node: ast.JoinedStr) -> re.Pattern[str]:
@@ -243,7 +242,7 @@ def _fstring_key_pattern(node: ast.JoinedStr) -> re.Pattern[str]:
     return re.compile("^" + "".join(parts) + "$")
 
 
-#: 目录访问器。`hint` 与 `text` 只差一层键位名注入（阶段 10），键的形态相同，
+#: 目录访问器。`hint` 与 `text` 只差一层键位名注入，键的形态相同，
 #: 所以两者的首实参走同一套静态收集——漏掉 `hint` 会让键位提示那一族条目
 #: 同时逃过「key 在目录里」与「目录里没有孤儿」两条守卫。
 _MESSAGE_ACCESSORS = ("text", "hint")
@@ -373,8 +372,8 @@ _ALLOWED_NON_MESSAGE_TEXT = {
 #: `bg:default`、`default on `。它们含空格且有两个字母词，但每个词都是库的属性
 #: 名，整串是样式声明不是句子。
 #:
-#: 阶段 12A 把这条从**整模块豁免**（原 `_TOKEN_MODULES`：theme / controls.style /
-#: keys 三个文件整体不看）换成按类别排除。原写法的代价写在它自己的注释里——
+#: 这条曾是**整模块豁免**（`_TOKEN_MODULES`：theme / controls.style / keys 三个
+#: 文件整体不看），后来换成按类别排除。原写法的代价写在它自己的注释里——
 #: 「往它们里面塞一句内联文案不会被本守卫抓住」，而 `theme.py` 与
 #: `controls/style.py` 恰恰是最容易顺手写一句说明文字的地方。实测这三个模块里
 #: 触发 `_looks_like_prose` 的只有 15 处，13 处是样式属性串、1 处是
@@ -416,16 +415,16 @@ def _looks_like_style_attributes(text: str) -> bool:
 
 def _looks_like_prose(text: str) -> bool:
     """判据：含 CJK，或含空格且有 ≥2 个字母词。低于这条线的 1 词短标签
-    （`(empty)` / `new file`）本阶段照样迁移，但不被本守卫守住。"""
+    （`(empty)` / `new file`）照样迁进目录，但不被本守卫守住。"""
     if re.search(r"[一-鿿]", text):
         return True
     return " " in text.strip() and len(re.findall(r"[A-Za-z]{2,}", text)) >= 2
 
 
 def test_no_prose_literals_in_the_render_layer():
-    # 阶段 9C 的验收标准「渲染层不再持有用户可见字面量」的静态形式。判据见
-    # `_looks_like_prose`；docstring、`raise` 的消息、计数名词键（9B 的词形数据）
-    # 与 >200 字符的外部脚本载荷按类别排除，其余必须落在带理由的白名单里。
+    # 「渲染层不再持有用户可见字面量」的静态形式。判据见 `_looks_like_prose`；
+    # docstring、`raise` 的消息、计数名词键（词形数据）与 >200 字符的外部脚本
+    # 载荷按类别排除，其余必须落在带理由的白名单里。
     nouns = {form for forms in en.PLURALS.values() for form in forms.values()}
     offenders = []
     for module, (_path, tree) in render_modules().items():
@@ -455,7 +454,7 @@ def test_no_prose_literals_in_the_render_layer():
     assert offenders == [], f"prose literals outside the catalog (route them through messages.text): {offenders}"
 
 
-# ── 不变量 13：提示与绑定一致（阶段 10，D22/D23） ────────────────────────────
+# ── 不变量 13：提示与绑定一致（D22/D23） ─────────────────────────────────────
 
 #: 目录里的键位占位符（`{esc}`）。带格式说明符的条目（`{rate:.0%}`）不会误中：
 #: 名字里不允许出现冒号。
@@ -533,7 +532,7 @@ def _normalized_key_sequence(sequence: tuple[str, ...]) -> tuple:
 
 def test_key_placeholders_are_bound_on_the_surface_that_shows_them():
     # 不变量 13 的可检查部分：提示里写到的键，在显示这条提示的控件上必须真的
-    # 绑过。I4 记的四个漏项（Ctrl+V、↓ 聚焦 chip、面板 x、Esc Esc）是反过来的
+    # 绑过。曾漏掉的四项（Ctrl+V、↓ 聚焦 chip、面板 x、Esc Esc）是反过来的
     # 方向——绑了没说；这一条守的是「说了没绑」，两者合起来才是同步。
     surfaces = _key_surfaces()
     offenders = []
@@ -581,9 +580,9 @@ _SHARED_NAVIGATION_KEYS = ("vim", "digits")
 
 
 def test_shared_navigation_keys_are_discoverable_in_help():
-    # 阶段 10 的主要交付物是「三个列表控件共享一套导航约定」。三个控件自己的
-    # 图例都在跟宽度抢列、只列最短路径，所以 `/help` 的键位节是 hjkl 与 1-9
-    # 唯一的可发现处——首版漏了它们，等于交付了一个用户查不到的约定。
+    # 「三个列表控件共享一套导航约定」这件事，三个控件自己的图例都在跟宽度
+    # 抢列、只列最短路径，所以 `/help` 的键位节是 hjkl 与 1-9 唯一的可发现处
+    # ——漏了它们，等于交付了一个用户查不到的约定。
     from austere.tui.screens.banner import _KEY_ROWS
 
     advertised = {key_name for names, _name in _KEY_ROWS for key_name in names}
@@ -606,9 +605,9 @@ def test_shared_navigation_keys_are_bound_on_every_list_control():
 
 def test_no_raw_key_spellings_in_the_catalog():
     # 棘轮（D22）：键位名只有 `keys.py` 一个来源，目录里只能出现占位符。没有
-    # 它，下一条提示条目照样可以手写 "esc cancel"，而排版分歧正是 I2 本身。
+    # 它，下一条提示条目照样可以手写 "esc cancel"，而排版分歧正是要消灭的。
     #
-    # 每个已注册的 locale 都扫（阶段 11B）：翻译一条提示时把 `{esc}` 就地展开成
+    # 每个已注册的 locale 都扫：翻译一条提示时把 `{esc}` 就地展开成
     # `Esc` 是最自然的手滑，而键位名恰恰是**不该**随语言变的那部分。
     offenders = []
     for locale, module in sorted(messages._LOCALES.items()):

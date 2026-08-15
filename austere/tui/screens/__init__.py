@@ -1,7 +1,7 @@
 """Static screens for v2 REPL: banner, help, slash command views.
 
 包门面只做再导出（不变量 14），且只导出公开 API——需要内部符号的测试从属主
-模块直接 import（阶段 9 私有名提升）。
+模块直接 import。
 
 事件回放的驱动不在本包：它归 `austere/tui/replay.py`，本包只提供回放条目的
 块打印器（`print_memory_replay` 与 `print_replayed_*`）。

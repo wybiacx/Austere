@@ -2,7 +2,7 @@
 
 `SubagentKillRenderer` 复用 execution 域的私有基类
 `BackgroundTaskCompanionRenderer`（两者严格同构，见类 docstring）——这是一处
-有意的跨模块私有名导入，阶段 9 的私有名提升一并收敛。
+有意的跨模块私有名导入。
 """
 
 from __future__ import annotations
@@ -94,8 +94,8 @@ class ExploreRenderer(ToolRenderer):
         block would not say a word about what it explored.
 
         Capped at the registry's limit VALUE (`TASK_BRIEF_LIMIT`, the single
-        literal) but not its measure: since stage 3B this side counts cells
-        (D15) while core pre-cuts the registry's stored brief in characters,
+        literal) but not its measure: this side counts cells (D15) while
+        core pre-cuts the registry's stored brief in characters,
         so a CJK summary can read shorter here than on the background panel
         row — a registered residual (the core-side cut is outside the TUI
         convergence). The head is a wrapping Text in the transcript, so an

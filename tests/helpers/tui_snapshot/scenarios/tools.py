@@ -320,7 +320,7 @@ register(Scenario(name="special-explore-spawn-confirmation", family="tools", run
 
 
 def _result_preview_truncation() -> None:
-    # generic renderer 的 12 行预览 + 省略脚注（T2/S4 的现状证据）。
+    # generic renderer 的 12 行预览 + 省略脚注。
     text = "\n".join(f"line {index}" for index in range(1, 21))
     ctx = _result_ctx("mcp_lookup", {"query": "x"}, status="ok", result_text=text)
     print_renderable(get_renderer("mcp_lookup").render_result(ctx))
@@ -397,12 +397,12 @@ def _syntax_highlight_python_write() -> None:
 register(Scenario(name="special-write-file-python-content", family="tools", run=_syntax_highlight_python_write))
 
 
-# ── 专项：计数短语的单数分支（阶段 9B 的差异枚举面）─────────────────────────
+# ── 专项：计数短语的单数分支 ────────────────────────────────────────────────
 #
 # 每个场景把一条计数短语钉在 n=1（或恰好溢出 1 条）上——单数分支是「一种复数
 # 写法」这条不变量最容易破的地方，恒复数写法在别的 n 上都看不出毛病。渲染级而非
-# 原语级：场景源码不随格式化器的签名变化，所以 9B 的对账里这些文件的每一行差异
-# 都是**行为**差异，不掺源码改动。恒 ≥2 的分支（explore 折叠头、多任务 wake
+# 原语级：场景源码不随格式化器的签名变化，所以对账时这些文件的每一行差异都是
+# **行为**差异，不掺源码改动。恒 ≥2 的分支（explore 折叠头、多任务 wake
 # notice）另有既存场景守着，它们走格式化器后输出纹丝不动。
 
 

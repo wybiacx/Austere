@@ -61,7 +61,7 @@ def test_markdown_headings_are_two_tier_h1_underlined():
 
 
 def test_markdown_kbd_joins_inline_code_family_and_strike_is_pinned(recording_console):
-    # C11 闭合：<kbd> 键位归行内代码族（不再泄漏 rich 默认 bold
+    # <kbd> 键位归行内代码族（不再泄漏 rich 默认 bold
     # bright_yellow），~~删除线~~ 钉住 rich 默认 strike（零外观变化）。
     assert THEME_STYLES["markdown.kbd"] == THEME_STYLES["markdown.code"]
     assert THEME_STYLES["markdown.s"] == "strike"
@@ -78,7 +78,7 @@ def test_markdown_kbd_joins_inline_code_family_and_strike_is_pinned(recording_co
 
 
 def test_rich_markdown_defaults_have_no_uncovered_leak(recording_console):
-    # C11 验收的机器检查，两层：
+    # 主题闭合的机器检查，两层：
     # 1) 集合相等（不是子集）：rich 默认表里的每个 markdown.* key 要么被
     #    THEME_STYLES 覆盖，要么在不可达清单里——抓「rich 升级给默认表
     #    新增 key」。清单依据（rich 15.0.0）：h1.border / list / text 源码

@@ -121,7 +121,7 @@ def test_paste_without_line_breaks_lands_verbatim_and_reports_no_change():
 
 
 def test_paste_collapses_line_breaks_and_reports_the_rewrite():
-    # I3 的那条静默：`"a\nb".isprintable()` 是 False，旧实现整段丢弃且无反馈。
+    # 那条静默：`"a\nb".isprintable()` 是 False，旧实现整段丢弃且无反馈。
     # 现在内容不丢、布局不破，但改写过就必须说出来。
     editor = _editor("")
     assert editor.insert_paste("line one\r\nline two\tend") == PasteResult(collapsed=True)

@@ -1,14 +1,14 @@
 """prompt_toolkit 控件层（层 ⑤）。
 
-阶段 4 先落了样式表（`style.py`，由 theme token 派生），阶段 9D 把控件本体从
-`prompt.py` / `input_app.py` 迁入：
+样式表（`style.py`，由 theme token 派生）先落位，控件本体后来从 `prompt.py` /
+`input_app.py` 迁入：
 
 - `style` ── PROMPT_STYLE，由 theme token 派生
 - `completion` ── slash 命令补全
 - `history` ── 输入历史与它的持久化
 - `select` ── 箭头选择菜单
 - `wizard` ── ask_user_question 向导与它的装配
-- `inline_editor` ── 向导自定义答案行的文本模型（阶段 11）
+- `inline_editor` ── 向导自定义答案行的文本模型（D26）
 - `input_app` ── 常驻输入框：type-ahead 队列、粘贴、chip/面板导航
 - `input_keys` ── 输入框的全部键位绑定
 

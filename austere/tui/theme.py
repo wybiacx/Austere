@@ -40,7 +40,7 @@ PALETTE = {
     "shimmer_peak": "#eae4d6",
     # prompt_toolkit 控件角色 token。D17 已裁决统一 truecolor（不再随终端
     # 主题浮动）；与 shimmer_peak / warning / subtle 同值是刻意的——角色不同、
-    # 词汇独立，是否合并留给后续阶段按消费面裁量。
+    # 词汇独立，是否合并按消费面裁量，目前未定。
     "control_bright": "#eae4d6",
     "control_completion_accent": "#dcb870",
     "control_ghost": "#6a655d",
@@ -84,7 +84,7 @@ THEME_STYLES = {
     "diff.remove.gutter": f"{PALETTE['muted']} on {PALETTE['diff_remove_bg']}",
     "diff.remove.emphasis": f"on {PALETTE['diff_remove_emphasis_bg']}",
     # diff.gap：跳段/省略的 ⋮ 标记（@@ 头在解析期即被丢弃，从不渲染），与
-    # 相邻的省略脚注同族灰（C4）。
+    # 相邻的省略脚注同族灰。
     "diff.gap": PALETTE["muted"],
     "diff.header": "bold",
     "diff.context": "default",
@@ -126,7 +126,7 @@ THEME_STYLES = {
     "markdown.em": "default",
     "markdown.emph": "default",
     "markdown.strong": "bold",
-    # C11 闭合：钉住其余可达的 rich 默认。kbd 是键位字面量，归行内代码族
+    # 钉住其余可达的 rich 默认。kbd 是键位字面量，归行内代码族
     # （不再泄漏 rich 的 bold bright_yellow）；s/paragraph 钉默认值，零外观
     # 变化。rich 默认表里剩下的 markdown.{h1.border,h7,list,text} 是本版本
     # rich 零消费的死默认，不 cargo-cult 覆盖——由 test_markdown.py 的闭合
@@ -167,12 +167,12 @@ GLYPHS = {
     "running": "◐",
     # 任务/步骤未开始（任务面板 pending 行、wizard 提交清单未答项）。
     "pending": "○",
-    # wizard 进度点（T7 已裁决换字形对）：当前题实心、其余空心——●
-    # 归还 transcript 块头单义。
+    # wizard 进度点用自己的字形对：当前题实心、其余空心——● 归还
+    # transcript 块头单义。
     "wizard_step_current": "◆",
     "wizard_step": "◇",
-    # wizard 的选项标记与文本光标（阶段 11 补入 token 层；阶段 3A 的 token 化
-    # 漏了它们，一直是 `controls/wizard.py` 里的内联字面量）。空心单选没有自己的
+    # wizard 的选项标记与文本光标（token 化时漏了它们，一直是
+    # `controls/wizard.py` 里的内联字面量，后来才补进来）。空心单选没有自己的
     # token——它复用上面的 `pending`，「还没选」与「还没开始」是同一族语义。
     "checkbox_on": "☑",
     "checkbox_off": "☐",

@@ -281,8 +281,8 @@ def build_question_wizard_app(
             return lines
         visible = lines[:max_lines]
         # 纵向省略标记：末行无论长短都缀 …（标记「下面还有行」，不是单行超宽），
-        # 为它让出 1 cell。「wrap 后按视觉行钳制」与 ClampedCommand 同族（S4），
-        # 阶段 8 合一；单行截断请走 layout.truncate。wrap 已保证行宽 ≤ width，
+        # 为它让出 1 cell。「wrap 后按视觉行钳制」与 ClampedCommand 同族；
+        # 单行截断请走 layout.truncate。wrap 已保证行宽 ≤ width，
         # 故这个回退循环至多执行一次（去掉一个 1–2 cell 字符即 ≤ width-1）。
         last = visible[-1]
         while last and get_cwidth(last) > width - 1:
@@ -320,7 +320,7 @@ def build_question_wizard_app(
         plain = "  "
         for i in range(total):
             active = st["q"] == i
-            # T7 已裁决：进度点用 wizard 专用字形对，● 归还 transcript 块头。
+            # 进度点用 wizard 专用字形对，● 归还 transcript 块头。
             dot = GLYPHS["wizard_step_current"] if active else GLYPHS["wizard_step"]
             frags.append(("class:wizard.active" if active else "class:wizard.item", dot))
             frags.append(("class:wizard.item", " "))
@@ -457,7 +457,7 @@ def build_question_wizard_app(
     is_editing = Condition(lambda: st["editing"])
     kb = KeyBindings()
 
-    # 共享导航约定（阶段 10，I1/D7）：hjkl 与方向键等价，越界一律钳位。
+    # 共享导航约定（D7）：hjkl 与方向键等价，越界一律钳位。
     @kb.add("up", filter=not_editing)
     @kb.add("k", filter=not_editing)
     def _up(event):
@@ -517,7 +517,7 @@ def build_question_wizard_app(
 
     @kb.add(" ", filter=not_editing)
     def _toggle(event):
-        # 共享 Space 约定（阶段 10，I1）：只在多选题的选项行切换勾选。单选题、
+        # 共享 Space 约定：只在多选题的选项行切换勾选。单选题、
         # 自定义输入行、「下一题」行与提交步都不给它动作——空格是滚屏的肌肉
         # 记忆键，在那些位置上等同 Enter 会把一次误触变成一次提交。
         qi = st["q"]
@@ -636,7 +636,7 @@ def build_question_wizard_app(
     def _bracketed_paste(event):
         # 终端 ⌘V。以前没有这条绑定，粘贴被 eager 的 `Keys.Any` 抢走后交给
         # `event.data.isprintable()` 整段求值——一个换行就废掉整次粘贴，且没有
-        # 任何反馈（I3）。
+        # 任何反馈。
         edit(event, lambda: _paste_text(event.data))
 
     @kb.add("c-v", filter=is_editing, eager=True)

@@ -61,8 +61,8 @@ def test_rule_flush_form_keeps_the_rail_but_drops_the_blank(recording_console):
 
 
 def test_labeled_block_is_the_rule_flush_form_with_a_styled_string_head(recording_console):
-    # `labeled_block` 是 `rule_flush` 的便捷入口（阶段 12A 从 `layout/rules.py`
-    # 搬来）：唯一的区别是头行收 `str` 并自己包成带样式的 `Text`。
+    # `labeled_block` 是 `rule_flush` 的便捷入口（从 `layout/rules.py` 搬来）：
+    # 唯一的区别是头行收 `str` 并自己包成带样式的 `Text`。
     recording_console.print(labeled_block("node · tools · failed", Text("boom"), label_style="danger"))
 
     assert _lines(recording_console) == [
@@ -135,8 +135,8 @@ def test_capped_code_footer_counts_the_whole_file_not_the_prefix(recording_conso
 
 
 def test_omitted_more_note_counts_what_is_below():
-    # 名词是目录键，脚注两族都经计数格式化器造词形（阶段 9B）：`(s)` 括号式
-    # 已消亡，单数分支必须真的读成单数。
+    # 名词是目录键，脚注两族都经计数格式化器造词形：`(s)` 括号式已消亡，
+    # 单数分支必须真的读成单数。
     assert omitted_more_note(3) == "… 3 more lines"
     assert omitted_more_note(1) == "… 1 more line"
     assert omitted_more_note(12, noun="diff line") == "… 12 more diff lines"

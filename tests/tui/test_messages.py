@@ -86,8 +86,8 @@ def test_every_catalog_template_renders():
     # 在缺参路径上的可渲染性。汇总报告而不是逐 key 参数化——235 条冒烟不该占掉
     # 全仓 collected 的十分之一。
     #
-    # 每个已注册的 locale 都跑：翻译是最容易把 `{` 写漏的地方，而在阶段 11B 之前
-    # 全部目录守卫都只看 `en`，一份新 locale 是完全没有守卫的。
+    # 每个已注册的 locale 都跑：翻译是最容易把 `{` 写漏的地方，而目录守卫一度
+    # 只看 `en`，一份新 locale 是完全没有守卫的。
     offenders = []
     for locale in sorted(messages._LOCALES):
         for key in sorted(_catalog(locale)):
@@ -98,7 +98,7 @@ def test_every_catalog_template_renders():
     assert offenders == [], f"catalog templates that do not render: {offenders}"
 
 
-# ── 非默认 locale 的目录守卫（阶段 11B，D25） ────────────────────────────────
+# ── 非默认 locale 的目录守卫（D25） ──────────────────────────────────────────
 
 
 def _catalog(locale: str) -> dict[str, str]:

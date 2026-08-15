@@ -6,10 +6,9 @@ handler、同一套持有块与批次），所以「一块内容长什么样」�
 「什么时候把哪一条喂进去、谁先封口」由这里决定。
 
 放在这里而不是 `screens/replay.py`，是因为反过来就成环：事件流要打通知气泡
-（`print_wake_notice` / `print_info`），屏又要驱动事件流，阶段 9 之前两边各用
-一处函数内 import 把这条环藏起来。驱动上移后依赖恢复单向：
-replay → dispatch → screens。阶段 9D 把 `events.py` 拆成本包时，本文件由
-`tui/replay.py` 并入（它是「事件 → 块」的编排，与本包同族）。
+（`print_wake_notice` / `print_info`），屏又要驱动事件流，两边曾各用一处函数内
+import 把这条环藏起来。驱动上移后依赖恢复单向：replay → dispatch → screens。
+本文件由 `tui/replay.py` 并入（它是「事件 → 块」的编排，与本包同族）。
 """
 
 from __future__ import annotations

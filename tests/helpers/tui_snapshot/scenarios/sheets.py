@@ -1,7 +1,7 @@
 """sheets 族 — 原语对照表：把格式化原语的全分支矩阵直接打进快照。
 
-这些「表」让阶段 3（文本原语收敛）与阶段 9B（计数/时态统一）的差异一眼可读：
-矩阵逐行列出输入 → 输出，收敛后 diff 直接显示哪个分支的输出变了。矩阵由源表
+这些「表」让格式化原语的差异一眼可读：矩阵逐行列出输入 → 输出，改动后 diff
+直接显示哪个分支的输出变了。矩阵由源表
 （`_READ_ONLY_TALLY`、`messages.en.PLURALS` 等）迭代生成，源表加词条时快照自动
 扩行。
 """
@@ -51,8 +51,8 @@ def _counting_tense_matrix():
 
 @scenario("plural-forms-matrix", "sheets", covers=("sheet:counting",))
 def _plural_forms_matrix():
-    # 词形表的全条目 × 计数分支。阶段 9B 新增，基线 A 里没有对照物——它是本阶段
-    # 建立的那个「唯一计数写法」的证据面，往后加名词时自动扩行。
+    # 词形表的全条目 × 计数分支：它是「全站只有一种计数写法」这条的证据面，
+    # 往后加名词时自动扩行。
     #
     # 英语只有 one/other 两栏，0/1/2 就穷尽了分支；接入带 few/many 的语言时这里
     # 要按该 locale 的临界值补计数，否则新栏进不了快照。行宽也是有意控制的——
@@ -96,7 +96,7 @@ def _omitted_note_counts():
 
 @scenario("duration-formats", "sheets", covers=("sheet:duration",))
 def _duration_formats():
-    # D16 整秒制单一策略（阶段 3B）：0 / 亚秒 ms / 整秒 / 分钟四段一条曲线。
+    # D16 整秒制单一策略：0 / 亚秒 ms / 整秒 / 分钟四段一条曲线。
     for ms in (0, 450, 999, 1000, 1234, 9999, 12345, 59000, 60000, 87000, 3661000):
         _line(f"format_duration({ms}) -> {format_duration(ms)}")
     # 同一策略的两种喂入粒度：turn 级表面先取整秒，工具脚注给原始毫秒。
@@ -136,7 +136,7 @@ def _wake_status_text_sheet():
 def _ellipsis_and_clip():
     long_ascii = "x" * 30
     long_cjk = "宽字符文本" * 6
-    # D15 收敛后的单一实现（阶段 3B）：cell 计数 + token 化 …；
+    # D15 收敛后的单一实现：cell 计数 + token 化 …；
     # truncate 只截断，compact 先折叠空白再截断。
     _line(f"truncate(30x, width=20)  -> {truncate(long_ascii, 20)}")
     _line(f"truncate(cjk, width=12)  -> {truncate(long_cjk, 12)}")

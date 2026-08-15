@@ -1,12 +1,12 @@
 """「头行 + 截断正文 + 省略脚注」结果块与 capped 代码块。
 
-`block` / `branch_row` 是块装配的唯一构造点（阶段 8A）：头行、连接符
+`block` / `branch_row` 是块装配的唯一构造点：头行、连接符
 （`│` 竖条 / `⎿` 分支 / 无）、块内空行与缩进只在这里拼一次，工具 renderer、
 screens 与事件流都从这里取，不再各自手写 `Group(head, Text(""), left_ruled(…))`
 或 `Padding(branch_ruled(…), (0,0,0,2))`。
 
-正文钳制交给 `blocks/clamp.py` 的两个渲染体，预算单位一律视觉行（阶段 8B /
-D18）；`⎿` 分支恒为 2 列缩进且不补行尾空白（D20）。
+正文钳制交给 `blocks/clamp.py` 的两个渲染体，预算单位一律视觉行（D18）；
+`⎿` 分支恒为 2 列缩进且不补行尾空白（D20）。
 """
 
 from __future__ import annotations
@@ -74,8 +74,8 @@ def block(
     `branch` 与 `rule` 两种形态并存是裁决（D20）：`│` 是附属于块的结构体，
     `⎿` 是从头行长出来的输出，两者语义不同，不并轨。`rule_flush` 与 `rule`
     只差一个空行，合并会改画面，因此作为第四种形态保留而不是折进 `rule`
-    （阶段 12A：它此前是 `layout/rules.labeled_block`，一份住在更低层的
-    head+body 第二实现）。
+    （它此前是 `layout/rules.labeled_block`，一份住在更低层的 head+body
+    第二实现）。
     """
     if form not in get_args(BlockForm):
         raise ValueError(f"unknown block form: {form!r}")

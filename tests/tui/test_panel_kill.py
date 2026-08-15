@@ -392,8 +392,8 @@ def _type(controller, keys: str) -> None:
 
 @pytest.mark.asyncio
 async def test_chip_focus_leaves_letters_and_digits_to_the_input_buffer():
-    # 不变量 9 的**边界条款**（阶段 10 把它登记为仅人工评审，阶段 12A 补上）：
-    # `h j k l` 与 `1-9` 只落在**没有文本缓冲**的控件上。芯片聚焦时输入框仍然
+    # 不变量 9 的**边界条款**：`h j k l` 与 `1-9` 只落在**没有文本缓冲**的
+    # 控件上。芯片聚焦时输入框仍然
     # 可见且持有焦点，所以同一批键必须原样落进 buffer——否则用户拿 `↓` 瞄一眼
     # 后台任务，再打一行字，就会发现自己少了几个字母。
     #

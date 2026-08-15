@@ -185,7 +185,8 @@ async def _request_bash_approval_choice(
             pattern = derive_bash_approval_pattern(invocation.arguments)
             label = _format_bash_approval_prefix_label(pattern)
             # 这里的 … 是「前缀通配、后接任意参数」的示意，不是截断标记；
-            # 与截断共用 ELLIPSIS token 是 3A 引入的耦合，阶段 7 一符一义复核。
+            # 与截断共用 ELLIPSIS token 是一处已按不变量 8 复核过的耦合：
+            # 同一字形两个用途，判定保留。
             hint = messages.text("approval.menu.remember.hint", pattern=label, ellipsis=ELLIPSIS)
             choices.append(("remember", f"{messages.text('approval.menu.remember.label')}{LABEL_SEP}{hint}"))
         except ValueError:

@@ -53,8 +53,8 @@ def _messages():
 
 @scenario("messages-single-item", "screens")
 def _messages_single_item():
-    # 阶段 9B：`history · N items` 曾是「恒复数」一族（n=1 读作 `1 items`），
-    # 收进计数格式化器后这一屏读 `history · 1 item`。
+    # `history · N items` 曾是「恒复数」一族（n=1 读作 `1 items`）；收进计数
+    # 格式化器后这一屏读 `history · 1 item`。
     renderer.print_messages(MessagesView(items=(HistoryItemView(index=0, kind="message", role="user", text="就一条"),)))
 
 

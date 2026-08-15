@@ -35,9 +35,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Every TUI module that consumes app-layer data. The rule is the same for all
 # of them: typed events and view models only — no live runtime, history,
-# provider, or persistence objects. Stage 2B split renderer.py into screens/
-# and tool_renderers.py into tools/ + blocks/; stage 9D split events.py into
-# stream/ and adapter.py's rendering into live/ + controls/. The implementation
+# provider, or persistence objects. renderer.py was split into screens/ and
+# tool_renderers.py into tools/ + blocks/; events.py into stream/ and
+# adapter.py's rendering into live/ + controls/. The implementation
 # files of those packages are COLLECTED, not enumerated — renderers/ is a
 # directory that grows a file per domain, and a hand-written list would
 # silently skip every new one. Facade `__init__.py`s only re-export

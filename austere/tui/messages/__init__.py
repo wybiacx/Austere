@@ -5,15 +5,13 @@
 文件，因为每个 locale 是一份独立可替换的条目集。
 
 一个 locale 是一个**包**（`en/`）：`wordforms.py` 存复数/时态这类语法形态，
-`catalog.py` 存用户可见的整句条目。前者由阶段 9B 建立，后者由阶段 9C 迁入。
-缺 key 时回退默认 locale 的行为从 9B 起就位并有测试覆盖，避免接口在「只有一份
-目录」的条件下被设计成事实上的常量表。
+`catalog.py` 存用户可见的整句条目。缺 key 时回退默认 locale 的行为有测试
+覆盖，避免接口在「只有一份目录」的条件下被设计成事实上的常量表。
 
 locale 的**来源**已由 D12 裁决为 `~/.austere/setting.json` 的运行期 knob，但
-**尚未接线**（接线要改 `app/config.py` 与 `cli.py`，越出 9C 的范围边界，且本次
-不交付第二种语言、接了无处验证）：`locale=None` 恒解析为默认 locale，不读环境
-变量、不读 `setting.json`。全部访问器都收 `locale` 形参，接线时只改
-`resolve_locale` 一处。
+**尚未接线**（接线要改 `app/config.py` 与 `cli.py`）：`locale=None` 恒解析为
+默认 locale，不读环境变量、不读 `setting.json`。全部访问器都收 `locale` 形参，
+接线时只改 `resolve_locale` 一处。
 """
 
 from __future__ import annotations
@@ -32,7 +30,7 @@ DEFAULT_LOCALE = "en"
 #: 访问——那样一份「只翻了一半」的 locale（翻译工作的常态）会在渲染期抛
 #: `AttributeError`，而它本该正是回退路径存在的理由。
 #:
-#: `zh-CN` 就是那样一份（阶段 11B，D25）：只有 wizard 那批条目，没有词形数据，
+#: `zh-CN` 就是那样一份（D25）：只有 wizard 那批条目，没有词形数据，
 #: 于是回退路径在一份真实 locale 上被走通，而不是只在测试的假 locale 上。注册名
 #: 用 BCP 47 的连字符，包名用下划线（Python 标识符）。
 _LOCALES: dict[str, ModuleType] = {DEFAULT_LOCALE: en, "zh-CN": zh_CN}
@@ -41,7 +39,7 @@ _LOCALES: dict[str, ModuleType] = {DEFAULT_LOCALE: en, "zh-CN": zh_CN}
 def resolve_locale(locale: str | None = None) -> str:
     """把请求的 locale 归一为已注册的名字；未知或未指定时用默认。
 
-    D12 未裁决，所以 `None` 不触发任何探测——它就是「用默认」。
+    D12 裁决了来源但未接线，所以 `None` 不触发任何探测——它就是「用默认」。
     """
     if locale is not None and locale in _LOCALES:
         return locale

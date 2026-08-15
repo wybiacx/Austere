@@ -88,7 +88,7 @@ def test_wizard_renders_rule_progress_title_and_neutral_styles():
     styles = {style for style, _text in fragments}
     # Progress dots + count on the left, the Submit affordance on the right, the
     # free-text row, and question switching are all present.
-    # T7 守卫：进度点用 wizard 专用字形对，● 不再出现在 wizard 里（块头单义）。
+    # 进度点用 wizard 专用字形对，● 不再出现在 wizard 里（块头单义）。
     assert GLYPHS["wizard_step_current"] in text and GLYPHS["wizard_step"] in text
     assert "●" not in text
     assert "1/2" in text
@@ -444,7 +444,7 @@ def test_space_toggles_a_multi_select_option():
 
 
 def test_space_does_nothing_on_a_single_select_question():
-    # I1 的共享 Space 约定：只在多选表切换勾选。空格是滚屏的肌肉记忆键，在单选
+    # 共享 Space 约定：只在多选表切换勾选。空格是滚屏的肌肉记忆键，在单选
     # 题上等同 Enter 会把一次误触变成一次选定并翻页。
     app = _wizard_app()
     _kb, handlers, ev = _wizard_keys(app)
@@ -472,7 +472,8 @@ def test_space_does_not_open_the_custom_editor():
 # 文本模型自身在 tests/tui/test_inline_editor.py；这里只管「按下去有没有到达
 # 它」。驱动一律走真实的 `KeyProcessor`——编辑态的绑定与 `<any>` 输入层是靠库的
 # 「精确绑定排在 Any 之后、取最后一个匹配」共存的，直接调 handler 证明不了一个
-# 键会被选中，而本阶段恰恰动了 eager。全部 async：`process_keys` 末尾无条件启动
+# 键会被选中，而内联编辑器那批绑定动的正是 eager。全部 async：`process_keys`
+# 末尾无条件启动
 # flush 超时协程，那需要一个运行中的事件循环。
 
 
@@ -481,8 +482,8 @@ def _feed(app, *keys) -> None:
 
     用 `app.key_processor` 而不是自建一个 `KeyProcessor(app.key_bindings)`：运行期
     的 Application 走的是 `_CombinedRegistry`（app 绑定 + 控件绑定 + 库的默认表），
-    而本阶段动的正是 eager 与匹配顺序——拿一份缺了默认表的注册表去验，验的就不是
-    上线时那张。
+    而内联编辑器那批绑定动的正是 eager 与匹配顺序——拿一份缺了默认表的注册表去
+    验，验的就不是上线时那张。
 
     控制键必须写成 `Keys.ControlW` 而不是 `"\\x17"`：把原始字节变成 `Keys` 是
     vt100 解析器的活，这里绕过了它，喂字面量只会撞上 `Keys.Any`。
@@ -565,7 +566,7 @@ async def test_lone_escape_still_discards_after_the_flush_timeout():
 
 @pytest.mark.asyncio
 async def test_bracketed_paste_lands_flattened_and_says_so():
-    # I3 的静默丢弃：旧实现对整段 `isprintable()` 求值，一个换行废掉整次粘贴。
+    # 旧实现的静默丢弃：对整段 `isprintable()` 求值，一个换行废掉整次粘贴。
     async with _editing_app() as app:
         _feed_paste(app, "line one\r\nline two")
         assert f"line one line two{GLYPHS['caret']}" in _editing_row(app)

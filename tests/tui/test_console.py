@@ -76,7 +76,7 @@ def test_recording_console_does_not_double_wrap_explicit_output_margin(recording
 def test_recording_console_prints_brackets_instead_of_reading_them_as_markup(recording_console):
     # D27：console 不解析 rich markup。这里打的每个串都是**数据**——命令写法、
     # 路径、工具参数、模型输出——而 rich 的默认行为是把 `[...]` 当样式标记吃掉。
-    # `/help` 左列曾因此上屏成 `/rollback `（阶段 10 登记的缺陷）。
+    # `/help` 左列曾因此上屏成 `/rollback `。
     recording_console.print("/rollback [id|--last-turn]")
 
     assert recording_console.export_text() == f"{_MARGIN}/rollback [id|--last-turn]\n"

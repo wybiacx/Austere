@@ -11,7 +11,7 @@
 不进本目录的东西同样是裁决：工具显示名（D13，留 `layout/naming.py`）、键位名
 （D22，留 `keys.py`；提示条目以 `{esc}` 这类占位符引用它，由 `messages.hint()`
 注入）、样式 token 与字形值、slash 命令名 / 工具名 / 事件 kind / `austere://` scheme、
-`key=value` 元数据的字段名、计数短语的名词键与时态键（9B 已入 `wordforms.py`）、
+`key=value` 元数据的字段名、计数短语的名词键与时态键（住 `wordforms.py`）、
 时长单位这类数字格式符号、正则 / 子进程实参 / 外部脚本载荷、以及 `raise` 的
 异常消息（面向开发者，不进渲染路径）。
 
@@ -83,8 +83,8 @@ MESSAGES: dict[str, str] = {
     "controls.select.hint.mode": "{shift_tab} mode",
     "controls.select.hint.page": "{left_right} page {current}/{total}",
     # ── controls / 问答 wizard ─────────────────────────────────────────
-    # 阶段 11B（T6/D5）：本批原为中文，现已归位到 `zh_CN/catalog.py`，这里是默认
-    # locale 的英文。`custom_prefix` 不在此列——它拼进工具结果喂模型，按 D24 成了
+    # D5：本批原为中文，现已归位到 `zh_CN/catalog.py`，这里是默认 locale 的
+    # 英文。`custom_prefix` 不在此列——它拼进工具结果喂模型，按 D24 成了
     # `controls/wizard.py` 里的固定英文常量。
     "controls.wizard.confirm_title": "review and submit",
     "controls.wizard.custom_row": "your own answer",

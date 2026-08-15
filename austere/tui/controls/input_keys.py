@@ -1,7 +1,7 @@
 """常驻输入框的全部键位绑定。
 
 `ReplInputController` 只负责状态与布局；「哪个键做什么」是另一件事，单独成文件
-（阶段 9D，S10 的 `input_app.py` 超阈值那一条）。函数体只碰 controller 的字段与
+（`input_app.py` 曾因此超出行数阈值）。函数体只碰 controller 的字段与
 方法——同目录兄弟模块读实现细节是包内约定，结构守卫按目录放行。
 
 App 级绑定压过 prompt_toolkit 的默认绑定（合并后的注册表把它们追加在
@@ -126,7 +126,7 @@ def build_input_key_bindings(controller) -> KeyBindings:
     # ── modal task panel ─────────────────────────────────────────────────
 
     # The panel is one of the three bufferless list controls, so it carries the
-    # shared navigation convention (stage 10, I1): hjkl alias the arrows, 1-9
+    # shared navigation convention (D7): hjkl alias the arrows, 1-9
     # jump straight to a row, and the edges clamp. Exact bindings outrank the
     # `<any>` swallow below (prompt_toolkit sorts matches with fewer Keys.Any
     # last, and the processor takes the last match), so these keep working

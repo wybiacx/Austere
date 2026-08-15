@@ -72,7 +72,7 @@ def test_hash_text_hides_input_and_shows_digest(recording_console):
 
 
 def test_hash_text_digest_is_plain_body_not_accent():
-    # D9/C9 守卫：摘要 hex 是数据，数据即正文走 body，不用 accent 高亮。
+    # D9 守卫：摘要 hex 是数据，数据即正文走 body，不用 accent 高亮。
     result = json.dumps({"algorithm": "sha256", "bytes": 14, "hex": "abc123"})
     result_ctx = ToolRenderContext(name="hash_text", status="ok", result_text=result)
     rendered = get_renderer("hash_text").render_result(result_ctx)

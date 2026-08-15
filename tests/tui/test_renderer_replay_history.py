@@ -264,7 +264,7 @@ def test_memory_replay_success_hides_completed_status_word(recording_console):
 
 
 def test_replayed_summary_heading_is_muted_not_warning(recording_console):
-    # C10 守卫：回放里的 summary 段头与 /messages 的标签同口径——muted，
+    # 回放里的 summary 段头与 /messages 的标签同口径——muted，
     # 不再借 warning 的琥珀。
     history = HistoryStore()
     history.append_summary("早前对话已压缩成摘要。")
