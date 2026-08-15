@@ -339,6 +339,22 @@ async def test_plain_down_navigation_still_leaves_the_confirmation_armed():
     controller._disarm_exit_confirm()
 
 
+def test_chip_focus_hides_the_input_caret():
+    # prompt_toolkit's focus never leaves the buffer (the chips are our own
+    # state layer), so without this the box keeps a blinking caret while
+    # ←→/Enter drive the status row — which reads as "typing still lands here".
+    controller = _nav_controller()
+    caret_hidden = controller._app.layout.current_window.always_hide_cursor
+    assert caret_hidden() is False
+
+    _press(controller, "down")
+    assert caret_hidden() is True
+
+    # Leaving the chips — by Esc or by typing — puts the caret back.
+    _press(controller, "escape")
+    assert caret_hidden() is False
+
+
 def test_down_is_spent_once_a_chip_is_focused():
     # ↓ is the way IN. Re-pressing it must not snap a ←/→ selection back to the
     # first chip, and must not disturb the buffer behind the status row either.

@@ -511,6 +511,13 @@ class ReplInputController:
             wrap_lines=True,
             dont_extend_height=True,
             height=Dimension(min=1),
+            # Chip navigation is our own state layer, not a focusable control:
+            # prompt_toolkit's focus never leaves the buffer, so the caret would
+            # keep blinking in the box while ↑↓←→/Enter belong to the status
+            # row. Hiding it is the only thing that says where the keys go.
+            # Cursor POSITION is still reported, so the completions float keeps
+            # its anchor.
+            always_hide_cursor=Condition(self._chip_focused),
         )
         exec_visible = Condition(lambda: bool(self._exec_region()))
         exec_window = ConditionalContainer(
