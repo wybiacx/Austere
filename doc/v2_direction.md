@@ -73,7 +73,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - memory: 默认开启，存储在 `~/.austere/memory/`，模型经 `austere://memory/` 资源读写；可用 `--no-memory` 关闭
 - skills: 默认开启，三层 registry（built-in / global `~/.austere/skills/` / project `.austere/skills/`）发现 skill，name + description 注入 prompt，`skill` 工具和 `/skill` 命令按需加载完整指令
 
-LLM 参数统一在 `~/.austere/setting.json` 配置（见 `README.md` / `CLAUDE.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium` 并按 run 注入 `session_id`。Anthropic/OpenAI/local 通过标准 adapter alias 配置。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
+LLM 参数统一在 `~/.austere/setting.json` 配置（见 `doc/setting_json/README.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium` 并按 run 注入 `session_id`。Anthropic/OpenAI/local 通过标准 adapter alias 配置。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
 
 常用命令：
 

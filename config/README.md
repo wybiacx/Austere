@@ -172,7 +172,8 @@ git capabilities are already available through the first-party provider.
 
 External MCP servers are configured as-is; any trust or sandbox behavior must
 be implemented by that external server and represented through its own args,
-headers, or auth. See the bash/shell notes in the main README.
+headers, or auth. See the bash/shell notes in `doc/agent_reference.md`
+§ Tools / MCP Details.
 
 MCP tool results are normalized into Austere `ToolResult` text. External MCP
 tools do not get first-party-only integration such as filesystem preview,
