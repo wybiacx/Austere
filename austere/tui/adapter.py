@@ -35,6 +35,7 @@ from austere.app.views import (
     ContextStatusView,
     MessagesView,
     ReplayView,
+    RollbackPreviewView,
     RollbackScope,
     RunRow,
     RunsView,
@@ -81,6 +82,7 @@ from austere.tui.live import (
     exec_region,
     status_row,
 )
+from austere.tui.rollback import request_rollback_scope
 from austere.tui.stream import (
     flush_event_stream_v2,
     on_event_v2,
@@ -354,23 +356,8 @@ class TerminalAdapter:
         except (ValueError, IndexError):
             return None
 
-    async def select_rollback_scope(self) -> RollbackScope | None:
-        get_display().hide()
-        selected = await self._select_prompt(
-            messages.text("adapter.select.rollback.title"),
-            [
-                ("1", _rollback_scope_row("conversation")),
-                ("2", _rollback_scope_row("files")),
-                ("3", messages.text("adapter.select.rollback.cancel")),
-            ],
-            default_index=0,
-            allow_approval_mode_cycle=False,
-        )
-        if selected == "1":
-            return "conversation"
-        if selected == "2":
-            return "all"
-        return None
+    async def select_rollback_scope(self, view: RollbackPreviewView) -> RollbackScope | None:
+        return await request_rollback_scope(self, view)
 
     # ── ApprovalUI ─────────────────────────────────────────────────────────
 
@@ -993,13 +980,6 @@ class TerminalAdapter:
                 return answer
             if answer in shortcuts:
                 return shortcuts[answer]
-
-
-def _rollback_scope_row(name: str) -> str:
-    """回滚范围选单的一行：`<label> · <hint>`（两半各带各的样式，各是一条）。"""
-    label = messages.text(f"adapter.select.rollback.{name}.label")
-    hint = messages.text(f"adapter.select.rollback.{name}.hint")
-    return f"{label}{LABEL_SEP}{hint}"
 
 
 def _run_selection_label(run: RunRow) -> str:

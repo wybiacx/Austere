@@ -17,9 +17,8 @@
 from __future__ import annotations
 
 import inspect
-import sys
 
-from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
+from prompt_toolkit.formatted_text import AnyFormattedText
 from rich.console import Group, RenderableType
 from rich.rule import Rule
 from rich.text import Text
@@ -37,6 +36,7 @@ from austere.tui.blocks import block
 from austere.tui.console import AustereConsole, get_console
 from austere.tui.display import get_display
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name
+from austere.tui.menu_header import capture_menu_header
 from austere.tui.stream import (
     discard_deferred_tool_call,
     flush_deferred_tool_call,
@@ -277,11 +277,6 @@ def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
     return isinstance(command, str) and bool(command.strip())
 
 
-# Rows the select menu needs below the panel (title, choices, hint, blanks)
-# plus a cushion — a header taller than this leaves the viewport and must fall
-# back to a scrollback print so it can be reviewed by scrolling.
-_APPROVAL_MENU_OVERHEAD_ROWS = 12
-
 # Tools whose post-approval ok line suppresses the change detail because "the
 # approval panel already showed it". With a transient panel that trace would
 # vanish, so the reviewed panel is committed to scrollback on accept instead.
@@ -319,17 +314,10 @@ def _approval_panel_header(
 
     Returns None when there is no dynamic region (non-tty) or the panel does
     not fit the viewport together with the menu — callers print it to
-    scrollback then.
+    scrollback then. Both readings live in `capture_menu_header`; only the
+    panel's own print grammar (● marker, top rule) is this module's.
     """
-    if not sys.stdin.isatty():
-        return None
-    console = get_console()
-    with console.capture() as capture:
-        _print_approval_panel(console, panel, bullet_style, top_rule=top_rule)
-    ansi = capture.get()
-    if ansi.count("\n") > console.size.height - _APPROVAL_MENU_OVERHEAD_ROWS:
-        return None
-    return ANSI(ansi.rstrip("\n"))
+    return capture_menu_header(lambda console: _print_approval_panel(console, panel, bullet_style, top_rule=top_rule))
 
 
 def _print_approval_decision(

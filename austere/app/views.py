@@ -19,6 +19,7 @@ from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.persistence import RunCheckpoint, RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.rollback import RollbackPreview
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 
@@ -190,6 +191,27 @@ class CheckpointRow:
 @dataclass(frozen=True)
 class CheckpointsView:
     checkpoints: tuple[CheckpointRow, ...]
+
+
+@dataclass(frozen=True)
+class RollbackChangeRow:
+    path: str
+    action: str
+    conflict: str = ""
+
+
+@dataclass(frozen=True)
+class RollbackPreviewView:
+    """What a rollback would discard, shown while its scope is being chosen.
+
+    Transient decision context rather than a transcript record: a successful
+    rollback reprints the whole transcript right after, so the frontend shows
+    this next to the scope menu and drops it with the menu.
+    """
+
+    target_label: str
+    changes: tuple[RollbackChangeRow, ...] = ()
+    unknown_side_effects: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -509,6 +531,17 @@ def build_checkpoint_row(checkpoint: RunCheckpointRecord) -> CheckpointRow:
         created_at=checkpoint.created_at,
         summary=summary,
         label=label,
+    )
+
+
+def build_rollback_preview_view(preview: RollbackPreview) -> RollbackPreviewView:
+    return RollbackPreviewView(
+        target_label=build_checkpoint_row(preview.checkpoint).label,
+        changes=tuple(
+            RollbackChangeRow(path=change.path, action=change.action, conflict=change.conflict)
+            for change in preview.changes
+        ),
+        unknown_side_effects=preview.unknown_side_effects,
     )
 
 

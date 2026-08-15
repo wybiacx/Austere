@@ -9,7 +9,7 @@ from austere.app.attachments import (
     ingest_user_attachments,
 )
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.views import CheckpointsView, RollbackScope
+from austere.app.views import CheckpointsView, RollbackPreviewView, RollbackScope
 from austere.core.persistence import FileMutationOperation, WorkspaceMutation
 from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
@@ -26,6 +26,7 @@ class RollbackSelectingReplUI(RecordingReplUI):
         self.selected_checkpoint_id = selected_checkpoint_id
         self.scope = scope
         self.checkpoint_view: CheckpointsView | None = None
+        self.preview_view: RollbackPreviewView | None = None
         self.scope_requests = 0
 
     async def select_checkpoint(self, view: CheckpointsView) -> str | None:
@@ -34,8 +35,9 @@ class RollbackSelectingReplUI(RecordingReplUI):
             return self.selected_checkpoint_id
         return view.checkpoints[0].checkpoint_id if view.checkpoints else None
 
-    async def select_rollback_scope(self) -> RollbackScope | None:
+    async def select_rollback_scope(self, view: RollbackPreviewView) -> RollbackScope | None:
         self.scope_requests += 1
+        self.preview_view = view
         return self.scope
 
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
@@ -112,7 +114,8 @@ async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
     assert _message_texts(runtime.history) == ["before"]
-    assert any("rollback applied" in message for message in frontend.info_messages)
+    # 成功不留回执：紧接着重打的 transcript 才是结果本身。
+    assert frontend.info_messages == []
 
 
 @pytest.mark.asyncio
@@ -136,7 +139,7 @@ async def test_rollback_success_reprints_run_replay(tmp_path):
     frontend = ReplayRecordingRollbackUI(scope="conversation")
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
-    assert any("rollback applied" in message for message in frontend.info_messages)
+    assert frontend.info_messages == []
     assert len(frontend.replay_views) == 1
     # 重放视图是回滚后的状态：不含已回滚的轮次。
     entry_texts = [getattr(entry, "text", "") for entry in frontend.replay_views[0].entries]
@@ -254,7 +257,7 @@ async def test_rollback_succeeds_when_ui_cannot_prefill(tmp_path):
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
-    assert any("rollback applied" in message for message in frontend.info_messages)
+    assert frontend.info_messages == []
     assert _message_texts(runtime.history) == []
 
 
@@ -305,7 +308,7 @@ async def test_rollback_hides_current_rollback_baseline_from_default_selection(t
     explicit_frontend = RollbackSelectingReplUI(scope="conversation")
     await _handle_command(f"/rollback {second.checkpoint_id}", runtime, explicit_frontend)
     assert explicit_frontend.checkpoint_view is None
-    assert any("rollback applied" in message for message in explicit_frontend.info_messages)
+    assert explicit_frontend.info_messages == []
 
 
 @pytest.mark.asyncio
@@ -346,6 +349,52 @@ async def test_rollback_cancel_scope_selection(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_rollback_scope_menu_gets_the_preview(tmp_path):
+    # 预览是选范围时的判断依据，作为视图交给前端；它不再自己打进 scrollback。
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start", summary="write the file")
+    assert checkpoint is not None
+    _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
+    frontend = RollbackSelectingReplUI(scope=None)
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    view = frontend.preview_view
+    assert view is not None
+    assert "write the file" in view.target_label
+    assert [(change.action, change.path.endswith("created.txt")) for change in view.changes] == [("delete", True)]
+    assert not any("file changes" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+async def test_rollback_canceled_notice_is_separated_from_history(tmp_path):
+    # 选单擦除后 scrollback 的结尾还是上一条历史消息，而单行通知只补尾部空行
+    # ——取消提示必须自己先结清前导空行，否则会贴在历史消息下面。
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+
+    class OrderRecordingRollbackUI(RollbackSelectingReplUI):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.output: list[str] = []
+
+        def print_info(self, message: str) -> None:
+            super().print_info(message)
+            self.output.append(message)
+
+        def print_blank(self) -> None:
+            self.output.append("")
+
+    frontend = OrderRecordingRollbackUI(scope=None)
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert frontend.output[:2] == ["", "rollback canceled."]
+
+
+@pytest.mark.asyncio
 async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
@@ -361,7 +410,7 @@ async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
     assert target.read_text(encoding="utf-8") == "new"
     assert _message_texts(runtime.history) == ["before"]
     assert runtime.run_store.list_workspace_mutations(runtime.run.id, after_sequence=checkpoint.sequence) == []
-    assert any("workspace files unchanged" in message for message in frontend.info_messages)
+    assert frontend.info_messages == []
 
 
 @pytest.mark.asyncio
@@ -379,7 +428,8 @@ async def test_rollback_all_restores_workspace_files(tmp_path):
 
     assert not target.exists()
     assert _message_texts(runtime.history) == ["before"]
-    assert any("file operation(s) restored" in message for message in frontend.info_messages)
+    # 文件那一半重打 transcript 看不出来（两种范围打出来的一模一样），所以留一行。
+    assert frontend.info_messages == ["rollback applied: 1 file operation restored."]
 
 
 @pytest.mark.asyncio
@@ -398,6 +448,9 @@ async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_p
 
     assert target.read_text(encoding="utf-8") == "user changed it"
     assert any("rollback blocked by conflicts" in message for message in frontend.info_messages)
+    # 挡路的文件必须点名：预览随菜单擦掉了，这条消息是事后唯一的线索，
+    # 也是 --force 会覆盖掉什么的说明。
+    assert any(str(target) in message for message in frontend.info_messages)
     assert _message_texts(runtime.history) == ["before", "after"]
 
     frontend = RollbackSelectingReplUI(scope="conversation")

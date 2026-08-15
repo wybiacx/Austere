@@ -500,9 +500,12 @@ class AgentSession:
         except FileNotFoundError:
             return SessionCommandResult("not_found", f"checkpoint not found: {checkpoint_id}", self.runtime.run)
         if restore_workspace and preview.conflicts and not force:
+            # 逐个点名：--force 覆盖的就是这些文件，而选范围时看到的那份预览是
+            # 瞬态的，这条消息是用户事后唯一能查到「谁挡住了」的地方。
+            conflicts = "\n".join(f"- {change.path}: {change.conflict}" for change in preview.conflicts)
             return SessionCommandResult(
                 "blocked",
-                "rollback blocked by conflicts. Re-run with --force only if overwriting is intended.",
+                f"rollback blocked by conflicts:\n{conflicts}\nRe-run with --force only if overwriting is intended.",
                 self.runtime.run,
             )
         result = self.runtime.rollback(checkpoint_id, restore_workspace=restore_workspace, force=force)
@@ -510,14 +513,20 @@ class AgentSession:
             details = "\n".join(result.errors)
             message = "rollback failed." if not details else f"rollback failed.\n{details}"
             return SessionCommandResult("error", message, self.runtime.run)
-        if restore_workspace:
-            message = f"rollback applied: {len(result.restored_paths)} file operation(s) restored."
-        else:
-            message = "rollback applied: conversation restored; workspace files unchanged."
+        # 对话那一半不发回执：调用方紧接着重打的整份 transcript 就是它的证据。
+        # 文件那一半没有这样的证据——两种范围回滚后的 transcript 逐字相同——
+        # 所以真的还原了文件时留一行，它是「回滚只精确还原 first-party 写入」
+        # 事后唯一可核查的落点。另加 status 说不出的那一句：随旧 run 一起丢掉
+        # 的 kill 通知。
+        lines = []
+        restored = len(result.restored_paths)
+        if restore_workspace and restored:
+            noun = "file operation" if restored == 1 else "file operations"
+            lines.append(f"rollback applied: {restored} {noun} restored.")
         note = self._dropped_kill_notice_note(dropped)
         if note:
-            message = f"{message}\n{note}"
-        return SessionCommandResult("ok", message, self.runtime.run)
+            lines.append(note)
+        return SessionCommandResult("ok", "\n".join(lines), self.runtime.run)
 
     # Queries
 

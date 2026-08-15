@@ -32,15 +32,19 @@ austere/tui/
 ├── controls/             ⑤ prompt_toolkit 控件（9 个模块）
 ├── clipboard.py          ⑤ 剪贴板读取
 │         ↓
+├── menu_header.py        ⑤ 选单瞬态 header 的捕获与「装不装得下」的唯一判定
+│         ↓
 ├── approval.py           ⑥ 审批面板、选单分支与决策记录
+├── rollback.py           ⑥ /rollback 范围选单：预览作为瞬态 header
 └── adapter.py            ⑥ TerminalAdapter：协议实现与 turn 生命周期编排
 ```
 
 ### `console.py` 与 `display.py` 是跨层服务，不在编号里
 
 两者是**单例服务**而不是某一层的成员：`get_console()` 是唯一的 Rich Console，
-`get_display()` 是流式状态协调器。`screens/`、`stream/`、`live/`、`approval.py`、
-`adapter.py` 都直接消费它们——按编号排会把箭头画反，所以它们不参与编号。
+`get_display()` 是流式状态协调器。`screens/`、`stream/`、`live/`、`menu_header.py`、
+`approval.py`、`rollback.py`、`adapter.py` 都直接消费它们——按编号排会把箭头画反，
+所以它们不参与编号。
 
 真正的边界是另一条，而且更强：
 
@@ -64,7 +68,7 @@ agent）应该只读那一个文件，而不是把整个 renderer 注册表连�
 `test_the_line_budget_exemptions_are_still_needed` 反向守住豁免本身，缩到阈值
 以下后那条豁免必须删掉。
 
-当前唯一豁免：`adapter.py`（1014 行）。它是协议门面——`RunEventSink` /
+当前唯一豁免：`adapter.py`（993 行）。它是协议门面——`RunEventSink` /
 `PromptIO` / `ApprovalUI` 三套协议实现加 turn 生命周期编排；渲染职责已下沉到
 `live/` 与 `controls/`，审批分支下沉到 `approval.py`。再长只能拆类。
 
@@ -209,6 +213,10 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
   `end_screen` 是屏的唯一进出口。
 - **margin 是 `print` 的一等参数**：`margin=False` 顶格，`marker=` 在首行
   左 gutter 放块头字形。没有逃逸上下文管理器。
+- **选单 header 装不下就退回 scrollback**：`menu_header.capture_menu_header` 是
+  「有没有动态区、连同菜单还装不装得下」的唯一判定点（审批面板与回滚预览共用），
+  返回 None 时调用方必须改为打印——prompt_toolkit 的非全屏渲染按
+  `min(preferred_height, size.rows)` 截屏，被砍掉的是 header 下面的选项。
 
 ## 验收：改 TUI 之后跑什么
 

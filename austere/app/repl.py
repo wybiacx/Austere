@@ -18,12 +18,13 @@ from austere.app.views import (
     MessagesView,
     ReplayView,
     RollbackDraft,
+    RollbackPreviewView,
     RollbackScope,
     RunsView,
     StatsView,
     SummaryView,
     ToolsView,
-    build_checkpoint_row,
+    build_rollback_preview_view,
 )
 from austere.core.llm.retry import LLMRetryExhaustedError
 
@@ -42,7 +43,7 @@ class ReplUI(Protocol):
     async def wait_for_stop_signal(self) -> StopSignal: ...
     async def select_run(self, view: RunsView) -> str | None: ...
     async def select_checkpoint(self, view: CheckpointsView) -> str | None: ...
-    async def select_rollback_scope(self) -> RollbackScope | None: ...
+    async def select_rollback_scope(self, view: RollbackPreviewView) -> RollbackScope | None: ...
     def print_banner(self, provider: str, model: str, *, mcp: bool = False, reasoning: str = "default") -> None: ...
     def print_help(self) -> None: ...
     def print_messages(self, view: MessagesView) -> None: ...
@@ -435,8 +436,7 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
             return
         checkpoint_id = await repl_ui.select_checkpoint(checkpoints)
         if checkpoint_id is None:
-            repl_ui.print_info("rollback canceled.")
-            repl_ui.print_blank()
+            _print_rollback_canceled(repl_ui)
             return
 
     try:
@@ -444,16 +444,22 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
     except FileNotFoundError:
         repl_ui.print_error(f"checkpoint not found: {checkpoint_id}")
         return
-    _print_rollback_preview(preview, repl_ui)
-    scope = await repl_ui.select_rollback_scope()
+    # 预览是选范围时的瞬态上下文，交给前端与选单一起显示、一起收走：回滚成功
+    # 后紧接着重打的 transcript 才是留在 scrollback 里的那份记录。
+    scope = await repl_ui.select_rollback_scope(build_rollback_preview_view(preview))
     if scope is None:
-        repl_ui.print_info("rollback canceled.")
-        repl_ui.print_blank()
+        _print_rollback_canceled(repl_ui)
         return
     # 回滚会丢弃这条用户输入所在的轮次，原文只在回滚前的 history 里，
     # 必须在 rollback 之前取。
     draft = session.rollback_draft(preview.checkpoint)
     result = session.rollback(checkpoint_id, restore_workspace=scope == "all", force=force)
+    # 选单擦除后 scrollback 的结尾还是回滚前的最后一条消息；先把前导空行结清，
+    # 后面无论打的是失败原因、遗留提示还是重放，都不会贴上去。
+    repl_ui.print_blank()
+    # 纯对话回滚成功时 message 为空（`_print_command_result` 自然不打）——只有
+    # 失败原因、还原了几个文件、丢失的 kill 通知这类重打 transcript 说不出的事
+    # 才会留在 scrollback 里。
     _print_command_result(result, repl_ui)
     if result.status == "ok":
         # 回滚后 scrollback 里仍留着已回滚的轮次；像 resume 一样重打一份
@@ -461,6 +467,14 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
         repl_ui.print_run_replay(session.replay_view())
         _prefill_rollback_draft(draft, repl_ui)
         repl_ui.print_blank()
+
+
+def _print_rollback_canceled(repl_ui: ReplUI) -> None:
+    # 选单是瞬态的，擦除后 scrollback 的结尾仍是上一条消息，而单行通知只补尾部
+    # 空行、不结前导空行——先补一个，取消提示才不会贴在历史消息下面。
+    repl_ui.print_blank()
+    repl_ui.print_info("rollback canceled.")
+    repl_ui.print_blank()
 
 
 def _prefill_rollback_draft(draft: RollbackDraft, repl_ui: ReplUI) -> None:
@@ -503,21 +517,6 @@ def _print_checkpoints(session: AgentSession, repl_ui: ReplUI) -> None:
     repl_ui.print_info("conversation checkpoints:")
     for checkpoint in checkpoints.checkpoints:
         repl_ui.print_info(f"- {checkpoint.label}")
-    repl_ui.print_blank()
-
-
-def _print_rollback_preview(preview, repl_ui: ReplUI) -> None:
-    repl_ui.print_info(f"rollback target: {build_checkpoint_row(preview.checkpoint).label}")
-    if not preview.changes:
-        repl_ui.print_info("file changes: none")
-    else:
-        repl_ui.print_info("file changes:")
-        for change in preview.changes:
-            suffix = f" · conflict: {change.conflict}" if change.conflict else ""
-            repl_ui.print_info(f"- {change.action}: {change.path}{suffix}")
-    if preview.unknown_side_effects:
-        tools = ", ".join(preview.unknown_side_effects)
-        repl_ui.print_info(f"warning: unknown external side effects after checkpoint: {tools}")
     repl_ui.print_blank()
 
 

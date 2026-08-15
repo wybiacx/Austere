@@ -41,7 +41,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # files of those packages are COLLECTED, not enumerated — renderers/ is a
 # directory that grows a file per domain, and a hand-written list would
 # silently skip every new one. Facade `__init__.py`s only re-export
-# (invariant 14) and are excluded; adapter/approval stay top-level modules.
+# (invariant 14) and are excluded; adapter/approval/rollback stay top-level
+# modules.
 _TUI_CONSUMER_PACKAGES = (
     "austere/tui/screens",
     "austere/tui/blocks",
@@ -53,7 +54,7 @@ _TUI_CONSUMER_PACKAGES = (
 
 
 def _tui_consumer_modules() -> tuple[str, ...]:
-    modules = ["austere/tui/adapter.py", "austere/tui/approval.py"]
+    modules = ["austere/tui/adapter.py", "austere/tui/approval.py", "austere/tui/rollback.py"]
     for package in _TUI_CONSUMER_PACKAGES:
         found = sorted((REPO_ROOT / package).rglob("*.py"))
         implementation = [path for path in found if path.name != "__init__.py"]

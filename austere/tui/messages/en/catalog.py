@@ -29,6 +29,12 @@ MESSAGES: dict[str, str] = {
     "adapter.select.rollback.conversation.label": "conversation only",
     "adapter.select.rollback.files.hint": "restore tracked file changes",
     "adapter.select.rollback.files.label": "conversation + files",
+    # 回滚预览的字段名：与选单同住动态区，选完随菜单一起擦除。
+    "adapter.select.rollback.preview.changes": "file changes",
+    "adapter.select.rollback.preview.conflict": "conflict",
+    "adapter.select.rollback.preview.no_changes": "none",
+    "adapter.select.rollback.preview.side_effects": "unknown external side effects after this checkpoint: {tools}",
+    "adapter.select.rollback.preview.target": "rollback target",
     "adapter.select.rollback.title": "select rollback scope",
     "adapter.select.run.title": "select run to load/resume",
     # ── approval：审批面板的选单与安全审查行 ───────────────────────────
