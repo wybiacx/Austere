@@ -500,6 +500,9 @@ def _key_surfaces() -> dict[str, set[tuple]]:
     """
     from types import SimpleNamespace
 
+    from prompt_toolkit.input import DummyInput
+    from prompt_toolkit.output import DummyOutput
+
     from austere.tui.controls.input_keys import build_input_key_bindings
     from austere.tui.controls.select import build_select_app
     from austere.tui.controls.wizard import build_question_wizard_app
@@ -514,9 +517,13 @@ def _key_surfaces() -> dict[str, set[tuple]]:
         "t",
         [(str(index), f"choice {index}") for index in range(9)],
         on_cycle_approval_mode=lambda: False,
+        input=DummyInput(),
+        output=DummyOutput(),
     )
     wizard = build_question_wizard_app(
         [{"title": "q", "why": "", "multiple": True, "options": [("a", "A")]}],
+        input=DummyInput(),
+        output=DummyOutput(),
     )
     return {
         "input": {binding.keys for binding in build_input_key_bindings(controller).bindings},
