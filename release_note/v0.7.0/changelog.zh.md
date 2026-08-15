@@ -85,12 +85,15 @@
 - `ask_user_question` 向导的自定义答案行获得输入框的完整编辑键（Home/End、按词移动与删除、`Ctrl+K` / `Ctrl+U`），多行粘贴折叠为一行并给出明确提示，不再在第一个换行处被截断。
 - 统一工具块的 glyph 与 gutter 语法（命令 → `⎿` 输出，参数与 diff 挂 `│`），turn 结束标记按结局分色，失败块正文恢复可读正文色（红色只留给头行与左轨），explore/子 agent 块并入合并块语法，并把带项目符号的单行工具块与紧凑行分开。
 - 修复 turn 边界破坏 scrollback 与会话状态的问题，给 `write_file` 结果预览加上限但不隐藏写入侧，并修掉一批配色、间距与换行选项布局缺陷。
+- `/rollback` 不再往 scrollback 里留输出：预览移入范围选择菜单的瞬态 header，只回滚会话时成功后不打回执（重放的对话本身就是回执），真正恢复了文件才留一行；冲突行不再被截断，被拦下时会点名 `--force` 将覆盖哪些文件。
 - 新增渲染快照基线设施（`uv run python -m tests.helpers.tui_snapshot`）与覆盖守恒测试，以及守护既定设计不变量的结构性 meta 测试。
 
 ## 文档、构建与测试
 
-- 把始终注入的 agent 文档合并进 `AGENTS.md`，新增 `doc/tui_contract.md`、`doc/test_suite_layout.md`、`doc/gitlab_ci.md`、`doc/compact_strategy.md`、`doc/subagent_design.md`；重写 `doc/prompt_governance.md`，并让参考、架构与前端文档重新与代码对齐。
-- 新增 GitLab CI 流水线为 wheel 打包把关，以及 `scripts/check_version_tag.py` 校验发布 tag 与打包版本一致。
+- 把始终注入的 agent 文档合并进 `AGENTS.md`，新增 `doc/tui_contract.md`、`doc/test_suite_layout.md`、`doc/gitlab_ci.md`；重写 `doc/prompt_governance.md`，并让参考、架构与前端文档重新与代码对齐。
+- 新增 `doc/notes/` 作为**非权威**归档（`proposed/` / `implemented/` / `archived/`）存放设计笔记与已落地的方案——压缩策略与 subagent 设计笔记现在在这里；同时下线四份符号已不存在的一次性 plan 文档，并删除已漂移的 `doc/v2_current_structure.md`。
+- 把 `README.md` 精简为用户入口并按语言拆分（英文 `README.md` + 新增 `README_ZH.md`）；被移除的内容各有归宿：本次发布的用户指南、`doc/agent_reference.md`、`doc/v2_architecture.md`、`doc/setting_json/README.md`。
+- 新增 GitLab CI 流水线（`verify` → `build` → `release`）为 wheel 打包把关，以及 `scripts/check_version_tag.py` 校验发布 tag 与打包版本一致。`build:wheel` 只在 tag 上自动触发，MR 上是手动 job，因此改动打包相关文件（`setup.py`、package-data、内置 skill 数据）的 MR 需要手动点一次。
 - 把 `tests/` 重排为镜像源码边界（`tests/core/<module>/`、`tests/app/`、`tests/api/`、`tests/tui/`、`tests/integration/`），按行为拆分过大的测试模块，并搬迁共享 LLM helper 与 playground 脚本。
 - 按项目行宽 120 重新格式化代码，并把 `AgentRuntimeV2` / `app/runtime.py` 拆分为职责模块。
 
