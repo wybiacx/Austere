@@ -431,7 +431,6 @@ class TerminalAdapter:
             self.session.set_approval_mode(ApprovalMode.AUTO_EDITS)
         elif self.policy is not None:
             self.policy.approval_mode = ApprovalMode.AUTO_EDITS
-        self.print_info(messages.text("adapter.approval_mode", mode=self.approval_mode_label()))
 
     # ── Screens ────────────────────────────────────────────────────────────
 

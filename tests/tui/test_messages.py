@@ -66,12 +66,12 @@ def test_half_translated_locale_without_wordforms_does_not_raise(half_translated
 
 
 def test_named_placeholders_are_filled():
-    assert messages.text("adapter.approval_mode", mode="auto edits") == "approval mode: auto edits"
+    assert messages.text("adapter.kill_failed", error="no such task") == "kill failed: no such task"
 
 
 def test_missing_parameter_stays_visible_instead_of_raising():
     # 漏传一个参数是排版缺陷，不该炸掉整块渲染：屏幕上留一个可见的 `{mode}`。
-    assert messages.text("adapter.approval_mode") == "approval mode: {mode}"
+    assert messages.text("adapter.kill_failed") == "kill failed: {error}"
 
 
 def test_missing_parameter_with_a_format_spec_also_stays_visible():

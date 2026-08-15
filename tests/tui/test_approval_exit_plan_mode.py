@@ -54,6 +54,9 @@ async def test_exit_plan_mode_approve_auto_edits_switches_approval_mode(recordin
     assert result.continue_batch is True
     assert result.continue_graph is True
     assert frontend.policy.approval_mode is ApprovalMode.AUTO_EDITS
+    # The status row already carries the new mode: switching it leaves no
+    # notice line in the transcript, only the blank before the plan record.
+    assert "approval mode" not in recording_console.export_text()
 
 
 @pytest.mark.asyncio

@@ -130,7 +130,11 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             ui, invocation, header=header, menu_title=menu_title
         )
         if choice == "approve_auto_edits":
+            # The new mode is already on the status row, so the switch says
+            # nothing in the transcript — only the blank the record below
+            # would otherwise be missing.
             ui._switch_approval_mode_to_auto_edits()
+            ui.print_blank()
             choice = "approve"
     else:
         choice = await ui._select_prompt(

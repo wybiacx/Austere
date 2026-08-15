@@ -22,7 +22,6 @@ from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
     # ── adapter：选单标题与单行通知 ────────────────────────────────────
-    "adapter.approval_mode": "approval mode: {mode}",
     "adapter.kill_failed": "kill failed: {error}",
     "adapter.select.checkpoint.title": "select rollback point",
     "adapter.select.rollback.cancel": "cancel",
