@@ -8,7 +8,9 @@
 
 真正的动机是**打包回归本地测不出来**：测试跑的是源码树，而发布物是 Cython 平台 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
 
-`scripts/check_platform_wheel.py` 是唯一能抓住这类回归的门禁：wheel 不是 `py3-none-any`、编译扩展确实存在、编译源码没有泄露、内置 skill 数据文件没丢、METADATA 恰好一份且不超过 6000 字节、METADATA 没有混入内部术语和 key 名。这条流水线的核心作用，就是让这个门禁在每个 MR 上自动执行，而不是依赖发版前记得手动跑一次 `build_wheel.py`。
+`scripts/check_platform_wheel.py` 是唯一能抓住这类回归的门禁：wheel 不是 `py3-none-any`、编译扩展确实存在、编译源码没有泄露、内置 skill 数据文件没丢、METADATA 恰好一份且不超过 6000 字节、METADATA 没有混入内部术语和 key 名。这条流水线的作用，就是让这个门禁进入自动化，而不是依赖发版前记得手动跑一次 `build_wheel.py`。
+
+编译一次要 3–8 分钟，所以 `build:wheel` **只在 tag 上自动跑**，MR 上是一个手动按钮。代价是明确的：打包回归默认要到发 tag 时才暴露，而那时 tag 已经推出去了，`verify:version` 又强制 tag 与 `pyproject.toml` 版本一致，没有原地重试的余地 —— 只能删 tag 重推或 bump 版本重打。因此**改动打包相关文件的 MR（`setup.py`、`pyproject.toml` 的 `[tool.setuptools.package-data]`、新增内置 skill 数据文件）必须手动点一次 `build:wheel`**。这条约束靠人守，CI 不强制。
 
 ## 覆盖范围
 
@@ -23,13 +25,13 @@ CI 只产出 **Linux x86_64** wheel。macOS 与 Windows wheel 仍由本地 `uv r
 | verify | `verify:static` | 全部 | `ruff check` + `ruff format --check` + `uv lock --check` |
 | verify | `verify:test` | 全部 | 全量 `pytest` |
 | verify | `verify:version` | 仅 tag | tag 与 `[project].version` 一致性 |
-| build | `build:wheel` | 全部 | Cython wheel + 产物门禁 + 安装冒烟 |
+| build | `build:wheel` | tag 自动；MR 手动 | Cython wheel + 产物门禁 + 安装冒烟 |
 | release | `release:upload` | 仅 tag | wheel 上传 generic package registry |
 | release | `release:create` | 仅 tag | 建 GitLab Release 并挂下载链接 |
 
-verify 阶段是秒级的，build 阶段要编译约 200 个模块（`austere/` 下 237 个 `.py` 扣掉保持纯 Python 的 `__init__.py` 等），预计 3–8 分钟。两者分属不同 stage，所以 lint/测试的快速反馈不会被编译拖慢。
+verify 阶段是秒级的，build 阶段要编译约 200 个模块（`austere/` 下 237 个 `.py` 扣掉保持纯 Python 的 `__init__.py` 等），预计 3–8 分钟。所以 MR 与默认分支的 pipeline 默认只有 verify，秒级反馈；build 只有 tag 才自动跑。
 
-MR 和 tag 走**完全相同**的构建路径，因此不会出现"MR 绿了但发版挂了"。
+MR 上手动触发的 `build:wheel` 与 tag 上自动跑的是**同一个 job、完全相同的构建路径**，所以手动验证过的 MR 不会出现"MR 绿了但发版挂了"。未点的手动 job 带 `allow_failure: true`，不会把 MR pipeline 卡在 blocked 状态。
 
 ## 首次接入：装 Runner
 
@@ -61,7 +63,7 @@ docker pull quay.io/pypa/manylinux_2_28_x86_64
 
 ## 日常使用
 
-**开 MR**：无需任何操作，verify 与 build 自动跑。build 产出的 wheel 作为 artifact 保留一周，可直接下载安装验证。
+**开 MR**：无需任何操作，verify 自动跑。改了打包相关文件时，在 pipeline 页面手动点一次 `build:wheel`；它产出的 wheel 作为 artifact 保留一周，可直接下载安装验证。
 
 **发版**：
 

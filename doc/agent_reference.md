@@ -331,7 +331,11 @@ artifact gate. `.gitlab-ci.yml` is the live pipeline: `verify` (ruff + full
 pytest + `uv lock --check`), `build` (Cython wheel inside the
 `manylinux_2_28_x86_64` image, `auditwheel repair`, artifact gate, then a
 clean-venv install smoke test), and a tag-only `release` stage that uploads the
-wheel as a generic package and attaches it to a GitLab Release. CI covers
+wheel as a generic package and attaches it to a GitLab Release. `build:wheel`
+runs automatically **only on tags**; on merge requests it is a manual job
+(`allow_failure: true`), so a merge request that touches packaging inputs
+(`setup.py`, package-data, bundled skill files) must trigger it by hand or the
+artifact gate will not see the change until release time. CI covers
 **Linux x86_64 only** — macOS and Windows wheels still come from a local
 `scripts/build_wheel.py` run.
 

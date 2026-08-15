@@ -3,12 +3,14 @@
 # verify -> build -> release
 #
 #   verify   ruff + 全量 pytest + uv.lock 一致性（秒级，快速反馈）
-#   build    Cython 平台 wheel + 产物校验 + 干净环境安装冒烟
+#   build    仅 tag 自动触发（MR 上是手动 job）：Cython 平台 wheel + 产物校验 + 干净环境安装冒烟
 #   release  仅 tag 触发：wheel 上传到 generic package registry 并挂到 GitLab Release
 #
 # 为什么 build 阶段必须存在：测试跑的是源码树，而发布物是编译 wheel。setup.py 的
 # COMPILED_PATTERNS、__init__.py 保留规则、package-data 里的内置 skill Markdown 任何一条
 # 坏掉，测试都会全绿而 wheel 已损坏。scripts/check_platform_wheel.py 是唯一能抓到这类回归的门禁。
+# 它不再每个 MR 自动跑，所以改打包相关文件（setup.py / pyproject.toml 的 package-data /
+# 新增内置 skill 数据）的 MR，请手动点一次 build:wheel，否则回归要到发 tag 时才暴露。
 #
 # 覆盖范围：只出 Linux x86_64 wheel。macOS / Windows wheel 仍由本地 scripts/build_wheel.py 产出。
 
@@ -82,6 +84,13 @@ build:wheel:
   stage: build
   image: $MANYLINUX_IMAGE
   interruptible: true
+  # tag 上自动跑（release 阶段 needs 它）；MR 上退化成手动按钮，默认分支不跑。
+  # allow_failure 让未点的 manual job 不把 MR pipeline 挂在 blocked 状态。
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
   variables:
     AUSTERE_BUILD_CYTHON: "1"
     # 必须锁死容器自带的 cp312：否则 uv 会下载自己托管的可移植 Python，
