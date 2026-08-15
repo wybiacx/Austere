@@ -132,7 +132,9 @@ async def test_run_with_stop_propagates_stop_listener_failure(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_repl_message_stop_prints_feedback(tmp_path):
+async def test_repl_message_stop_prints_no_extra_line(tmp_path):
+    # 停止的用户反馈由 TUI 的 turn done 标记（"✕ stopped"）承担，app 层不再
+    # 额外打一行——只剩退出提示。
     runtime = _runtime(tmp_path)
     llm = BlockingReactLLM()
     runtime.model_router = SingleModelRouter(llm)
@@ -142,11 +144,12 @@ async def test_repl_message_stop_prints_feedback(tmp_path):
 
     await repl_module.repl_v2(session, frontend)
 
-    assert "stopped current turn." in frontend.info_messages
+    assert not any("stopped" in message for message in frontend.info_messages)
+    assert runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] == "test stop signal"
 
 
 @pytest.mark.asyncio
-async def test_plan_command_stop_prints_feedback(tmp_path):
+async def test_plan_command_stop_prints_no_extra_line(tmp_path):
     runtime = _runtime(tmp_path)
     llm = BlockingReactLLM()
     runtime.model_router = SingleModelRouter(llm)
@@ -155,7 +158,8 @@ async def test_plan_command_stop_prints_feedback(tmp_path):
 
     await _handle_command("@planner make a plan", runtime, frontend)
 
-    assert "stopped current turn." in frontend.info_messages
+    assert frontend.info_messages == []
+    assert runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] == "test stop signal"
 
 
 @pytest.mark.asyncio
@@ -184,6 +188,6 @@ async def test_skill_command_can_be_stopped(tmp_path):
 
     await _handle_command("/skill demo do it", runtime, frontend)
 
-    assert "stopped current turn." in frontend.info_messages
+    assert frontend.info_messages == []
     assert InterruptStateKey.USER_STOP_REQUESTED.value not in runtime.run.state.data
     assert _message_texts(runtime.history)

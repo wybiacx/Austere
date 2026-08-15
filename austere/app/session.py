@@ -656,7 +656,9 @@ class AgentSession:
             run = await task
             if self._stop_requested:
                 self._finish_turn("stopped", started, graph_name=graph_name, checkpoint=False)
-                return SessionCommandResult("stopped", "stopped current turn.", run)
+                # 无 message：停止的用户反馈是 turn done 标记（"✕ stopped · …"），
+                # 再打一行只会重复。与正常结束的 "ok" 一样保持静默。
+                return SessionCommandResult("stopped", run=run)
             self._finish_turn(self._classify_outcome(run, steps_before), started, graph_name=graph_name)
             return SessionCommandResult("ok", run=run)
         except asyncio.CancelledError:
@@ -665,7 +667,7 @@ class AgentSession:
                     await task
                 # checkpoint=False：finally 里的 _checkpoint_after_stop 会持久化。
                 self._finish_turn("stopped", started, graph_name=graph_name, checkpoint=False)
-                return SessionCommandResult("stopped", "stopped current turn.", self.runtime.run)
+                return SessionCommandResult("stopped", run=self.runtime.run)
             raise
         except Exception:
             self._finish_turn("error", started, graph_name=graph_name)

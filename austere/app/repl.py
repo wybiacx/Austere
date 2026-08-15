@@ -666,7 +666,7 @@ async def _run_with_stop(
             try:
                 return await command_task
             except asyncio.CancelledError:
-                return SessionCommandResult("stopped", "stopped current turn.", session.current_run)
+                return SessionCommandResult("stopped", run=session.current_run)
         if command_task in done:
             return await command_task
         return None

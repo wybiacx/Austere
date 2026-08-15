@@ -151,7 +151,6 @@ async def test_compact_command_stop_does_not_print_compacted(tmp_path, monkeypat
 
     await _handle_command("/compact", runtime, frontend)
 
-    assert "stopped current turn." in frontend.info_messages
     assert "conversation compacted." not in frontend.info_messages
     assert list(runtime.history.items(kind=HistoryItemKind.SUMMARY)) == []
 
