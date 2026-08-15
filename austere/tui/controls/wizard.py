@@ -42,6 +42,12 @@ _CUSTOM_PREFIX = "custom: "
 #: 宽度从字形本身算而不是硬写一个空格——换字形时不会静默错位。
 _CUSTOM_ROW_MARK_GAP = " " * get_cwidth(GLYPHS["pending"])
 
+#: 每一行的光标槽：选中行放 `›`，其余行留同宽空白。宽度是行内容的左偏移，
+#: 也是「没有登记文本列的行」的续行缩进兜底值。
+_ROW_MARKER = f"  {GLYPHS['menu_cursor']} "
+_ROW_MARKER_WIDTH = get_cwidth(_ROW_MARKER)
+_ROW_MARKER_BLANK = " " * _ROW_MARKER_WIDTH
+
 
 def option_id(option: dict[str, object]) -> str:
     return str(option.get("id") or "").strip()
@@ -180,6 +186,9 @@ def build_question_wizard_app(
     checkeds: list[set[str]] = [set() for _ in range(total)]
     customs: list[str] = [""] * total
     editor = InlineEditor()
+    # 逻辑行号 → 该行软换行后的续行缩进（cells）。每次 get_fragments() 重建，
+    # 因为行号随当前题的选项数与折行情况变。
+    wrap_indents: dict[int, int] = {}
     # `session` 是编辑会话的世代号，提交或放弃时 +1。在途的剪贴板读取拿它对表
     # ——同主输入框的 `_buffer_epoch`（见 controls/input_app）。
     st = {"q": 0, "editing": False, "warn": False, "notice": "", "session": 0}
@@ -303,15 +312,46 @@ def build_question_wizard_app(
             # wrapped content scrolls far enough to keep the active row visible.
             if anchor:
                 fragments.append(("[SetCursorPosition]", ""))
-            fragments.append(("class:wizard.active", f"  {GLYPHS['menu_cursor']} "))
+            fragments.append(("class:wizard.active", _ROW_MARKER))
         else:
-            fragments.append(("class:wizard.item", "    "))
+            fragments.append(("class:wizard.item", _ROW_MARKER_BLANK))
         return fragments
 
-    def _line_prefix(_line_number: int, wrap_count: int) -> list[tuple[str, str]]:
-        # Keep soft-wrapped text inside the wizard's visual gutter instead of
-        # restarting at the terminal's left edge.
-        return [("class:wizard.item", "    ")] if wrap_count else []
+    def _row_text_column(row_prefix: str) -> int:
+        """一行的文本从第几列开始：光标槽 + 编号/字形前缀。"""
+        return _ROW_MARKER_WIDTH + get_cwidth(row_prefix)
+
+    def _hang(text: str, column: int) -> str:
+        """把一行文本预折成挂在 `column` 列下的多行（D32）。
+
+        不交给 Window 的软换行，理由是精度：prompt_toolkit 的
+        `UIContent.get_height_for_line` 用整除估算行高（`text_width -= width`），
+        而真实渲染逐字符换行——一个 2 格宽的 CJK 字跨不过边界，每行要浪费 1 格。
+        缩进越深剩余宽度越窄，误差累积得越快：36 列 / 缩进 9 的中文选项估 5 行、
+        实渲 6 行，滚动便按错的高度算，↓ 到自定义行时光标会整个滚出视野。
+        标题与 why 一直是自己预折的（`_wrap_visual_lines`），选项此前是唯一
+        依赖软换行的行——把它并过来，每个逻辑行就恰好是一个视觉行，估算与渲染
+        再无分歧。留一格给行尾那个空格，免得它自己折成一行。
+        """
+        lines = _wrap_visual_lines(text, width=max(1, _width() - column - 1))
+        return f"\n{' ' * column}".join(lines)
+
+    def _note_wrap_indent(frags: list[tuple[str, str]], indent: int) -> None:
+        """给「接下来那一行」登记它的续行缩进，键是逻辑行号。
+
+        行号从已累积片段里的换行数现算，而不是另记一个计数器：计数器要在每个
+        append 点维护，漏一处就整屏错位，而这里最多几十个片段，重算不值一提。
+        """
+        wrap_indents[sum(text.count("\n") for _style, text in frags)] = indent
+
+    def _line_prefix(line_number: int, wrap_count: int) -> list[tuple[str, str]]:
+        # 续行不能回到 gutter：选项标签常常两三行，一个固定 4 空格的缩进会让折
+        # 下来的文字跑到编号与 mark 的下方，读起来像新的一条而不是同一条的延续。
+        # 登记过文本列的行（选项、自定义行、next 行）挂在自己首字符下方，其余行
+        # （标题、why、图例——它们都在拼接时就按 gutter 预折过）沿用 gutter。
+        if not wrap_count:
+            return []
+        return [("class:wizard.item", " " * wrap_indents.get(line_number, _ROW_MARKER_WIDTH))]
 
     def _width() -> int:
         try:
@@ -343,10 +383,15 @@ def build_question_wizard_app(
         return frags
 
     def get_fragments() -> AnyFormattedText:
-        # A rule brackets the top of the live region (indented 2 cols each side),
-        # with the progress row directly beneath it — no blank line between.
-        dashes = GLYPHS["section_rule"] * max(0, _width() - 4)
-        frags: list[tuple[str, str]] = [("class:rule", f"  {dashes}\n")]
+        # A rule brackets the top of the live region, with the progress row
+        # directly beneath it — no blank line between.
+        #
+        # 顶线**封满整行**（D31）：它是 live region 的边界而不是块内容，与常驻
+        # 输入框上下那两条（`input_app` 的 `Window(char=…)`）同族；两列缩进是
+        # transcript 的正文边距，边界线不守它。
+        wrap_indents.clear()
+        dashes = GLYPHS["section_rule"] * max(0, _width())
+        frags: list[tuple[str, str]] = [("class:rule", f"{dashes}\n")]
         frags.extend(_progress_row())
         if st["q"] == submit_step:
             frags.append(("class:wizard.title", f"  {messages.text('controls.wizard.confirm_title')}\n\n"))
@@ -410,13 +455,23 @@ def build_question_wizard_app(
                 # 空心单选复用 `pending`：「还没选」与「还没开始」是同一族语义，
                 # 另起一个同字符的 token 名反而与不变量 8「一符一义」相左。
                 mark = GLYPHS["radio_on"] if singles[qi] == oid else GLYPHS["pending"]
+            row_prefix = f" {i + 1} {mark} "
             frags.extend(_marker(active))
-            frags.append(("class:wizard.active" if active else "class:wizard.item", f" {i + 1} {mark} {label} "))
+            frags.append(
+                (
+                    "class:wizard.active" if active else "class:wizard.item",
+                    f"{row_prefix}{_hang(label, _row_text_column(row_prefix))} ",
+                )
+            )
             frags.append(("", "\n"))
         n = len(options)
         active = cur == n
         style = "class:wizard.active" if active else "class:wizard.item"
         editing_active = st["editing"] and active
+        # 三个分支共用同一个前缀，续行缩进也只登记一次——写三份的话，改 mark 槽
+        # 的人只会记得改看得见的那两份。
+        custom_prefix = f" {n + 1} {_CUSTOM_ROW_MARK_GAP} "
+        _note_wrap_indent(frags, _row_text_column(custom_prefix))
         frags.extend(_marker(active, anchor=not editing_active))
         if editing_active:
             # Keep Window's scroll anchor at the actual edit cursor, not at the
@@ -424,24 +479,24 @@ def build_question_wizard_app(
             before = editor.text[: editor.cursor]
             after = editor.text[editor.cursor :]
             editing_label = messages.text("controls.wizard.custom_row.editing")
-            frags.append(("class:wizard.active", f" {n + 1} {_CUSTOM_ROW_MARK_GAP} {editing_label}{before}"))
+            frags.append(("class:wizard.active", f"{custom_prefix}{editing_label}{before}"))
             frags.append(("[SetCursorPosition]", ""))
             frags.append(("class:wizard.active", f"{GLYPHS['caret']}{after}"))
         elif customs[qi]:
             custom_label = messages.text("controls.wizard.custom_row")
-            frags.append(
-                (style, f" {n + 1} {_CUSTOM_ROW_MARK_GAP} {custom_label}{LABEL_SEP}{truncate(customs[qi], 40)} ")
-            )
+            frags.append((style, f"{custom_prefix}{custom_label}{LABEL_SEP}{truncate(customs[qi], 40)} "))
         else:
             custom_label = messages.text("controls.wizard.custom_row")
-            frags.append((style, f" {n + 1} {_CUSTOM_ROW_MARK_GAP} {custom_label} "))
+            frags.append((style, f"{custom_prefix}{custom_label} "))
         frags.append(("", "\n"))
         if question["multiple"]:
             # A dedicated "next" row — Enter here advances to the next step.
             next_active = cur == n + 1
+            next_prefix = f" {n + 2} "
+            _note_wrap_indent(frags, _row_text_column(next_prefix))
             frags.extend(_marker(next_active))
             next_label = messages.text("controls.wizard.next_row")
-            frags.append(("class:wizard.active" if next_active else "class:wizard.item", f" {n + 2} {next_label} "))
+            frags.append(("class:wizard.active" if next_active else "class:wizard.item", f"{next_prefix}{next_label} "))
             frags.append(("", "\n"))
         frags.append(("", "\n"))
         if st["notice"]:

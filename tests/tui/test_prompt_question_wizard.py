@@ -118,16 +118,21 @@ def test_wizard_wraps_long_cjk_question_reason_and_option_at_narrow_width():
     ]
 
     lines = _render_wizard_lines(view, columns=36)
-    text = "\n".join(lines)
 
-    assert "尾部标题" in text
-    assert "尾部原因" in text
-    assert "尾部选项" in text
+    # 折行点落在哪由宽度决定，标记串可能正好被切开（选项行的文本列是 9，`尾`
+    # 与 `部选项` 分属两行），所以「内容有没有活下来」在去掉换行与续行缩进的串
+    # 上判，「缩进对不对」才逐行判。
+    unwrapped = "".join(line.lstrip() for line in lines)
+    assert "尾部标题" in unwrapped
+    assert "尾部原因" in unwrapped
+    assert "尾部选项" in unwrapped
     title_tail = next(line for line in lines if "尾部标题" in line)
     assert title_tail.startswith("  ") and not title_tail.startswith("    ")
-    for suffix in ("尾部原因", "尾部选项"):
-        wrapped_line = next(line for line in lines if suffix in line)
-        assert wrapped_line.startswith("    ")
+    # why 的续行守 gutter（4 列）；选项的续行挂在自己文本列下（光标槽 4 + 编号
+    # 与 mark 5 = 9），不回 gutter——D32。
+    assert next(line for line in lines if "尾部原因" in line).startswith("    ")
+    option_tail = next(line for line in lines if "部选项" in line)
+    assert option_tail.startswith(" " * 9) and option_tail[9] != " "
 
 
 def test_wizard_clamps_why_to_four_visual_lines_with_ellipsis():
@@ -171,8 +176,13 @@ def test_wizard_scrolls_wrapped_active_option_and_custom_row_into_view():
     lines = _render_wizard_app(app, columns=36, rows=24)
 
     assert app.layout.container.vertical_scroll > 0
-    assert any("›  4 ○" in line for line in lines)
-    assert "第4项尾部" in "\n".join(lines)
+    # 保证的是「活动行被滚进视野」而不是「整条选项都装得下」：锚点
+    # （`_marker` 的 [SetCursorPosition]）在行**首**，prompt_toolkit 只滚到让
+    # 那一格可见为止。一条比剩余视野还高的选项因此露头不露尾——从头读起是对的，
+    # 反过来锚在行尾会把开头顶出去。D32 把续行缩进从 4 改到文本列后每条更高，
+    # 这个断言从「尾巴可见」收到「头可见且认得出是哪条」。
+    active = next(line for line in lines if "›  4 ○" in line)
+    assert active.endswith("这是一个足够长的选项文本，")
 
     kb[("down",)].handler(ev)
     lines = _render_wizard_app(app, columns=36, rows=24)
@@ -208,9 +218,12 @@ def test_wizard_scrolls_multi_select_next_row_into_view():
     assert any("›  6 next" in line for line in lines)
 
 
-def test_wizard_top_rule_has_symmetric_visual_indent():
+def test_wizard_top_rule_spans_the_whole_row():
+    # D31：顶线是 live region 的**边界**，封满整行——与常驻输入框上下那两条
+    # （input_app 的 `Window(char=…)`）同族。2 列边距是 transcript 正文的，
+    # 边界线不守它，否则同一种线在屏上有两种写法。
     rule = _render_wizard_lines(_WIZARD_VIEW, columns=80, trim_right=False)[0]
-    assert rule == "  " + "─" * 76 + "  "
+    assert rule == "─" * 80
 
 
 def test_wizard_submit_clamps_titles_and_anchors_unanswered_warning():

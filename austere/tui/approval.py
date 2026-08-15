@@ -89,14 +89,20 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     # broke the transcript's visual language. Shell commands drop the left
     # rule entirely: the highlighted command reads better bare.
     rule_style = "left_rule.danger" if dangerous else "left_rule.tool"
+    top_rule: RenderableType | None = None
     if renderer.approval_detail_ruled:
         panel: RenderableType = block(title, detail, form="rule", rule_style=rule_style)
     else:
         # Unruled details (shell commands) sit flush with the head: the
         # tinted code strip provides the boundary, and a tool-blue top
         # rule marks where the approval block begins.
+        #
+        # 顶线是 live region 的**边界**而不是块内容（D31），所以它单独走
+        # `margin=False` 而不是进 `panel`：进了就会被 OutputMargin 两边各缩 2
+        # 列，而常驻输入框上下那两条同族的线（`input_app` 的 `Window(char=…)`）
+        # 是封满整行的。边界线两种写法并存本身就是要消灭的分歧。
         top_rule = Rule(style=rule_style, characters=GLYPHS["section_rule"])
-        panel = Group(top_rule, block(title, detail, form="bare"))
+        panel = block(title, detail, form="bare")
     # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
     # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
     panel_bullet_style = renderer.approval_title_bullet_style(ctx)
@@ -105,12 +111,12 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     # decision record. Fallback to the scrollback print when there is no
     # dynamic region (non-tty) or the content is taller than the viewport
     # (review needs terminal scrollback then).
-    header = _approval_panel_header(panel, panel_bullet_style)
+    header = _approval_panel_header(panel, panel_bullet_style, top_rule=top_rule)
     panel_in_scrollback = header is None
     if panel_in_scrollback:
         console = get_console()
         get_display().begin_screen()
-        _print_approval_panel(console, panel, panel_bullet_style)
+        _print_approval_panel(console, panel, panel_bullet_style, top_rule=top_rule)
         get_display().end_screen()
 
     # With the panel in the dynamic header the menu needs no title of its
@@ -278,15 +284,33 @@ _APPROVAL_MENU_OVERHEAD_ROWS = 12
 _APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file", EXIT_PLAN_MODE_TOOL})
 
 
-def _print_approval_panel(console: AustereConsole, panel: RenderableType, bullet_style: str | None) -> None:
-    """Print the approval panel with its ● title bullet in the margin gutter."""
+def _print_approval_panel(
+    console: AustereConsole,
+    panel: RenderableType,
+    bullet_style: str | None,
+    *,
+    top_rule: RenderableType | None = None,
+) -> None:
+    """Print the approval panel with its ● title bullet in the margin gutter.
+
+    `top_rule` prints ahead of the panel at `margin=False` — it is the live
+    region's boundary and spans the whole row (D31), unlike the panel body,
+    which keeps the transcript margin.
+    """
+    if top_rule is not None:
+        console.print(top_rule, margin=False)
     if bullet_style is not None:
         console.print(panel, marker=GLYPHS["response_prefix"], marker_style=bullet_style)
     else:
         console.print(panel)
 
 
-def _approval_panel_header(panel: RenderableType, bullet_style: str | None) -> AnyFormattedText | None:
+def _approval_panel_header(
+    panel: RenderableType,
+    bullet_style: str | None,
+    *,
+    top_rule: RenderableType | None = None,
+) -> AnyFormattedText | None:
     """Render the approval panel for the dynamic select region.
 
     Returns None when there is no dynamic region (non-tty) or the panel does
@@ -297,7 +321,7 @@ def _approval_panel_header(panel: RenderableType, bullet_style: str | None) -> A
         return None
     console = get_console()
     with console.capture() as capture:
-        _print_approval_panel(console, panel, bullet_style)
+        _print_approval_panel(console, panel, bullet_style, top_rule=top_rule)
     ansi = capture.get()
     if ansi.count("\n") > console.size.height - _APPROVAL_MENU_OVERHEAD_ROWS:
         return None

@@ -216,6 +216,17 @@ _WIZARD_SINGLE = [
         "options": [("staging", "staging · 先冒烟"), ("prod", "prod · 直接上")],
     }
 ]
+_WIZARD_WRAPPED = [
+    {
+        "title": "核心模块采用哪种数据流方案？",
+        "why": "选择会影响扩展性、维护成本与团队上手速度。",
+        "multiple": False,
+        "options": [
+            ("bus", "方案 A：中心化命令总线与同步请求响应，顺序可预测，吞吐受限于单一调度节点"),
+            ("queue", "方案 B：消息队列驱动的异步事件流，可水平扩展，代价是最终一致性抬高调试成本"),
+        ],
+    }
+]
 _WIZARD_MULTI = [
     {
         "title": "要启用哪些检查？",
@@ -279,6 +290,15 @@ def _wizard_multi_grid():
 @scenario("wizard-narrow-grid", "live", kind="grid", width=48)
 def _wizard_narrow_grid():
     return _wizard_grid(_WIZARD_SINGLE, 48)
+
+
+@scenario("wizard-wrapped-options-grid", "live", kind="grid", width=56)
+def _wizard_wrapped_options_grid():
+    # 折行的选项：续行挂在选项文本列（光标槽 4 + 编号与 mark 5 = 9）而不是回到
+    # 4 列 gutter（D32）。既有的三个 wizard 场景选项都短到不折行，这一屏是那条
+    # 缩进规则唯一的快照证据——也是「渲染层自己预折」与 Window 软换行的分野在
+    # 外观上现形的地方。
+    return _wizard_grid(_WIZARD_WRAPPED, 56)
 
 
 @scenario("wizard-editing-grid", "live", kind="grid", width=80)
