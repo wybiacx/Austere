@@ -107,7 +107,7 @@ tests/                          # 按源码主要边界组织，顶层不放测�
 └── conftest.py                 # 全局 HOME 隔离入口
 ```
 
-测试归属规则、目录决策与迁移台账见 `doc/test_suite_migration.md`。
+测试归属规则、目录决策与隐式继承面见 `doc/test_suite_layout.md`。
 
 ## App Session 契约
 

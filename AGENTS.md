@@ -227,7 +227,7 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   file and only move into `tests/helpers/` once two or more files consume
   them. No shared mutable state across tests (process cwd included), no test
   module importing another test module, and split a file that grows past
-  ~800 lines. See `doc/test_suite_migration.md`.
+  ~800 lines. See `doc/test_suite_layout.md`.
 
 ## References
 
@@ -243,8 +243,8 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   workflow, and the `D<n>` decision table that source comments cite.
 - `doc/prompt_governance.md`: prompt residency, conceptual integrity rules,
   and prompt regression policy.
-- `doc/test_suite_migration.md`: test layout decisions, ownership rules,
-  shared-helper policy, conftest inheritance surfaces, and the migration
-  ledger.
+- `doc/test_suite_layout.md`: test layout decisions, ownership rules,
+  shared-helper policy, conftest inheritance surfaces, and the duplication
+  that must not be deduped.
 - `doc/gitlab_ci.md`: pipeline stages, runner setup, the release flow, and the
   build-job constraints that keep wheels manylinux-compatible.

@@ -3,7 +3,7 @@
 `tests/tui/test_tui_structure.py`（依赖方向、状态归属、文案与键位）与
 `tests/tui/test_tui_token_sources.py`（token 单点与单一实现）两个守卫文件都要
 先把整棵树解析成 AST 再问同样的几个问题：谁 import 了谁、哪些字符串是 docstring、
-一条 f-string 还原出来长什么样。按 `doc/test_suite_migration.md` 的共享助手政策
+一条 f-string 还原出来长什么样。按 `doc/test_suite_layout.md` 的共享助手政策
 （两个以上文件消费才搬进 `tests/helpers/`），它们住在这里。
 
 这里只提供**取数**，不做任何断言——每条不变量该怎么判、豁免为什么成立，属于它
