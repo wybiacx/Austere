@@ -106,8 +106,11 @@ MESSAGES: dict[str, str] = {
     "controls.wizard.hint.toggle": "{space}/{enter} 勾选",
     "controls.wizard.multiple": "多选",
     "controls.wizard.next_row": "下一题 next",
+    "controls.wizard.paste.flattened": "line breaks and tabs collapsed into spaces",
+    "controls.wizard.paste.not_text": "clipboard has no text to paste",
+    "controls.wizard.paste.stripped": "characters that cannot be typed here were removed from the paste",
     "controls.wizard.submit": "提交 submit",
-    "controls.wizard.unanswered": "⚠ 还有第 {index} 题未作答",
+    "controls.wizard.unanswered": "{warning} 还有第 {index} 题未作答",
     "controls.wizard.untitled": "answer question",
     # ── display：流式状态词（轮换词表，D8 裁决保留轮换） ───────────────
     # 存小写形，首字母大写是 `live/animation._execution_row` 对**异质 label**

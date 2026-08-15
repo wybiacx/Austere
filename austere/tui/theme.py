@@ -171,4 +171,14 @@ GLYPHS = {
     # 归还 transcript 块头单义。
     "wizard_step_current": "◆",
     "wizard_step": "◇",
+    # wizard 的选项标记与文本光标（阶段 11 补入 token 层；阶段 3A 的 token 化
+    # 漏了它们，一直是 `controls/wizard.py` 里的内联字面量）。空心单选没有自己的
+    # token——它复用上面的 `pending`，「还没选」与「还没开始」是同一族语义。
+    "checkbox_on": "☑",
+    "checkbox_off": "☐",
+    "radio_on": "◉",
+    "caret": "▌",
+    # 提示条目以 `{warning}` 占位符引用（同 `{ellipsis}` 的既有模式）：字形是
+    # 排版原语不进目录，否则每个 locale 都要抄一遍同一个字符。
+    "warning": "⚠",
 }

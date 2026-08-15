@@ -8,6 +8,7 @@ fragments 场景返回 `(style, text)` fragment 列表（或行列表），grid 
 from __future__ import annotations
 
 from prompt_toolkit.input import DummyInput
+from prompt_toolkit.keys import Keys
 
 from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
@@ -231,9 +232,38 @@ _WIZARD_MULTI = [
 ]
 
 
+def _wizard_app(view: list[dict], columns: int):
+    return build_question_wizard_app(view, input=DummyInput(), output=SizedDummyOutput(columns, 24))
+
+
+def _wizard_feed(app, *keys) -> None:
+    """把按键交给**真实的** `KeyProcessor` 裁决，不自己复刻库的选择规则。
+
+    同 `tests/tui/test_panel_kill.py::_feed` 的理由：编辑态的绑定与 `<any>`
+    输入层是靠「精确绑定排在 Any 之后、处理器取最后一个匹配」共存的，直接调
+    handler 只能证明 handler 做对了事，证明不了它会被选中。走 app 自己的
+    `key_processor`（`_CombinedRegistry`），与运行期是同一张注册表。字符串按
+    字符展开，`Keys` 成员原样喂——`Keys` 是 `str` 的子类，判序不能反过来写。
+    """
+    from prompt_toolkit.application.current import set_app
+    from prompt_toolkit.key_binding.key_processor import KeyPress
+
+    # `process_keys` 末尾无条件启动 flush 超时协程，那需要一个运行中的事件
+    # 循环；快照生成是同步的。`timeoutlen=None` 让它提前返回——本场景要的是
+    # 处理完这批键之后的那一帧，Esc 的超时 flush 行为由 tests/tui 的用例覆盖。
+    timeoutlen, app.timeoutlen = app.timeoutlen, None
+    try:
+        with set_app(app):
+            for item in keys:
+                for key in [item] if isinstance(item, Keys) else item:
+                    app.key_processor.feed(KeyPress(key))
+            app.key_processor.process_keys()
+    finally:
+        app.timeoutlen = timeoutlen
+
+
 def _wizard_grid(view: list[dict], columns: int) -> list[str]:
-    app = build_question_wizard_app(view, input=DummyInput(), output=SizedDummyOutput(columns, 24))
-    return render_app_grid(app, columns=columns, rows=24)
+    return render_app_grid(_wizard_app(view, columns), columns=columns, rows=24)
 
 
 @scenario("wizard-single-grid", "live", kind="grid", width=80)
@@ -249,3 +279,22 @@ def _wizard_multi_grid():
 @scenario("wizard-narrow-grid", "live", kind="grid", width=48)
 def _wizard_narrow_grid():
     return _wizard_grid(_WIZARD_SINGLE, 48)
+
+
+@scenario("wizard-editing-grid", "live", kind="grid", width=80)
+def _wizard_editing_grid():
+    # 内联编辑态：数字 3 落到自定义行并开编辑器，键入一段带空格的文本后左移
+    # 两格，光标 ▌ 因此停在词中间而不是行尾。首帧场景看不到这一态，而它正是
+    # 自定义行标签、编辑态图例与光标字形的唯一渲染点。
+    app = _wizard_app(_WIZARD_SINGLE, 80)
+    _wizard_feed(app, "3", "roll back first", Keys.Left, Keys.Left)
+    return render_app_grid(app, columns=80, rows=24)
+
+
+@scenario("wizard-submit-warn-grid", "live", kind="grid", width=80)
+def _wizard_submit_warn_grid():
+    # 提交步的未答警告：第一题勾一项、跳到提交步按 Enter，第二题空着，于是
+    # 警告行顶替图例并指回第一处缺口。
+    app = _wizard_app(_WIZARD_MULTI, 80)
+    _wizard_feed(app, "1", Keys.Right, Keys.Right, Keys.Enter)
+    return render_app_grid(app, columns=80, rows=24)

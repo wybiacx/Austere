@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 from prompt_toolkit.application import Application
@@ -22,6 +23,8 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
+from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
+from austere.tui.controls.inline_editor import InlineEditor
 from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
@@ -88,7 +91,9 @@ async def run_question_wizard_fallback(
             picked: list[str] = []
             wants_custom = False
             valid = bool(raw)
-            for token in raw.replace(",", " ").split():
+            # 全角逗号一并认：中文输入法下 `1，3` 与 `1,3` 是同一次输入，只认
+            # 半角会让整行落进 `valid = False` 并静默重问一遍。
+            for token in raw.replace("，", " ").replace(",", " ").split():
                 try:
                     idx = int(token)
                 except ValueError:
@@ -161,7 +166,10 @@ def build_question_wizard_app(
     singles: list[str | None] = [None] * total
     checkeds: list[set[str]] = [set() for _ in range(total)]
     customs: list[str] = [""] * total
-    st = {"q": 0, "editing": False, "warn": False, "buf": "", "buf_cursor": 0}
+    editor = InlineEditor()
+    # `session` 是编辑会话的世代号，提交或放弃时 +1。在途的剪贴板读取拿它对表
+    # ——同主输入框的 `_buffer_epoch`（见 controls/input_app）。
+    st = {"q": 0, "editing": False, "warn": False, "notice": "", "session": 0}
 
     # A wizard has `total` question steps plus a final submit step (index
     # `total`). ←→ moves between steps; the submit step is the rightmost item on
@@ -213,9 +221,34 @@ def build_question_wizard_app(
 
     def open_editor(event) -> None:
         st["editing"] = True
-        st["buf"] = customs[st["q"]]
-        st["buf_cursor"] = len(st["buf"])
+        st["notice"] = ""
+        editor.reset(customs[st["q"]])
         event.app.invalidate()
+
+    def close_editor() -> None:
+        # 只在关闭这一端递增：开编辑器必然跟在一次关闭之后（`open_editor` 只在
+        # 非编辑态可达），两端都加只是同一件事记两遍，没有哪个用例能把它们分开。
+        st["editing"] = False
+        st["notice"] = ""
+        st["session"] += 1
+
+    def edit(event, action) -> None:
+        """一次编辑动作：清掉上一次的提示，跑动作，重画。
+
+        提示与 `st["warn"]` 同生命周期——它是对**刚才那一次**按键的回应，下一次
+        按键就该让位，否则一条「换行已折叠」会一直挂到编辑结束。
+        """
+        st["notice"] = ""
+        action()
+        event.app.invalidate()
+
+    def _paste_text(data: str) -> None:
+        # 丢弃优先于折叠：两者都发生时该说的是那件有损的。
+        result = editor.insert_paste(data)
+        if result.stripped:
+            st["notice"] = messages.text("controls.wizard.paste.stripped")
+        elif result.collapsed:
+            st["notice"] = messages.text("controls.wizard.paste.flattened")
 
     def _wrap_visual_lines(text: str, *, width: int) -> list[str]:
         width = max(1, width)
@@ -322,7 +355,11 @@ def build_question_wizard_app(
             if st["warn"] and first_unanswered() is not None:
                 gap = first_unanswered()
                 frags.append(("[SetCursorPosition]", ""))
-                unanswered = messages.text("controls.wizard.unanswered", index=gap + 1)
+                unanswered = messages.text(
+                    "controls.wizard.unanswered",
+                    warning=GLYPHS["warning"],
+                    index=gap + 1,
+                )
                 goto = messages.hint("controls.wizard.goto_gap")
                 frags.append(("class:wizard.active", f"  {unanswered}{LABEL_SEP}{goto}"))
                 return frags
@@ -355,9 +392,11 @@ def build_question_wizard_app(
         for i, (oid, label) in enumerate(options):
             active = i == cur
             if question["multiple"]:
-                mark = "☑" if oid in checkeds[qi] else "☐"
+                mark = GLYPHS["checkbox_on"] if oid in checkeds[qi] else GLYPHS["checkbox_off"]
             else:
-                mark = "◉" if singles[qi] == oid else "○"
+                # 空心单选复用 `pending`：「还没选」与「还没开始」是同一族语义，
+                # 另起一个同字符的 token 名反而与不变量 8「一符一义」相左。
+                mark = GLYPHS["radio_on"] if singles[qi] == oid else GLYPHS["pending"]
             frags.extend(_marker(active))
             frags.append(("class:wizard.active" if active else "class:wizard.item", f" {i + 1} {mark} {label} "))
             frags.append(("", "\n"))
@@ -369,12 +408,12 @@ def build_question_wizard_app(
         if editing_active:
             # Keep Window's scroll anchor at the actual edit cursor, not at the
             # start of a potentially multi-line custom response.
-            before = st["buf"][: st["buf_cursor"]]
-            after = st["buf"][st["buf_cursor"] :]
+            before = editor.text[: editor.cursor]
+            after = editor.text[editor.cursor :]
             editing_label = messages.text("controls.wizard.custom_row.editing")
             frags.append(("class:wizard.active", f" {n + 1} {editing_label}{before}"))
             frags.append(("[SetCursorPosition]", ""))
-            frags.append(("class:wizard.active", f"▌{after}"))
+            frags.append(("class:wizard.active", f"{GLYPHS['caret']}{after}"))
         elif customs[qi]:
             custom_label = messages.text("controls.wizard.custom_row")
             frags.append((style, f" {n + 1} {custom_label}{LABEL_SEP}{truncate(customs[qi], 40)} "))
@@ -389,6 +428,12 @@ def build_question_wizard_app(
             frags.append(("class:wizard.active" if next_active else "class:wizard.item", f" {n + 2} {next_label} "))
             frags.append(("", "\n"))
         frags.append(("", "\n"))
+        if st["notice"]:
+            # 提示顶替图例（同 submit 步的未答警告），不另占一行——图例行本来
+            # 就在跟宽度抢地方，多一行会把选项挤出窄终端。存的是成句结果而不是
+            # key：写入点各自 `messages.text("字面量")`，目录守卫因此看得见它们。
+            frags.append(("class:wizard.active", "  " + str(st["notice"])))
+            return frags
         if st["editing"]:
             hint = _hint(("move", "confirm_input", "discard"))
         elif question["multiple"]:
@@ -490,54 +535,138 @@ def build_question_wizard_app(
     def _cancel(event):
         event.app.exit(result=None)
 
-    # ── inline free-text editor (self-managed, no Buffer) ────────────────────
+    # ── inline free-text editor（阶段 11，I3/D26） ────────────────────────────
+    # 文本模型是 `InlineEditor`，光标该跳到哪一律问 `Document`——向导整体是一个
+    # `FormattedTextControl`，`buffer_has_focus` 恒为 False，prompt_toolkit 的默认
+    # 编辑表在这里一条都不生效，所以每条都要自己绑；但词边界不自己算（不变量 3）。
+    #
+    # eager 的边界：`escape` 与 `Keys.Any` **不能** eager。一旦有了 `escape b`
+    # 这类双键序列，eager 会让处理器在第一个键就独占裁决（`eager_matches` 的筛选
+    # 是无条件的），Alt 组合永远到不了。去掉之后靠库自己的排序活着——精确绑定排在
+    # `Any` 之后、处理器取最后一个匹配，所以单独的 Esc 仍然胜过 `Any`；孤立的 Esc
+    # 由下面 Application 上的两个超时按时 flush 成「放弃」。
     @kb.add("enter", filter=is_editing, eager=True)
     def _commit(event):
         qi = st["q"]
-        customs[qi] = st["buf"].strip()
+        customs[qi] = editor.text.strip()
         # Single-select is mutually exclusive: a custom answer replaces any
         # previously picked option (never return both), then advances just like
         # choosing one of the predefined options.
         if customs[qi] and not questions[qi]["multiple"]:
             singles[qi] = None
             goto(qi + 1)
-        st["editing"] = False
+        close_editor()
         event.app.invalidate()
 
-    @kb.add("escape", filter=is_editing, eager=True)
+    @kb.add("escape", filter=is_editing)
     @kb.add("c-c", filter=is_editing, eager=True)
     def _discard(event):
-        st["editing"] = False
+        close_editor()
         event.app.invalidate()
 
     @kb.add("left", filter=is_editing, eager=True)
     def _edit_left(event):
-        st["buf_cursor"] = max(0, st["buf_cursor"] - 1)
-        event.app.invalidate()
+        edit(event, lambda: editor.move_char(-1))
 
     @kb.add("right", filter=is_editing, eager=True)
     def _edit_right(event):
-        st["buf_cursor"] = min(len(st["buf"]), st["buf_cursor"] + 1)
-        event.app.invalidate()
+        edit(event, lambda: editor.move_char(1))
+
+    @kb.add("home", filter=is_editing, eager=True)
+    @kb.add("c-a", filter=is_editing, eager=True)
+    def _edit_line_start(event):
+        edit(event, editor.move_line_start)
+
+    @kb.add("end", filter=is_editing, eager=True)
+    @kb.add("c-e", filter=is_editing, eager=True)
+    def _edit_line_end(event):
+        edit(event, editor.move_line_end)
+
+    @kb.add("escape", "b", filter=is_editing)
+    @kb.add("c-left", filter=is_editing, eager=True)
+    def _edit_word_left(event):
+        edit(event, editor.move_word_left)
+
+    @kb.add("escape", "f", filter=is_editing)
+    @kb.add("c-right", filter=is_editing, eager=True)
+    def _edit_word_right(event):
+        edit(event, editor.move_word_right)
 
     @kb.add("backspace", filter=is_editing, eager=True)
     def _backspace(event):
-        cursor = st["buf_cursor"]
-        if cursor > 0:
-            st["buf"] = st["buf"][: cursor - 1] + st["buf"][cursor:]
-            st["buf_cursor"] -= 1
+        edit(event, editor.delete_before_cursor)
+
+    @kb.add("delete", filter=is_editing, eager=True)
+    def _delete(event):
+        edit(event, editor.delete_after_cursor)
+
+    @kb.add("escape", "backspace", filter=is_editing)
+    def _delete_word_before(event):
+        edit(event, editor.delete_word_before)
+
+    @kb.add("c-w", filter=is_editing, eager=True)
+    def _delete_big_word_before(event):
+        # Ctrl+W 按空白分词、Alt+Backspace 按字母数字分词——沿用 readline 的
+        # unix-word-rubout / backward-kill-word 之分，与主输入框一致。
+        edit(event, lambda: editor.delete_word_before(whitespace_only=True))
+
+    @kb.add("escape", "d", filter=is_editing)
+    def _delete_word_after(event):
+        edit(event, editor.delete_word_after)
+
+    @kb.add("c-k", filter=is_editing, eager=True)
+    def _kill_to_end(event):
+        edit(event, editor.kill_to_line_end)
+
+    @kb.add("c-u", filter=is_editing, eager=True)
+    def _kill_to_start(event):
+        edit(event, editor.kill_to_line_start)
+
+    @kb.add(Keys.BracketedPaste, filter=is_editing, eager=True)
+    def _bracketed_paste(event):
+        # 终端 ⌘V。以前没有这条绑定，粘贴被 eager 的 `Keys.Any` 抢走后交给
+        # `event.data.isprintable()` 整段求值——一个换行就废掉整次粘贴，且没有
+        # 任何反馈（I3）。
+        edit(event, lambda: _paste_text(event.data))
+
+    @kb.add("c-v", filter=is_editing, eager=True)
+    @kb.add("escape", "v", filter=is_editing)
+    def _clipboard_paste(event):
+        # 系统剪贴板要 shell 出去读，放线程里，绝不阻塞事件循环（同主输入框）。
+        # 附件那一套不带进来：这里是一个自由文本答案，不是带附件的草稿。
+        #
+        # 绑定本身是**同步**的，只有读取部分进后台任务：世代号必须在按键这一步
+        # 就取到手。写成 async 绑定的话协程体要等到下一个事件循环 tick 才开始跑，
+        # 那时用户可能已经按过 Enter——取到的就是新世代，守卫当场失效。
+        st["notice"] = ""
+        session = st["session"]
+
+        async def read_and_insert() -> None:
+            content = await asyncio.to_thread(read_clipboard)
+            if session != st["session"]:
+                # 读取期间这次编辑会话已经结束（子进程有 5 秒超时，WSL 还要先起
+                # powershell，等待窗口是秒级的——用户在没有反馈时按 Enter 完全
+                # 现实）。内容属于上一次会话，插进去会写进另一道题的答案；提示
+                # 同样不能留，它是对上一次按键的回应，挂在新一题的图例位置只会
+                # 更误导。整个丢弃。
+                return
+            if content.kind == "text" and content.text:
+                _paste_text(content.text)
+            elif content.kind == "empty":
+                st["notice"] = empty_clipboard_hint()
+            else:
+                st["notice"] = messages.text("controls.wizard.paste.not_text")
             event.app.invalidate()
 
-    @kb.add(Keys.Any, filter=is_editing, eager=True)
+        event.app.create_background_task(read_and_insert())
+
+    @kb.add(Keys.Any, filter=is_editing)
     def _type(event):
         if event.data and event.data.isprintable():
-            cursor = st["buf_cursor"]
-            st["buf"] = st["buf"][:cursor] + event.data + st["buf"][cursor:]
-            st["buf_cursor"] += len(event.data)
-            event.app.invalidate()
+            edit(event, lambda: editor.insert(event.data))
 
     control = FormattedTextControl(get_fragments, focusable=True)
-    return Application(
+    app = Application(
         layout=Layout(
             Window(
                 content=control,
@@ -554,3 +683,9 @@ def build_question_wizard_app(
         input=input,
         output=output,
     )
+    # Esc 前缀序列（Alt+V/B/F/D、Alt+Backspace）的交付窗口，同主输入框的取值与
+    # 理由：`timeoutlen` 是「Esc 之后还等多久」，孤立的 Esc 要靠它按时 flush 成
+    # 「放弃」而不是挂在那里等第二个键。
+    app.ttimeoutlen = 0.05
+    app.timeoutlen = 0.1
+    return app

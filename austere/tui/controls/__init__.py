@@ -8,11 +8,13 @@
 - `history` ── 输入历史与它的持久化
 - `select` ── 箭头选择菜单
 - `wizard` ── ask_user_question 向导与它的装配
+- `inline_editor` ── 向导自定义答案行的文本模型（阶段 11）
 - `input_app` ── 常驻输入框：type-ahead 队列、粘贴、chip/面板导航
 - `input_keys` ── 输入框的全部键位绑定
 
 包门面只做再导出（不变量 14）。包内模块之间一律走具体模块路径而不是本文件，
-否则「门面 → 子模块 → 门面」就是一条环。
+否则「门面 → 子模块 → 门面」就是一条环。`inline_editor` 不在再导出之列——包外
+没有消费者，门面只承接跨包的 import 路径，不为整齐而列全模块。
 """
 
 from austere.tui.controls.completion import V2CommandCompleter

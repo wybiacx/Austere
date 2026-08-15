@@ -178,6 +178,7 @@ austere/tui/
 │   ├── style.py              PROMPT_STYLE，由 theme.py 派生
 │   ├── select.py             选择菜单
 │   ├── wizard.py             ask_user_question 向导
+│   ├── inline_editor.py      向导自定义答案行的文本模型（阶段 11A 新增）
 │   ├── history.py            输入历史与持久化
 │   └── input_app.py          常驻输入框与面板导航
 ├── clipboard.py          ⑤ 剪贴板读取（职责单一，保持文件）
@@ -373,6 +374,9 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D19 | 省略脚注的措辞（三套：`… N more line(s)` / `… N earlier line(s) omitted` / 无计数的 `… earlier output omitted`） | 8B | 已裁决（2026-08-14）：两族按方向对称并各自带精确计数——下方省略 `… N more line(s)`、上方省略 `… N earlier line(s) omitted`；无计数变体消亡（流式窗口的 `window.omitted` 一直在精确累加滚动丢弃的行数，只是在渲染处被布尔化） |
 | D20 | 块体形态与缩进（`│` vs `⎿` 两形态；`⎿` 的 0/2 两种缩进；补不补行尾空白） | 8B | 已裁决（2026-08-14）：`⎿` 统一 2 列缩进 + 统一不补行尾空白；`│` 与 `⎿` 两形态保留——前者是附属于块的结构体（参数表/diff/写入预览），后者是从头行长出来的输出，语义不同不并轨 |
 | D21 | 屏级间距归属（屏自带首尾空行 vs 惰性协议） | 8B | 已裁决（2026-08-14）：全交惰性协议——屏前按欠账补、屏尾只记账不打空行；「空 live region + 输入框」纳入协议（无内容但欠账时补一行空），屏与输入框的空隙由协议而非屏自己提供 |
+| D24 | wizard 答案文本（`answer_text` 的自定义前缀与 `；` 连接符）是否随 locale 变；展示侧的全角冒号（`tools/renderers/interaction.py`）归哪里 | 11B | 已裁决（2026-08-15）：**两处分家**。`answer_text` 拼出的串同时进工具结果喂模型并被持久化，同 D13 对审计记录的顾虑——自定义前缀与连接符移出目录成为渲染层固定英文常量（`custom: ` / `; `）并进 `_ALLOWED_NON_MESSAGE_TEXT`（同既有的 `user question canceled`）。`interaction.py` 的 `：` 相反，它纯粹是屏上排版，进目录成为 per-locale 条目。这一条同时了结 9C 记录的那两处全角标点挂账 |
+| D25 | `zh-CN` 是否真的建包（D12 的 locale 来源仍未接线，建出来暂时没人能选中它） | 11B | 已裁决（2026-08-15）：**建**。`messages/zh_CN/` 收 wizard 中文批次，成为第一份「只翻了一半」的真实 locale；结构守卫同时扩展到非默认 locale（键必须是 `en` 的子集、模板可渲染、不得出现裸键位写法）。理由：9C 登记的遗留风险正是「接口在只有一份目录的条件下被设计成事实上的常量表」，一份真实的部分 locale 是唯一能证伪它的东西 |
+| D26 | wizard 内联编辑器的能力口径与多行粘贴行为 | 11A | 已裁决（2026-08-15）：**Document 建模 + 显式绑定**——保留 `FormattedTextControl` 渲染，把「光标该跳到哪、一次删除吃掉哪一段」交给 prompt_toolkit 的 `Document`（纯函数、不需要 app），词边界不写第二份实现。不改真 `Buffer` + `BufferControl`（能白拿整张 emacs 默认表，但要把自定义行拆成独立 Window，滚动锚点、行数记账与吞噬层全部重做，渲染必然改）。**多行粘贴折成空格 + 提示一行**：自定义答案是单行字段，折叠不丢内容也不破布局，而改写过就必须说出来——静默改写与原本那个静默丢弃是同一类沉默 |
 
 ## 已确认的初始基线
 
@@ -416,7 +420,8 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 9D | 有状态层物理分解：`events.py` → `stream/`、`adapter.py` 的渲染职责 → `live/`、`prompt.py` 与 `input_app.py` → `controls/`（S10 其余部分） | 纯重构，可能需按包拆分 | 已完成 | 快照零差异；`adapter.py` 只剩协议实现与流程编排 |
 | 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 已完成 | 快照零差异；渲染层不再持有用户可见字面量 |
 | 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7、D22、D23、T5 的键位名部分） | 外观变更 | 已完成 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
-| 11 | wizard 输入能力对齐与文案归属（I3、T6、D5） | 外观变更 | 待开始 | 编辑器能力与主输入框对齐；粘贴不再静默失败；wizard 文案按 D5 落位 |
+| 11A | wizard 编辑器能力补齐与字形 token 化（I3；D26 的能力段） | 纯重构（含零快照差异的行为扩展） | 已完成 | 快照零差异；编辑器能力清单逐条可测 |
+| 11B | wizard 文案归位（T6、D5、D24、D25）：默认目录补英文、中文入 `zh-CN`、全角标点各归其位 | 外观变更 | 待开始 | 差异逐条对应决策；渲染层不再有随语言变的标点 |
 | 12 | 结构、命名与文档收尾：更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约，补齐不变量的 meta-test | 设施 | 待开始 | 全部不变量可自动检查的部分已被守住 |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
@@ -473,6 +478,14 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
 其中两份（`prompt._clip`、`tool_renderers._compact_text`）按字符计数，收敛时必然改变
 输出宽度。先把它们折成一份，阶段 4 的 token 派生才能在"输出已稳定"的前提下要求快照
 零差异；反过来做，阶段 4 的零差异要求会被阶段 3 的宽度变化污染。
+
+阶段 11 在其计划期（2026-08-15）拆为 11A/11B 两行，原因记录如下：它按原范围是混合
+阶段——字形 token 化（`☑ ☐ ◉ ▌ ⚠` 进 `GLYPHS`，值一字不改）是搬迁，而 wizard 文案
+改英文是决策。按「一个阶段不得同时包含搬迁与决策」的约束、沿 3A/3B 与 8A/8B 的先例
+拆分：11A 取字形 token 化与编辑器能力，11B 取全部文案与标点的值改变。编辑器能力
+（I3）归 11A 而不是 11B，是因为它改的是「按下去发生什么」而不是画面——快照零差异，
+与阶段 10 的 I1/D7 同性质，验收落在用例上。原表第 11 行的范围与完成条件被这两行覆盖，
+文字未被删改，只拆成两条并各自标注类别。阶段 12 的编号和范围不变。
 
 阶段 3 在其计划期（2026-08-13）拆分为 3A/3B 两行，原因记录如下：计划期摸底确认原
 阶段 3 是混合阶段——T4 分隔符路由（token 与字面量同值，路由零外观差异）与同值截断
@@ -3277,6 +3290,193 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   片段一条」切好。要一并处理的两处 9C 挂账仍在：`tools/renderers/interaction.py`
   的 `"："` 与 `controls/wizard.py` 的 `"；"`（随语言变的全角标点，不同于
   `LABEL_SEP`），以及 wizard 的选择标记字形 `☑ ☐ ◉ ○ ▌ ⚠` 未进 `GLYPHS`。
+
+### 阶段 11A：wizard 编辑器能力补齐与字形 token 化（I3）
+
+- 日期：2026-08-15。
+- 状态：已完成。
+- 类别：纯重构（含零快照差异的行为扩展）。
+- 范围：把 wizard 的自制内联编辑器换成 `Document` 建模的文本对象并补齐主输入框
+  白拿的那张编辑表（Home/End、词移动、词删除、行删除、Delete、终端粘贴、系统
+  剪贴板），粘贴不再静默丢弃或静默改写；`☑ ☐ ◉ ▌ ⚠` 五个字形进 `GLYPHS`；非 tty
+  回退路径接受全角逗号。**明确不做**（相邻但刻意未碰）：
+  - 全部文案与标点的值改变（T6、D5、D24、D25 → 11B），包括本阶段新增的两条提示
+    条目虽是英文、但 `controls.wizard.*` 其余仍是中文；
+  - 编辑态图例补 `paste` 一格（那是可见输出，归 11B）；
+  - 改真 `Buffer` + `BufferControl`（D26 已裁决不改，理由记在决策表）；
+  - 自定义答案支持多行、历史、补全、撤销、选区；
+  - `core` / `app` / `api` 一切。
+- 执行基线：提交 `1b9b88f9`，分支 `feat/sub_agent`，开始时工作区干净。
+  `austere/tui/` 72 文件 13212 行，其中 `controls/wizard.py` 556。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-11-A` → **168 场景 /
+  331 产物**（补场景前是 166/329，见下）。pytest collected：`tests/tui` 806、
+  全仓 2720。
+- 依赖决策：D26（2026-08-15，Document 建模 + 显式绑定；多行粘贴折成空格 + 提示），
+  于本阶段计划期由用户裁决。D24、D25 同期裁决但落在 11B。开始前无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/controls/inline_editor.py`（107 行）、
+    `tests/tui/test_inline_editor.py`（17 项）。
+  - 修改（源码 4 个）：`controls/wizard.py`（556 → 672）、`controls/__init__.py`
+    （docstring 补一行，见「偏差」）、`theme.py`（GLYPHS +5）、
+    `messages/en/catalog.py`（+2 条、`unanswered` 的 `⚠` 改占位符）。
+  - 修改（测试 2 个）：`tests/tui/test_prompt_question_wizard.py`（新增 9 项）、
+    `tests/helpers/tui_snapshot/scenarios/live.py`（新增 2 场景 + 驱动辅助）。
+  - 删除 / 移动：无。
+- 消除的问题条目：
+  - **I3 的能力半边**：编辑器由 6 条绑定变为 20 条，覆盖 Home/End（含 `Ctrl+A/E`）、
+    词移动（`Alt+B/F`、`Ctrl+←→`）、词删除（`Alt+Backspace` 按字母数字分词、
+    `Ctrl+W` 按空白分词，两档之分沿用 readline 的
+    `backward-kill-word`/`unix-word-rubout`）、行删除（`Ctrl+K`/`Ctrl+U`）、
+    `Delete`、终端括号粘贴、系统剪贴板（`Ctrl+V`/`Alt+V`）。
+  - **I3 的静默半边**：含换行的粘贴过去被 `event.data.isprintable()` **整段**求值
+    丢弃且无反馈。现在换行与制表折成空格（内容不丢、单行布局不破），改写过就在
+    图例行位置报一行提示，下一次按键即清（同 `st["warn"]` 的既有生命周期）。
+    丢弃字符与折成空格**分开报**：前者内容没了、后者内容还在，用同一句话说会把
+    「删掉了」讲成「折叠了」。剪贴板为空、或装的是图片/文件时同样报一行，而不是
+    按一次 Ctrl+V 什么都不发生。
+  - **在途剪贴板的会话守卫**：`read_clipboard` 是 shell 出去读的（子进程 5 秒
+    超时，WSL 还要先起 powershell），等待窗口是秒级的。编辑会话带世代号
+    （`st["session"]`，提交或放弃时 +1，同主输入框的 `_buffer_epoch`），按键那一
+    步就把它取到手，读回来对不上就连内容带提示整个丢弃。
+  - **9C 挂账「wizard 字形未进 GLYPHS」**：`☑ ☐ ◉ ▌` 与目录里那个 `⚠` 全部进
+    `GLYPHS`。空心单选没有自己的 token——复用既有的 `pending`（`○`），「还没选」
+    与「还没开始」是同一族语义，另起一个同字符的名字反而与不变量 8「一符一义」
+    相左。`⚠` 改由 `{warning}` 占位符注入（同 `{ellipsis}` 的既有模式），字形因此
+    不必在每个 locale 的目录里各抄一遍。
+  - **计划内但未消除**：I3 的行**记录**在问题盘点里没有关闭——它与 T6 同属阶段 11，
+    盘点表的 I3 行由 11B 一并标注关闭，避免一个条目分两次改同一行。
+- 建立的不变量：
+  - **不变量 3「单一实现」在词边界上成立**：`InlineEditor` 的每个移动/删除都委托
+    `Document`（`find_previous_word_beginning` / `find_next_word_ending` /
+    `find_start_of_previous_word(WORD=…)` / `get_*_of_line_position`），与主输入框
+    经 `named_commands` 用的是同一批函数。由 `tests/tui/test_inline_editor.py` 的
+    17 项守住——用例挑的是**语义分界**（词 vs 空白分词、行首行尾、越界钳位、
+    「光标前只剩空白」的兜底），不复刻库的正则。
+  - **eager 的边界成文并被测**：`escape` 与 `Keys.Any` 两条**不能** eager，否则
+    `escape b` 这类双键序列在第一个键就被独占裁决（`eager_matches` 的筛选是无条件
+    的），Alt 组合永远到不了。去掉之后靠库自己的排序活着——精确绑定排在 `Any` 之后、
+    处理器取最后一个匹配。三条用例分别钉住「Alt 键到得了编辑器」「Alt+B 不会被当成
+    一个字符 b 插进去」「孤立的 Esc 仍会在超时后放弃编辑」，全部走**真实的
+    `KeyProcessor`**（同阶段 10 复审修补第 8 条的纪律：不复刻库的选择规则）。
+  - **在途异步结果不跨会话**：由三条用例守住（迟到的内容落进另一道题、迟到的
+    提示挂在另一屏、同一道题上放弃再重开）。剪贴板用一个 `threading.Event` 卡住，
+    所以「读取期间用户按了别的键」这件事在测试里是确定的而不是靠 sleep 赌。
+  - 七条变异各做了红测：给 `escape` 放回 eager（3 红）、给 `Keys.Any` 放回 eager
+    （3 红）、拆掉 `BracketedPaste` 绑定（1 红）、让 `insert_paste` 不报告改写
+    （3 红）、让提示不随下一次按键清掉（1 红）、拆掉会话守卫（3 红）、把世代号
+    改回在协程里取（3 红），随后全部原样恢复。
+- 快照结果：**零差异**。168 场景 / 331 产物，`diff -r /tmp/tui-11-A /tmp/tui-11-B`
+  无输出。新增的两个场景在**动任何源码之前**先补进基线（`live/wizard-editing-grid`
+  与 `live/wizard-submit-warn-grid`），所以它们同样是逐字节对比的一部分，而不是
+  只有改动后的一份。
+- 文件规模：本阶段最大产出 `controls/inline_editor.py` 107 行。`controls/wizard.py`
+  556 → 672（+116，20 条绑定与它们的裁决注释），仍低于 800 阈值——编辑器抽出去
+  正是为了让它不越线。`austere/tui/` 由 72 文件 13212 行变为 73 文件 13447 行。
+  超过阈值的仍只有 `adapter.py`（1014，本阶段零改动）。没有已拆分文件重新长回
+  阈值以上。
+- 测试变更：
+  - 无既有断言被改。20 条新增落在 `test_prompt_question_wizard.py` 末尾的三个新
+    分节（编辑器键位、在途剪贴板的会话守卫、非 tty 降级路径），另 21 条在新文件里。
+  - 驱动统一走 **app 自己的 `key_processor`**（`_CombinedRegistry`：app 绑定 + 控件
+    绑定 + 库的默认表），而不是自建 `KeyProcessor(app.key_bindings)`。本阶段动的
+    正是 eager 与匹配顺序，拿一份缺了默认表的注册表去验，验的就不是上线时那张。
+  - `tests/helpers/tui_snapshot/scenarios/live.py` 新增 `_wizard_feed`，同一驱动
+    方式。其中一处妥协写在注释里——`process_keys` 末尾无条件启动 flush 超时协程而
+    快照生成是同步的，故临时把 `app.timeoutlen` 设成 `None`；超时本身的行为由
+    `tests/tui` 的用例覆盖。
+  - `run_question_wizard_fallback` 此前**全仓零测试引用**（已 grep 确认）。本阶段
+    给它补了 5 条：全角与半角逗号等价、空格分隔、无法解析时重问、自定义序号会追问
+    一次、`KeyboardInterrupt` 返回 None。
+- 验证：
+  - `uv run pytest tests/tui`：840 passed / 3 skipped（基线 803 / 3），collected
+    由 806 增至 843。+37 逐项对账：`test_inline_editor.py` 21 + wizard 16（编辑器
+    键位 6 含剪贴板那条的 3 个 parametrize 分支、会话守卫 3、降级路径 5、粘贴
+    分类 2），无其他增减。
+  - `uv run pytest`：2755 passed / 3 skipped（基线 2717 / 3）。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过（620 文件已
+    格式化）。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零改动；
+  无遗留临时脚本、快照产物或调试文件（快照只落在 `/tmp`，变异用的备份只落在
+  `/tmp` 且已还原）。
+- 已处理问题：
+  - **快照场景第一版把 `Keys.Left` 当成了字符串**。`Keys` 是 `str` 的子类，
+    `isinstance(item, str)` 先判就会把 `Keys.Left` 拆成 `l`/`e`/`f`/`t` 四个字符
+    喂进去——第一次生成的快照里自定义行赫然写着 `roll back firstleftleft`，而
+    submit 场景压根没离开第一题（`h` 正好是 vim 的左键）。改成先判 `Keys`。
+  - **控制键不能喂字面量字节**。测试里 `KeyPress("\x17")` 不等于 `Keys.ControlW`
+    ——把原始字节变成 `Keys` 是 vt100 解析器的活，绕过它就只会撞上 `Keys.Any`
+    被当成一个普通字符。同理 `"\x1bb"` 要写成 `Keys.Escape, "b"`。
+  - **新用例必须是 async**。`process_keys` 末尾的 `_start_timeout` 要
+    `get_running_loop()`，同步用例当场抛 `RuntimeError`。全部改 `@pytest.mark.asyncio`
+    并用一个 `asynccontextmanager` 在退出时 `cancel_and_wait_for_background_tasks()`
+    收掉挂着的 flush 任务，免得在事件循环关闭时留一堆 pending task 噪声。
+  - **编辑行没有行尾空格**。非编辑态的自定义行是 `…{label} `（尾随一个空格），
+    编辑态是 `…{before}▌{after}`（没有）。第一版断言照抄了前者的形状，全红。
+  - **提交前评审提出六条，全部核实成立并已修**（下列 1–4 是本阶段引入的缺陷）：
+    1. **在途剪贴板没有会话守卫**（major）。实测复现：第 1 题按 Ctrl+V 后剪贴板
+       卡住、用户按 Enter 提交、到第 2 题重开编辑器输入 `hello`，剪贴板返回时
+       渲染成 `hello SECRET-FROM-Q1`——上一题的剪贴板内容接在了另一题的答案后面，
+       按 Enter 就会一起提交。主输入框早有对应的 `_buffer_epoch`（`input_app.py`
+       的注释明写「插进去会绑到错误的消息」），这里照抄了行为却没照抄守卫。
+    2. **迟到的提示挂在非编辑态的画面上不走**（minor）。同一处的另一半：提示是对
+       「刚才那一次按键」的回应，而 async 分支在 `open_editor`/`edit`/`close` 之后
+       才写入，于是它一路跟到别的题上，与注释里自陈的生命周期矛盾。守卫一并覆盖。
+    3. **`insert_paste` 把「丢弃字符」也报成「折成空格」**（minor）。返回值只有
+       一个布尔，`"a\x00b"` 与 `"a\nb"` 报同一句话；极端情况下整段都是控制字符、
+       什么都没插入，提示仍说折叠了。改成 `PasteResult(collapsed, stripped)` 两栏
+       分报，丢弃优先——两者都发生时该说的是那件有损的。
+    4. **全角逗号那条新分支没有任何测试**（minor）。见「测试变更」。
+    5. **`_NOTICE_KEYS` 的位置解包依赖元组顺序**（nit）。插入或重排一条就会静默
+       错位。整条路子取消了：`st["notice"]` 改存**成句结果**而不是 key，三个写入点
+       各自 `messages.text("字面量")`，目录守卫因此直接看得见它们，元组和解包一并
+       消失。（成句在写入时而不是渲染时解析——目录的纪律禁的是 import 期固化 locale，
+       同一次交互内的先后不在此列。）
+    6. **测试驱动的不是运行期那张注册表**（nit）。见「测试变更」第二条。
+  - **世代号在 open 那端的 +1 是死的**。首版在 `open_editor` 与 `close_editor` 两端
+    都递增，红测发现拆掉 open 那端**没有任何用例变红**——`open_editor` 只在非编辑态
+    可达，开必然跟在关之后，两端都加只是同一件事记两遍。删掉而不是留一行「今天不起
+    作用」的代码，理由写进了 `close_editor` 的注释。
+  - **世代号必须在按键那一步取**。首版写成 async 绑定、在协程体第一行读
+    `st["session"]`，三条守卫用例当场全红：`create_background_task` 只是把协程排进
+    队列，协程体要等下一个事件循环 tick 才开始跑，那时用户可能已经按过 Enter——读到
+    的就是新世代，守卫自己把自己判绿。改成同步绑定 + 显式
+    `create_background_task`，世代号在按键这一步落袋。这一格也做了红测（改回协程内
+    取值 → 3 红）。
+- 偏差：
+  - **提示条目起名 `controls.wizard.paste.flattened` 而不是计划里的
+    `…paste.newlines_collapsed`**，文案相应写成 "line breaks and tabs collapsed
+    into spaces"，并在评审后追加了第二条 `…paste.stripped`。原因是实现时确认制表符
+    与其他不可打印字符同样会被改写，只说 newlines 会漏掉一半事实——而后者是有损的，
+    与折叠不能共用一句话。
+  - **`InlineEditor` 不进 `controls/__init__.py` 的再导出**。包外没有消费者，门面
+    只承接跨包的 import 路径；为整齐而列全模块会多一条没人走的边。理由写进了那个
+    docstring。
+  - **`⚠` 的占位符化提前到本阶段**。计划把它算作字形 token 化的一部分（值不变，
+    零差异成立），实施时确认这同时是 11B 的前置——目录条目一旦改英文，字形要是
+    还焊在句子里，`zh_CN` 那份就得把同一个字符再抄一遍。
+- 遗留风险：
+  - **编辑态的 Esc 现在慢 100ms**。它是 `escape b` 一族的前缀，处理器要等
+    `timeoutlen` 才认它是孤立的一个键。非编辑态的 Esc（取消整个向导）不受影响——
+    `_is_prefix_of_longer_match` 会求值 filter，`escape b` 在那时是关的。
+  - **新增的编辑键一个都没进图例**。Home/End/词移动/词删除/行删除是通用编辑器
+    约定，图例行本来就在跟宽度抢地方。守卫是单向的（「说了没绑」报红、「绑了
+    没说」不报），所以这批键与阶段 10 登记的 I4 反方向缺口同源：用户只能靠肌肉
+    记忆发现它们。`/help` 的键位节是常驻输入框的表，模态控件不在其中。
+  - **无换行的粘贴在缺 `BracketedPaste` 绑定时仍然能工作**。变异红测确认拆掉那条
+    绑定只红一条用例——另一条（无换行粘贴保持安静）照样绿，因为它会退回
+    `Keys.Any` 并通过 `isprintable()`。这是事实而不是缺陷，但意味着「粘贴走的是
+    哪条路」只被换行那一格钉住。
+  - **剪贴板里的图片/文件只能得到一句「没有文本」**。主输入框会把它们做成附件
+    占位符，wizard 不会——自定义答案是一段自由文本，不是带附件的草稿。若将来
+    ask_user_question 要收附件，这条要连同工具协议一起重议。
+  - **会话对不上时是彻底静默的**。主输入框在同样情形下会提示
+    `controls.input.paste_discarded`（「按 Ctrl+V 重试」），wizard 什么都不说：
+    它的提示只有图例行一个位置，而那时用户已经在另一道题上，一句「重新粘贴」
+    指向的是错的地方。代价是用户按了 Ctrl+V 却始终没看到内容时，得不到解释。
+    要真正解掉需要一个不随题目走的通知位，那超出本阶段的范围。
+  - **`InlineEditor` 的光标按码点计**。一个 CJK 字符占 2 个终端列但只算 1 个位置，
+    所以 `←` 一次跨 2 列。与旧实现一致、也与 `Document` 一致，但它与
+    `layout/text.truncate` 的 cell 计数不是同一把尺子。
 
 ### 阶段记录模板
 
