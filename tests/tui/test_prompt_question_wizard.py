@@ -176,7 +176,9 @@ def test_wizard_scrolls_wrapped_active_option_and_custom_row_into_view():
 
     kb[("down",)].handler(ev)
     lines = _render_wizard_app(app, columns=36, rows=24)
-    assert any("›  5 your own answer" in line for line in lines)
+    # 自定义行空着 mark 那一列（它不是选项组的一员），所以文本列与上面的
+    # `›  4 ○ …` 对齐——两个空格不是笔误。
+    assert any("›  5   your own answer" in line for line in lines)
 
     for _ in range(4):
         kb[("up",)].handler(ev)
@@ -414,7 +416,7 @@ def test_wizard_clamps_the_option_cursor_at_both_ends():
 
     for _ in range(5):
         kb[("down",)](ev)
-    assert any("›  3 your own answer" in line for line in _wizard_lines(app))
+    assert any("›  3   your own answer" in line for line in _wizard_lines(app))
 
 
 def test_wizard_clamps_question_steps_instead_of_wrapping():

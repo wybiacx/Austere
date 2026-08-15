@@ -39,11 +39,16 @@ PALETTE = {
     "shimmer_base": "#78736a",
     "shimmer_peak": "#eae4d6",
     # prompt_toolkit 控件角色 token。D17 已裁决统一 truecolor（不再随终端
-    # 主题浮动）；与 shimmer_peak / warning / subtle 同值是刻意的——角色不同、
-    # 词汇独立，是否合并按消费面裁量，目前未定。
+    # 主题浮动）；与 shimmer_peak / warning 同值是刻意的——角色不同、词汇独立，
+    # 是否合并按消费面裁量。
     "control_bright": "#eae4d6",
     "control_completion_accent": "#dcb870",
-    "control_ghost": "#6a655d",
+    # control_ghost 曾与 subtle 同值，按 D30 分家：subtle 只承担结构字形（竖条、
+    # 分节线、分隔符），3:1 够用；这个 token 唯一的消费点是 auto-suggestion 的
+    # **正文**，要按 AA 的 4.5:1 算。保 subtle 的色相与饱和，只提明度——对
+    # code_bg 4.55、对纯黑 5.51，且仍明显暗于 muted，ghost < muted < body 的
+    # 层次不变。
+    "control_ghost": "#888277",
 }
 
 
@@ -116,6 +121,12 @@ THEME_STYLES = {
     "markdown.link": "underline",
     "markdown.link_url": "underline",
     "markdown.code": f"{PALETTE['inline_code']} bold",
+    # 这条是**防御性覆盖**，不是代码块今天的外观：rich 的默认值是
+    # `cyan on black`，而 `markdown/document.py` 的 `CompactCodeBlock` 走
+    # `background_color=None`，刻意不消费本条——代码块与正文同底，只靠语法高亮
+    # 区分。留着它是为了万一渲染路径回落到 rich 自己的 `CodeBlock`，泄漏出来的
+    # 是本仓的暖黑而不是 rich 的 cyan-on-black。「刻意不消费」这件事由
+    # `test_markdown.py` 的无背景色断言钉住。
     "markdown.code_block": f"default on {PALETTE['code_bg']}",
     "markdown.block_quote": "default",
     "markdown.hr": "default",

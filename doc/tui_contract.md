@@ -272,6 +272,9 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 | D25 | **建** `messages/zh_CN/`（2026-08-15），哪怕 D12 未接线、暂时没人能选中它。i18n 接口在只有一份目录的条件下会被设计成事实上的常量表，一份真实的、只翻了一半的 locale 是唯一能证伪它的东西。结构守卫同时扩展到非默认 locale：键必须是 `en` 的子集、模板可渲染、不得出现裸键位写法 |
 | D26 | wizard 内联编辑器 = **`Document` 建模 + 显式绑定**（2026-08-15）。保留 `FormattedTextControl` 渲染，把「光标跳哪、一次删除吃掉哪段」交给 prompt_toolkit 的 `Document`（纯函数、不需要 app），词边界不写第二份实现。不改真 `Buffer` + `BufferControl`：能白拿整张 emacs 默认表，但滚动锚点、行数记账与吞噬层全部要重做，渲染必然改。多行粘贴**折成空格 + 提示一行**——改写过就必须说出来，静默改写与它替换掉的那个静默丢弃是同一类沉默 |
 | D27 | `AustereConsole` **不解析 rich markup**（2026-08-15）：`create_console()` 带 `markup=False`。这个 console 打出去的每个裸 `str` 都是数据（命令写法、路径、工具参数、模型输出），而 rich 默认把 `[...]` 读成样式标记，全仓零处有意的 markup 字符串——这项功能只会吃掉内容。取 console 单点而不是让某个原语走 `Text()`：那只堵一个原语，`/stats`、`/runs` 的字段值与工具参数值同样在裸 `str` 路径上。不影响显式的 `Text.from_markup` 与 `Syntax` |
+| D28 | 失败块的**正文回 `body`**（2026-08-15）。状态色只由头行与轨道承载，四个 `ClampedOutput(style="danger")` 调用点（`blocks/result.py`、`tools/renderers/execution.py`、`tools/renderers/subagent.py` 两处）统一。否决「正文继续染红」：失败信号已由头行（红 `●` + 结局词 + `exit N`）与 `left_rule.danger` 轨道各说一遍，第三遍的代价是最该读的诊断文字最难读，且盖掉正文自带的颜色（diff、路径）。`tail=True`（失败保留末尾行）是另一条正交的取舍，不受影响 |
+| D29 | turn 级 `✕` **按结局分色**（2026-08-15）：`error` → `danger`，用户主动停下的 `stopped`/`canceled` 保留 `warning`。原实现三值同色，使「我停的」与「它炸了」不可分；而工具级失败早已用 danger，turn 级更轻等于把升级方向倒过来。着色只落在字形上，结局词维持 `muted`——`✓` 那条路径的词同样是 muted，字形承载结局是既有结构，不为这条改它。结局域是封闭四值（`core/runtime/event.py` 的 payload 约定） |
+| D30 | `control_ghost` **从 `subtle` 分家**（2026-08-15），取 `#888277`，替代 D17 给它定的 `#6a655d`。D17 只统一了 control_* 的**色彩空间**（truecolor），没定值；theme.py 原注释把「是否合并按消费面裁量」挂起——auto-suggestion 是要读的**正文**而不是结构字形，这就是那个消费面。`subtle` 承担的竖条/分节线/分隔符在 3:1 够用，正文要按 WCAG AA 的 4.5:1 算（原值对 `code_bg` 仅 3.00）。新值保 `subtle` 的色相与饱和只提明度：对 `code_bg` 4.55、对纯黑 5.51，且仍明显暗于 `muted`，`ghost < muted < body` 的层次不变 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

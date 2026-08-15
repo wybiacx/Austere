@@ -151,7 +151,10 @@ def print_stats(view: StatsView) -> None:
         ),
         (
             _field("context"),
-            f"budget={view.token_budget}  threshold={view.compact_threshold}",
+            # 与上一行的 latest= / compact_at= 同为 token 计数，分隔写法必须一致：
+            # 两行相邻且描述同一个预算，一个分组一个不分组读起来像两种量。
+            # threshold 是比值不是计数，保持裸值。
+            f"budget={view.token_budget:,}  threshold={view.compact_threshold}",
         ),
     ]
     if view.context_overflow_tokens:

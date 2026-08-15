@@ -146,7 +146,9 @@ class RunBashRenderer(ToolRenderer):
 
         The preview folds away from what matters: a successful run keeps its
         first lines, a failure keeps its last ones (see `ClampedOutput`), so a
-        red block always shows the diagnosis instead of a banner.
+        failed block always shows the diagnosis instead of a banner. The body
+        itself stays `body`-colored either way (D28) — the head's exit code and
+        the `left_rule.danger` rail carry the failure.
         """
         head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
         _, body_text = strip_exit_code(ctx.result_text)
@@ -156,7 +158,6 @@ class RunBashRenderer(ToolRenderer):
             body = ClampedOutput(
                 body_text,
                 max_lines=_EXEC_RESULT_PREVIEW_LINES,
-                style="body" if ok else "danger",
                 tail=not ok,
             )
             rows.append(branch_row(body, rule_style=glyph_style))

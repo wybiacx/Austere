@@ -76,6 +76,12 @@ class CompactCodeBlock(CodeBlock):
     ``self.lexer_name`` is set by Rich from the fence info string
     (e.g. `` ```python `` → ``"python"``).  Bare fences default to
     ``"text"``, which ``Syntax`` renders as plain text.
+
+    ``background_color=None`` is deliberate: a fenced block shares the
+    transcript's background and is told apart by its highlighting alone. That
+    is why the ``markdown.code_block`` theme key never lands here — it exists
+    only to neutralize Rich's ``cyan on black`` default should this renderer
+    ever stop overriding ``CodeBlock`` (see ``theme.py``).
     """
 
     new_line = False

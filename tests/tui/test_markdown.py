@@ -106,6 +106,26 @@ def test_rich_markdown_defaults_have_no_uncovered_leak(recording_console):
     assert all(not style.dim and not style.italic for style in styles)
 
 
+def test_fenced_code_blocks_share_the_transcript_background(recording_console):
+    # `markdown.code_block` 定义了 `default on code_bg`，但 `CompactCodeBlock` 走
+    # `background_color=None`，刻意不消费它——代码块与正文同底，只靠语法高亮区分。
+    # 那条 key 存在只为中和 rich 的 `cyan on black` 默认（见 theme.py）。
+    #
+    # 上面的闭合守卫只看 key 集合，看不见「消费与否」；没有这条断言，谁把
+    # `background_color` 接上，theme.py 那段注释就又变成谎话。带 lexer 与裸围栏
+    # 各测一次：后者 lexer 是 `text`，走的是 `Syntax` 里另一条路径。
+    assert THEME_STYLES["markdown.code_block"] == f"default on {PALETTE['code_bg']}"
+
+    fences = (("```python\ndef main() -> int:\n    return 0\n```", "return"), ("```\nplain\n```", "plain"))
+    for markdown, body in fences:
+        lines = recording_console.render_lines(CompactMarkdown(markdown), recording_console.options, pad=False)
+        segments = [seg for line in lines for seg in line if seg.text.strip()]
+        # 裸围栏（lexer=text）的片段样式是 None，所以过滤器不能按 `style is not
+        # None` 收——那样这一半会连同证据一起被丢掉，断言恒真。
+        assert body in "".join(seg.text for seg in segments), markdown
+        assert all(seg.style is None or seg.style.bgcolor is None for seg in segments), markdown
+
+
 def test_compact_markdown_adds_single_blank_line_before_tables_after_content(recording_console):
     text = _rendered_text(
         recording_console,

@@ -61,7 +61,7 @@ class ClampedOutput:
     is read for its diagnosis, and the execution tools put that at the end —
     `_format_output` appends stderr after stdout, so a traceback is structurally
     the last thing in the text. `tail=True` keeps those last lines instead and
-    moves the notice above them, so a red block always carries its reason.
+    moves the notice above them, so a failed block always carries its reason.
 
     Either way the omitted remainder stays in the tool journal and in the
     model's context, which always receive the full text.
@@ -108,8 +108,10 @@ class ClampedOutput:
         return self._clamp(console, options)[1]
 
     def _clamp(self, console: Console, options: ConsoleOptions) -> tuple[list[list[Segment]], int]:
-        # The marker carries the body's own style: in a failed command's block
-        # the text is `danger`, and a default-colored … would read as unrelated.
+        # The marker carries the body's own style, whatever the caller chose —
+        # a … in some other color would read as unrelated to the line it crops.
+        # (Failure bodies are `body` like every other one since D28, but the
+        # style stays a parameter, so this must not assume a value.)
         # `default` keeps a themeless Console (an embedder's, a bare test one)
         # from raising MissingStyle — the same fallback `Text.render` uses.
         ellipsis = Segment(ELLIPSIS, console.get_style(self.style, default=""))

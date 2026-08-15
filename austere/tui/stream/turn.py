@@ -77,7 +77,11 @@ def print_turn_finished(
     background = _background_clause(background_explorations, background_commands)
     line = Text()
     if outcome != "ok":
-        line.append(f"{GLYPHS['canceled']} ", style="warning")
+        # 结局按 D29 分色：`error` 走 danger，用户主动停下的 stopped/canceled 留
+        # warning。三值同色会让「我停的」与「它炸了」不可分，而工具级失败早就用
+        # danger 了——turn 级更轻就是把升级方向倒过来。着色只落在字形上，结局词
+        # 维持 muted（`✓` 那条路径的词同样是 muted，字形承载结局是既有结构）。
+        line.append(f"{GLYPHS['canceled']} ", style="danger" if outcome == "error" else "warning")
         line.append(outcome, style="muted")
         line.append(LABEL_SEP, style="muted")
     elif background:

@@ -212,8 +212,9 @@ class ExploreRenderer(ToolRenderer):
         if not ok:
             # Head-first, never tail: a partial/timeout reflux LEADS with its
             # reason ("[subagent did not finish: …]"), the opposite of a failed
-            # command's trailing traceback.
-            return ClampedOutput(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
+            # command's trailing traceback. The body stays `body`-colored (D28);
+            # the head and the `left_rule.danger` rail carry the failure.
+            return ClampedOutput(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
         return ClampedRenderable(CompactMarkdown(text), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
 
     @staticmethod
@@ -307,8 +308,9 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
         body: RenderableType = (
             ClampedRenderable(CompactMarkdown(summary), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
             if ok
-            # 失败摘要以 reason 开头,head-first 与同步路径一致。
-            else ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
+            # 失败摘要以 reason 开头,head-first 与同步路径一致;正文恒 body
+            # (D28),失败由头行与 `left_rule.danger` 轨道承载。
+            else ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
         )
         rows.append(branch_row(body, rule_style=glyph_style))
     if task.uri:

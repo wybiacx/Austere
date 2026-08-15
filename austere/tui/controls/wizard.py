@@ -36,6 +36,12 @@ from austere.tui.theme import GLYPHS
 _ANSWER_JOIN = "; "
 _CUSTOM_PREFIX = "custom: "
 
+#: 自定义答案行占住 mark 那一列的空位。它**不该**拿一个真 mark：`answered()` 与
+#: `collect()` 都把自定义文本与选项**并列**而非互斥，给它 `◉`/`☑` 会读成同一个
+#: 选项组的成员。但那一列得空出来，否则自定义行的文本比上面每个选项行左移一格。
+#: 宽度从字形本身算而不是硬写一个空格——换字形时不会静默错位。
+_CUSTOM_ROW_MARK_GAP = " " * get_cwidth(GLYPHS["pending"])
+
 
 def option_id(option: dict[str, object]) -> str:
     return str(option.get("id") or "").strip()
@@ -418,14 +424,17 @@ def build_question_wizard_app(
             before = editor.text[: editor.cursor]
             after = editor.text[editor.cursor :]
             editing_label = messages.text("controls.wizard.custom_row.editing")
-            frags.append(("class:wizard.active", f" {n + 1} {editing_label}{before}"))
+            frags.append(("class:wizard.active", f" {n + 1} {_CUSTOM_ROW_MARK_GAP} {editing_label}{before}"))
             frags.append(("[SetCursorPosition]", ""))
             frags.append(("class:wizard.active", f"{GLYPHS['caret']}{after}"))
         elif customs[qi]:
             custom_label = messages.text("controls.wizard.custom_row")
-            frags.append((style, f" {n + 1} {custom_label}{LABEL_SEP}{truncate(customs[qi], 40)} "))
+            frags.append(
+                (style, f" {n + 1} {_CUSTOM_ROW_MARK_GAP} {custom_label}{LABEL_SEP}{truncate(customs[qi], 40)} ")
+            )
         else:
-            frags.append((style, f" {n + 1} {messages.text('controls.wizard.custom_row')} "))
+            custom_label = messages.text("controls.wizard.custom_row")
+            frags.append((style, f" {n + 1} {_CUSTOM_ROW_MARK_GAP} {custom_label} "))
         frags.append(("", "\n"))
         if question["multiple"]:
             # A dedicated "next" row — Enter here advances to the next step.

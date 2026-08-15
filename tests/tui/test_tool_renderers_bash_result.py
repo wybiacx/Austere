@@ -137,8 +137,12 @@ def test_clamped_output_renders_on_a_themeless_console():
 
 
 def test_run_bash_clamp_ellipsis_inherits_the_body_style(recording_console):
-    # A default-coloured … inside a red failure block would read as unrelated
-    # chrome; the marker carries the body's own style.
+    # A … in some other colour would read as unrelated to the line it crops;
+    # the marker carries the body's own style.
+    #
+    # 断言拿同一次渲染里的正文片段作基准，而不是钉住某个 token 名：正文的颜色是
+    # 会被裁决改的（D28 就把失败正文从 danger 改回了 body），而「标记与正文同貌」
+    # 是不随裁决变的那一半。
     recording_console.width = 40
     ctx = ToolRenderContext(
         name="run_bash",
@@ -146,15 +150,15 @@ def test_run_bash_clamp_ellipsis_inherits_the_body_style(recording_console):
         result_text="z" * 1000 + "\n[exit code: 1]",
         arguments={"command": "curl api"},
     )
-    danger = recording_console.get_style("danger")
-    markers = [
+    segments = [
         segment
         for line in recording_console.render_lines(get_renderer("run_bash").render_result(ctx), pad=False)
         for segment in line
-        if segment.text == "…"
     ]
-    assert markers
-    assert all(segment.style == danger for segment in markers)
+    markers = [segment for segment in segments if segment.text == "…"]
+    body = [segment for segment in segments if segment.text and segment.text.strip("z") == ""]
+    assert markers and body
+    assert all(segment.style == body[0].style for segment in markers)
 
 
 def test_run_bash_command_is_plain_text_not_syntax_highlighted(recording_console):
