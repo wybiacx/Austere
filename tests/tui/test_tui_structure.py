@@ -1,7 +1,10 @@
-"""结构守卫 — `austere/tui/` 的依赖方向、状态归属与计数写法
-（doc/tui_unification.md 阶段 9 / 9B）。
+"""结构守卫 — `austere/tui/` 的依赖方向、状态归属与文案写法
+（doc/tui_unification.md 阶段 9 / 9B / 9C / 10）。
 
-守的是四条设计不变量里可自动化的部分：
+守的是模块**之间**的关系。「一个概念只有一个定义点」那一族（颜色、字形、块装配、
+时长、文件粒度）在同目录的 `test_tui_token_sources.py`；共用的 AST 取数在
+`tests/helpers/tui_source.py`。哪条不变量由谁守、哪条只能靠人工评审，成文在
+`doc/tui_contract.md`。
 
 - 不变量 4「依赖单向无环」：模块级 import 图无环，且不存在为破环而写的函数内
   import（`events` ↔ `screens` 曾靠 4 处延迟 import 藏着一条环边）。
@@ -16,95 +19,48 @@
   渲染层只持有 key；目录里不留没人引用的孤儿条目（阶段 9C）。
 - 不变量 13「提示与绑定一致」：键位名只有 `keys.py` 一个来源，目录里以占位符
   引用；提示里写到的每个键都在对应控件上真的绑过（阶段 10）。
-
-阶段 12「补齐不变量 meta-test」在此文件上扩展。
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from pathlib import Path
 
 import pytest
+from rich.style import Style
 
-import austere.tui
 from austere.tui import messages
 from austere.tui.keys import KEY_BINDINGS, KEY_NAMES
 from austere.tui.messages import en
 from austere.tui.stream import EventStreamState, get_event_stream_state
 from austere.tui.stream.state import _ReadOnlyToolCall
-
-_TUI_ROOT = Path(austere.tui.__file__).parent
-_PREFIX = "austere.tui"
-
-
-def _modules() -> dict[str, tuple[Path, ast.Module]]:
-    """`{模块名: (源文件, AST)}`，`__init__.py` 归到包名。
-
-    带上路径是因为「同包」这个判据要按**目录**比，不能按点名比：
-    `austere.tui.adapter` 与 `austere.tui.screens` 的点名父级都是 `austere.tui`，
-    但前者是 `tui/adapter.py`、后者是 `tui/screens/__init__.py`——中间隔着一层
-    包边界。
-    """
-    modules: dict[str, tuple[Path, ast.Module]] = {}
-    for path in sorted(_TUI_ROOT.rglob("*.py")):
-        parts = path.relative_to(_TUI_ROOT).with_suffix("").parts
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        name = ".".join((_PREFIX, *parts))
-        modules[name] = (path, ast.parse(path.read_text(encoding="utf-8")))
-    return modules
-
-
-def _imports(tree: ast.Module, *, nested: bool) -> list[tuple[str, list[str], int]]:
-    """本模块对 `austere.tui.*` 的 import：`(目标模块, 导入名, 行号)`。
-
-    `nested=False` 取模块级，`nested=True` 取函数/方法体内的。两种语句形式都
-    收：`from x import y` 与 `import x`——后者正是 Python 自己容得下的环形式
-    （被导入模块只在调用期才解名），静态图必须自己认出来。
-    """
-    found: list[tuple[str, list[str], int]] = []
-
-    class Visitor(ast.NodeVisitor):
-        def __init__(self) -> None:
-            self.depth = 0
-
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            self.depth += 1
-            self.generic_visit(node)
-            self.depth -= 1
-
-        visit_AsyncFunctionDef = visit_FunctionDef  # type: ignore[assignment]
-
-        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-            if node.module and node.module.startswith(_PREFIX) and bool(self.depth) is nested:
-                found.append((node.module, [alias.name for alias in node.names], node.lineno))
-            self.generic_visit(node)
-
-        def visit_Import(self, node: ast.Import) -> None:
-            if bool(self.depth) is nested:
-                found.extend((alias.name, [], node.lineno) for alias in node.names if alias.name.startswith(_PREFIX))
-            self.generic_visit(node)
-
-    Visitor().visit(tree)
-    return found
+from tests.helpers.tui_source import (
+    PREFIX as _PREFIX,
+)
+from tests.helpers.tui_source import (
+    documentation_strings,
+    fstring_text,
+    raised_strings,
+    render_modules,
+    tui_imports,
+    tui_modules,
+)
 
 
 def test_no_function_level_tui_imports():
     # 函数内 import 是环的藏身处：它让依赖在运行期才成立，静态图上看不见。
     offenders = [
         f"{module}:{lineno} -> {target}"
-        for module, (_path, tree) in _modules().items()
-        for target, _names, lineno in _imports(tree, nested=True)
+        for module, (_path, tree) in tui_modules().items()
+        for target, _names, lineno in tui_imports(tree, nested=True)
     ]
     assert offenders == [], f"function-level austere.tui imports (break the cycle instead): {offenders}"
 
 
 def test_module_level_import_graph_is_acyclic():
-    modules = _modules()
+    modules = tui_modules()
     graph = {
-        name: {target for target, _names, _lineno in _imports(tree, nested=False) if target != name}
+        name: {target for target, _names, _lineno in tui_imports(tree, nested=False) if target != name}
         for name, (_path, tree) in modules.items()
     }
     # 包门面 import 自己的子模块是正常的树边；这里只找跨模块的真环。
@@ -135,10 +91,10 @@ def test_no_cross_package_private_name_imports():
     # 包内（同一目录）互相读私有名是内部实现细节：兄弟模块本来就一起被读、
     # 一起被改。跨包就必须走公开 API，否则包门面等于没有边界——门面自己把
     # 子模块的私有名再导出也拦不住，因为**消费方**那一侧会撞上这条守卫。
-    modules = _modules()
+    modules = tui_modules()
     offenders = []
     for module, (path, tree) in modules.items():
-        for target, names, lineno in _imports(tree, nested=False):
+        for target, names, lineno in tui_imports(tree, nested=False):
             target_entry = modules.get(target)
             if target_entry is not None and target_entry[0].parent == path.parent:
                 continue
@@ -157,7 +113,7 @@ def test_event_stream_state_lives_on_the_state_object():
     # 防的那件事：多一个模块级可变量，进程级全局就变成跨模块全局，读写点散到
     # 十几个文件，且 import 顺序开始有意义。
     mutable = []
-    for module, (_path, tree) in _modules().items():
+    for module, (_path, tree) in tui_modules().items():
         if module != f"{_PREFIX}.stream" and not module.startswith(f"{_PREFIX}.stream."):
             continue
         for node in tree.body:
@@ -216,7 +172,7 @@ def test_count_phrase_nouns_are_all_in_the_catalog():
     # 报红的办法。
     offenders = [
         f"{module}:{lineno} count noun {noun!r}"
-        for module, (_path, tree) in _modules().items()
+        for module, (_path, tree) in tui_modules().items()
         for noun, lineno in _noun_arguments(tree)
         if noun not in en.PLURALS
     ]
@@ -229,22 +185,11 @@ def test_no_bracketed_plural_forms():
     # 示例写着旧形态，下一个人就会照抄）。
     pattern = re.compile(r"\((?:s|es)\)")
     offenders = []
-    for module, (_path, tree) in _modules().items():
+    for module, (_path, tree) in tui_modules().items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and pattern.search(node.value):
                 offenders.append(f"{module}:{node.lineno}")
     assert offenders == [], f"bracketed plural forms (route them through count_phrase): {sorted(set(offenders))}"
-
-
-def _fstring_text(node: ast.JoinedStr) -> str:
-    """f-string 的粗略还原：字面量段原样，插值段折成 `{}`。"""
-    parts = []
-    for value in node.values:
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            parts.append(value.value)
-        else:
-            parts.append("{}")
-    return "".join(parts)
 
 
 def test_no_bare_counted_nouns_outside_the_formatter():
@@ -255,12 +200,12 @@ def test_no_bare_counted_nouns_outside_the_formatter():
     vocabulary = {form for forms in en.PLURALS.values() for form in forms.values()}
     pattern = re.compile(r"\}\s*(" + "|".join(sorted(map(re.escape, vocabulary), key=len, reverse=True)) + r")\b")
     offenders = []
-    for module, (_path, tree) in _modules().items():
+    for module, (_path, tree) in tui_modules().items():
         if _in_wordform_modules(module):
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.JoinedStr):
-                match = pattern.search(_fstring_text(node))
+                match = pattern.search(fstring_text(node))
                 if match is not None:
                     offenders.append(f"{module}:{node.lineno} -> {match.group(1)!r}")
     assert offenders == [], f"hand-written count phrases (use count_phrase): {offenders}"
@@ -281,17 +226,6 @@ def test_no_bare_counted_nouns_in_the_catalog():
 
 
 # ── 文案目录（阶段 9C，不变量 12） ──────────────────────────────────────────
-
-_MESSAGES_PACKAGE = f"{_PREFIX}.messages"
-
-
-def _in_messages_package(module: str) -> bool:
-    return module == _MESSAGES_PACKAGE or module.startswith(f"{_MESSAGES_PACKAGE}.")
-
-
-def _render_modules() -> dict[str, tuple[Path, ast.Module]]:
-    """渲染层 = `austere/tui` 减去目录自己（目录必须写得出它存的那些句子）。"""
-    return {name: entry for name, entry in _modules().items() if not _in_messages_package(name)}
 
 
 def _fstring_key_pattern(node: ast.JoinedStr) -> re.Pattern[str]:
@@ -366,7 +300,7 @@ def test_message_keys_are_all_in_the_catalog():
     # 目录里没有的 key 会被 `text()` 原样返回——屏幕上留一个可见的点分串而不是
     # 崩溃（回退纪律与 `plural_forms` 一致），所以只有静态收齐才能在改动当场报红。
     offenders = []
-    for module, (_path, tree) in _render_modules().items():
+    for module, (_path, tree) in render_modules().items():
         for key, pattern, lineno in _accessor_key_arguments(tree):
             if pattern is not None:
                 if not any(pattern.match(name) for name in en.MESSAGES):
@@ -386,7 +320,7 @@ def test_no_orphan_message_keys():
     # display 的状态词、dispatch 的三条重试文案）也算数。
     referenced: set[str] = set()
     patterns: list[re.Pattern[str]] = []
-    for _module, (_path, tree) in _render_modules().items():
+    for _module, (_path, tree) in render_modules().items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 referenced.add(node.value)
@@ -431,13 +365,54 @@ _ALLOWED_NON_MESSAGE_TEXT = {
     # 审批模式的键：与 `AgentSession.approval_mode_label()` 的返回值同词汇，
     # 只翻字面量会让同一处的样式查表与显示值对不上。
     "auto edits",
+    # 键位写法（`keys.py:KEY_NAMES`）：与 /help 左列同理，是标识符不是句子。
+    # 单键名不触发本守卫（1 个词），只有这个组合键写法过得了 ≥2 词那条线。
+    "Esc Esc",
 }
 
-#: token 表自己的家，守卫不看它们（同 `_WORDFORM_MODULES` 对词形数据的豁免）：
-#: 色板与 prompt_toolkit 样式表必须写得出 `bold underline`、`noreverse
-#: noinherit` 这类 rich / pt 的属性串，`keys.py` 必须写得出 `Esc Esc`。三者都
-#: 是标识符表而不是句子——代价是往它们里面塞一句内联文案不会被本守卫抓住。
-_TOKEN_MODULES = (f"{_PREFIX}.theme", f"{_PREFIX}.controls.style", f"{_PREFIX}.keys")
+#: rich / prompt_toolkit 的样式属性串：`bold underline`、`noreverse noinherit`、
+#: `bg:default`、`default on `。它们含空格且有两个字母词，但每个词都是库的属性
+#: 名，整串是样式声明不是句子。
+#:
+#: 阶段 12A 把这条从**整模块豁免**（原 `_TOKEN_MODULES`：theme / controls.style /
+#: keys 三个文件整体不看）换成按类别排除。原写法的代价写在它自己的注释里——
+#: 「往它们里面塞一句内联文案不会被本守卫抓住」，而 `theme.py` 与
+#: `controls/style.py` 恰恰是最容易顺手写一句说明文字的地方。实测这三个模块里
+#: 触发 `_looks_like_prose` 的只有 15 处，13 处是样式属性串、1 处是
+#: `"Esc Esc"`（已进白名单）、1 处在 `raise` 里（既有排除已覆盖）。
+#: 属性词表**取自库本身**，不手抄：rich 的 `Style.STYLE_ATTRIBUTES` 是它解析
+#: 样式串时认的全部关键字，prompt_toolkit 的那一批是它自己 `_parse_style_str`
+#: 的分支。手抄一份的代价是「以后在 `theme.py` 写一个 `blink`，会以一条指向
+#: 错误的『prose literals outside the catalog』失败」——排错信息把人引到目录上，
+#: 而问题其实在这张表里。同一条纪律见 `_normalized_key_sequence`（归一化借库
+#: 自己的 API，不复制库规则）。
+_STYLE_ATTRIBUTE_WORDS = frozenset(
+    set(Style.STYLE_ATTRIBUTES)
+    | {
+        # 两边共有的连接词与「无」值。
+        "on",
+        "not",
+        "none",
+        "default",
+        # prompt_toolkit 自己的：继承开关、否定式、字体族。
+        "noinherit",
+        "hidden",
+        "roman",
+        "sans",
+        "mono",
+    }
+    | {f"no{attribute}" for attribute in Style.STYLE_ATTRIBUTES}
+    | {"nohidden"}
+)
+
+#: 样式串里出现的色值：`#rrggbb` 字面量，或 `fstring_text` 还原插值留下的 `{}`
+#: （样式表把 `PALETTE[...]` 插进属性串里）。两者都是**值**不是词。
+_STYLE_VALUE = re.compile(r"^(?:\{\}|#[0-9a-fA-F]{3,8})$")
+
+
+def _looks_like_style_attributes(text: str) -> bool:
+    words = [word for word in text.replace("bg:", " ").replace("fg:", " ").split() if not _STYLE_VALUE.match(word)]
+    return bool(words) and all(word in _STYLE_ATTRIBUTE_WORDS for word in words)
 
 
 def _looks_like_prose(text: str) -> bool:
@@ -448,46 +423,15 @@ def _looks_like_prose(text: str) -> bool:
     return " " in text.strip() and len(re.findall(r"[A-Za-z]{2,}", text)) >= 2
 
 
-def _documentation_strings(tree: ast.Module) -> set[int]:
-    """docstring 与「赋值后的裸字符串」属性文档（`layout/rules.py` 有一处）。"""
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        body = getattr(node, "body", None)
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body:
-            statements = body
-        elif isinstance(node, (ast.If, ast.For, ast.While, ast.With, ast.Try)):
-            statements = getattr(node, "body", [])
-        else:
-            continue
-        for statement in statements:
-            if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
-                if isinstance(statement.value.value, str):
-                    found.add(id(statement.value))
-    return found
-
-
-def _raised_strings(tree: ast.Module) -> set[int]:
-    """`raise` 里的异常消息：面向开发者的不变量陈述，不进渲染路径。"""
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Raise):
-            for child in ast.walk(node):
-                if isinstance(child, (ast.Constant, ast.JoinedStr)):
-                    found.add(id(child))
-    return found
-
-
 def test_no_prose_literals_in_the_render_layer():
     # 阶段 9C 的验收标准「渲染层不再持有用户可见字面量」的静态形式。判据见
     # `_looks_like_prose`；docstring、`raise` 的消息、计数名词键（9B 的词形数据）
     # 与 >200 字符的外部脚本载荷按类别排除，其余必须落在带理由的白名单里。
     nouns = {form for forms in en.PLURALS.values() for form in forms.values()}
     offenders = []
-    for module, (_path, tree) in _render_modules().items():
-        if module in _TOKEN_MODULES:
-            continue
-        skip = _documentation_strings(tree) | _raised_strings(tree)
-        # f-string 的字面量段不单独算数：整条已按 `_fstring_text` 还原后判过一次，
+    for module, (_path, tree) in render_modules().items():
+        skip = documentation_strings(tree) | raised_strings(tree)
+        # f-string 的字面量段不单独算数：整条已按 `fstring_text` 还原后判过一次，
         # 段落级重复只会把同一处报两遍。
         for node in ast.walk(tree):
             if isinstance(node, ast.JoinedStr):
@@ -500,11 +444,13 @@ def test_no_prose_literals_in_the_render_layer():
                     continue
                 text = node.value
             else:
-                text = _fstring_text(node)
+                text = fstring_text(node)
             if len(text) > 200 or not _looks_like_prose(text) or text in nouns:
                 continue
             # 样式 token（`class:toolbar.status strike` 这类带修饰词的）是标识符。
             if text.startswith("class:") or text in _ALLOWED_NON_MESSAGE_TEXT:
+                continue
+            if _looks_like_style_attributes(text):
                 continue
             offenders.append(f"{module}:{node.lineno} -> {text!r}")
     assert offenders == [], f"prose literals outside the catalog (route them through messages.text): {offenders}"

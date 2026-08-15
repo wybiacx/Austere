@@ -1,10 +1,15 @@
-"""左竖条 / 树枝 / 分节线等布局原语——left-rule + indent 语法，无盒式面板。"""
+"""左竖条 / 树枝 / 分节线等布局原语——left-rule + indent 语法，无盒式面板。
+
+`str` 正文一律包成朴素 `Text`，不解析 rich markup（D27）：这里收到的 `str` 是
+数据（命令、路径、工具参数），把其中的 `[...]` 读成样式标记只会静默吃掉内容。
+console 侧的 `markup=False` 是同一条裁决的另一半。
+"""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
-from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.rule import Rule
 from rich.segment import Segment
 from rich.table import Table
@@ -26,7 +31,7 @@ def left_ruled(
       │  body row 2
     """
     if isinstance(body, str):
-        body = Text.from_markup(body) if "[" in body else Text(body)
+        body = Text(body)
 
     return LeftRuled(body, rule_style=rule_style, indent=indent)
 
@@ -90,7 +95,7 @@ def branch_ruled(
         output row 2
     """
     if isinstance(body, str):
-        body = Text.from_markup(body) if "[" in body else Text(body)
+        body = Text(body)
     return BranchRuled(body, glyph_style=glyph_style, indent=indent)
 
 
@@ -141,23 +146,6 @@ def section_rule(label: str = "") -> RenderableType:
         align="left",
         characters=GLYPHS["section_rule"],
     )
-
-
-def labeled_block(
-    label: str,
-    body: RenderableType | str,
-    *,
-    label_style: str = "label",
-    rule_style: str = "left_rule",
-) -> RenderableType:
-    """微标签 + 左竖条 body，工具调用主用此原语。
-
-    渲染样：
-      read_file
-      │  path: austere.core/runtime/event.py
-    """
-    head = Text(label, style=label_style)
-    return Group(head, left_ruled(body, rule_style=rule_style))
 
 
 def key_value_lines(

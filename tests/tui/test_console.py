@@ -71,3 +71,24 @@ def test_recording_console_does_not_double_wrap_explicit_output_margin(recording
     recording_console.print(OutputMargin("alpha\nbeta", OUTPUT_MARGIN_COLUMNS, marker="●"))
 
     assert recording_console.export_text() == f"● alpha\n{_MARGIN}beta\n"
+
+
+def test_recording_console_prints_brackets_instead_of_reading_them_as_markup(recording_console):
+    # D27：console 不解析 rich markup。这里打的每个串都是**数据**——命令写法、
+    # 路径、工具参数、模型输出——而 rich 的默认行为是把 `[...]` 当样式标记吃掉。
+    # `/help` 左列曾因此上屏成 `/rollback `（阶段 10 登记的缺陷）。
+    recording_console.print("/rollback [id|--last-turn]")
+
+    assert recording_console.export_text() == f"{_MARGIN}/rollback [id|--last-turn]\n"
+
+
+def test_key_value_lines_keeps_brackets_in_both_columns(recording_console):
+    # 同一条裁决在表格原语上的样子：`Table.add_row(str)` 走的是 console 的 markup
+    # 设置，所以 `/help`、`/stats`、`/runs` 的字段与工具参数值都在这条路上。
+    from austere.tui.layout import key_value_lines
+
+    recording_console.print(key_value_lines([("/skill [list | <name> [task]]", "[boxed]")]))
+
+    rendered = recording_console.export_text()
+    assert "/skill [list | <name> [task]]:" in rendered
+    assert "[boxed]" in rendered

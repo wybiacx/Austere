@@ -28,7 +28,7 @@ _RESULT_PREVIEW_LINES = 12
 # than its source, bought at a cost that stays a multiple of the cap.
 _SYNTAX_PREFIX_HEADROOM = 4
 
-BlockForm = Literal["branch", "rule", "bare"]
+BlockForm = Literal["branch", "rule", "rule_flush", "bare"]
 
 
 # `⎿` 分支的缩进（D20）：两列，与 bash 块命令行的缩进同宽，所以连接符落在
@@ -64,13 +64,18 @@ def block(
 ) -> RenderableType:
     """头行 + 可选正文体的唯一装配点。
 
-    三种体形态：`branch` 把正文挂在 `⎿` 下（紧贴头行，命令→输出语法）；
-    `rule` 隔一个空行再挂 `│` 竖条（参数表、diff、写入预览）；`bare` 隔一个
-    空行但不加竖条（审批面板的细节体——面板自己已经是边界）。`body=None`
-    时块退化成一行头。
+    四种体形态，两条轴（挂什么连接符 / 头行后隔不隔空行）：`branch` 把正文挂在
+    `⎿` 下（紧贴头行，命令→输出语法）；`rule` 隔一个空行再挂 `│` 竖条（参数表、
+    diff、写入预览）；`rule_flush` 是 `│` 竖条的紧贴变体（事件流的通知块——
+    node failed / policy denied / 崩溃后未知调用，正文常只有一行，多一个空行
+    会让一条通知读成一个完整的块）；`bare` 隔一个空行但不加竖条（审批面板的
+    细节体——面板自己已经是边界）。`body=None` 时块退化成一行头。
 
     `branch` 与 `rule` 两种形态并存是裁决（D20）：`│` 是附属于块的结构体，
-    `⎿` 是从头行长出来的输出，两者语义不同，不并轨。
+    `⎿` 是从头行长出来的输出，两者语义不同，不并轨。`rule_flush` 与 `rule`
+    只差一个空行，合并会改画面，因此作为第四种形态保留而不是折进 `rule`
+    （阶段 12A：它此前是 `layout/rules.labeled_block`，一份住在更低层的
+    head+body 第二实现）。
     """
     if form not in get_args(BlockForm):
         raise ValueError(f"unknown block form: {form!r}")
@@ -80,7 +85,25 @@ def block(
         return Group(head, branch_row(body, rule_style=rule_style))
     if form == "rule":
         return Group(head, Text(""), left_ruled(body, rule_style=rule_style))
+    if form == "rule_flush":
+        return Group(head, left_ruled(body, rule_style=rule_style))
     return Group(head, Text(""), body)
+
+
+def labeled_block(
+    label: str,
+    body: RenderableType,
+    *,
+    label_style: str = "label",
+    rule_style: str = "left_rule",
+) -> RenderableType:
+    """微标签 + 紧贴的左竖条 body，事件流通知块用此形态。
+
+    渲染样：
+      node · gate · failed
+      │  <error>
+    """
+    return block(Text(label, style=label_style), body, form="rule_flush", rule_style=rule_style)
 
 
 def result_block(

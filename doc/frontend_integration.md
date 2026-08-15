@@ -193,7 +193,7 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 
 ## TerminalAdapter
 
-`TerminalAdapter` 当前在一个具体类中同时实现 `RunEventSink`、`UserInteractionPort`、REPL input、终端状态和静态终端渲染。这是可接受的，因为它是终端前端实现，不是平台边界。
+`TerminalAdapter` 在一个具体类中同时实现 `RunEventSink`、`UserInteractionPort`、REPL input 与终端状态。这是可接受的，因为它是终端前端实现，不是平台边界。渲染本身已不在它里面——块与屏在 `blocks/` / `screens/` / `tools/`，live region 在 `live/`，控件在 `controls/`，审批面板在 `approval.py`；`adapter.py` 只剩协议实现与 turn 生命周期编排（见 `doc/tui_contract.md`）。
 
 未来 GUI / WebUI 实现应实现自己的小 adapter，而不是 subclass 或 import `TerminalAdapter`。
 
@@ -206,7 +206,7 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 - `austere.app.runners` 不 import `austere.tui` 模块。
 - `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块（子进程验证传递依赖，本进程 `sys.modules` 会被别的测试污染）。
 - fake 非终端 `RunEventSink` 和 `UserInteractionPort` 可以 headless 跑完整 turn。
-- **消费 app 层数据的每个 TUI 模块**（`adapter` / `events` 与 `screens/` / `tools/` / `blocks/` 包的实现文件）只吃 typed event 与 view model：源码扫描禁止 `runtime.`、`history.items`、`list_saved_runs`、`executor.provider`、`HistoryItemKind`、`HistoryStore`、`Run)`。扫描前剔除 import 行——`from austere.core.runtime.event import ...` 是合法的事件契约导入。新增 TUI 模块若消费 app 层数据，要加进被扫列表。
+- **消费 app 层数据的每个 TUI 模块**（固定条目 `adapter.py` / `approval.py`，加 `screens/`、`blocks/`、`tools/`、`stream/`、`live/`、`controls/` 六个包按目录收集的实现文件）只吃 typed event 与 view model：源码扫描禁止 `runtime.`、`history.items`、`list_saved_runs`、`executor.provider`、`HistoryItemKind`、`HistoryStore`、`Run)`。扫描前剔除 import 行——`from austere.core.runtime.event import ...` 是合法的事件契约导入。新增 TUI 模块若消费 app 层数据，要加进被扫列表。
 
 ## 暂不做
 

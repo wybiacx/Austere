@@ -14,6 +14,7 @@ from rich.text import Text
 
 from austere.core.runtime.event import Event
 from austere.tui import messages
+from austere.tui.blocks import labeled_block
 from austere.tui.console import get_console
 from austere.tui.display import WebActivityView, get_display
 from austere.tui.layout import (
@@ -22,7 +23,6 @@ from austere.tui.layout import (
     display_tool_name,
     format_duration,
     info_line,
-    labeled_block,
     status_line,
 )
 from austere.tui.stream.call_blocks import (

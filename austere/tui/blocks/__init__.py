@@ -12,6 +12,7 @@ from austere.tui.blocks.result import (
     branch_row,
     branch_row_body_options,
     capped_code,
+    labeled_block,
     result_block,
 )
 
@@ -24,6 +25,7 @@ __all__ = [
     "branch_row_body_options",
     "capped_code",
     "guess_lang",
+    "labeled_block",
     "render_review_diff",
     "result_block",
 ]

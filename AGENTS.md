@@ -33,7 +33,7 @@ uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 austere/core/   # runtime, graph, context, LLM, tools, MCP, resources, persistence, prompts, skills
 austere/api/    # public Python SDK (austere.ask / austere.Client)
 austere/app/    # CLI, REPL, runtime assembly, graph runners, Agent Session Protocol
-austere/tui/    # terminal adapter and renderers
+austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live renderers
 ```
 
 - Runtime concerns stay under `austere/core/`: `prompts/` owns the static
@@ -52,6 +52,22 @@ austere/tui/    # terminal adapter and renderers
   cross the boundary as dataclasses from `austere.app.views`.
 - TUI renderers consume typed events and view models, never `runtime.*` /
   `history.items()` / `executor.provider` / saved-run listings.
+- `austere/tui/` has a token layer of three peers — `theme.py` (colors,
+  glyphs, separators), `keys.py` (key spellings + their bindings), and
+  `messages/` (copy) — each the single definition point for its kind;
+  `console.py` / `display.py` are cross-layer singleton services, and
+  `blocks/` `layout/` `markdown/` `messages/` `tools/` stay pure renderable
+  producers that never import them. Block assembly has one construction point
+  (`blocks/result.py`), and the console does NOT parse Rich markup — a bare
+  `str` is data, so `[...]` prints literally. Full contract, and which
+  invariant is guarded by which test, in `doc/tui_contract.md`.
+- User-visible TUI strings live only in `austere/tui/messages/<locale>/`; the
+  render layer holds keys, and `layout/counting.py` + `layout/text.py` own the
+  plural/tense/duration/truncation rules (catalogs hold word forms, not
+  algorithms). Deliberately excluded and enforced by an allowlist: tool
+  display names and any string that reaches the model or the audit record.
+  Locale source is a `setting.json` knob that is decided but NOT wired —
+  `resolve_locale(None)` always returns `en`.
 - `austere/core/tools/implementations/filesystem/` keeps `toolset.py` as the
   facade; shared path policy belongs in `paths._resolve()` — no ad-hoc
   path prechecks at tool entries.
@@ -222,6 +238,10 @@ austere/tui/    # terminal adapter and renderers
   events, persistence, and sandbox behavior.
 - `doc/frontend_integration.md`: `RunEventSink` lifecycle, the event catalog,
   and non-terminal frontend guidance.
+- `doc/tui_contract.md`: `austere/tui/` layering, the token layer, the i18n
+  contract, which design invariant each meta-test guards, and the render
+  snapshot workflow. History and the decision table live in
+  `doc/tui_unification.md`.
 - `doc/prompt_governance.md`: prompt residency, conceptual integrity rules,
   and prompt regression policy.
 - `doc/test_suite_migration.md`: test layout decisions, ownership rules,

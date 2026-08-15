@@ -218,6 +218,22 @@ austere/tui/
 本次范围内只预留接口并保持默认 locale 的输出与当前完全一致，不交付第二种语言的完整
 翻译（见「重构范围」）。
 
+**修订说明（阶段 12C，2026-08-15）**：上面这棵树是阶段 0 的**目标**，不是终局结构；
+与实际落地的出入逐条记在阶段 2B / 9 / 9B / 9C / 9D / 10 / 11 的阶段记录里（`live/
+status.py` 而非 `status_row.py`、新增 `live/{view,region,head}.py` 与
+`stream/dispatch.py`、`approval.py` 从 adapter 分出、`controls/{input_keys,
+completion}.py` 等）。按「记录只写已经发生的事实」，这里不改写它。**现状**——实际
+分层、依赖方向、token 层的三个单一来源、i18n 契约，以及 14 条不变量各由哪条
+meta-test 守住——以 `doc/tui_contract.md` 为准。
+
+同一次修订澄清一条本文档反复登记过的不符（阶段 9、9D 各记过一次「层级表把
+`display` 记在 ④，方向与实际相反」）：`console.py` 与 `display.py` 是**跨层单例
+服务**，不参与 ①–⑥ 的编号。真正的边界是反过来的那条，且比原先记的更强——阶段 12A
+实测确认 `blocks/`、`tools/`、`layout/`、`markdown/`、`messages/` 对这两个服务
+**零依赖**（阶段 9 与 9D 的遗留风险里写的「`blocks/`、`tools/` 都 import
+`display`」失实），现由
+`test_pure_renderable_packages_do_not_import_the_console_services` 守住。
+
 ### 设计不变量
 
 重构完成后以下条目必须全部成立，并由 meta-test 或结构检查守住可自动化的部分。
@@ -377,6 +393,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | D21 | 屏级间距归属（屏自带首尾空行 vs 惰性协议） | 8B | 已裁决（2026-08-14）：全交惰性协议——屏前按欠账补、屏尾只记账不打空行；「空 live region + 输入框」纳入协议（无内容但欠账时补一行空），屏与输入框的空隙由协议而非屏自己提供 |
 | D24 | wizard 答案文本（`answer_text` 的自定义前缀与 `；` 连接符）是否随 locale 变；展示侧的全角冒号（`tools/renderers/interaction.py`）归哪里 | 11B | 已裁决（2026-08-15）：**两处分家**。`answer_text` 拼出的串同时进工具结果喂模型并被持久化，同 D13 对审计记录的顾虑——自定义前缀与连接符移出目录成为渲染层固定英文常量（`custom: ` / `; `）并进 `_ALLOWED_NON_MESSAGE_TEXT`（同既有的 `user question canceled`）。`interaction.py` 的 `：` 相反，它纯粹是屏上排版，进目录成为 per-locale 条目。这一条同时了结 9C 记录的那两处全角标点挂账 |
 | D25 | `zh-CN` 是否真的建包（D12 的 locale 来源仍未接线，建出来暂时没人能选中它） | 11B | 已裁决（2026-08-15）：**建**。`messages/zh_CN/` 收 wizard 中文批次，成为第一份「只翻了一半」的真实 locale；结构守卫同时扩展到非默认 locale（键必须是 `en` 的子集、模板可渲染、不得出现裸键位写法）。理由：9C 登记的遗留风险正是「接口在只有一份目录的条件下被设计成事实上的常量表」，一份真实的部分 locale 是唯一能证伪它的东西 |
+| D27 | `AustereConsole` 是否解析 rich markup（阶段 10 登记的「`/help` 左列方括号被当 markup 吃掉」是它的症状） | 12B | 已裁决（2026-08-15）：**关闭**——`create_console()` 增 `markup=False`，`layout/rules.py` 的 `Text.from_markup(body) if "[" in body` 启发式一并删除。理由：这个 console 打出去的每个裸 `str` 都是**数据**（命令写法、路径、工具参数、模型输出），而 rich 的默认行为是把 `[...]` 读成样式标记；全仓 `austere/tui/` 零处有意的 markup 字符串（grep 确认无 `[bold]` / `[/]` 一类），所以这项功能只会吃掉内容。取 console 单点而不是阶段 10 设想的窄修法（让 `key_value_lines` 走 `Text(key)`）：那只堵一个原语，`/stats`、`/runs` 的字段值与工具参数值同样在裸 `str` 路径上。不影响 `Text.from_markup` 与 `Syntax`——前者是显式调用，后者不经 markup |
 | D26 | wizard 内联编辑器的能力口径与多行粘贴行为 | 11A | 已裁决（2026-08-15）：**Document 建模 + 显式绑定**——保留 `FormattedTextControl` 渲染，把「光标该跳到哪、一次删除吃掉哪一段」交给 prompt_toolkit 的 `Document`（纯函数、不需要 app），词边界不写第二份实现。不改真 `Buffer` + `BufferControl`（能白拿整张 emacs 默认表，但要把自定义行拆成独立 Window，滚动锚点、行数记账与吞噬层全部重做，渲染必然改）。**多行粘贴折成空格 + 提示一行**：自定义答案是单行字段，折叠不丢内容也不破布局，而改写过就必须说出来——静默改写与原本那个静默丢弃是同一类沉默 |
 
 ## 已确认的初始基线
@@ -423,9 +440,23 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7、D22、D23、T5 的键位名部分） | 外观变更 | 已完成 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
 | 11A | wizard 编辑器能力补齐与字形 token 化（I3；D26 的能力段） | 纯重构（含零快照差异的行为扩展） | 已完成 | 快照零差异；编辑器能力清单逐条可测 |
 | 11B | wizard 文案归位（T6、D5、D24、D25）：默认目录补英文、中文入 `zh-CN`、全角标点各归其位 | 外观变更 | 已完成 | 差异逐条对应决策；渲染层不再有随语言变的标点 |
-| 12 | 结构、命名与文档收尾：更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约，补齐不变量的 meta-test | 设施 | 待开始 | 全部不变量可自动检查的部分已被守住 |
+| 12A | 补齐不变量的 meta-test（不变量 1 颜色与字形、3 装配/时长/服务层、8 重复值登记、9 边界条款、14 行数棘轮），以及为让「块装配单点」成为绝对断言而做的零差异折并 | 设施 + 纯重构 | 已完成 | 快照零差异；新守卫逐条红测 |
+| 12B | 已登记缺陷收尾：rich markup 吞方括号（D27） | 外观变更 | 已完成 | 差异逐条对应 D27 |
+| 12C | 结构契约与文档收尾：新建 `doc/tui_contract.md`，修订 AGENTS.md / v2_architecture.md / v2_current_structure.md / frontend_integration.md，台账收尾 | 设施 | 已完成 | TUI 与 i18n 契约有常驻去处并进 References |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
+
+阶段 12 在其计划期（2026-08-15）拆为 12A / 12B / 12C 三行，原因记录如下：计划期摸底
+发现原范围里混着三种类别。补 meta-test 是设施，但**其中一条写不成绝对断言**——
+`layout/rules.py` 的 `labeled_block` 是 head+body 语法的第二份实现（住在比
+`blocks/` 更低的层，3 处调用），`approval.py` 两处手写了 `blocks/result.py` 的
+`form="rule"` / `form="bare"` 形状；不先把它们折进唯一构造点，「块装配单点」这条
+守卫开局就要带一张三条的豁免表，那不是守住不变量而是记录它不成立。折并是值不变的
+搬迁，与设施同为零快照差异，因此并进 12A。用户裁决允许顺手修已登记的小缺陷，而
+阶段 10 登记的「`/help` 左列方括号被 rich 当 markup 吃掉」会改画面，按「一个阶段
+不得同时包含搬迁与决策」的约束（3A/3B、8A/8B、11A/11B 先例）必须单开一行，是 12B。
+文档收尾放在最后（12C），是为了让契约文档描述终局而不是中途状态。原第 12 行的范围
+与完成条件被这三行覆盖，文字未被删改。
 
 阶段 8 在阶段 0 就被标为「需拆分」，原因记录如下：块原语合一（把三份实现折成一份、
 保持各自现有预算与文案）是值不变的搬迁，而间距协议统一与 slash 屏语法归属会改变可见
@@ -3651,6 +3682,406 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   本阶段留给它的直接输入：不变量 9 的边界条款、不变量 13 的反方向（「绑了没说」）
   与不变量 14 的文件粒度目前都只有人工评审；`zh-CN` 的存在也让「i18n 接口够不够用」
   第一次有了可回答的对象——阶段 12 若要写 i18n 契约，应当以它为样本而不是以 `en`。
+
+### 阶段 12A：补齐不变量的 meta-test
+
+- 日期：2026-08-15。
+- 状态：已完成。
+- 类别：设施 + 纯重构（两者验收标准相同：快照零差异）。
+- 范围：给此前只靠人工评审或一次性 grep 的不变量补静态守卫——不变量 1（颜色与
+  字形的 token 单点）、3（块装配单点、时长单点、纯 renderable 包不碰 console/
+  display 服务）、8（字形重复值必须逐组登记）、9 的边界条款、14（800 行棘轮 +
+  具名豁免）；把不变量 10 的**整模块豁免**换成按类别排除；以及为让「块装配单点」
+  写得成绝对断言而做的三处零差异折并。
+  **明确不做**（相邻但刻意未碰）：
+  - `Padding(…, (0,0,0,2))` 那一族手写缩进（`execution.py` 2 处、`subagent.py`
+    2 处、`listings.py` 1 处、`replay.py` 6 处）。阶段 8A 已把它们「观察登记
+    （未在本阶段范围）」；它们是块内缩进而不是 head+body 语法，且 `Padding` 与
+    `BranchRuled.indent` 的行尾空白行为不同，折并必然改画面；
+  - 任何会改画面的缺陷修复（归 12B）；
+  - `tests/` 自己的行数守卫。测试布局归 `doc/test_suite_migration.md`，本阶段
+    只在本文件上遵守它（见「已处理问题」）。
+- 执行基线：提交 `af814c77`，分支 `feat/sub_agent`，开始时工作区干净。
+  `austere/tui/` 75 文件 13577 行，超 800 阈值的仅 `adapter.py`（1014）。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-12a-A` → 168 场景 /
+  331 产物。pytest collected：`tests/tui` 845、全仓 2760。
+- 依赖决策：无新增。本阶段兑现的是既有裁决的守卫——D4（字形全 Unicode）、
+  D16（时长单一策略）、D18/D19/D20（钳制与块体形态）、D22（键位名单点）。
+  开始前无未裁决项。
+- 修改文件：
+  - 新增：`tests/tui/test_tui_token_sources.py`（242 行，8 条守卫）、
+    `tests/helpers/tui_source.py`（123 行，共享 AST 取数）。
+  - 修改（源码 7 个）：`blocks/result.py`（+`rule_flush` 形态与 `labeled_block`）、
+    `blocks/__init__.py`（门面再导出）、`layout/rules.py`（移出 `labeled_block`）、
+    `layout/__init__.py`（去掉再导出）、`stream/dispatch.py` 与
+    `stream/tool_events.py`（改 import 源）、`approval.py`（两处改走 `block()`）。
+  - 修改（测试 3 个）：`tests/tui/test_tui_structure.py`、`tests/tui/test_panel_kill.py`、
+    `tests/tui/test_blocks_result.py`（新形态的逐行断言，评审后补）。
+  - 移动：`labeled_block` 由 `austere/tui/layout/rules.py` 到
+    `austere/tui/blocks/result.py`；`test_tui_structure.py` 的 6 个 AST 助手到
+    `tests/helpers/tui_source.py`（改为公开名）。
+- 消除的问题条目：本阶段不消除 C/T/I/S 条目（它们在阶段 2–11 已全部关闭），
+  消除的是**遗留风险**：
+  - **阶段 4 的「不变量 1 颜色部分只有 grep 人工复核」**：
+    `test_no_color_literals_outside_the_token_layer`。实测当前违规 0——24 处 hex
+    全在 `theme.PALETTE`，`ansi*` 具名色全仓零处（正则必须带词边界，`transient`
+    里藏着一个 `ansi`）。
+  - **阶段 8A 的「装配与脚注各只剩一个构造点靠验收 grep 兜底」**（原话：「阶段
+    12 的 meta-test 是它的归宿」）：`test_block_grammar_is_built_only_by_the_
+    block_constructors`，配合下面的三处折并。
+  - **阶段 9 / 9D 的「层级表与实际依赖不符」**：改为
+    `test_pure_renderable_packages_do_not_import_the_console_services`，并更正
+    那两条记录里的失实描述（见「已处理问题」）。
+  - **阶段 10 的「不变量 9 边界条款仅人工评审」**：
+    `test_chip_focus_leaves_letters_and_digits_to_the_input_buffer`。
+  - **阶段 10 的「`keys.py` / `theme.py` / `controls/style.py` 整模块豁免棘轮」**：
+    换成按类别排除，三个 token 模块从此照常被扫。
+  - **计划内但未消除**：不变量 13 的反方向（「绑了没说」）、不变量 7 的区域边界、
+    不变量 8 的「义」、不变量 14 的「一个关注点」——四条都不是结构事实，理由逐条
+    写进 `doc/tui_contract.md`（12C）与本条「遗留风险」。
+- 建立的不变量：8 条新守卫，全部为静态 AST 断言，无一靠人工评审。
+  - `test_no_color_literals_outside_the_token_layer`（不变量 1 颜色）
+  - `test_no_bare_glyph_literals_outside_the_token_layer`（不变量 1 字形 / 8）
+  - `test_glyph_table_has_no_unrecorded_duplicate_values`（不变量 8）
+  - `test_block_grammar_is_built_only_by_the_block_constructors`（不变量 3）
+  - `test_duration_is_formatted_only_by_the_counting_module`（不变量 3）
+  - `test_pure_renderable_packages_do_not_import_the_console_services`（不变量 3/4）
+  - `test_no_tui_module_exceeds_the_review_threshold`（不变量 14）
+  - `test_the_line_budget_exemptions_are_still_needed`（豁免表自身的反向棘轮）
+  - 加 `test_chip_focus_leaves_letters_and_digits_to_the_input_buffer`（不变量 9
+    边界条款，落在 `test_panel_kill.py` 的共享导航节，按「测试归属于它的主要
+    行为」）。
+  - 加 `test_rule_flush_form_keeps_the_rail_but_drops_the_blank` 与
+    `test_labeled_block_is_the_rule_flush_form_with_a_styled_string_head`
+    （新形态的逐行断言，与 branch/rule/bare 三个兄弟同形；评审后补，见
+    「已处理问题」）。
+  - **豁免全部具名且带理由**，共 4 条：`markdown/wrap.py`（CJK 断行标点集里的
+    `…` 是标点不是省略号标记）、`screens/banner.py`（`left_ruled` 套整个横幅，
+    没有头行，不是 head+body 语法的实例）、`tools/renderers/execution.py`
+    （`timeout={n}s` 是超时**参数**不是已耗时长，走 `format_duration` 会把 120
+    变成 `2m 0s`）、`adapter.py`（行数上限 1014）。
+  - **10 条红测逐一做过**：塞一个 hex 字面量、手打一个 `⎿`、给 GLYPHS 加一个
+    重复值、在 `screens/` 手写 `left_ruled` import、在 `stream/turn.py` 写
+    `f"took {n}ms"`、让 `blocks/lang.py` import `display`、让 `adapter.py` 多
+    一行、在 `theme.py` 写一句英文、把豁免上限抬到 2000、去掉输入框 `j` 绑定的
+    `panel_open` 过滤。各自只让对应那一条报红，随后原样恢复。**一处例外**：
+    `f"took {n}ms"` 同时让 prose 守卫报红（两个字母词 + 空格），这是两条守卫
+    覆盖面重叠而不是误报。拆文件之后又完整重跑了一遍。
+- 快照结果：**零差异**。`diff -r /tmp/tui-12a-A /tmp/tui-12a-B`，168 场景 /
+  331 产物，无输出。三处折并各自单独跑过一次对账。
+- 文件规模：`austere/tui/` 由 75 文件 13577 行变为 75 文件 13593 行（+16，
+  `blocks/result.py` 的第四种形态与文档注释）。超 800 阈值的仍只有
+  `adapter.py`（1014，本阶段零改动），现在由新守卫具名豁免钉住。
+  测试侧：`test_tui_structure.py` 一度涨到 961 行（超 AGENTS.md 的 ~800 行测试
+  阈值），已拆为 641 + 242 + 123，见「已处理问题」。
+- 测试变更：
+  - 无既有断言因外观变更而更新——本阶段快照零差异，没有任何测试需要改。
+  - `test_tui_structure.py` 的三处**非新增**改动：docstring 按新分工重写；
+    `_ALLOWED_NON_MESSAGE_TEXT` 增 `"Esc Esc"`（键位写法，理由挂在既有的
+    「/help 左列」那条注释下）；`_TOKEN_MODULES` 整模块豁免删除，换成
+    `_looks_like_style_attributes` 类别排除。
+  - 新增 11 条用例（8 条结构守卫 + 1 条导航边界 + 2 条新块形态断言），
+    collected 由 845 增至 856。
+- 验证：
+  - `uv run pytest tests/tui`：853 passed / 3 skipped（基线 842 / 3），collected
+    由 845 增至 856。
+  - `uv run pytest`：2768 passed / 3 skipped（基线 2757 / 3），collected 由 2760
+    增至 2771。+11 逐项对账：8 条结构守卫 + 1 条导航边界 + 2 条块形态断言，
+    无其他增减。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过。
+  - 打包：`uv run python scripts/build_wheel.py` 成功（`labeled_block` 换包会
+    影响 Cython 编译单元的构成，所以特意跑了一次），随后
+    `clean_build.py --include-dist` 清理。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零改动；
+  无遗留临时脚本、快照产物或调试文件（快照与探针备份只落在 `/tmp`，已删）。
+- 已处理问题：
+  - **`labeled_block` 与 `block(form="rule")` 只差一个空行，不能合并**。原以为
+    可以直接折进 `rule`，实测那会给三处事件流通知块（node failed / policy denied /
+    崩溃后未知调用）各加一个空行——改画面。改为在 `BlockForm` 上加第四种形态
+    `rule_flush`（两条轴：挂什么连接符 × 头行后隔不隔空行），`labeled_block`
+    保留名字但住进 `blocks/result.py` 并由 `block()` 实现。
+  - **`Group(top_rule, Group(head, Text(""), body))` 与
+    `Group(top_rule, head, Text(""), body)` 逐字节等价**。`approval.py` 的第二处
+    折并要把三个元素包进一层 `Group`，事前不确定嵌套是否影响测宽（面板是「值」，
+    要被测宽、capture 成 pt 头、打 scrollback、决策后重打）。11 个 approval 场景
+    的快照对账确认等价。
+  - **测试文件自己撞了 ~800 行阈值**。新守卫写完后 `test_tui_structure.py`
+    是 961 行——在同一次改动里加行数棘轮却让测试文件超阈值，说不过去。按
+    「一个文件一个被读取的理由」拆成两个：`test_tui_structure.py` 守**模块之间**
+    的关系（依赖方向、状态归属、文案与键位同源），`test_tui_token_sources.py` 守
+    **一个概念一个定义点**。6 个 AST 助手因此有了第二个消费者，按
+    `doc/test_suite_migration.md` 的共享助手政策搬进 `tests/helpers/tui_source.py`
+    并改为公开名。拆分后重跑全部红测。
+  - **批量改名把四个用例连带删掉了**。拆分时用「按起止标记切段」的脚本删共享
+    助手，`_fstring_text` 那一段的终点标记选得太远，连带切掉了
+    `test_no_bare_counted_nouns_outside_the_formatter` 等 4 条。用例数从 25 掉到
+    21 时发现。改为从 `git show HEAD:` 取原文重新施加改动，并以「用例数 17 + 8」
+    对账。另有三处 `_modules()` → `tui_modules()` 的子串误替换
+    （`_render_modules()` 里也含 `_modules()`，`test_..._tui_imports` 里也含
+    `_imports(`），由 ruff 的 F821 当场抓出。
+  - **`ansi` 的词边界**。颜色守卫首版不带 `\b`，`transient` 里的 `ansi` 当场
+    假阳性两处（`display.py` / `approval.py`）。
+  - **样式属性串里的 `{}`**。类别排除首版按空格切词后要求每个词都是样式属性名，
+    但 `fstring_text` 把插值还原成 `{}`，于是 `f"{PALETTE['x']} bold noinherit"`
+    过不了。`{}` 里装的是色值 token 不是词，跳过它。
+  - **提交前评审提出四条，三条核实成立并已修，一条不成立**：
+    1. **新形态 `rule_flush` 没有任何渲染断言**（minor，本阶段引入）。
+       `test_blocks_result.py` 对 branch / rule / bare 三种形态都有逐行精确
+       断言，唯独新加的第四种没有——而它与 `rule` 的**唯一**区别就是头行后那
+       一个空行。实测变异（把 `rule_flush` 分支写成
+       `Group(head, Text(""), left_ruled(…))`）：**全仓 pytest 2768 全绿**。
+       评审说「没人会发现」这一半需要更正——快照 A/B 对账**会**抓到
+       （`transcript/{node-failed,policy-deny,tool-invocation-unknown}` 3 场景 /
+       6 份产物）。但那是需要人手动跑的验收步骤，而三个兄弟形态都有单测；把
+       区分新形态的那一位单独留给手动步骤是反的。补两条同形断言，红测确认。
+    2. **块语法守卫只看导入名，换个 import 形式就能绕过**（nit，成立）。
+       `from austere.tui import layout` 与 `import austere.tui.layout` 之后写
+       `layout.left_ruled(...)`，`_BLOCK_GRAMMAR_NAMES.intersection(names)`
+       恒为空——模块级 `import` 语句本来就没有名字可查
+       （`tests/helpers/tui_source.py` 的 `ast.Import` 分支返回空名字列表，
+       那是给环检测用的，只需要目标模块名）。两种写法各做了一次变异，守卫都
+       判绿。补一条**属性名**检查（`ast.Attribute` 的 `attr` 落在保护名集合里
+       就报红），与 import 形式无关，是真正兜底的那条。
+    3. **`_looks_like_style_attributes` 的 10 词表会以指向错误的报错失败**
+       （nit，成立）。以后在 `theme.py` 写一个 `blink` / `conceal`，或写一个
+       带字面色值的样式串，会以「prose literals outside the catalog」报红——
+       把人引到文案目录上，而问题在这张表里。改为**从库本身取词表**
+       （`rich.style.Style.STYLE_ATTRIBUTES` + prompt_toolkit 的否定式与字体
+       族），并让 `#rrggbb` 与 `{}` 一样按「值」跳过。与
+       `_normalized_key_sequence`「归一化借库自己的 API」是同一条纪律。
+       评审举的具体例子 `"bold #d7875f"` 其实**不会**触发（`d7875f` 里没有
+       连续两个字母，凑不够 `_looks_like_prose` 要的两个词），但
+       `"bold #eae4d6"` / `"default on #2a2622"` / `"bold blink"` 会——机制成立，
+       样本选得不巧。
+    4. **`labeled_block` 的 `body: RenderableType | str` 与 `block()` 标注不
+       自洽——不成立**。rich 的
+       `RenderableType = Union[ConsoleRenderable, RichCast, str]`，`str` 本来就
+       是它的成员，所以 `| str` 是**冗余**而不是不一致，传进
+       `block(body: RenderableType | None)` 类型上也成立。那个 `| str` 是从
+       `layout/rules.py` 的原签名逐字搬过来的（`left_ruled` / `branch_ruled`
+       至今仍这么写）。既然它现在住在 `block()` 隔壁，顺手去掉冗余部分与邻居
+       对齐，但这不是缺陷修复。
+- 偏差：
+  - **新增两个文件而不是计划里的「在 `test_tui_structure.py` 上扩展」**。理由是
+    行数阈值（见「已处理问题」）。计划写的是单文件扩展，实施时那会造出一个
+    961 行的守卫文件。
+  - **不变量 9 边界条款的守法与计划不同**。计划写「构造 chip-focused 状态，按
+    `j`/`2`，断言字符落进 buffer」，并说复用 `_key_surfaces()` 的探针。实施时
+    发现 `test_panel_kill.py` 已有更合适的宿主（「共享导航约定」一节）与
+    `_panel_controller` / `_press`，但它的 `_feed` 只装 **app 级**注册表——
+    self-insert 来自 buffer 自己的绑定，缺了控件那一层永远看不见。新增一个
+    `_type()` 走 `app.key_processor`（完整 `_CombinedRegistry`），并在两个 helper
+    的 docstring 里写明各自证的是什么。
+  - **计划把「时长单点」的豁免说成「需一个决策」，实际按具名豁免处理**。
+    `timeout={n}s` 是超时参数不是已耗时长，两者不是同一个概念，不需要产品裁决，
+    只需要在守卫里说清楚。
+- 遗留风险：
+  - **块装配守卫认名字，不认「装配」本身**。补上属性名检查之后，两条 import
+    路都堵住了，但它守的仍是「谁碰得到这几个原语」而不是「谁拼出了 head+body
+    的形状」。一个自己 `yield Segment("│ ")` 的渲染体不会被拦。
+  - **`Padding` 那一族手写缩进仍在**（8A 登记的观察未变）：`_BRANCH_INDENT = 2`
+    是 `blocks/result.py` 的单点，而 9 处 `Padding(…, (0,0,0,2))` 与 2 处
+    `(0,0,0,4)` 各自重新写了那个数字。它们不是 head+body 语法，故不在本阶段
+    守卫的口径内。
+  - **行数豁免表是手工数字**。`adapter.py` 的 1014 写死在测试里，缩了之后要手动
+    下调——`test_the_line_budget_exemptions_are_still_needed` 会提醒，但提醒的
+    形式是一条失败，不是自动更新。
+  - **`tests/` 没有行数守卫**。本阶段自己撞了阈值才发现（见「已处理问题」），
+    靠的是人看见 961 这个数字。测试布局归 `doc/test_suite_migration.md`，那份
+    台账的阶段 12 已收尾，没有人认领这条。
+  - **不变量 10 的两处缺口不变**（9C 登记）：1 词短标签不被守住；动态拼 key 的
+    中段传错值静态判不出。本阶段收紧的是第三处（整模块豁免），不是这两处。
+  - **`tests/helpers/tui_source.py` 是新的隐式共享面**。今后往里加助手会同时
+    作用于两个守卫文件；它只提供取数、不做断言，这条纪律写在它的 docstring 里，
+    但没有守卫。
+- 下一阶段：阶段 12B（已登记缺陷收尾，外观变更），依赖 D27。它的直接输入已
+  就位：本阶段的实测确认 `layout/rules.py` 的 `Text.from_markup(body) if "["
+  in body` 在 168 个快照场景与全部 TUI 用例上**零命中**（用一个打印探针跑过），
+  所以关掉 console 的 markup 之后可以把它一并删成 `Text(body)`。
+
+### 阶段 12B：rich markup 吞方括号（D27）
+
+- 日期：2026-08-15。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：关闭 `AustereConsole` 的 rich markup 解析，并删掉
+  `layout/rules.py` 里同族的 `Text.from_markup(body) if "[" in body` 启发式。
+  **明确不做**（相邻但刻意未碰）：
+  - **英文图例在窄终端从词中间断开**（11B 遗留）。`_wrap_visual_lines` 按字符
+    折行，对 CJK 正确、对英文切词。改成按词折行会同时作用于题目 / why / 选项
+    标签（都可能是 CJK），是一条需要自己裁决的**新行为**，不是「已登记的小缺陷」；
+  - **空 `/messages` 也打 raw-name 说明**（阶段 10 登记为观察，明说「改不改由
+    后续阶段按整体口径定」）——它是屏级约定声明，不是缺陷；
+  - **`/help` 左列变宽后两行描述折行**（见「快照结果」）。缩短
+    `/skill [list | reload | <name> [task]]` 是文案改动，要自己的裁决。
+- 执行基线：12A 完成后的工作树（源码 7 个文件已改、快照与 12A 的产出一致）。
+  快照基线取 12A 的验收产物（168 场景 / 331 产物）。pytest collected：
+  `tests/tui` 856、全仓 2771。
+- 依赖决策：D27（2026-08-15，关闭 markup）。开始前无未裁决项。
+- 修改文件：
+  - 修改（源码 2 个）：`console.py`（`create_console` 增
+    `kwargs.setdefault("markup", False)` 与理由注释）、`layout/rules.py`
+    （两处 `Text.from_markup(...)` 改 `Text(body)`，模块 docstring 补一段）。
+  - 修改（测试 1 个）：`tests/tui/test_console.py` 增 2 条回归用例。
+  - 新增 / 删除 / 移动：无。
+- 消除的问题条目：
+  - **阶段 10 登记的「`/help` 左列的方括号被 rich 当成 markup 吃掉」**。它先于
+    阶段 10 存在（那一阶段的基线快照里同样缺），当时不修是因为会产生对应不到
+    任何已裁决决策的快照差异——本阶段先补了 D27，条件因此成立。
+  - **同一族的另外两半也一并消除**：阶段 10 记录只看见 `/help` 左列，实际
+    `key_value_lines` 同时是 `/stats` 与 `/runs` 的字段表、以及工具参数表，
+    值里带方括号的数据受同样影响；`layout/rules.py` 的 `if "[" in body` 启发式
+    则是第二个入口（body 里出现一个字面 `[` 就被当标记解析）。console 单点关闭
+    一次性覆盖三处。
+  - **计划内但未消除**：无。
+- 建立的不变量：**渲染层打出去的裸 `str` 一律按字面输出**。由
+  `test_console.py` 的两条用例守住：
+  `test_recording_console_prints_brackets_instead_of_reading_them_as_markup`
+  （console 直接 print）与 `test_key_value_lines_keeps_brackets_in_both_columns`
+  （表格原语的 key 与 value 两列）。红测：把 `markup` 改回 `True`，两条同时报红，
+  其余 10 条不动；随后恢复。
+- 快照结果：168 场景 / 331 产物中 **1 场景 / 2 产物**有差异
+  （`screens/help.txt` 与 `screens/help.ansi`），2 个差异族全部对应 **D27**
+  （多对一）：
+
+  | # | 差异 | 场景 | 决策 |
+  |---|---|---|---|
+  | 1 | 三处被吃掉的方括号复原：`/skill [list \| reload \| <name> ]` → `…<name> [task]]`、`/rollback ` → `/rollback [id\|--last-turn]`、`/resume ` → `/resume [id\|latest]` | `screens/help` | D27 |
+  | 2 | key 列因此由 33 列变 38 列，value 列相应变窄，`/compact` 与 `@planner` 两行的描述在 100 列下折成两行 | `screens/help` | D27（第 1 条的直接后果，非独立改动） |
+
+  无法对应到决策的差异：无。差异条目 2 ↔ 决策条目 1。
+- 文件规模：`austere/tui/` 75 文件 13593 行，无变化（`console.py` +10 注释、
+  `layout/rules.py` −2）。超 800 阈值的仍只有 `adapter.py`（1014）。
+- 测试变更：
+  - **零个既有测试需要更新**。没有任何用例断言过被吃掉的输出——这本身说明
+    缺陷此前完全靠人眼，是它活了这么久的原因。
+  - 新增 2 条回归用例（见「建立的不变量」），collected 由 856 增至 858。
+- 验证：
+  - `uv run pytest tests/tui`：855 passed / 3 skipped（基线 853 / 3），collected
+    由 856 增至 858。
+  - `uv run pytest`：2770 passed / 3 skipped（基线 2768 / 3），collected 由 2771
+    增至 2773。+2 逐项对账：`test_console.py` 两条，无其他增减。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零改动；
+  无遗留临时脚本、快照产物或调试文件。
+- 已处理问题：
+  - **先证明启发式是死的，再删**。`layout/rules.py` 那两行不能靠读代码判断有没有
+    `str` 实参进来（`block()` 的 body 是 `RenderableType`，而 rich 的
+    `RenderableType` 本身就含 `str`）。做法是给两个分支各加一句打印探针，跑完
+    168 个快照场景与全部 TUI 用例：**零命中**。所以改 `Text(body)` 是零差异的
+    清理，而不是一次赌博。探针随后原样撤掉。
+  - **`export_text()` 默认清空录制缓冲**。新用例首版连调两次 `export_text()`
+    断言 key 与 value，第二次拿到空串。改为取一次结果存下来再断言两遍。
+- 偏差：
+  - **`Text.from_markup` 的清理归 12B 而不是 12A**。计划写「若分支已死就并进
+    12A（零差异搬迁）」。实测确认它确实是死的，但它与 `markup=False` 是同一条
+    裁决的两半，分在两个 commit 里会让 D27 的记录只覆盖一半入口——一个后来的
+    读者按台账去找「markup 在哪里关的」会漏掉 `rules.py`。放在一起，代价只是
+    12B 的 diff 多两行。
+- 遗留风险：
+  - **`/help` 在窄终端会折更多行**。key 列宽由最长那条命令写法决定，现在是
+    38 列（`/skill [list | reload | <name> [task]]`）。100 列下已有两行描述折行，
+    80 列下会更多。要收窄只能改文案，那需要自己的裁决。
+  - **`markup=False` 是 `create_console` 的默认值，不是硬约束**。调用方仍可以
+    传 `markup=True` 盖掉它。全仓只有三处构造 console（`get_console`、快照
+    harness、`tests/tui/conftest.py`），都不传，但没有守卫。
+  - **`Text.from_markup` 本身仍是可用的 API**。它不受 console 开关影响，将来
+    有人想给某段文本加行内样式时，写它是最顺手的路——而那正是这次删掉的东西
+    重新长回来的形状。
+
+### 阶段 12C：结构契约与文档收尾
+
+- 日期：2026-08-15。
+- 状态：已完成。
+- 类别：设施。
+- 范围：给 TUI 的**现状契约**建一个不是台账的常驻去处
+  （`doc/tui_contract.md`），并把仓库里描述 TUI 的四份文档校准到实际结构。
+  **明确不做**（相邻但刻意未碰）：
+  - **不改本文档的目标树**（「分层与依赖方向」那一节）。它是阶段 0 的计划快照，
+    与落地的出入已在阶段 2B / 9 / 9B / 9C / 9D / 10 / 11 的记录里逐条勘误；按
+    「记录只写已经发生的事实」，改写它等于覆盖历史。改为在该节末尾追加一段
+    修订说明，把「现状看哪里」指出去；
+  - **`doc/test_suite_migration.md` 里失效的源码路径**
+    （`austere/tui/layout.py` / `renderer.py`，6 处）。那是一份日期化的
+    append-only 迁移台账，写下时是准确的；
+  - **任何源码改动**。本子阶段快照天然零差异，仍跑了一遍确认没有误触。
+- 执行基线：12B 完成后的工作树。快照基线取 12B 的验收产物（168 场景 /
+  331 产物）。pytest collected：`tests/tui` 858、全仓 2773。
+- 依赖决策：无新增。本子阶段落地的是 12A/12B 的结果与用户在计划期的三条裁决
+  （允许顺手修已登记缺陷、契约落在新建文档、行数守卫用棘轮 + 具名豁免）。
+- 修改文件：
+  - 新增：`doc/tui_contract.md`（239 行）。
+  - 修改（文档 5 个）：`AGENTS.md`、`doc/v2_architecture.md`、
+    `doc/v2_current_structure.md`、`doc/frontend_integration.md`、
+    `doc/tui_unification.md`（本文件）。
+  - 源码 / 测试：零改动。
+- 消除的问题条目：本子阶段消除的是**文档失真**，逐条：
+  - **`doc/frontend_integration.md` 的硬失效引用**：边界扫描清单写着
+    `adapter` / `events` 与 `screens/` / `tools/` / `blocks/`——`austere/tui/
+    events.py` 在 9D 已拆成 `stream/`，文件不存在；清单还漏了 `approval.py` 与
+    `stream/` `live/` `controls/` 三个包。改为与
+    `tests/integration/test_layer_boundaries.py` 的真实扫描表一致
+    （`doc/v2_current_structure.md` 那份本来就是对的，两份文档此前互相矛盾）。
+    同处 `## TerminalAdapter` 一节仍把 `adapter.py` 说成单体，一并校准。
+  - **`doc/v2_architecture.md` 的不完整边界规则**：只点了 `tui/screens/`，
+    补齐为 `adapter.py` + `approval.py` + 六个包。
+  - **`doc/v2_current_structure.md` 的 tui 树漏了 `keys.py`**——它是键位名的
+    单一来源，且是阶段 10 新增的载荷模块；`messages/` 一行也没提 `zh_CN/`。
+  - **AGENTS.md 对 TUI 只有五个词**，`messages/`、locale、`keys.py`、
+    `theme.py` 单一 token 源、分层、`blocks/` `live/` 一个字都没有，References
+    也没有任何指向 TUI/i18n 契约的入口。
+  - **计划内但未消除**：无。
+- 建立的不变量：本子阶段不新建守卫，建立的是**归属**——
+  - `doc/tui_contract.md` 是现状（分层、token 层、i18n 契约、14 条不变量各由
+    哪条 meta-test 守住、快照工作流），本文档是历史与裁决表（D1–D27）。两者的
+    分工写在两边的开头。
+  - 契约文档逐条列出**只能靠人工评审**的 7 项及其不可自动化的理由（不变量 13
+    的反方向是产品判断、不变量 8 的「义」不在代码里、不变量 7 的区域划分、
+    不变量 14 的「一个关注点」、不变量 10 的两处缺口、包内依赖方向、属性访问
+    不受 import 守卫管）。此前这些散在七八条阶段记录的「遗留风险」里。
+  - **这一层没有守卫**：文档与代码的一致性靠人工维护，见「遗留风险」。
+- 快照结果：**零差异**（`diff -r` 对 12B 的产物，168 场景 / 331 产物无输出）。
+  本子阶段不改源码，跑这一遍是为了证明没有误触。
+- 文件规模：`austere/tui/` 75 文件 13593 行，无变化。最大产出
+  `doc/tui_contract.md` 239 行。没有已拆分文件重新长回阈值以上。
+- 测试变更：无。
+- 验证：
+  - `uv run pytest tests/tui`：855 passed / 3 skipped，collected 858（与 12B
+    一致，本子阶段不动测试）。
+  - `uv run pytest`：2770 passed / 3 skipped，collected 2773。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过（624 文件
+    已格式化）。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零改动；
+  无遗留临时脚本、快照产物或调试文件。
+- 已处理问题：
+  - **阶段 9 与 9D 的一条遗留风险描述失实**。两处都写着「`screens/`、`blocks/`、
+    `tools/`、`stream/`、`live/` 都 import `display`」，据此建议按「服务层」修订
+    层级表。12A 实测：`blocks/` 与 `tools/` 对 `display` / `console` **零依赖**，
+    `live/` 是 9 个模块里 3 个。所以实际边界比那两条记录写的更强也更有用——不是
+    「大家都用服务所以层级表画错了」，而是「纯 renderable 生产者一个都不用」。
+    按「记录只陈述已确认的事实」，原记录不删改，更正写在修订说明与本条里。
+  - **契约文档应当以 `zh-CN` 为样本**。11B 的「下一阶段」明确留了这条：
+    「i18n 接口够不够用第一次有了可回答的对象——阶段 12 若要写 i18n 契约，应当
+    以它为样本而不是以 `en`」。落实为契约文档里「`zh-CN` 只翻了一半是**正常
+    状态**」那一段，以及 D12 未接线的现状与接线时要复验什么。
+- 偏差：
+  - **`doc/v2_architecture.md` 不承载 TUI/i18n 全文**。总体阶段表的原文写的是
+    「更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约」，用户在计划期
+    裁决改为新建 `doc/tui_contract.md` 并进 References。`v2_architecture.md`
+    只在 `## TUI event 策略` 开头加一段指针，避免出现第二份契约。
+- 遗留风险：
+  - **文档与代码的一致性没有守卫**。`doc/tui_contract.md` 逐条点名了 20 多个
+    测试函数；改名或删除其中任何一个，文档会静默过期。同理，它引的行数
+    （75 文件 / 13.6k / adapter 1014）与场景数（168 / 331）都是手抄快照。
+  - **「哪条不变量由谁守」这张表有两个来源**。契约文档里那张表，与
+    `test_tui_structure.py` / `test_tui_token_sources.py` 两个 docstring 里的
+    清单，说的是同一件事。今天一致，但它们不共享数据。
+  - **`doc/test_suite_migration.md` 的失效源码路径仍在**（6 处指向
+    `austere/tui/layout.py` 与 `renderer.py`）。按 append-only 台账的性质不改，
+    但一个 agent 去 grep「分层守卫在哪」会先撞上它们。
+  - **AGENTS.md 增了两条 bullet**。那份文件自己要求「一个新机制最多一条几行的
+    bullet」，本次 TUI 与 i18n 各占一条——两者确实是两个机制（换主题与换语言
+    刻意解耦），但这让 Package Boundaries 一节继续变长。
 
 ### 阶段记录模板
 

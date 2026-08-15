@@ -372,6 +372,49 @@ async def test_panel_keys_outrank_the_any_swallow_layer():
     assert controller._buffer.text == ""
 
 
+def _type(controller, keys: str) -> None:
+    """按键交给 app **自己的** `key_processor`（app 绑定 + 控件绑定 + 库默认表）。
+
+    与上面的 `_feed` 分开是有意的：`_feed` 只装 app 级注册表，因为它要证的是
+    「面板层的精确绑定压得过 `<any>` 吞噬层」，那两者都住在 app 级。这里要证的
+    反过来是「面板层缺席时，键落到**输入框**」——而 self-insert 来自 buffer 自己
+    的绑定，缺了控件那一层就永远看不见它。
+    """
+    from prompt_toolkit.application.current import set_app
+    from prompt_toolkit.key_binding.key_processor import KeyPress
+
+    app = controller._app
+    with set_app(app):
+        for key in keys:
+            app.key_processor.feed(KeyPress(key))
+        app.key_processor.process_keys()
+
+
+@pytest.mark.asyncio
+async def test_chip_focus_leaves_letters_and_digits_to_the_input_buffer():
+    # 不变量 9 的**边界条款**（阶段 10 把它登记为仅人工评审，阶段 12A 补上）：
+    # `h j k l` 与 `1-9` 只落在**没有文本缓冲**的控件上。芯片聚焦时输入框仍然
+    # 可见且持有焦点，所以同一批键必须原样落进 buffer——否则用户拿 `↓` 瞄一眼
+    # 后台任务，再打一行字，就会发现自己少了几个字母。
+    #
+    # 走真实 `KeyProcessor` 而不是查绑定表：这里要证的正是「面板层那些绑定在
+    # 这个状态下不参与裁决」，而裁决是库做的。
+    controller = _panel_controller({"shell": ["s0", "s1", "s2"]})
+    _press(controller, "down")  # 聚焦芯片，面板不开
+    assert controller.panel_state().focused_chip == "shell"
+    assert controller.panel_state().expanded_chip is None
+
+    _type(controller, "jkhl2")
+
+    assert controller._buffer.text == "jkhl2"
+    # 一个也没有被当成导航：没开面板、没换分组、没选中行。
+    assert controller.panel_state().expanded_chip is None
+    assert controller.panel_state().selected_index == 0
+    # 并且打字本身把焦点还给了输入框（`_on_text_changed` 的既有约定）——芯片
+    # 只归 ←/→ 与 ↑/↓ 管，字母键连「留在芯片上」都不算。
+    assert controller.panel_state().focused_chip is None
+
+
 def test_panel_vim_keys_move_rows_and_switch_groups():
     controller = _panel_controller({"shell": ["s0", "s1"], "subagent": ["a0"]})
     _open_panel(controller)

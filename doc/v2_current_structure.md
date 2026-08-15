@@ -79,17 +79,18 @@ austere/
 │   ├── adapter.py              # TerminalAdapter：协议实现、turn 生命周期与 ticker、后台面板与 kill 派发
 │   ├── approval.py             # 审批面板、bash / exit_plan 选单分支、scrollback 里的决策记录
 │   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell PNG·Bitmap）
-│   ├── console.py              # Rich Console singleton
+│   ├── console.py              # Rich Console singleton（markup 关闭：裸 str 一律按字面输出）
 │   ├── display.py              # streaming/thinking DisplayManager
-│   ├── blocks/                 # 块语法原语：clamp / diff / lang / result
-│   ├── controls/               # prompt_toolkit 控件：style / completion / history / select / wizard / input_app / input_keys
+│   ├── keys.py                 # token：键位名的写法（KEY_NAMES）与对应的 pt 绑定（KEY_BINDINGS）唯一来源
+│   ├── blocks/                 # 块语法原语：clamp / diff / lang / result（result 持唯一的块装配构造点）
+│   ├── controls/               # prompt_toolkit 控件：style / completion / history / select / wizard / inline_editor / input_app / input_keys
 │   ├── layout/                 # left-rule layout primitives：rules / counting / naming / text（counting 持唯一的计数短语与时长格式化器）
 │   ├── live/                   # live region 渲染：view（帧结构体）/ region / animation / head / tool_tail / overlays / panels / status
 │   ├── markdown/               # markdown 渲染族：document / wrap / stream
-│   ├── messages/               # 文案目录（与 theme 平级）：`__init__` 是 locale 解析与访问器（text / plural_forms / tense_forms），每个 locale 是一个包（`en/wordforms.py` 词形数据 + `en/catalog.py` 整句条目）
+│   ├── messages/               # 文案目录（与 theme 平级）：`__init__` 是 locale 解析与访问器（text / hint / plural_forms / tense_forms），每个 locale 是一个包（`en/` 词形数据 wordforms.py + 整句条目 catalog.py；`zh_CN/` 只有 catalog.py，是一份部分翻译）
 │   ├── screens/                # static screens + 回放条目块：banner / listings / replay / notices
 │   ├── stream/                 # 事件 → 块的编排：state / commit / call_blocks / tool_events / read_batch / tool_output / paths / notifications / turn / dispatch / replay
-│   ├── theme.py                # Rich theme and palette
+│   ├── theme.py                # token：PALETTE（颜色）与 GLYPHS（字形/分隔符/省略号）的唯一定义点 + Rich 主题
 │   └── tools/                  # tool renderer registry：base / registry / renderers/<域>
 └── logging.py
 
@@ -114,7 +115,7 @@ tests/                          # 按源码主要边界组织，顶层不放测�
 
 `NullRunEventSink` 是无输出默认实现；`DenyUserInteractionPort` 是 headless fail-safe 默认实现，会拒绝走到回调的工具审批（含 `exit_plan_mode`）并拒绝用户问题；注意 `approval="auto"` 在回调之前就自动放行，全自动运行不经审阅执行计划。
 
-TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输入/静态屏渲染。`austere/app` 下只允许 `cli.py` 实例化 TUI adapter；其他 app 模块只依赖 session/events/interactions 协议。
+TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输入/静态屏渲染。`austere/app` 下只允许 `cli.py` 实例化 TUI adapter；其他 app 模块只依赖 session/events/interactions 协议。`austere/tui/` 包内自己的分层与依赖方向、token 层、i18n 契约与不变量守卫见 `doc/tui_contract.md`。
 
 `austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `ResumeHintView` 等）和对应 `build_*` 构造器。构造器名跟着返回形状走，不都叫 `_view`：返回单个 view model 的是 `build_stats_view` / `build_resume_hint` 这类，直接返回行元组的是 `build_task_panel_rows` / `build_shell_task_rows` / `build_subagent_panel_rows` —— 只被当作行集合消费的投影不套一层单字段容器。`ReplayToolResult` 把持久化工具结果的 `display_diff` 与 `display_metadata` 带到 replay；live completed event 与 replay 都经 `ToolRenderContext` 进入同一 renderer，保证 UI-only 载荷在实时与恢复展示中一致。
 

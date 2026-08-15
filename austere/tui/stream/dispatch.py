@@ -17,9 +17,10 @@ from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import messages
+from austere.tui.blocks import labeled_block
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display_for_turn
-from austere.tui.layout import LABEL_SEP, labeled_block, section_rule
+from austere.tui.layout import LABEL_SEP, section_rule
 from austere.tui.stream.call_blocks import _flush_interrupted_call_block, flush_deferred_tool_call
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.notifications import (

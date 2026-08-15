@@ -140,6 +140,15 @@ def create_console(**kwargs: Any) -> AustereConsole:
     kwargs.setdefault("force_terminal", None)
     kwargs.setdefault("soft_wrap", False)
     kwargs.setdefault("highlight", False)
+    # markup off (D27): everything this console prints is either a `Text`/
+    # renderable the render layer built, or data — a command spelling, a path,
+    # a tool argument, a model's output. Rich's default is to read `[...]` in a
+    # bare `str` as a style tag, so `/rollback [id|--last-turn]` reached the
+    # screen as `/rollback ` and a `Table.add_row(str)` silently ate any
+    # bracket in its data. Nothing in `austere/tui/` writes markup on purpose,
+    # so the feature only ever cost content. Styling stays explicit: `Text`,
+    # style names from `theme.py`, and `Syntax` for code.
+    kwargs.setdefault("markup", False)
     return AustereConsole(
         **kwargs,
     )

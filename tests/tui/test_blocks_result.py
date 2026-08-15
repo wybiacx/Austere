@@ -4,7 +4,14 @@ import pytest
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.tui.blocks import block, branch_row, branch_row_body_options, capped_code, result_block
+from austere.tui.blocks import (
+    block,
+    branch_row,
+    branch_row_body_options,
+    capped_code,
+    labeled_block,
+    result_block,
+)
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.layout import omitted_earlier_note, omitted_more_note
 
@@ -35,6 +42,32 @@ def test_rule_form_separates_the_head_with_a_blank_and_a_rail(recording_console)
         f"{_MARGIN}Read",
         _MARGIN,
         f"{_MARGIN}│ path: a.py",
+    ]
+
+
+def test_rule_flush_form_keeps_the_rail_but_drops_the_blank(recording_console):
+    # 事件流的通知块（node failed / policy denied / 崩溃后未知调用）：正文常只有
+    # 一行，`rule` 的那个空行会让一条通知读成一个完整的块。
+    #
+    # 与 `rule` 的差别**只有**这一个空行，所以这条断言必须逐行精确——它是那一位
+    # 唯一的守卫。实测过：把本形态误写成 `Group(head, Text(""), left_ruled(…))`
+    # 时全仓 pytest 照样全绿，只有快照 A/B 对账能看出来（3 个场景 / 6 份产物）。
+    recording_console.print(block(Text("node · tools · failed"), Text("boom"), form="rule_flush"))
+
+    assert _lines(recording_console) == [
+        f"{_MARGIN}node · tools · failed",
+        f"{_MARGIN}│ boom",
+    ]
+
+
+def test_labeled_block_is_the_rule_flush_form_with_a_styled_string_head(recording_console):
+    # `labeled_block` 是 `rule_flush` 的便捷入口（阶段 12A 从 `layout/rules.py`
+    # 搬来）：唯一的区别是头行收 `str` 并自己包成带样式的 `Text`。
+    recording_console.print(labeled_block("node · tools · failed", Text("boom"), label_style="danger"))
+
+    assert _lines(recording_console) == [
+        f"{_MARGIN}node · tools · failed",
+        f"{_MARGIN}│ boom",
     ]
 
 

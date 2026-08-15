@@ -33,9 +33,10 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     derive_bash_approval_pattern,
 )
 from austere.tui import messages
+from austere.tui.blocks import block
 from austere.tui.console import AustereConsole, get_console
 from austere.tui.display import get_display
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name, left_ruled
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name
 from austere.tui.stream import (
     discard_deferred_tool_call,
     flush_deferred_tool_call,
@@ -87,21 +88,15 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     # after the head) — full-width horizontal rules and the accent orange
     # broke the transcript's visual language. Shell commands drop the left
     # rule entirely: the highlighted command reads better bare.
+    rule_style = "left_rule.danger" if dangerous else "left_rule.tool"
     if renderer.approval_detail_ruled:
-        body: RenderableType = left_ruled(
-            detail,
-            rule_style="left_rule.danger" if dangerous else "left_rule.tool",
-        )
-        panel: RenderableType = Group(title, Text(), body)
+        panel: RenderableType = block(title, detail, form="rule", rule_style=rule_style)
     else:
         # Unruled details (shell commands) sit flush with the head: the
         # tinted code strip provides the boundary, and a tool-blue top
         # rule marks where the approval block begins.
-        top_rule = Rule(
-            style="left_rule.danger" if dangerous else "left_rule.tool",
-            characters=GLYPHS["section_rule"],
-        )
-        panel = Group(top_rule, title, Text(), detail)
+        top_rule = Rule(style=rule_style, characters=GLYPHS["section_rule"])
+        panel = Group(top_rule, block(title, detail, form="bare"))
     # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
     # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
     panel_bullet_style = renderer.approval_title_bullet_style(ctx)

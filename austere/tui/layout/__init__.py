@@ -27,7 +27,6 @@ from austere.tui.layout.rules import (
     branch_body_options,
     branch_ruled,
     key_value_lines,
-    labeled_block,
     left_ruled,
     section_rule,
 )
@@ -52,7 +51,6 @@ __all__ = [
     "format_turn_duration",
     "info_line",
     "key_value_lines",
-    "labeled_block",
     "left_ruled",
     "omitted_earlier_note",
     "omitted_more_note",
