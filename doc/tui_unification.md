@@ -50,7 +50,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 | T3 | 时长有 4 种格式：`1m 27s`、`1234ms`、`12.3s`、`1.2s`；同一次 bash 调用在 transcript 与 spinner 中格式不同 | `layout.py:171` / `tool_renderers.py:687` / `renderer.py:438` / `display.py:534` |
 | T4 | `GLYPHS["label_sep"]` 在 `prompt.py`、`input_app.py` 零使用，`adapter.py` 另有约 12 处字面量 `" · "`。（阶段 3A 核实更正：字面量渲染点合计约 42 处——adapter 23、prompt 5、events 6、listings 6、plan 1、banner 跨行拼接 1 组，原估偏低；见阶段 3A 记录） | `adapter.py:118,417,523,677,728,1444,1825,1995` 等 |
 | T5 | 大小写无统一约定：工具标签 PascalCase、section rule 与状态词小写、`DANGEROUS` 全大写（直接违反 `layout.py:280` 声明的规则）；首字母大写逻辑实现两遍。（阶段 3 计划期核实（2026-08-13）：本条未被任何阶段认领；用户裁决不纳入阶段 3，`layout/text.py` 的大小写槽位留空，建议由阶段 10 认领——I2 的提示排版（esc/Esc）同属大小写约定，两份不等价的首字母大写实现（`adapter._execution_row` 只改首字符 vs `events._choose_done_word` 的 `str.capitalize()` 连带小写化其余）随其收敛）（阶段 10 认领范围（2026-08-14 用户裁决）：**只认领键位名那一半**——`esc`/`Esc`、`shift+tab`/`Shift+Tab` 随 D22 收进 `keys.py` 单点。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签 PascalCase 三者不动，理由是它们跨审批面板 / 状态栏 / 工具标签三层，与本阶段的交互主题不同族，且需要一条「哪类文本用什么大小写」的新裁决。两份不等价的首字母大写实现在 9C 已消掉一份，剩 `live/animation._execution_row` 一份且 9C 已裁决保留（作用于异质 label 的通用排版规则，不是词条形态），本阶段不再回访） | `adapter.py:1590,1998` / `events.py:983` / `layout.py:280` |
-| T6 | 语言混杂：全站英文，仅 ask_user_question wizard 为中文/双语并使用全角标点；同一功能的 non-tty 降级路径中英混排后又转回英文 | `prompt.py:523,537,556,602,614` / `adapter.py:628,657,1834` / `tool_renderers.py:1398` |
+| T6 | 语言混杂：全站英文，仅 ask_user_question wizard 为中文/双语并使用全角标点；同一功能的 non-tty 降级路径中英混排后又转回英文（阶段 11B 关闭：默认目录那 20 条改英文、中文归位 `messages/zh_CN/`（D5/D25），双语并写的三条（`提交 submit` / `下一题 next` / `[{key}]输入你的看法`）各自收成一个词；两处全角标点按 D24 分家——展示侧的 `：` 成为 per-locale 条目，模型侧的 `；`/`自定义：` 成为渲染层固定英文常量） | `prompt.py:523,537,556,602,614` / `adapter.py:628,657,1834` / `tool_renderers.py:1398` |
 | T7 | `●` 一符两义：transcript 中表示"块头/状态"，wizard 中表示"当前第几题" | `theme.py:114` / `prompt.py:515` |
 | T8 | `_TASK_PANEL_GLYPHS` 声明了 live region 的 ASCII-only 规则并给出理由，但同一 region 的其余五处渲染全部输出 `●`/`⎿`/`›`。（阶段 7 核实更正：违规点实为 6 处 `●`/`⎿`/`›`（2×`›`、3×`⎿`、1×`●`），另有盲文 spinner 帧与 `…` 截断标记同在该区域；规则事实上唯一的遵守者就是面板自身；见阶段 7 记录） | `adapter.py:138-149` vs `:1322,1374,1385,1644,1670,1811` |
 | T9 | 死代码：`layout.microlabel()` 全仓零调用（"禁止 UPPERCASE"这条设计规则就写在它的 docstring 里），`display._stream_status_text()` 只被测试引用，`_DEFAULT_STATUS["mode"]` 持续更新但从不渲染 | `layout.py:272` / `display.py:531` / `adapter.py:122` |
@@ -64,7 +64,7 @@ diff 底色、菜单高亮底色和 markdown 的部分继承默认值都在它�
 |---|---|---|
 | I1 | 三个列表控件三套导航语义：vim 键（无/`jk`/`hjkl`）、数字快选（有/有/无）、越界（循环/循环/钳位）、`Space`（无绑定/确认勾选/吞掉）。（阶段 10 核实更正：vim 一栏的顺序有误，实测为 `jk`（select）/ `hjkl`（wizard）/ 无（panel），与其余三轴的 select–wizard–panel 顺序一致；其余三轴与实测相符。另有**第四个同轴表面**未被本条列入：状态栏 chip 的 ←/→ 循环（`controls/input_keys._cycle_chip`），它与面板的分组切换读的是同一份 chips 列表，只钳一边会让同一次 ←/→ 在开面板前后表现不同，故一并纳入）（阶段 10 关闭：三个**无文本缓冲**的控件共享 `hjkl` + `1-9` + 钳位，`Space` 只在多选表切换勾选；chip 聚焦态输入框仍活着，字母与数字归输入框，只适用钳位一条） | `prompt.py:193,360` / `input_app.py:711` |
 | I2 | 提示文案排版三套：`esc` vs `Esc`、`←/→` vs `←→` vs `↑↓`、`shift+tab` vs `Shift+Tab`。（阶段 10 关闭：D22 统一为 Title case + 裸箭头对，键位名收进 `keys.py` 单点，目录里只剩占位符，由 `test_no_raw_key_spellings_in_the_catalog` 做棘轮） | `renderer.py:57` / `prompt.py:280,623` / `adapter.py:119` |
-| I3 | wizard 的自制文本编辑器缺 Home/End、词移动与剪贴板绑定；含换行的粘贴被 `isprintable()` 静默丢弃且无反馈 | `prompt.py:704-748`，行为已验证 |
+| I3 | wizard 的自制文本编辑器缺 Home/End、词移动与剪贴板绑定；含换行的粘贴被 `isprintable()` 静默丢弃且无反馈（阶段 11A 关闭：编辑器由 6 条绑定变 20 条，文本模型 `controls/inline_editor.py` 一律问 `Document`（D26）；粘贴改为折成空格并报出改写，剪贴板读取带编辑会话世代号——评审实测过迟到的内容会落进另一道题的答案。阶段 11B 补上图例里的 `paste` 一格） | `prompt.py:704-748`，行为已验证 |
 | I4 | banner 常驻提示与实际键位不同步：未提 `Ctrl+V`/`Alt+V`、`↓` 聚焦 chip、面板 `x` kill、`Esc Esc` | `renderer.py:57-61` / `input_app.py:631,747,833` |
 | I4 关闭 | 阶段 10（D23）：banner 补 `Alt+V/Ctrl+V paste` 与 `Esc Esc rollback`，`↓` 聚焦 chip 与面板 `x` kill 落在 `/help` 新增的键位节（横幅是精选、`/help` 是全表）。同源由 `keys.KEY_BINDINGS` + `test_key_placeholders_are_bound_on_the_surface_that_shows_them` 承担——但那条守的是「说了没绑」，反方向（绑了没说，也就是 I4 本身）目前仍无自动守卫，见阶段 10 记录的遗留风险 | — |
 | I5 | `/messages` 与 `/tools` 显示原始工具名，其余全部显示 curated 名，且屏幕上没有任何标记说明这是 debug 视图。（阶段 10 关闭：D6 裁决保留原始名并在两屏各加一行说明；「其余全部显示 curated 名」这一半本就是有意的，不动） | `renderer.py:114,353` / `layout.py:27` |
@@ -116,7 +116,8 @@ austere/tui/
 ├── keys.py               ① token：键位名的写法与对应绑定的唯一来源（阶段 10 新增）
 ├── messages/             ① 文案目录：用户可见字符串的唯一来源
 │   ├── __init__.py           key 解析、locale 选择、缺 key 回退
-│   └── en.py                 默认 locale 的条目（含复数/时态词形数据）
+│   ├── en/                   默认 locale：catalog.py 条目 + wordforms.py 词形
+│   └── zh_CN/                部分翻译的 locale（阶段 11B 新增，只有 catalog.py）
 │         ↓
 ├── console.py            ② Console 构造、margin 与 gutter marker 协议
 ├── layout/               ② 布局原语与 locale 敏感的格式化器
@@ -421,7 +422,7 @@ TUI 没有 pytest node ID 那样的天然守恒量，等价性由**渲染快照*
 | 9C | 文案目录与 locale 解析接口，全部用户可见字符串迁入（T12、D5、D11–D13） | 纯重构，可能需按模块拆分 | 已完成 | 快照零差异；渲染层不再持有用户可见字面量 |
 | 10 | 交互约定统一：导航语义、提示文案排版、常驻提示与键位同步（I1、I2、I4、I5、D6、D7、D22、D23、T5 的键位名部分） | 外观变更 | 已完成 | 三个控件共享同一导航约定；提示与绑定一致；文案改动落在目录上 |
 | 11A | wizard 编辑器能力补齐与字形 token 化（I3；D26 的能力段） | 纯重构（含零快照差异的行为扩展） | 已完成 | 快照零差异；编辑器能力清单逐条可测 |
-| 11B | wizard 文案归位（T6、D5、D24、D25）：默认目录补英文、中文入 `zh-CN`、全角标点各归其位 | 外观变更 | 待开始 | 差异逐条对应决策；渲染层不再有随语言变的标点 |
+| 11B | wizard 文案归位（T6、D5、D24、D25）：默认目录补英文、中文入 `zh-CN`、全角标点各归其位 | 外观变更 | 已完成 | 差异逐条对应决策；渲染层不再有随语言变的标点 |
 | 12 | 结构、命名与文档收尾：更新 AGENTS.md / v2_architecture.md 的 TUI 与 i18n 契约，补齐不变量的 meta-test | 设施 | 待开始 | 全部不变量可自动检查的部分已被守住 |
 
 阶段边界可以在后续计划中细化，但任何调整都必须追加记录原因，不能覆盖已经发生的历史。
@@ -3477,6 +3478,179 @@ wizard 一个控件。两行分开而不是合并为一个阶段，是因为它�
   - **`InlineEditor` 的光标按码点计**。一个 CJK 字符占 2 个终端列但只算 1 个位置，
     所以 `←` 一次跨 2 列。与旧实现一致、也与 `Document` 一致，但它与
     `layout/text.truncate` 的 cell 计数不是同一把尺子。
+
+### 阶段 11B：wizard 文案归位与 zh-CN 建包（T6、D5）
+
+- 日期：2026-08-15。
+- 状态：已完成。
+- 类别：外观变更。
+- 范围：默认目录里 wizard 那批中文条目改英文，中文归位到新建的
+  `austere/tui/messages/zh_CN/`；两处全角标点按 D24 分家（展示侧进目录、模型侧成
+  渲染层固定英文常量）；编辑态图例补 `paste` 一格；目录守卫扩展到非默认 locale。
+  **明确不做**（相邻但刻意未碰）：
+  - locale 来源接线（D12 已裁决为 `setting.json` knob，仍未接线——接了要改
+    `app/config.py` 与 `cli.py`，越出「不改 core/app」的边界）；因此 `zh-CN` 目前
+    只能由 `locale=` 实参选中，没有用户可达的入口；
+  - `austere/core` 与 `austere/app` 的字符串（范围外，见「i18n 的范围边界」）；
+  - 词形数据（复数/时态）的中文化——`zh_CN` 刻意不带 `wordforms.py`；
+  - T5 的另一半（`DANGEROUS` 全大写、状态词小写、工具标签 PascalCase）。
+- 执行基线：提交 `48b8e8e3`，分支 `feat/sub_agent`，开始时工作区干净。
+  `austere/tui/` 73 文件 13482 行。快照基线
+  `uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-11b-A` → 168 场景 /
+  331 产物。pytest collected：`tests/tui` 843、全仓 2758。
+- 依赖决策：D5（2026-08-14，默认 locale = `en`，中文条目由本阶段归位）、
+  D24（2026-08-15，模型侧固定英文 / 展示侧进目录）、D25（2026-08-15，`zh-CN` 建包
+  + 守卫扩展到非默认 locale）、D22（2026-08-14，`{space}/{enter}` 的紧凑 `/` 换成
+  `KEY_ALTERNATIVE_SEP`）。开始前无未裁决项。
+- 修改文件：
+  - 新增：`austere/tui/messages/zh_CN/__init__.py`（21 行）、
+    `austere/tui/messages/zh_CN/catalog.py`（50 行，23 条）。
+  - 修改（源码 4 个）：`messages/__init__.py`（`_LOCALES` 加一行）、
+    `messages/en/catalog.py`（20 条改英文 + `hint.paste` / `tools.interaction.answer_sep`
+    两条新增 + `custom_prefix` 移出）、`controls/wizard.py`（图例补 paste、答案文本
+    改固定英文常量）、`tools/renderers/interaction.py`（`：` 改目录条目）。
+  - 修改（测试 6 个）：`test_prompt_question_wizard.py`、`test_approval_user_question.py`、
+    `test_tool_renderers_interaction.py`、`test_messages.py`、`test_tui_structure.py`、
+    `tests/helpers/tui_snapshot/scenarios/tools.py`。
+  - 删除 / 移动：无。中文条目是「改值 + 新目录里重建」，不是 git 意义上的移动。
+- 消除的问题条目：
+  - **T6**（语言混杂）：默认目录的 wizard 一批全部英文，全站因此只剩一种语言。
+    三条**双语并写**的条目各自收成一个词——`提交 submit` → `submit`、
+    `下一题 next` → `next`、`[{key}]输入你的看法` → `[{key}]your own answer`；
+    它们当初写成双语正是因为屏上要同时给中文读者和英文关键字，语言统一后这个理由
+    消失。两处全角标点按 D24 分家（见下）。
+  - **D5 的后半**：中文条目逐条进 `messages/zh_CN/catalog.py`，键与默认目录同名
+    同义，占位符逐个对齐。
+  - **9C 挂账「CJK 标点仍在渲染层」**：两处都不在渲染层了，但**去向不同**——
+    `tools/renderers/interaction.py` 的 `：` 是屏上排版，成为
+    `tools.interaction.answer_sep` 条目（`en` 是 `": "`、`zh-CN` 是 `"："`）；
+    `controls/wizard.py` 的 `；` 与 `自定义：` 拼进工具结果喂模型并被持久化，按
+    D24 成为模块级固定英文常量 `_ANSWER_JOIN` / `_CUSTOM_PREFIX`，切到 `zh-CN`
+    也不变。同一条挂账拆成两半是本阶段计划期才看清的：原记录把它们当同一族。
+  - **I2 的一处残留**：`controls.wizard.hint.toggle` 里的紧凑 `/` 换成
+    `{key_alt_sep}`。阶段 10 复审修补第 7 条把横幅收进了 `KEY_ALTERNATIVE_SEP`，
+    漏了这一条，因此这条差异对应 **D22** 而不是 T6。
+  - **计划内但未消除**：无。
+- 建立的不变量：
+  - **非默认 locale 也受守卫**（D25）。此前所有目录守卫都只读 `en`，一份新 locale
+    是完全没有守卫的。四条覆盖：`test_translations_only_use_keys_the_default_catalog_defines`
+    （翻译里多出来的键永远不会被渲染——渲染层持有的是默认目录那份 key，它不报错，
+    只是一条谁也看不见的条目）、`test_translations_carry_the_same_placeholders_as_the_default_entry`
+    （占位符是契约：多写一个屏幕上就多一个可见的 `{name}`，少写一个是静默丢信息）、
+    以及既有的 `test_every_catalog_template_renders` 与
+    `test_no_raw_key_spellings_in_the_catalog` 各自扩到全部已注册 locale。
+    占位符的提取借 `string.Formatter().parse`——`text()` 走的就是 `format_map`，
+    用同一个解析器才不会与它分叉（复审修补：初版是手写正则
+    `\{([a-z_]\w*)…\}`，有两处盲区——转义的 `{{literal}}` 会被当成占位符 `literal`
+    而误报，大写开头的名字则整个看不见而漏报）。
+  - 四条逐一做了红测（给 `zh_CN` 加一个默认目录没有的键、漏掉 `{warning}`、把
+    `{esc}` 就地展开成 `Esc`、写一个未转义的 `{`），各自只让对应的一条报红——
+    第三条同时让占位符那条报红，因为展开占位符本身就是少了一个占位符。随后全部
+    原样恢复。
+  - **不变量 10「文案外置」在两个 locale 上都成立**：`zh-CN` 的存在把「目录可替换」
+    从设计意图变成了可执行的事实。实测确认（脚本，非自动化）：`zh-CN` 下已翻的键
+    取中文、未翻的键逐 key 回退英文、缺席的整张词形表回退默认 locale 的复数规则、
+    `hint()` 的键位注入照常、模型侧字符串不变。
+- 快照结果：168 场景 / 331 产物中 **7 场景 / 9 产物**有差异，8 个差异族逐条对应
+  4 条决策（多对一）：
+
+  | # | 差异 | 场景 | 决策 |
+  |---|---|---|---|
+  | 1 | 进度行右端 `提交 submit` → `submit` | `live/wizard-{single,multi,narrow,editing,submit-warn}-grid` | T6 / D5 |
+  | 2 | 自定义行 `输入你的看法` → `your own answer`（编辑态连同 `：` → `: `） | 同上 | T6 / D5 |
+  | 3 | `多选` → `multi-select`、`下一题 next` → `next` | `live/wizard-multi-grid` | T6 / D5 |
+  | 4 | 图例整行转英文（`↑↓ 选项 · Enter 选择并下一题 · ←→ 切题 · Esc 取消` → `↑↓ options · Enter pick and advance · ←→ switch · Esc cancel`） | 五个 wizard 场景 | T6 / D5 |
+  | 5 | `Space/Enter 勾选` → `Space / Enter toggle`——分隔符那一半 | `live/wizard-multi-grid` | D22 |
+  | 6 | 提交步 `确认提交` → `review and submit`、`⚠ 还有第 2 题未作答 · ←→ 去补全` → `⚠ question 2 is still unanswered · ←→ go fill it in` | `live/wizard-submit-warn-grid` | T6 / D5 |
+  | 7 | 编辑态图例增 `Alt+V / Ctrl+V paste` | `live/wizard-editing-grid` | D26（11A 加的能力，本阶段让它可发现） |
+  | 8 | 问答块 `问题？：答案` → `问题？: 答案`；多答案 fixture 的 `要；自定义：先备份` → `要; custom: 先备份` | `tools/{tool-ask-user-question,special-ask-question-multi}` | D24 |
+
+  无法对应到决策的差异：无。**`zh-CN` 建包在快照里零差异**——默认 locale 仍是
+  `en`，`resolve_locale(None)` 恒返回默认（D12 未接线），所以新 locale 不改变任何
+  一帧画面；它由 `test_messages.py` 的用例与四条守卫覆盖。
+- 文件规模：本阶段最大产出 `messages/zh_CN/catalog.py` 50 行。`austere/tui/` 由
+  73 文件 13482 行变为 75 文件 13575 行（+93）。超过 800 行阈值的仍只有
+  `adapter.py`（1014，本阶段零改动）。没有已拆分文件重新长回阈值以上。
+- 测试变更：
+  - **13 个既有测试因文案改英文而更新**，全是同一类改动：把中文字面量换成对应的
+    英文。`test_prompt_question_wizard.py` 8 个（进度行、自定义行、图例、提交步标题、
+    未答警告、编辑态标签）、`test_approval_user_question.py` 2 个（答案文本
+    `Unit tests；自定义：…` → `Unit tests; custom: …`，验的正是 D24 的模型侧那一半）、
+    `test_tool_renderers_interaction.py` 2 个（3 处 `标题：答案` → `标题: 答案`）、
+    `test_messages.py` 1 个（`fallback.prompt` 的渲染结果）。断言的语义与覆盖面不变。
+  - `tests/helpers/tui_snapshot/scenarios/tools.py` 的 fixture 由
+    `- q2: 要；自定义：先备份` 改为 `- q2: 要; custom: 先备份`。它是一份**手写的
+    工具结果**，D24 之后 `answer_text` 不再拼出旧那种形状，留着就是一份与实现对不上
+    的样本。
+  - 新增 2 条 locale 守卫，2 条既有守卫扩了覆盖面（见「建立的不变量」）。
+- 验证：
+  - `uv run pytest tests/tui`：842 passed / 3 skipped（基线 840 / 3），collected
+    由 843 增至 845。
+  - `uv run pytest`：2757 passed / 3 skipped（基线 2755 / 3），collected 由 2758
+    增至 2760。+2 逐项对账：`test_messages.py` 的两条 locale 守卫，无其他增减。
+  - `uv run ruff check .` 与 `uv run ruff format --check .`：均通过（622 文件已
+    格式化）。
+  - 打包：`uv run python scripts/build_wheel.py` 成功，产物含
+    `austere/tui/messages/zh_CN/catalog.cpython-312-darwin.so` 与保持明文的
+    `zh_CN/__init__.py`——新子包被 `packages.find` 自动收录，不需要改打包配置；
+    随后 `clean_build.py --include-dist` 清理。这一步是特意跑的：9C 的记录里
+    `messages/en/` 验过一次，而「加一个 locale 就是加一个包」这个说法只有在打包
+    链路上也成立才算数。
+- 边界检查：`git status` 确认 `austere/core`、`austere/app`、`austere/api` 零改动；
+  无遗留临时脚本、快照产物或调试文件（快照只落在 `/tmp`，变异用的备份已删）。
+- 已处理问题：
+  - **`；` 与 `：` 不是同一族**。9C 的记录把两处全角标点并列登记为一条挂账，本阶段
+    计划期才看清它们分属两个通道：`interaction.py` 的冒号只上屏，`wizard.py` 的分号
+    却拼进工具结果喂模型并进历史。合并处理会让工具结果随 UI locale 变——正是 D13
+    对审计记录的那条顾虑。D24 因此把一条挂账裁成两半。
+  - **提交前评审提出三条，全部核实成立并已修**：
+    1. **`zh-CN` 的多选图例指向了一个不存在的行名**（minor，本阶段引入）。
+       `hint.next` 译成「next 行进入下一题」，而同一份目录里 `next_row` 是「下一题」
+       ——改动前那一行的标签是双语的 `下一题 next`，图例里的 `next` 有对应物；拆开
+       之后中文侧再没有叫 `next` 的行，图例却仍让用户去找它。改为「「下一题」行
+       前进」并在条目上写明「图例指向的是本目录里那一行的标签」。英文侧无此问题
+       （行是 `next`、图例是 `next row advances`）。
+    2. **本条记录里的一条遗留风险与实现对不上**（见「遗留风险」的更正说明）。
+    3. **占位符守卫的正则有两处盲区**（见「建立的不变量」的复审修补说明）。同处
+       函数内的 `import re` 也提到了模块顶部，与本仓其余测试一致。
+  - **`_ALLOWED_NON_MESSAGE_TEXT` 没有新增条目**。D24 的裁决文字里写了「进
+    `_ALLOWED_NON_MESSAGE_TEXT` 并附理由」，实施时实测确认 `"; "` 与 `"custom: "`
+    都过不了棘轮的自然语言判据（`strip()` 后不含空格），根本不会报红。往白名单里
+    加两条不报红的条目会让那张表看起来像是它们被守着，实际不是。改为把理由写在
+    `wizard.py` 的常量注释里，并在此记录。
+- 偏差：
+  - **`fallback.custom_prompt` 由 `your view` 改为 `your own answer`**。它原本就是
+    英文、不在「20 条中文」之列，本可不动；但它与 `custom_row` 是同一个概念的两个
+    表面（tty 与非 tty），两套措辞正是 T6 那一族的问题。zh-CN 侧同样补齐。
+  - **`untitled` 在 zh-CN 有译文而 `en` 侧未动**。`answer question` 保持原样，
+    `zh-CN` 补 `回答问题`——它本就是英文条目，不属于归位范围，但既然建了 locale，
+    漏掉它会让同一屏出现中英混排。
+- 遗留风险：
+  - **英文图例在窄终端会从词中间断开**。48 列下实测
+    `←→ switc` / `h · Esc cancel`——`_wrap_visual_lines` 是**按字符**折行的，
+    对 CJK 正确，对英文就会切断单词。这个算法先于本阶段存在，是文案转英文让它显形。
+    没有顺手改成按词折行：那会同时作用于题目、why 与选项标签（都可能是 CJK），
+    是一条需要自己裁决的新行为，且会产生对应不到已有决策的快照差异。
+  - **`zh-CN` 没有用户可达的入口**。D12 已裁决来源是 `~/.austere/setting.json` 的
+    运行期 knob 但仍未接线，所以它今天只能由 `locale=` 实参选中。守卫保证它不腐坏，
+    但**没有任何测试或快照证明它在真实会话里好用**——第一次接线时要重跑一遍
+    wizard 的实际渲染（中文比英文宽，图例与进度行的右对齐都可能撞线）。
+  - **中文图例在 80 列下比英文短，英文版没有对应的宽度实测**。快照只覆盖 80 与 48
+    两档，100 列是常见终端宽度但 wizard 场景没有这一档。
+  - **工具结果的线格式跨包无守卫**。`- {id}: {text}` 由
+    `core/tools/implementations/user_question/provider.py` 拼出，由
+    `tui/tools/renderers/interaction.py` 的 `_ask_question_answer_rows` 解析，两侧
+    分属不同的包、没有共享的常量，也没有测试把它们钉在一起。（复审更正：本条初稿
+    写的是「自定义答案里若出现 `: ` 会让解析切错位」，核实**不成立**——解析用的是
+    `split(":", 1)`，只取第一个冒号，答案内部有多少冒号都不影响切分。D24 把前缀改成
+    含冒号的 `custom: ` 因此不构成新风险。留着那句错的描述会让后续阶段去修一个不
+    存在的问题。真正无守卫的是**格式本身**：改任何一侧的分隔写法，另一侧会静默解析
+    出错行而不是报错。）
+- 下一阶段：阶段 12（结构、命名与文档收尾，设施）。它要更新 AGENTS.md 与
+  `doc/v2_architecture.md` 的 TUI 与 i18n 契约，并补齐不变量里仍靠人工评审的部分。
+  本阶段留给它的直接输入：不变量 9 的边界条款、不变量 13 的反方向（「绑了没说」）
+  与不变量 14 的文件粒度目前都只有人工评审；`zh-CN` 的存在也让「i18n 接口够不够用」
+  第一次有了可回答的对象——阶段 12 若要写 i18n 契约，应当以它为样本而不是以 `en`。
 
 ### 阶段记录模板
 

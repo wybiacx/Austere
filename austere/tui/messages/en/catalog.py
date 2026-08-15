@@ -84,33 +84,34 @@ MESSAGES: dict[str, str] = {
     "controls.select.hint.mode": "{shift_tab} mode",
     "controls.select.hint.page": "{left_right} page {current}/{total}",
     # ── controls / 问答 wizard ─────────────────────────────────────────
-    # **本批为中文**：D5 裁决 9C 是纯重构，现有中文条目逐字节先入默认目录，
-    # 由阶段 11（外观变更）连同 T6 一并归位到 `zh-CN`、默认目录补英文。
-    "controls.wizard.confirm_title": "确认提交",
-    "controls.wizard.custom_prefix": "自定义：{value}",
-    "controls.wizard.custom_row": "输入你的看法",
-    "controls.wizard.custom_row.editing": "输入你的看法：",
-    "controls.wizard.fallback.custom_prompt": "your view",
-    "controls.wizard.fallback.prompt": "{index}/{total} {title} {labels} [{key}]输入你的看法",
-    "controls.wizard.goto_gap": "{left_right} 去补全",
-    "controls.wizard.hint.back": "{left_right} 返回修改",
-    "controls.wizard.hint.cancel": "{esc} 取消",
-    "controls.wizard.hint.confirm_input": "{enter} 确认输入",
-    "controls.wizard.hint.discard": "{esc} 放弃",
-    "controls.wizard.hint.move": "{left_right} 移动",
-    "controls.wizard.hint.next": "next 下一题",
-    "controls.wizard.hint.options": "{up_down} 选项",
-    "controls.wizard.hint.pick_next": "{enter} 选择并下一题",
-    "controls.wizard.hint.submit": "{enter} 提交",
-    "controls.wizard.hint.switch": "{left_right} 切题",
-    "controls.wizard.hint.toggle": "{space}/{enter} 勾选",
-    "controls.wizard.multiple": "多选",
-    "controls.wizard.next_row": "下一题 next",
+    # 阶段 11B（T6/D5）：本批原为中文，现已归位到 `zh_CN/catalog.py`，这里是默认
+    # locale 的英文。`custom_prefix` 不在此列——它拼进工具结果喂模型，按 D24 成了
+    # `controls/wizard.py` 里的固定英文常量。
+    "controls.wizard.confirm_title": "review and submit",
+    "controls.wizard.custom_row": "your own answer",
+    "controls.wizard.custom_row.editing": "your own answer: ",
+    "controls.wizard.fallback.custom_prompt": "your own answer",
+    "controls.wizard.fallback.prompt": "{index}/{total} {title} {labels} [{key}]your own answer",
+    "controls.wizard.goto_gap": "{left_right} go fill it in",
+    "controls.wizard.hint.back": "{left_right} back",
+    "controls.wizard.hint.cancel": "{esc} cancel",
+    "controls.wizard.hint.confirm_input": "{enter} confirm",
+    "controls.wizard.hint.discard": "{esc} discard",
+    "controls.wizard.hint.move": "{left_right} move",
+    "controls.wizard.hint.next": "next row advances",
+    "controls.wizard.hint.options": "{up_down} options",
+    "controls.wizard.hint.paste": "{alt_v}{key_alt_sep}{ctrl_v} paste",
+    "controls.wizard.hint.pick_next": "{enter} pick and advance",
+    "controls.wizard.hint.submit": "{enter} submit",
+    "controls.wizard.hint.switch": "{left_right} switch",
+    "controls.wizard.hint.toggle": "{space}{key_alt_sep}{enter} toggle",
+    "controls.wizard.multiple": "multi-select",
+    "controls.wizard.next_row": "next",
     "controls.wizard.paste.flattened": "line breaks and tabs collapsed into spaces",
     "controls.wizard.paste.not_text": "clipboard has no text to paste",
     "controls.wizard.paste.stripped": "characters that cannot be typed here were removed from the paste",
-    "controls.wizard.submit": "提交 submit",
-    "controls.wizard.unanswered": "{warning} 还有第 {index} 题未作答",
+    "controls.wizard.submit": "submit",
+    "controls.wizard.unanswered": "{warning} question {index} is still unanswered",
     "controls.wizard.untitled": "answer question",
     # ── display：流式状态词（轮换词表，D8 裁决保留轮换） ───────────────
     # 存小写形，首字母大写是 `live/animation._execution_row` 对**异质 label**
@@ -298,6 +299,10 @@ MESSAGES: dict[str, str] = {
     "tools.filesystem.write.preview_unavailable": "preview unavailable",
     # ── tools / interaction ────────────────────────────────────────────
     "tools.interaction.answered": "answered",
+    # 问题标题与答案之间的标点。它随语言变（中文是全角冒号），所以是条目而不是
+    # 排版原语（D24）——与之相对，工具结果里 `- <id>: <text>` 的半角冒号是线格式，
+    # 由 `_ask_question_answer_rows` 解析，两者不能混为一谈。
+    "tools.interaction.answer_sep": ": ",
     "tools.interaction.canceled": "user question canceled",
     # ── tools / plan ───────────────────────────────────────────────────
     "tools.plan.approved": "plan approved",

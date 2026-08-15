@@ -1,0 +1,52 @@
+"""`zh-CN` 的文案条目。
+
+键与默认目录同名同义，值是中文。这一批就是阶段 9C 按 D5 逐字节搬进
+`en/catalog.py` 的那些——它们本来就是这个控件唯一的中文，阶段 11B 把它们归位，
+默认目录补英文（T6 因此关闭：全站只剩一种语言，混排消失）。
+
+**不在这里的**同样是裁决：
+- `controls.wizard.custom_prefix` 与答案连接符按 D24 根本不进目录——它们拼进工具
+  结果喂给模型并被持久化，翻译会让审计记录随 UI locale 变，所以是
+  `controls/wizard.py` 里的固定英文常量，切到本 locale 也不变。
+- 阶段 11A 新增的三条粘贴提示与 `hint.paste` 刻意不翻，留给逐 key 回退（理由见
+  包 docstring）。
+- 词形数据（复数/时态）与 `plural_category` 整体缺席，同样走回退。
+
+占位符必须与默认目录逐个对上：`text()` 走 `format_map`，多写一个占位符就会在屏幕
+上留下一个 `{name}`，少写一个则是静默丢信息。键与占位符两项都有守卫
+（`tests/tui/test_messages.py`）。
+"""
+
+from __future__ import annotations
+
+MESSAGES: dict[str, str] = {
+    # ── controls / 问答 wizard ─────────────────────────────────────────
+    "controls.wizard.confirm_title": "确认提交",
+    "controls.wizard.custom_row": "输入你的看法",
+    "controls.wizard.custom_row.editing": "输入你的看法：",
+    "controls.wizard.fallback.custom_prompt": "输入你的看法",
+    "controls.wizard.fallback.prompt": "{index}/{total} {title} {labels} [{key}]输入你的看法",
+    "controls.wizard.goto_gap": "{left_right} 去补全",
+    "controls.wizard.hint.back": "{left_right} 返回修改",
+    "controls.wizard.hint.cancel": "{esc} 取消",
+    "controls.wizard.hint.confirm_input": "{enter} 确认输入",
+    "controls.wizard.hint.discard": "{esc} 放弃",
+    "controls.wizard.hint.move": "{left_right} 移动",
+    # 图例指向的是**这份目录里**那一行的标签（下面的 `next_row`），不是英文侧的
+    # `next`——原本双语并写的 `下一题 next` 拆开之后，中文侧已经没有叫 `next` 的行。
+    "controls.wizard.hint.next": "「下一题」行前进",
+    "controls.wizard.hint.options": "{up_down} 选项",
+    "controls.wizard.hint.pick_next": "{enter} 选择并下一题",
+    "controls.wizard.hint.submit": "{enter} 提交",
+    "controls.wizard.hint.switch": "{left_right} 切题",
+    # 紧凑的 `/` 换成 `{key_alt_sep}`：「这几个键任选其一」的连接符只有一处来源
+    # （D22），中英两份目录都引用它。
+    "controls.wizard.hint.toggle": "{space}{key_alt_sep}{enter} 勾选",
+    "controls.wizard.multiple": "多选",
+    "controls.wizard.next_row": "下一题",
+    "controls.wizard.submit": "提交",
+    "controls.wizard.unanswered": "{warning} 还有第 {index} 题未作答",
+    "controls.wizard.untitled": "回答问题",
+    # ── tools / 问答块 ─────────────────────────────────────────────────
+    "tools.interaction.answer_sep": "：",
+}

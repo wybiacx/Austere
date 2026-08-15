@@ -100,7 +100,7 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
     assert result.answers["verify"]["mode"] == "multiple"
     assert result.answers["verify"]["selected"] == ["unit"]
     assert result.answers["verify"]["custom"] == "also run smoke tests"
-    assert result.answers["verify"]["text"] == "Unit tests；自定义：also run smoke tests"
+    assert result.answers["verify"]["text"] == "Unit tests; custom: also run smoke tests"
 
 
 @pytest.mark.asyncio
@@ -212,7 +212,7 @@ async def test_user_question_non_tty_single_select_custom_excludes_option(monkey
     # option is dropped — the model never gets two answers for one question.
     assert result.answers["risk"]["selected"] == []
     assert result.answers["risk"]["custom"] == "my own view"
-    assert result.answers["risk"]["text"] == "自定义：my own view"
+    assert result.answers["risk"]["text"] == "custom: my own view"
 
 
 @pytest.mark.asyncio

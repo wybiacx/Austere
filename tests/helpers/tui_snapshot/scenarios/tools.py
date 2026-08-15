@@ -369,8 +369,10 @@ def _ask_question_multi_answers() -> None:
             {"id": "q2", "question": "要跑迁移吗？", "options": [{"id": "b", "label": "要"}]},
         ]
     }
+    # 答案文本按 `wizard.answer_text` 实际拼出的形状：连接符与自定义前缀是模型侧
+    # 通道，不随 UI locale 变（D24），所以这里是固定英文而不是 `；自定义：`。
     ctx = _result_ctx(
-        "ask_user_question", arguments, status="ok", result_text="- q1: staging\n- q2: 要；自定义：先备份"
+        "ask_user_question", arguments, status="ok", result_text="- q1: staging\n- q2: 要; custom: 先备份"
     )
     print_renderable(get_renderer("ask_user_question").render_result(ctx))
 

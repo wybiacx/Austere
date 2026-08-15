@@ -35,7 +35,10 @@ class AskUserQuestionRenderer(ToolRenderer):
             if index:
                 body.append("\n")
             body.append(title, style="muted")
-            body.append("：")
+            # 标题与答案之间的标点随语言变（中文用全角冒号），所以它进目录而不是
+            # 留在渲染层——与 `LABEL_SEP` 那类排版原语不同族（D24）。两边样式不同，
+            # 所以整行不能并成一条目录条目。
+            body.append(messages.text("tools.interaction.answer_sep"))
             body.append(compact(answer, 120), style="body")
         return block(info_line("ask_user_question"), body)
 

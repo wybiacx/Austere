@@ -43,8 +43,8 @@ def test_ask_user_question_hangs_qa_under_one_branch_with_success_bullet(recordi
     assert renderer.result_bullet_style(ctx) == "success"
     assert "AskUserQuestion" in out
     # Every question title is paired with its answer …
-    assert "选哪类算法？：多目标算法" in out.replace("\n", "").replace(" ", "")
-    assert "具体算法？：SPEA2" in out.replace("\n", "").replace(" ", "")
+    assert "选哪类算法？:多目标算法" in out.replace("\n", "").replace(" ", "")
+    assert "具体算法？:SPEA2" in out.replace("\n", "").replace(" ", "")
     # … under a SINGLE ⎿ connector (continuation lines just indent).
     assert out.count("⎿") == 1
     assert "User answered the questions" not in out
@@ -61,7 +61,7 @@ def test_ask_user_question_falls_back_to_id_without_arguments(recording_console)
     out = _render_to_text(recording_console, get_renderer("ask_user_question").render_result(ctx))
     # No question titles available → the id stands in, still under one ⎿ branch.
     assert out.count("⎿") == 1
-    assert "risk：Low" in out.replace("\n", "").replace(" ", "")
+    assert "risk:Low" in out.replace("\n", "").replace(" ", "")
 
 
 def test_ask_user_question_denied_renders_head_and_reason_branch(recording_console):

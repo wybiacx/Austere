@@ -93,9 +93,9 @@ def test_wizard_renders_rule_progress_title_and_neutral_styles():
     assert "●" not in text
     assert "1/2" in text
     assert "Risk?" in text
-    assert "输入你的看法" in text
-    assert "提交" in text
-    assert "←→ 切题" in text
+    assert "your own answer" in text
+    assert "submit" in text
+    assert "←→ switch" in text
     # Plain gray/white palette only — the rule plus wizard.* classes, nothing
     # from the accent (menu.*) menu.
     allowed = {"", "[SetCursorPosition]", "class:rule"} | {
@@ -176,7 +176,7 @@ def test_wizard_scrolls_wrapped_active_option_and_custom_row_into_view():
 
     kb[("down",)].handler(ev)
     lines = _render_wizard_app(app, columns=36, rows=24)
-    assert any("›  5 输入你的看法" in line for line in lines)
+    assert any("›  5 your own answer" in line for line in lines)
 
     for _ in range(4):
         kb[("up",)].handler(ev)
@@ -203,7 +203,7 @@ def test_wizard_scrolls_multi_select_next_row_into_view():
     lines = _render_wizard_app(app, columns=36, rows=24)
 
     assert app.layout.container.vertical_scroll > 0
-    assert any("›  6 下一题 next" in line for line in lines)
+    assert any("›  6 next" in line for line in lines)
 
 
 def test_wizard_top_rule_has_symmetric_visual_indent():
@@ -233,7 +233,7 @@ def test_wizard_submit_clamps_titles_and_anchors_unanswered_warning():
     question_lines = [line for line in lines if any(line.startswith(f"  ○ {index}. ") for index in range(1, 5))]
     assert len(question_lines) == 4
     assert all(line.endswith("…") for line in question_lines)
-    assert any("还有第 1 题未作答" in line for line in lines)
+    assert any("question 1 is still unanswered" in line for line in lines)
 
 
 def test_wizard_long_custom_input_keeps_end_and_cursor_visible():
@@ -263,9 +263,9 @@ def test_wizard_submit_step_pins_submit_right_and_lists_questions():
     lines = _wizard_lines(app)
     progress = lines[1]  # line 0 is the rule; the progress row sits right below
     # Submit sits at the far right of the progress row (lots of padding).
-    assert progress.rstrip().endswith("提交 submit")
-    assert progress.index("提交") > 40
-    assert "确认提交" in "\n".join(lines)
+    assert progress.rstrip().endswith("submit")
+    assert progress.index("submit") > 40
+    assert "review and submit" in "\n".join(lines)
     assert "1. Risk?" in "\n".join(lines) and "2. Verify?" in "\n".join(lines)
 
 
@@ -366,9 +366,9 @@ def test_wizard_inline_editor_stays_on_the_custom_row():
     kb[("3",)].handler(ev)  # open the editor on the custom row
     for ch in "note":
         kb[(Keys.Any,)].handler(SimpleNamespace(app=ev.app, data=ch))
-    # The typed text edits in place on the "输入你的看法" row itself — there is
+    # The typed text edits in place on the "your own answer" row itself — there is
     # no separate editor line below it.
-    row = next(line for line in _wizard_lines(app) if "输入你的看法" in line)
+    row = next(line for line in _wizard_lines(app) if "your own answer" in line)
     assert "note▌" in row
 
 
@@ -414,7 +414,7 @@ def test_wizard_clamps_the_option_cursor_at_both_ends():
 
     for _ in range(5):
         kb[("down",)](ev)
-    assert any("›  3 输入你的看法" in line for line in _wizard_lines(app))
+    assert any("›  3 your own answer" in line for line in _wizard_lines(app))
 
 
 def test_wizard_clamps_question_steps_instead_of_wrapping():
@@ -428,9 +428,9 @@ def test_wizard_clamps_question_steps_instead_of_wrapping():
 
     for _ in range(4):  # two questions then the submit step, and no further
         handlers["_next"](ev)
-    assert "确认提交" in "\n".join(_wizard_lines(app))
+    assert "review and submit" in "\n".join(_wizard_lines(app))
     handlers["_next"](ev)
-    assert "确认提交" in "\n".join(_wizard_lines(app))
+    assert "review and submit" in "\n".join(_wizard_lines(app))
 
 
 def test_space_toggles_a_multi_select_option():
@@ -464,7 +464,7 @@ def test_space_does_not_open_the_custom_editor():
         kb[("down",)](ev)
     handlers["_toggle"](ev)
 
-    assert "输入你的看法：" not in "\n".join(_wizard_lines(app))
+    assert "your own answer: " not in "\n".join(_wizard_lines(app))
 
 
 # ── 内联编辑器的能力与键位（doc/tui_unification.md 阶段 11，I3/D26） ──────────

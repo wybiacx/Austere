@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 import austere.tui
+from austere.tui import messages
 from austere.tui.keys import KEY_BINDINGS, KEY_NAMES
 from austere.tui.messages import en
 from austere.tui.stream import EventStreamState, get_event_stream_state
@@ -661,15 +662,19 @@ def test_shared_navigation_keys_are_bound_on_every_list_control():
 def test_no_raw_key_spellings_in_the_catalog():
     # 棘轮（D22）：键位名只有 `keys.py` 一个来源，目录里只能出现占位符。没有
     # 它，下一条提示条目照样可以手写 "esc cancel"，而排版分歧正是 I2 本身。
+    #
+    # 每个已注册的 locale 都扫（阶段 11B）：翻译一条提示时把 `{esc}` 就地展开成
+    # `Esc` 是最自然的手滑，而键位名恰恰是**不该**随语言变的那部分。
     offenders = []
-    for message_key, template in sorted(en.MESSAGES.items()):
-        # 先摘掉占位符再扫：`{esc}` 里的 `esc` 是**引用**，正是本守卫要求的写法，
-        # 连它一起报红会把唯一的正确答案也判成违规。
-        body = re.sub(r"\{[^{}]*\}", "", template)
-        for pattern in _RAW_KEY_SPELLINGS:
-            match = pattern.search(body)
-            if match:
-                offenders.append(f"{message_key} -> {match.group(0)!r} (use a {{key}} placeholder)")
+    for locale, module in sorted(messages._LOCALES.items()):
+        for message_key, template in sorted(getattr(module, "MESSAGES", {}).items()):
+            # 先摘掉占位符再扫：`{esc}` 里的 `esc` 是**引用**，正是本守卫要求的
+            # 写法，连它一起报红会把唯一的正确答案也判成违规。
+            body = re.sub(r"\{[^{}]*\}", "", template)
+            for pattern in _RAW_KEY_SPELLINGS:
+                match = pattern.search(body)
+                if match:
+                    offenders.append(f"{locale}:{message_key} -> {match.group(0)!r} (use a {{key}} placeholder)")
     assert offenders == [], f"raw key spellings in the catalog: {offenders}"
 
 

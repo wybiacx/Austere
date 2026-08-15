@@ -10,6 +10,7 @@ locale 模块的契约是「全部可选」，用真模块才能测到属性缺�
 
 from __future__ import annotations
 
+from string import Formatter
 from types import ModuleType
 
 import pytest
@@ -84,13 +85,65 @@ def test_every_catalog_template_renders():
     # 全参数缺席地 format 一遍是最便宜的兜底：它同时钉住花括号转义与格式说明符
     # 在缺参路径上的可渲染性。汇总报告而不是逐 key 参数化——235 条冒烟不该占掉
     # 全仓 collected 的十分之一。
+    #
+    # 每个已注册的 locale 都跑：翻译是最容易把 `{` 写漏的地方，而在阶段 11B 之前
+    # 全部目录守卫都只看 `en`，一份新 locale 是完全没有守卫的。
     offenders = []
-    for key in sorted(en.MESSAGES):
-        try:
-            messages.text(key)
-        except Exception as exc:  # noqa: BLE001 — 报告全部，不在第一条上停
-            offenders.append(f"{key} -> {type(exc).__name__}: {exc}")
+    for locale in sorted(messages._LOCALES):
+        for key in sorted(_catalog(locale)):
+            try:
+                messages.text(key, locale=locale)
+            except Exception as exc:  # noqa: BLE001 — 报告全部，不在第一条上停
+                offenders.append(f"{locale}:{key} -> {type(exc).__name__}: {exc}")
     assert offenders == [], f"catalog templates that do not render: {offenders}"
+
+
+# ── 非默认 locale 的目录守卫（阶段 11B，D25） ────────────────────────────────
+
+
+def _catalog(locale: str) -> dict[str, str]:
+    return getattr(messages._LOCALES[locale], "MESSAGES", {})
+
+
+def _translated_locales() -> list[str]:
+    return sorted(name for name in messages._LOCALES if name != messages.DEFAULT_LOCALE)
+
+
+def test_translations_only_use_keys_the_default_catalog_defines():
+    # 翻译里多出来的键**永远不会被渲染**——渲染层持有的是默认目录那份 key。它不会
+    # 报错，只是一条谁也看不见的条目，同 `test_no_orphan_message_keys` 对默认目录
+    # 的要求。改名一个 key 时最容易留下这种孤儿。
+    offenders = {
+        locale: sorted(set(_catalog(locale)) - set(en.MESSAGES))
+        for locale in _translated_locales()
+        if set(_catalog(locale)) - set(en.MESSAGES)
+    }
+    assert offenders == {}, f"translated keys with no entry in the default catalog: {offenders}"
+
+
+def test_translations_carry_the_same_placeholders_as_the_default_entry():
+    # 占位符是**契约**：渲染层按默认条目的占位符传参。翻译多写一个，屏幕上就多一个
+    # 可见的 `{name}`；少写一个则是静默丢信息（`format_map` 忽略多余实参）。
+    offenders = []
+    for locale in _translated_locales():
+        for key, template in sorted(_catalog(locale).items()):
+            if key not in en.MESSAGES:
+                continue  # 上一条守卫的事
+            expected = _placeholders(en.MESSAGES[key])
+            actual = _placeholders(template)
+            if actual != expected:
+                offenders.append(f"{locale}:{key} has {sorted(actual)}, default has {sorted(expected)}")
+    assert offenders == [], f"translated entries with mismatched placeholders: {offenders}"
+
+
+def _placeholders(template: str) -> set[str]:
+    """条目里的具名占位符。
+
+    借 `string.Formatter().parse` 而不是写正则：`text()` 走的就是 `format_map`，
+    用同一个解析器才不会与它分叉。手写的 `\\{([a-z_]\\w*)…\\}` 有两处盲区——转义的
+    `{{x}}` 会被当成占位符 `x`，大写开头的名字则整个看不见。
+    """
+    return {name for _literal, name, _spec, _conversion in Formatter().parse(template) if name}
 
 
 def test_extra_parameters_are_ignored():
@@ -112,4 +165,4 @@ def test_key_is_positional_only():
         labels="[1]a",
         key=2,
     )
-    assert rendered == "1/2 t [1]a [2]输入你的看法"
+    assert rendered == "1/2 t [1]a [2]your own answer"

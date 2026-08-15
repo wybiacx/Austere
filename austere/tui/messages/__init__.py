@@ -21,17 +21,21 @@ from __future__ import annotations
 from types import ModuleType
 
 from austere.tui.keys import hint_tokens
-from austere.tui.messages import en
+from austere.tui.messages import en, zh_CN
 
 DEFAULT_LOCALE = "en"
 
-#: 已注册的 locale。加第二种语言 = 加一个模块 + 这里一行。
+#: 已注册的 locale。加第二种语言 = 加一个包 + 这里一行。
 #:
 #: locale 模块的契约是**全部可选**：`PLURALS`、`TENSES`、`plural_category` 任何
 #: 一项缺席都退回默认 locale 的那一项。三者要求一致，不能一项兜底两项直接属性
 #: 访问——那样一份「只翻了一半」的 locale（翻译工作的常态）会在渲染期抛
 #: `AttributeError`，而它本该正是回退路径存在的理由。
-_LOCALES: dict[str, ModuleType] = {DEFAULT_LOCALE: en}
+#:
+#: `zh-CN` 就是那样一份（阶段 11B，D25）：只有 wizard 那批条目，没有词形数据，
+#: 于是回退路径在一份真实 locale 上被走通，而不是只在测试的假 locale 上。注册名
+#: 用 BCP 47 的连字符，包名用下划线（Python 标识符）。
+_LOCALES: dict[str, ModuleType] = {DEFAULT_LOCALE: en, "zh-CN": zh_CN}
 
 
 def resolve_locale(locale: str | None = None) -> str:

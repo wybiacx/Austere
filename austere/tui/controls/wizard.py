@@ -29,6 +29,13 @@ from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
+#: 答案文本的**模型侧**写法（D24）。`answer_text` 拼出的串同时进工具结果喂给模型
+#: 并被持久化，翻译它会让工具结果与审计记录随 UI locale 变——判据同 D13 对工具
+#: 显示名的那条，也同渲染层既有的 `user question canceled`。所以这两个常量不进
+#: 目录，`zh-CN` 下工具结果里读到的仍然是 `custom: …` 与 `; `。
+_ANSWER_JOIN = "; "
+_CUSTOM_PREFIX = "custom: "
+
 
 def option_id(option: dict[str, object]) -> str:
     return str(option.get("id") or "").strip()
@@ -46,8 +53,8 @@ def answer_text(options: list[dict[str, object]], selected_ids: list[str], custo
     labels = {str(option.get("id") or "").strip(): str(option.get("label") or "").strip() for option in options}
     parts = [labels.get(option_id, option_id) for option_id in selected_ids if option_id]
     if custom:
-        parts.append(messages.text("controls.wizard.custom_prefix", value=custom))
-    return "；".join(part for part in parts if part)
+        parts.append(f"{_CUSTOM_PREFIX}{custom}")
+    return _ANSWER_JOIN.join(part for part in parts if part)
 
 
 def question_wizard_view(specs: list[dict[str, object]]) -> list[dict]:
@@ -435,7 +442,10 @@ def build_question_wizard_app(
             frags.append(("class:wizard.active", "  " + str(st["notice"])))
             return frags
         if st["editing"]:
-            hint = _hint(("move", "confirm_input", "discard"))
+            # 只广告粘贴一条。Home/End、词移动、词删除、行删除是通用编辑器约定，
+            # 图例行本来就在跟宽度抢地方；粘贴不同——它是本仓自己绑的键（Alt+V 在
+            # Windows Terminal 下是 Ctrl+V 的替身），横幅上也是这么广告的。
+            hint = _hint(("move", "confirm_input", "paste", "discard"))
         elif question["multiple"]:
             hint = _hint(("options", "toggle", "next", "switch", "cancel"))
         else:
