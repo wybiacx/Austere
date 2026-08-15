@@ -1,8 +1,8 @@
-"""快照设施自身的守恒检查（doc/tui_unification.md 阶段 1）。
+"""快照设施自身的守恒检查。
 
-设施的验收即后续所有阶段验收的前提：
+设施可信是「改 TUI 之后跑什么」这套验收的前提（见 doc/tui_contract.md）：
 - 确定性——同进程连跑两遍全部场景逐字节一致（进程间由 CLI 双次生成 +
-  ``diff -r`` 验证，见台账阶段记录）；
+  ``diff -r`` 验证）；
 - 覆盖守恒——`events._HANDLERS` 的每个 kind、`tools.registry._REGISTRY` 的
   每个注册名、各原语对照表都必须被场景触达，新增 handler/renderer 时此处
   即红，强制补场景。

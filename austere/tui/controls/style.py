@@ -1,10 +1,11 @@
-"""prompt_toolkit 样式表：由 theme.py 的 token 派生（doc/tui_unification.md 阶段 4）。
+"""prompt_toolkit 样式表：由 theme.py 的 token 派生。
 
 派生规则（不变量 1/2）：
 - 颜色一律取 `PALETTE`，本文件不写裸色。`control_*` token 已按 D17 裁决统一
-  为 truecolor（阶段 5），不再随终端主题浮动。
+  为 truecolor，不再随终端主题浮动。
 - `menu.*` 与 `wizard.*` 两族类名保留（消费点与快照契约），但对应 key 的值由
-  同一组共享常量派生，定义只剩一份（S8）；类名是否合并留给阶段 9D/10。
+  同一组共享常量派生，定义只剩一份。两族类名至今未合并：值同源之后合并只剩
+  命名收益，却要动快照契约。
 - `prompt` 这个 key 归本表所有：prompt_toolkit 会把 PromptSession 的整条
   message 隐式包进 `class:prompt`（库侧消费），不可改名。rich 侧的回显箭头
   样式因此叫 `user_message.prompt`（见 theme.py）。

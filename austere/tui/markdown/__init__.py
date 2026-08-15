@@ -1,6 +1,6 @@
 """markdown 渲染族的包门面：文档元素覆盖、CJK 换行、流式切分。
 
-只做再导出，不放实现（台账不变量 14）。调用方一律从包根 import。
+只做再导出，不放实现（不变量 14）。调用方一律从包根 import。
 """
 
 from austere.tui.markdown.document import CompactMarkdown

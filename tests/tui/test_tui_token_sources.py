@@ -1,5 +1,5 @@
 """Token 单点与单一实现的守卫 — `austere/tui/` 的颜色、字形、块装配与文件粒度
-（doc/tui_unification.md 阶段 12A；契约现状见 doc/tui_contract.md）。
+（契约现状见 doc/tui_contract.md）。
 
 与同目录的 `test_tui_structure.py` 分文件，是因为两者被读取的理由不同：那边守的是
 **模块之间**的关系（依赖方向、状态归属、文案与键位的同源），这边守的是**一个概念
@@ -30,7 +30,7 @@ from tests.helpers.tui_source import (
     tui_modules,
 )
 
-# ── 不变量 1：单一 token 源（阶段 12A，台账阶段 4 遗留风险） ─────────────────
+# ── 不变量 1：单一 token 源 ──────────────────────────────────────────────────
 
 #: 颜色的两种写法。`ansi*` 那条必须带词边界——`transient` 里就藏着一个 `ansi`
 #: （`display.py` / `approval.py` 各一处），不带边界会当场假阳性。
@@ -47,10 +47,10 @@ _PALETTE_MODULE = f"{_PREFIX}.theme"
 
 
 def test_no_color_literals_outside_the_token_layer():
-    # 不变量 1 的颜色部分。阶段 4 建了 token 层却只留 grep 人工复核（台账在那条
-    # 遗留风险里点名要这条 meta-test）：色板声称自己是「所有颜色集中点」正是
-    # C3/C5 当初失守的地方——diff 底色与 shimmer 端点都曾是别处的裸字面量，而
-    # 它们不会让任何测试变红，只会让「换主题」这件事悄悄地做不到。
+    # 不变量 1 的颜色部分。token 层建起来之后曾长期只有 grep 人工复核：色板
+    # 声称自己是「所有颜色集中点」正是它当初失守的地方——diff 底色与 shimmer
+    # 端点都曾是别处的裸字面量，而它们不会让任何测试变红，只会让「换主题」
+    # 这件事悄悄地做不到。
     offenders = []
     for module, (_path, tree) in tui_modules().items():
         if module == _PALETTE_MODULE:
@@ -65,7 +65,7 @@ def test_no_color_literals_outside_the_token_layer():
     assert offenders == [], f"color literals outside the token layer: {offenders}"
 
 
-# ── 不变量 8：一符一义（阶段 12A） ──────────────────────────────────────────
+# ── 不变量 8：一符一义 ──────────────────────────────────────────────────────
 
 #: GLYPHS 里值相同的键组，逐组带理由。集合相等而不是子集：多一组重复值是「一符
 #: 二义」当场发生，少一组则说明某个字形改了值而这里没跟上。
@@ -116,7 +116,7 @@ def test_no_bare_glyph_literals_outside_the_token_layer():
     assert offenders == [], f"bare glyph literals outside the token layer: {offenders}"
 
 
-# ── 不变量 3：一个视觉概念一个实现（阶段 12A，台账阶段 8A 遗留风险） ────────
+# ── 不变量 3：一个视觉概念一个实现 ──────────────────────────────────────────
 
 #: 块语法原语的属主：`layout/rules.py` 定义它们，`blocks/result.py` 是唯一的
 #: 装配点（`block` / `branch_row` / `labeled_block`）。
@@ -129,10 +129,9 @@ _BLOCK_GRAMMAR_EXEMPT_MODULES = (f"{_PREFIX}.screens.banner",)
 
 
 def test_block_grammar_is_built_only_by_the_block_constructors():
-    # 阶段 8A 把 24 处手写装配折成了一个构造点，但只留 grep 兜底，它自己的遗留
-    # 风险写着「阶段 12 的 meta-test 是它的归宿」。没有它，新增一处
-    # `Group(head, Text(""), left_ruled(…))` 不会红——8A 之前正是这样长出四种
-    # 写法的。
+    # 装配层曾有 24 处手写，折成一个构造点后一度只有 grep 兜底。没有这条守卫，
+    # 新增一处 `Group(head, Text(""), left_ruled(…))` 不会红——四种并存的写法
+    # 当初正是这样长出来的。
     #
     # 两条路都堵：`from … import left_ruled` 看导入名，`layout.left_ruled(…)`
     # 看属性名。只查导入名是不够的——`from austere.tui import layout` 与
@@ -183,10 +182,10 @@ def test_duration_is_formatted_only_by_the_counting_module():
     assert offenders == [], f"duration formatted outside layout/counting.py: {offenders}"
 
 
-#: `console` 与 `display` 是**跨层单例服务**，不是某一层的普通成员（台账阶段 9
-#: 与 9D 各登记过一次「层级表与实际依赖不符」，建议按服务层修订）。真实的边界
-#: 是另一条：下面这些包是**纯 renderable 生产者**——给它们输入，它们返回可渲染
-#: 对象，不自己往终端上打，也不问「现在有没有 live region」。
+#: `console` 与 `display` 是**跨层单例服务**，不是某一层的普通成员——按编号层
+#: 排会把依赖箭头画反。真实的边界是另一条：下面这些包是**纯 renderable 生产
+#: 者**——给它们输入，它们返回可渲染对象，不自己往终端上打，也不问「现在有没有
+#: live region」。
 _PURE_RENDERABLE_PACKAGES = ("blocks", "layout", "markdown", "messages", "tools")
 _CONSOLE_SERVICES = (f"{_PREFIX}.console", f"{_PREFIX}.display")
 
@@ -207,7 +206,7 @@ def test_pure_renderable_packages_do_not_import_the_console_services():
     assert offenders == [], f"pure renderable packages must stay printer-free: {offenders}"
 
 
-# ── 不变量 14：一个文件一个被读取的理由（阶段 12A） ──────────────────────────
+# ── 不变量 14：一个文件一个被读取的理由 ──────────────────────────────────────
 
 #: 审查阈值（重构约束）。它是「读取成本」的下游指标：改一处样式却要载入两千行
 #: 无关实现，既挤占上下文预算，也把无关代码当噪声引进判断。
@@ -215,15 +214,15 @@ _REVIEW_LINE_THRESHOLD = 800
 
 #: 具名豁免，只许缩不许长。`adapter.py` 是协议门面：`RunEventSink` /
 #: `PromptIO` / `ApprovalUI` 三套协议实现加 turn 生命周期编排，渲染职责已在
-#: 阶段 9D 下沉到 `live/` 与 `controls/`，审批分支下沉到 `approval.py`。下一次
-#: 它再长就只能拆类了（阶段 9D 的原话）——所以上限钉在当前实际行数，任何增长
+#: 下沉到 `live/` 与 `controls/`，审批分支下沉到 `approval.py`。下一次它再长
+#: 就只能拆类了——所以上限钉在当前实际行数，任何增长
 #: 都必须先把它降下来。
 _LINE_BUDGET_EXEMPTIONS = {f"{_PREFIX}.adapter": 1014}
 
 
 def test_no_tui_module_exceeds_the_review_threshold():
-    # 阈值此前只靠每个阶段在台账里手抄行数，没有任何测试数过。棘轮的意义在
-    # 反方向：已经拆开的文件不许重新长回去。
+    # 阈值此前只靠人工手抄行数，没有任何测试数过。棘轮的意义在反方向：已经
+    # 拆开的文件不许重新长回去。
     offenders = []
     for module, (path, _tree) in tui_modules().items():
         lines = len(path.read_text(encoding="utf-8").splitlines())

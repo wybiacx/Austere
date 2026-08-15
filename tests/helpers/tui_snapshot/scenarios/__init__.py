@@ -1,7 +1,7 @@
 """场景包 — 导入即注册全部场景族。
 
-族与 `doc/tui_unification.md` 阶段 1 计划一致：transcript / tools / approval /
-screens / replay / live / markdown / sheets。
+八个族：transcript / tools / approval / screens / replay / live / markdown /
+sheets。覆盖面守恒由 `tests/tui/test_snapshot_facility.py` 守住。
 """
 
 from __future__ import annotations

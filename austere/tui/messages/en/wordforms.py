@@ -2,7 +2,7 @@
 
 这里只存**值**：名词的各复数形式、动作的现在分词/过去式词对。把数字或标签
 变成短语的**规则**（词序、间隔、千位分隔）住在 `layout/counting.py`——目录存
-值、代码存规则（见 doc/tui_unification.md「locale 敏感的格式化器留在 layout/」）。
+值、代码存规则（见 doc/tui_contract.md §「值与规则的分工」）。
 
 `plural_category` 是唯一的例外，它归 locale 而不归渲染层：一个名词在 n=2 时用
 哪一栏是语言语法，不是排版取舍。gettext 的 `Plural-Forms:` 头同样把这条规则交给

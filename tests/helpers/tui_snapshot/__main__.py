@@ -1,6 +1,6 @@
 """快照生成 CLI。
 
-用法（阶段工作流，见 doc/tui_unification.md「等价性与验收协议」）::
+用法（验收工作流见 doc/tui_contract.md §「验收：改 TUI 之后跑什么」）::
 
     uv run python -m tests.helpers.tui_snapshot --out /tmp/tui-baseline-a
     # ……改动源码……
@@ -10,8 +10,8 @@
 ``diff -r`` 是验收命令本身，因此产物目录里的一切都必须只随渲染输出变化：
 
 - manifest.json 只含场景数、几何、库版本、平台——刻意不含时间戳、临时路径，
-  也不含 git 状态（commit/dirty 跨阶段必变，写进产物会让「快照零差异」永不
-  成立）；git 状态只打印到 stdout，由操作者记入台账。
+  也不含 git 状态（commit/dirty 两次生成之间必变，写进产物会让「快照零差异」
+  永不成立）；git 状态只打印到 stdout，由操作者自己记录。
 - ``--out`` 必须是不存在或空的目录：复用旧目录会残留已删除/改名场景的陈旧
   产物，让 ``diff -r`` 的结论失真。
 """

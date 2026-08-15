@@ -1,4 +1,4 @@
-"""内联编辑器的文本模型（doc/tui_unification.md 阶段 11，I3/D26）。
+"""内联编辑器的文本模型（D26）。
 
 这里断言的是「一次动作吃掉哪一段」，键位绑定在
 `tests/tui/test_prompt_question_wizard.py`。移动与删除的边界一律由

@@ -1,4 +1,4 @@
-"""键位名与绑定的唯一来源（doc/tui_unification.md 阶段 10，D22/D23）。
+"""键位名与绑定的唯一来源（D22/D23，见 doc/tui_contract.md 的裁决表）。
 
 与 `theme.py` 平级的 token 层：渲染期解析、按 key 取值、进程启动即确定。
 它不进 `messages/`，因为键位名是**标识符的展示形式**而不是句子——同 D13 对

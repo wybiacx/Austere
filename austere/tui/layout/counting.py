@@ -2,7 +2,7 @@
 策略、省略脚注文案、时长单一策略（turn 级表面、工具脚注与 /stats 共用）。
 
 复数与时态的**词形**住在 `austere/tui/messages`，本模块只持规则：选哪一栏、
-词序怎么摆、要不要千位分隔（阶段 9B / D14）。"""
+词序怎么摆、要不要千位分隔（D14）。"""
 
 from __future__ import annotations
 
@@ -49,8 +49,8 @@ def count_phrase(count: int | str, noun: str | None = None, *, grouped: bool = F
     `grouped=True` 给千位分隔（子代理成本条的 token 数）。分隔只在计数读得出
     数时施加——`f"{count:,}"` 对字符串会抛 `ValueError`，而 `grouped` 的调用方
     与其他调用方一样可能拿到 provider JSON 里的值；读不出数的东西本来也没有
-    千位可分。按 locale 变化的数字分隔符在本次 i18n 范围之外（见台账「i18n 的
-    范围边界」），所以这里恒用 `,`。
+    千位可分。按 locale 变化的数字分隔符在 i18n 契约的范围之外（见
+    doc/tui_contract.md § i18n 契约），所以这里恒用 `,`。
     """
     resolved = _as_count(count)
     number = f"{resolved:,}" if grouped and resolved is not None else f"{count}"
@@ -159,7 +159,7 @@ def format_duration(ms: int, *, locale: str | None = None) -> str:
     亚秒只在不足 1s 时以毫秒呈现；其余整秒截断，60s 起进分钟。turn 级表面
     （spinner、turn 完成标记、subagent 成本行）按整秒喂入以保持秒级粒度，
     工具脚注与 /stats 按原始毫秒喂入——粒度由调用方数据决定，格式策略只有
-    这一份。`locale` 是 i18n 接口预留（阶段 9C 定来源），当前不参与分支。
+    这一份。`locale` 是 i18n 接口预留（来源见 D12），当前不参与分支。
     """
     del locale
     if ms <= 0:

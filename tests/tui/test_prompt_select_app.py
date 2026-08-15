@@ -214,7 +214,7 @@ def test_select_prompt_renders_header_above_title():
     assert text.startswith("\n  panel line 1\n  panel line 2\n\n  select an action\n")
 
 
-# ── 共享导航约定（doc/tui_unification.md 阶段 10，I1/D7） ─────────────────────
+# ── 共享导航约定（D7） ───────────────────────────────────────────────────────
 
 
 def _menu_event(captured: dict[str, object]):

@@ -1,8 +1,8 @@
-"""layout 文本/时长原语的边界守卫（doc/tui_unification.md 阶段 3A/3B）。
+"""layout 文本/时长原语的边界守卫（D15/D16）。
 
 `truncate`/`compact` 是全 TUI 单行截断的唯一实现，`format_duration` 是时长
-展示的唯一策略（D15/D16）；此前只有 wake notice / task panel / wizard 的
-行为测试间接覆盖，这些边界正是后续阶段易改坏处。
+展示的唯一策略；此前只有 wake notice / task panel / wizard 的行为测试间接
+覆盖，而这些边界正是最容易被改坏的地方。
 """
 
 from __future__ import annotations

@@ -318,7 +318,7 @@ async def test_request_kill_is_fire_and_forget():
     frontend._request_kill("shell", "abc")
 
 
-# ── 共享导航约定（doc/tui_unification.md 阶段 10，I1/D7） ─────────────────────
+# ── 共享导航约定（D7） ───────────────────────────────────────────────────────
 
 
 def _feed(controller, key: str) -> None:

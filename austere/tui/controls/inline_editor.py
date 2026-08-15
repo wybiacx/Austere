@@ -1,4 +1,4 @@
-"""内联自由文本编辑器的文本模型（doc/tui_unification.md 阶段 11，I3/D26）。
+"""内联自由文本编辑器的文本模型（D26，见 doc/tui_contract.md 的裁决表）。
 
 wizard 的自定义答案行不是 `BufferControl`——整个向导是一个
 `FormattedTextControl`，`buffer_has_focus` 因此恒为 False，prompt_toolkit 的

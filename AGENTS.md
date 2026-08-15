@@ -239,9 +239,8 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - `doc/frontend_integration.md`: `RunEventSink` lifecycle, the event catalog,
   and non-terminal frontend guidance.
 - `doc/tui_contract.md`: `austere/tui/` layering, the token layer, the i18n
-  contract, which design invariant each meta-test guards, and the render
-  snapshot workflow. History and the decision table live in
-  `doc/tui_unification.md`.
+  contract, which design invariant each meta-test guards, the render snapshot
+  workflow, and the `D<n>` decision table that source comments cite.
 - `doc/prompt_governance.md`: prompt residency, conceptual integrity rules,
   and prompt regression policy.
 - `doc/test_suite_migration.md`: test layout decisions, ownership rules,

@@ -1,9 +1,9 @@
 """快照 harness — 确定性钉扎环境、场景执行与产物序列化。
 
-对应 `doc/tui_unification.md` 阶段 1 的验收协议：同一 commit 下重复生成必须
-逐字节一致（进程内由 meta-test 守，进程间由 CLI 双次生成 + ``diff -r`` 守）。
+验收协议的前提：同一 commit 下重复生成必须逐字节一致（进程内由 meta-test 守，
+进程间由 CLI 双次生成 + ``diff -r`` 守）。
 
-钉扎清单（计划的 8 项，全部从外部完成、不碰产品源码）：
+钉扎清单（8 项，全部从外部完成、不碰产品源码）：
 
 1. 快照 console 显式 width/height/truecolor/force_terminal/no_color，杀 Rich
    的终端探测与 ``COLORTERM``/``TERM``/``NO_COLOR`` 泄漏；env 再钉

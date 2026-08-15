@@ -1,4 +1,4 @@
-"""TUI 渲染快照基线设施（`doc/tui_unification.md` 阶段 1）。
+"""TUI 渲染快照基线设施（验收工作流见 `doc/tui_contract.md`）。
 
 facade：场景注册（registry）、钉扎环境与执行（harness）、CLI（__main__）。
 快照是可再生产物、不入库；用法见 ``python -m tests.helpers.tui_snapshot -h``。

@@ -545,7 +545,7 @@ def build_question_wizard_app(
     def _cancel(event):
         event.app.exit(result=None)
 
-    # ── inline free-text editor（阶段 11，I3/D26） ────────────────────────────
+    # ── inline free-text editor（D26） ────────────────────────────────────────
     # 文本模型是 `InlineEditor`，光标该跳到哪一律问 `Document`——向导整体是一个
     # `FormattedTextControl`，`buffer_has_focus` 恒为 False，prompt_toolkit 的默认
     # 编辑表在这里一条都不生效，所以每条都要自己绑；但词边界不自己算（不变量 3）。

@@ -378,7 +378,7 @@ async def test_wizard_cancel_returns_none():
     assert await _drive_wizard(single, "\x03") is None
 
 
-# ── 共享导航约定（doc/tui_unification.md 阶段 10，I1/D7） ─────────────────────
+# ── 共享导航约定（D7） ───────────────────────────────────────────────────────
 
 
 def _wizard_app():
@@ -467,7 +467,7 @@ def test_space_does_not_open_the_custom_editor():
     assert "your own answer: " not in "\n".join(_wizard_lines(app))
 
 
-# ── 内联编辑器的能力与键位（doc/tui_unification.md 阶段 11，I3/D26） ──────────
+# ── 内联编辑器的能力与键位（D26） ────────────────────────────────────────────
 #
 # 文本模型自身在 tests/tui/test_inline_editor.py；这里只管「按下去有没有到达
 # 它」。驱动一律走真实的 `KeyProcessor`——编辑态的绑定与 `<any>` 输入层是靠库的
