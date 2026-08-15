@@ -160,6 +160,13 @@ class TestResolveCommandRisk:
         result = resolve_command_risk("echo 100% done", "echo")
         assert result == RiskLevel.SAFE
 
+    def test_wc_maps_to_reads_fs(self):
+        result = resolve_command_risk("wc -l src/main.py", "wc")
+        assert result == RiskLevel.READS_FS
+
+    def test_wc_with_redirect_falls_back_to_default(self):
+        assert resolve_command_risk("wc -l < src/main.py", "wc") is None
+
     def test_npm_test_still_runs_code(self):
         result = resolve_command_risk("npm test -- --verbose", "npm test")
         assert result == RiskLevel.RUNS_CODE
@@ -264,6 +271,7 @@ class TestPrefixRiskMap:
         read_only_prefixes = {
             "pip show",
             "npm list",
+            "wc",
         }
         for prefix in read_only_prefixes:
             assert PREFIX_RISK_MAP[prefix] == RiskLevel.READS_FS, (

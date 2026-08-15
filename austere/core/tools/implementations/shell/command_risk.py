@@ -75,6 +75,11 @@ PREFIX_RISK_MAP: dict[str, RiskLevel] = {
     "docker images": RiskLevel.NETWORK,
     "docker info": RiskLevel.NETWORK,
     "docker --version": RiskLevel.SAFE,
+    # ── File inspection ──
+    # wc only reports counts, so even an out-of-workspace target leaks a size
+    # rather than content. Content-reading readers (cat/rg/grep) stay out:
+    # auto-approving them would bypass the filesystem tools' out-of-scope gate.
+    "wc": RiskLevel.READS_FS,
     # ── System info ──
     "uname": RiskLevel.SAFE,
     "whoami": RiskLevel.SAFE,
