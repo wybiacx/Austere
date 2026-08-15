@@ -47,7 +47,7 @@ async def test_first_ctrl_c_clears_line_and_arms_exit_confirmation():
     assert controller._exit_confirm_active is True
     # The confirmation takes the status row over instead of adding a line.
     text = "".join(fragment for _style, fragment in controller._status_fragments())
-    assert "press Ctrl+C again to exit" in text
+    assert "press ctrl+c again to exit" in text
 
 
 @pytest.mark.asyncio

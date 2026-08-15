@@ -4,6 +4,8 @@
   `GLYPHS["ellipsis"]`——省略号只在 token 层定义一次。
 - `LABEL_SEP` 是「带空格标签分隔符」的唯一派生点：token 存裸 `·`，
   渲染层一律取这里的成品，不再各自拼 `f" {GLYPHS['label_sep']} "`。
+- `pack_label_rows` 是「一串 `a · b · c` 标签怎么落到有限宽度上」的单一实现：
+  按条目装箱而不是让 Rich 按词断，条目不会被劈成两半。
 - `locale` 形参是 i18n 接口预留（来源见 D12，至今未接线），当前不参与分支。
 - `rotate_word` 是「轮换一个装饰词、避开上一次」的单一实现（D8 裁决保留轮换）。
   它落在原语层而不是任一消费方，因为 events 的完成词与 display 的流式状态词
@@ -61,6 +63,42 @@ def truncate(text: str, width: int, *, locale: str | None = None) -> str:
         used += cell
         kept.append(char)
     return "".join(kept) + ELLIPSIS
+
+
+def pack_label_rows(
+    items: Sequence[str],
+    width: int,
+    *,
+    locale: str | None = None,
+) -> list[tuple[str, ...]]:
+    """把一串标签装进不超过 `width` cell 的若干行。
+
+    与「交给 Rich 自动换行」的分工：自动换行按**词**断，一条 `ctrl+j newline`
+    会被劈成两半、`·` 孤零零留在行尾；这里按**条目**装箱，宁可提前换行也不切
+    开一条。单条自己就超宽时整条占一行，溢出交回渲染层——在这里悄悄截断会把
+    一条提示变成半条。
+
+    返回每行的条目元组而不是拼好的串：分隔符要用什么样式是渲染层的事，拼死了
+    渲染层就得按 `LABEL_SEP` 再 split 一次，而条目本身完全可能含分隔符。
+    """
+    del locale  # i18n 预留：分隔符与装箱宽度按 locale 分支时启用。
+    separator = cell_len(LABEL_SEP)
+    rows: list[tuple[str, ...]] = []
+    row: list[str] = []
+    used = 0
+    for item in items:
+        item_width = cell_len(item)
+        if row and used + separator + item_width > width:
+            rows.append(tuple(row))
+            row = []
+            used = 0
+        if row:
+            used += separator
+        row.append(item)
+        used += item_width
+    if row:
+        rows.append(tuple(row))
+    return rows
 
 
 def rotate_word(words: Sequence[str], current: str | None = None) -> str:

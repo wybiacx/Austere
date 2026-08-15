@@ -116,7 +116,7 @@ def test_open_panel_puts_the_key_legend_on_the_status_row():
     _ChipNav(frontend, focused="shell", expanded="shell")
     legend = _row_text(frontend)
     # 键位名按 D22 统一为 Title case，图例与菜单/横幅同一套写法。
-    assert "x kill" in legend and "Esc close" in legend
+    assert "x kill" in legend and "esc close" in legend
 
 
 def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):

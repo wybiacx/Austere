@@ -15,6 +15,7 @@ from austere.tui.layout import (
     compact,
     format_duration,
     format_turn_duration,
+    pack_label_rows,
     rotate_word,
     truncate,
 )
@@ -106,3 +107,35 @@ def test_rotate_word_never_offers_the_current_word(monkeypatch):
 def test_rotate_word_falls_back_when_the_vocabulary_is_exhausted():
     # 单词表：剔除 current 后候选为空，回落到全表而不是抛 IndexError。
     assert rotate_word(("only",), "only") == "only"
+
+
+def test_pack_label_rows_keeps_everything_on_one_row_when_it_fits():
+    assert pack_label_rows(["a", "b", "c"], 200) == [("a", "b", "c")]
+
+
+def test_pack_label_rows_wraps_early_instead_of_splitting_an_entry():
+    # `aaaa · bbbb` 要 11 cell，装不进 10：第二条整条挪到续行，不切开。
+    rows = pack_label_rows(["aaaa", "bbbb", "cc"], 10)
+
+    assert rows == [("aaaa",), ("bbbb", "cc")]
+    for row in rows:
+        assert cell_len(LABEL_SEP.join(row)) <= 10
+
+
+def test_pack_label_rows_keeps_an_oversized_entry_whole():
+    # 单条就超宽时没有正确答案，但切开一条提示肯定是错的：整条自己占一行，
+    # 溢出交给渲染层（Rich 的自动换行）而不是在这里悄悄截断。
+    rows = pack_label_rows(["short", "a" * 40], 10)
+
+    assert rows == [("short",), ("a" * 40,)]
+
+
+def test_pack_label_rows_measures_in_cells_not_characters():
+    # 宽字符按 2 cell 算：`宽字符`(6) + sep(3) + `宽`(2) = 11 > 10。
+    rows = pack_label_rows(["宽字符", "宽"], 10)
+
+    assert rows == [("宽字符",), ("宽",)]
+
+
+def test_pack_label_rows_on_nothing_yields_nothing():
+    assert pack_label_rows([], 40) == []

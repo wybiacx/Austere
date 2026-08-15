@@ -33,6 +33,7 @@ from austere.tui.layout.text import (
     ELLIPSIS,
     LABEL_SEP,
     compact,
+    pack_label_rows,
     rotate_word,
     truncate,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "left_ruled",
     "omitted_earlier_note",
     "omitted_more_note",
+    "pack_label_rows",
     "read_only_tally_noun_key",
     "read_only_tally_verb",
     "rotate_word",

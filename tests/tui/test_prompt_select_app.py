@@ -64,8 +64,8 @@ def test_select_prompt_can_customize_cancel_hint():
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
 
-    assert "Esc defer" in text
-    assert "Esc cancel" not in text
+    assert "esc defer" in text
+    assert "esc cancel" not in text
 
 
 def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
@@ -99,7 +99,7 @@ def test_select_prompt_binds_digit_shortcuts_for_each_choice():
 
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
-    assert "1-2 / Enter confirm" in text
+    assert "1-2 / enter confirm" in text
 
 
 def test_select_prompt_digit_confirms_choice_directly():
@@ -128,7 +128,7 @@ def test_select_prompt_can_hide_hint_text():
 
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
-    assert "Enter confirm" not in text
+    assert "enter confirm" not in text
 
 
 def test_select_prompt_pages_choices_with_left_right_keys():
@@ -189,7 +189,7 @@ def test_select_prompt_without_paging_keeps_original_hint():
     )
 
     text = "".join(fragment for _style, fragment in app.layout.container.content.text())
-    assert "1-2 / Enter confirm" in text
+    assert "1-2 / enter confirm" in text
     assert "←→ page" not in text
 
 

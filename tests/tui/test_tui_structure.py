@@ -339,6 +339,9 @@ _ALLOWED_NON_MESSAGE_TEXT = {
     "/resume [id|latest]",
     "/delete-run <id>",
     "/prune-runs --done",
+    # `keys.py` 的键位写法，同样是标识符。只有这一条要登记：D34 把键位名改判
+    # 全小写后，两个词的 `esc esc` 是 KEY_NAMES 里唯一还长得像句子的值。
+    "esc esc",
     # 模型侧通道：工具结果的 feedback 与持久化的 cancel reason。翻译它们会让
     # 模型上下文与审计记录随 locale 变（同 D13 对审计记录的顾虑）。
     "invalid question payload",
@@ -463,6 +466,11 @@ _KEY_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 #: 键位名的裸写法。棘轮的判据是「哪些串在英文里不可能是普通词」：修饰键前缀与
 #: 箭头字形任何大小写都算，`esc` 同理；`Enter` / `Space` / `Tab` 只认首字母大写
 #: 的整词——小写的 "enter plan mode" 是动词，正当地住在目录里。
+#:
+#: D34 把键位名改判全小写后，这三个词的棘轮**确实松了一档**：手写的 `enter`
+#: 现在与真键位名同形，扫不出来。没有把它们改成大小写不敏感，是因为那会把
+#: "enter plan mode"、"space between" 这类正当条目全判成违规——一条误报的守卫
+#: 会被加白名单加到失效。修饰键前缀与 `esc` 仍是全覆盖的，它们才是高频项。
 _RAW_KEY_SPELLINGS = (
     re.compile(r"[←→↑↓]"),
     re.compile(r"(?i)\b(?:ctrl|shift|alt)\s*\+"),

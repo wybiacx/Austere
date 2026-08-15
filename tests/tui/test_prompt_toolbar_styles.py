@@ -86,8 +86,8 @@ def test_bottom_toolbar_shows_model_and_reasoning_without_standing_labels():
     assert "thinking" not in text
     assert "trust" not in text
     assert "shift+tab approval" not in text
-    assert "Shift+Tab" not in text
-    assert "Ctrl+L" not in text
+    assert "shift+tab" not in text
+    assert "ctrl+l" not in text
 
 
 def test_input_arrow_white_history_arrow_dim():

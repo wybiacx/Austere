@@ -460,7 +460,7 @@ def test_exec_region_separates_the_subagent_panel_from_spinner_and_tasks(recordi
     display.show_thinking()
     try:
         lines = _exec_region_lines(frontend)
-        spinner = next(i for i, line in enumerate(lines) if "Esc stop" in line)
+        spinner = next(i for i, line in enumerate(lines) if "esc stop" in line)
         panel = next(i for i, line in enumerate(lines) if "map paths" in line)
         task = next(i for i, line in enumerate(lines) if "Alpha" in line)
         # 三段各自成块:spinner ↔ SubAgent 面板 ↔ task 面板之间各空一行。
@@ -483,7 +483,7 @@ def test_exec_region_task_panel_still_hugs_the_spinner_without_subagents(recordi
     display.show_thinking()
     try:
         lines = _exec_region_lines(frontend)
-        spinner = next(i for i, line in enumerate(lines) if "Esc stop" in line)
+        spinner = next(i for i, line in enumerate(lines) if "esc stop" in line)
         # 无子代理时的既有排版不变:task 面板紧贴 spinner,不插空行。
         assert "Alpha" in lines[spinner + 1]
     finally:

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from unittest import mock
+
 from rich.cells import cell_len
 
 from austere.app.views import HistoryItemView, MessagesView, StatsView
+from austere.tui.console import create_console, set_console
 from austere.tui.display import get_display
+from austere.tui.layout import LABEL_SEP
 from austere.tui.screens import (
     print_banner,
     print_blank,
@@ -14,6 +18,11 @@ from austere.tui.screens import (
     print_user_message,
 )
 from tests.helpers.tui_styles import fg_sgr
+
+
+def _hint_lines(console) -> list[str]:
+    """横幅的提示行：既不是竖条块也不是空行的那些。"""
+    return [line.rstrip() for line in console.export_text().splitlines() if line.strip() and not line.startswith("│")]
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -27,15 +36,79 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     lines = [line for line in output.splitlines() if line]
     assert lines[0].startswith("│")
     assert not lines[0].startswith("  ")
+    # 提示行与竖条块一样顶格，不吃 transcript 的 2 列边距。
     assert any(line.startswith("/help") for line in lines)
+
+
+def test_banner_opens_with_a_blank_when_nothing_precedes_it(recording_console):
+    # 横幅通常是会话第一次打印，紧挨着的是用户的 shell 提示行。此时没有欠账，
+    # begin_screen 什么都不还，横幅会直接贴上去——这一行就是它自己要的呼吸。
+    print_banner("deepseek", "deepseek-chat")
+
+    lines = recording_console.export_text().splitlines()
+    assert lines[0] == ""
+    assert lines[1].startswith("│")
+
+
+def test_banner_says_three_things_on_one_line(recording_console):
+    print_banner("deepseek", "deepseek-chat")
+
+    hints = _hint_lines(recording_console)
+    assert len(hints) == 1
+    entries = hints[0].split(LABEL_SEP)
+    # 固定两条（求助 / 退出）+ 轮换一条：一堵墙会被整体略过，一条会被读完。
+    assert len(entries) == 3
+    assert entries[0] == "/help for commands"
+    assert entries[1] == "/exit to quit"
+
+
+def test_banner_tip_rotates_over_the_whole_pool(recording_console):
+    from austere.tui.screens.banner import _BANNER_TIP_HINTS
+
+    seen = set()
+    for name in _BANNER_TIP_HINTS:
+        with mock.patch("austere.tui.layout.text.random.choice", lambda pool, _n=name: _n):
+            console = create_console(record=True, width=100, force_terminal=False)
+            set_console(console)
+            print_banner("deepseek", "deepseek-chat")
+            # 认 `/help` 而不是缩进：屏级欠账会在上一轮之后留下一行空缩进。
+            hint = next(line.strip() for line in console.export_text().splitlines() if "/help" in line)
+        seen.add(hint.split(LABEL_SEP)[-1])
+    # 池子里每一条都能上屏，且四条互不相同——轮换的意义就是几次会话走遍全池。
+    assert len(seen) == len(_BANNER_TIP_HINTS)
+
+
+def test_banner_never_advertises_the_esc_family(recording_console):
+    # spinner 的 `esc stop` 在真正用得上的那一刻原样说一遍，横幅里是纯重复；
+    # retract / rollback 随它退到 `/help` 的键位节。
+    print_banner("deepseek", "deepseek-chat")
+
+    assert "esc" not in recording_console.export_text()
+
+
+def test_banner_hints_never_break_an_entry_across_lines(recording_console):
+    # 窄终端上交给 Rich 自动换行会按词断，`ctrl+j newline` 被劈成两半、`·`
+    # 孤零零留在行尾。装箱是按条目做的，宁可提前换行也不切开一条。
+    recording_console.width = 34
+
+    print_banner("deepseek", "deepseek-chat")
+
+    hints = _hint_lines(recording_console)
+    assert len(hints) > 1
+    for line in hints:
+        assert cell_len(line) <= recording_console.width
+        assert not line.endswith(LABEL_SEP.rstrip())
+    entries = {entry.strip() for line in hints for entry in line.split(LABEL_SEP)}
+    assert "/help for commands" in entries
+    assert "/exit to quit" in entries
 
 
 def test_help_recommends_alt_v_for_windows_terminal(recording_console):
     print_help()
 
     output = recording_console.export_text()
-    assert "Alt+V / Ctrl+V" in output
-    assert "use Alt+V in Windows Terminal" in output
+    assert "alt+v / ctrl+v" in output
+    assert "use alt+v in Windows Terminal" in output
 
 
 def test_info_status_prints_without_transcript_margin(recording_console):

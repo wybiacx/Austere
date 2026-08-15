@@ -44,7 +44,7 @@ def test_exec_region_shows_spinner_during_turn(recording_console):
     display.feed_markdown("hi")
     try:
         text = "".join(fragment for _style, fragment in frontend._exec_region())
-        assert "Esc stop" in text
+        assert "esc stop" in text
     finally:
         display.hide()
 
@@ -60,7 +60,7 @@ def test_execution_row_capitalizes_label_dims_glyph_and_shimmers():
     text = "".join(fragment for _style, fragment in frags)
     # Leading word capitalized; the rest of the line intact.
     assert "Working" in text and "working" not in text
-    assert "Esc stop" in text
+    assert "esc stop" in text
     # The text beside the glyph carries a per-char fg:#rrggbb shimmer.
     assert frags[1:] and all(style.startswith("fg:#") for style, _t in frags[1:])
 
@@ -270,7 +270,7 @@ def test_bottom_toolbar_has_no_execution_status_when_idle():
     frontend = TerminalAdapter(PolicySet())
     v2_display.reset_display()
     text = "".join(fragment for _style, fragment in frontend._bottom_toolbar())
-    assert "Esc stop" not in text
+    assert "esc stop" not in text
     assert "trust" not in text
 
 
@@ -416,7 +416,7 @@ def test_exec_region_adds_gap_after_blankless_tool_line(recording_console):
     try:
         fragments = frontend._exec_region()
         assert fragments[0] == ("", "\n")  # leading blank row
-        assert "Esc stop" in "".join(fragment for _style, fragment in fragments)
+        assert "esc stop" in "".join(fragment for _style, fragment in fragments)
     finally:
         display.reset()
 

@@ -5,9 +5,10 @@
 工具显示名的判据。提示条目在目录里以具名占位符引用这里的值（`{esc}`），
 和目录既有的 `{ellipsis}` 注入是同一模式。
 
-排版约定（D22 已裁决）：Title case + `+` 连接修饰键 + 裸箭头对。
-`Esc` / `Enter` / `Ctrl+J` / `Shift+Tab` / `Alt+V`、`↑↓` / `←→`——不写
-`esc`、不写 `←/→`。
+排版约定（D22 定 Title case，D34 改判全小写）：小写 + `+` 连接修饰键 + 裸箭头
+对。`esc` / `enter` / `ctrl+j` / `shift+tab` / `alt+v`、`↑↓` / `←→`——不写
+`Esc`、不写 `←/→`。小写与键帽实际印的字无关，取的是「键位名与它周围的提示
+正文、`/help` 的命令写法同一档」——`ctrl+j newline` 一行里不再有两种大小写。
 
 `KEY_BINDINGS` 是同一个名字在 prompt_toolkit 侧的**按键序列**，用来把「提示
 里写了什么」与「实际绑了什么」钉在一起（不变量 13）：一个名字可以对应多条
@@ -34,22 +35,22 @@ def digit_range(count: int) -> str:
 
 
 KEY_NAMES: dict[str, str] = {
-    "esc": "Esc",
-    # 双击 Esc 开 /rollback：两次按键之间是空格，不是 `+`——`+` 表示同时按下。
-    "esc_esc": "Esc Esc",
-    "enter": "Enter",
-    "space": "Space",
-    "shift_tab": "Shift+Tab",
-    "ctrl_c": "Ctrl+C",
-    "ctrl_d": "Ctrl+D",
-    "ctrl_j": "Ctrl+J",
-    "ctrl_l": "Ctrl+L",
-    "ctrl_v": "Ctrl+V",
-    "alt_v": "Alt+V",
+    "esc": "esc",
+    # 双击 esc 开 /rollback：两次按键之间是空格，不是 `+`——`+` 表示同时按下。
+    "esc_esc": "esc esc",
+    "enter": "enter",
+    "space": "space",
+    "shift_tab": "shift+tab",
+    "ctrl_c": "ctrl+c",
+    "ctrl_d": "ctrl+d",
+    "ctrl_j": "ctrl+j",
+    "ctrl_l": "ctrl+l",
+    "ctrl_v": "ctrl+v",
+    "alt_v": "alt+v",
     "down": "↓",
     "up_down": "↑↓",
     "left_right": "←→",
-    # 面板里杀掉选中任务的字母键。小写是键帽本身的写法，不受 Title case 约束。
+    # 面板里杀掉选中任务的字母键。
     "kill": "x",
     # 共享导航约定的两条（D7）：三个无文本缓冲的列表控件都认。它们不出现在
     # 任何控件自己的图例里（那几行要跟 context 量表抢列），所以 `/help` 的
