@@ -10,6 +10,7 @@ from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
+    AUSTERE_IDENTITY_PROMPT,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
     EXPLORER_BOUNDARIES_PROMPT,
@@ -303,6 +304,7 @@ def test_react_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(react_profile())
 
     assert [layer.name for layer in assembler.ordered_layers()] == [
+        "austere.identity",
         "react.identity",
         "react.principles",
         "react.communication",
@@ -316,6 +318,7 @@ def test_react_profile_keeps_split_layer_order_available():
     assert [
         (message.role, llm_text(message)) for message in assembler.render_profile_messages(merge_adjacent_roles=False)
     ] == [
+        ("system", AUSTERE_IDENTITY_PROMPT),
         ("system", REACT_IDENTITY_PROMPT),
         ("system", REACT_PRINCIPLES_PROMPT),
         ("system", REACT_COMMUNICATION_PROMPT),
@@ -408,6 +411,7 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
     names = [layer.name for layer in PromptAssembler(react_profile()).ordered_layers(extra_layers=extra)]
 
     assert names == [
+        "austere.identity",
         "react.identity",
         "react.principles",
         "react.communication",

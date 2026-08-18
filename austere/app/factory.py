@@ -82,9 +82,9 @@ class HeadlessRuntimeConfig:
     # AgentRuntimeV2.prompt_profile). Subagent runtimes select "explorer".
     prompt_profile: Literal["react", "explorer"] = "react"
     # Direct custom persona text for the main surface (the SDK channel).
-    # Replaces the react persona+safety layers wholesale; the framework
-    # contract layers (runtime reminders / tool use / tool denials / turn
-    # ending) and the instruction band stay. Only meaningful with
+    # Keeps Austere's base interactive-agent identity while replacing the
+    # react role+safety layers wholesale; the other framework contract layers
+    # and the instruction band stay. Only meaningful with
     # prompt_profile="react"; combining with "explorer" is an error.
     # Precedence: system_prompt > setting.json prompts.active > built-in react.
     system_prompt: str | None = None

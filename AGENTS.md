@@ -91,9 +91,10 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   gates stale-content submission, and plan review IS the `exit_plan_mode` tool
   approval — never reintroduce a separate review callback.
 - Custom prompt presets (setting.json `prompts` / `--prompt` / SDK
-  `system_prompt`, precedence in that reverse order) replace the react
-  persona+safety layers with one user markdown layer while keeping the
-  framework contract layers and the instruction band; reserved names
+  `system_prompt`, precedence in that reverse order) keep the fixed Austere
+  interactive-agent identity, replace the react role+safety layers with one
+  user markdown layer, and keep the other framework contracts plus the
+  instruction band; reserved names
   (react/planner/compact/explorer) are rejected at BOTH the settings parser
   and the `AgentRuntimeV2` constructor, resolution is fail-closed (unknown
   preset / missing / empty file errors, never a silent react fallback), the

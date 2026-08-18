@@ -11,7 +11,7 @@ from austere.core.llm import SingleModelRouter
 from austere.core.persistence import (
     snapshot_run,
 )
-from austere.core.prompts.catalog import REACT_IDENTITY_PROMPT, REACT_TURN_ENDING_PROMPT
+from austere.core.prompts.catalog import AUSTERE_IDENTITY_PROMPT, REACT_IDENTITY_PROMPT, REACT_TURN_ENDING_PROMPT
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
@@ -90,6 +90,7 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     system_messages = [message for message in window.llm_messages if message.role == "system"]
     assert len(system_messages) == 1
     system = llm_text(system_messages[0])
+    assert AUSTERE_IDENTITY_PROMPT in system
     assert REACT_IDENTITY_PROMPT in system
     assert REACT_TURN_ENDING_PROMPT in system
     assert "Environment:" in system

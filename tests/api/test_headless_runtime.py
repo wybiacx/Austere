@@ -430,8 +430,8 @@ def test_headless_runtime_builds_custom_profile_from_system_prompt(tmp_path):
 
     assert isinstance(runtime.prompt_profile, PromptProfile)
     assert runtime.prompt_profile.name == "custom"
-    assert runtime.prompt_profile.layers[0].content == "You are a careful technical writer."
-    assert runtime.prompt_profile.layers[0].source == "HeadlessRuntimeConfig.system_prompt"
+    assert runtime.prompt_profile.layers[1].content == "You are a careful technical writer."
+    assert runtime.prompt_profile.layers[1].source == "HeadlessRuntimeConfig.system_prompt"
 
 
 def test_headless_runtime_rejects_system_prompt_with_explorer(tmp_path):
@@ -483,6 +483,6 @@ def test_headless_runtime_prompts_active_applies_and_system_prompt_wins(monkeypa
 
     assert isinstance(from_file.prompt_profile, PromptProfile)
     assert from_file.prompt_profile.name == "writer"
-    assert from_file.prompt_profile.layers[0].content == "Persona from settings file."
-    assert explicit.prompt_profile.layers[0].content == "Explicit persona wins."
+    assert from_file.prompt_profile.layers[1].content == "Persona from settings file."
+    assert explicit.prompt_profile.layers[1].content == "Explicit persona wins."
     assert ignored.prompt_profile == "react"

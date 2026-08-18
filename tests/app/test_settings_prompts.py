@@ -41,8 +41,8 @@ def test_cli_name_resolves_preset(tmp_path):
 
     assert isinstance(profile, PromptProfile)
     assert profile.name == "writer"
-    assert profile.layers[0].content == PERSONA
-    assert profile.layers[0].source == str(tmp_path / "writer.md")
+    assert profile.layers[1].content == PERSONA
+    assert profile.layers[1].source == str(tmp_path / "writer.md")
 
 
 def test_active_resolves_preset_without_cli(tmp_path):

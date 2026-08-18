@@ -1,9 +1,9 @@
 """Structural tests for the custom (user-persona) main-surface profile.
 
-The custom profile's contract: the persona layer replaces the react
-persona+safety layers wholesale, the framework contract layers survive, the
-instruction band lands in the same relative position as on the react surface,
-and reserved profile names are rejected fail-closed.
+The custom profile's contract: Austere's interactive-agent identity survives,
+the persona layer replaces the react role+safety layers wholesale, the other
+framework contract layers survive, the instruction band keeps its relative
+position, and reserved profile names are rejected fail-closed.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import pytest
 
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
+    AUSTERE_IDENTITY_PROMPT,
     PLAN_SYSTEM_PROMPT,
     REACT_PRINCIPLES_PROMPT,
     REACT_TOOL_USE_PROMPT,
@@ -31,6 +32,7 @@ def test_custom_profile_keeps_contract_layers_around_the_persona():
     assembler = PromptAssembler(custom_profile(PERSONA, name="writer", source="/tmp/writer.md"))
 
     assert [layer.name for layer in assembler.ordered_layers()] == [
+        "austere.identity",
         "custom.persona",
         "custom.runtime_reminders",
         "custom.tool_use",
@@ -40,6 +42,7 @@ def test_custom_profile_keeps_contract_layers_around_the_persona():
     assert [
         (message.role, llm_text(message)) for message in assembler.render_profile_messages(merge_adjacent_roles=False)
     ] == [
+        ("system", AUSTERE_IDENTITY_PROMPT),
         ("system", PERSONA),
         ("system", RUNTIME_REMINDER_CONTRACT_PROMPT),
         ("system", REACT_TOOL_USE_PROMPT),
@@ -52,7 +55,8 @@ def test_custom_profile_names_and_sources_identify_the_preset():
     profile = custom_profile(PERSONA, name="writer", source="/tmp/writer.md")
 
     assert profile.name == "writer"
-    assert profile.layers[0].source == "/tmp/writer.md"
+    assert profile.layers[0].content == "You are Austere, an interactive AI agent."
+    assert profile.layers[1].source == "/tmp/writer.md"
     # The SDK text channel uses the defaults.
     assert custom_profile(PERSONA).name == "custom"
 
@@ -74,6 +78,7 @@ def test_custom_profile_places_instruction_band_before_turn_ending():
     names = [layer.name for layer in PromptAssembler(custom_profile(PERSONA)).ordered_layers(extra_layers=extra)]
 
     assert names == [
+        "austere.identity",
         "custom.persona",
         "custom.runtime_reminders",
         "custom.tool_use",

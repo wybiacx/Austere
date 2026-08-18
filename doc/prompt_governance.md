@@ -15,7 +15,7 @@
 
 Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):用户 persona 层整体替换 react 的 persona 五层与 safety 层,**persona 文件内容不受本文档文案治理**;四个框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):固定的 `AUSTERE_IDENTITY_PROMPT` 声明 Austere 是交互式 AI 代理且不可替换;用户 persona 层整体替换 react 的角色、principles/communication/delivery/engineering_workflow 与 safety 层,**persona 文件内容不受本文档文案治理**;四个其余框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
 - 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 或模式裁掉的工具,其指导随之消失。
 - Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它一次渲染四个内置 profile 面;`--tool-mode host|sandbox` 只影响 react/planner 两行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染第五行 custom 面(复用 react 指令带)。
 

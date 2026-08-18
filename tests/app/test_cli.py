@@ -435,6 +435,10 @@ def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
     def _capture_runtime(**kwargs):
         raise _RuntimeCaptured(kwargs)
 
+    # _run resolves the provider config before it gets to prompt assembly, so
+    # the key has to be present or these tests would only pass on a machine
+    # that happens to export the real one.
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setattr(cli_mod, "load_settings", lambda: real_load_settings(settings_path))
     monkeypatch.setattr(cli_mod, "TerminalAdapter", _NullAdapter)
     monkeypatch.setattr(cli_mod, "AgentRuntimeV2", _capture_runtime)
@@ -466,7 +470,7 @@ async def test_run_assembles_custom_prompt_profile_from_cli_and_active(monkeypat
     # the built-in persona literal.
     assert isinstance(explicit, PromptProfile)
     assert explicit.name == "writer"
-    assert explicit.layers[0].content == "You are a careful technical writer."
+    assert explicit.layers[1].content == "You are a careful technical writer."
     assert isinstance(implicit, PromptProfile)
     assert implicit.name == "writer"
     assert escape == "react"

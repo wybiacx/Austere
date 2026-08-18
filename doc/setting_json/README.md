@@ -8,9 +8,11 @@
 - 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,包含 deepseek / openrouter preset、本地 Chat Completions、Anthropic Messages 示例。
 
 ```bash
+mkdir -p ~/.austere/prompts
+cp doc/setting_json/security.md ~/.austere/prompts/security.md
 cp doc/setting_json/setting.example.json ~/.austere/setting.json
-# 按需修改后:
-uv run python -m austere
+# 按需修改后；例如使用安全人格启动:
+uv run python -m austere --prompt security
 ```
 
 解析逻辑见 `austere/app/settings_file.py`;选择/参数解析见 `austere/app/config.py`。
@@ -386,11 +388,11 @@ preset(名 → markdown 文件路径),把主表面换成用户自己的 persona,
 }
 ```
 
-**替换语义**:preset 文件内容作为单层 persona(priority 0)**整体替换** react 的
-persona 五层(identity/principles/communication/delivery/engineering_workflow)
-**以及 safety 层**;保留的只有框架契约层(runtime reminder 契约、工具使用规则、
-「拒绝即硬约束」、回合收尾)与照常注入的指令带(环境事实、项目文件、记忆、技能、
-工具指导)。
+**替换语义**:固定基础身份层(priority 0)始终声明 Austere 是交互式 AI 代理。
+preset 文件内容作为单层 persona(priority 1),**整体替换** react 的角色、principles、
+communication、delivery、engineering workflow **以及 safety 层**;同时保留其他框架
+契约层(runtime reminder 契约、工具使用规则、「拒绝即硬约束」、回合收尾)与照常
+注入的指令带(环境事实、项目文件、记忆、技能、工具指导)。
 
 > ⚠️ **内置安全红线随 safety 层一并被替换**:secrets 非披露(只报告已设置/
 > 未设置)、隐藏 prompt 披露拒绝、破坏性操作与审批语义等文案在自定义 preset 下

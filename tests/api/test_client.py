@@ -11,6 +11,7 @@ from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage
 from austere.core.persistence import snapshot_run, snapshot_to_dict
+from austere.core.prompts import AUSTERE_IDENTITY_PROMPT
 from tests.helpers.sdk_api import _FinalOnlyLLM
 
 
@@ -388,9 +389,9 @@ async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path)
 
 @pytest.mark.asyncio
 async def test_sdk_ask_system_prompt_reaches_the_llm(monkeypatch, tmp_path):
-    # The persona layer sits at the top of the assembled system message; the
-    # ask/Client keyword must thread through HeadlessRuntimeConfig into the
-    # main surface's rendered prompt.
+    # The fixed Austere identity precedes the custom persona; the ask/Client
+    # keyword must thread through HeadlessRuntimeConfig into the main surface's
+    # rendered prompt without replacing that identity.
     captured_messages = []
 
     class _CapturingLLM(_FinalOnlyLLM):
@@ -412,7 +413,7 @@ async def test_sdk_ask_system_prompt_reaches_the_llm(monkeypatch, tmp_path):
     assert result.answer == "ok"
     first_message = captured_messages[0][0]
     assert first_message.role == "system"
-    assert first_message.content[0].text.startswith("You are a careful technical writer.")
+    assert first_message.content[0].text.startswith(f"{AUSTERE_IDENTITY_PROMPT}\n\nYou are a careful technical writer.")
 
 
 def test_client_threads_system_prompt_into_config(tmp_path):

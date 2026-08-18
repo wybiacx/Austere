@@ -170,11 +170,11 @@ class AgentRuntimeV2:
     # interactive engineering assistant; "explorer" is the read-only
     # exploration subagent (see prompts/profiles.explorer_profile). A
     # PromptProfile object is a custom (user-persona) main surface built by
-    # prompts/profiles.custom_profile: the persona replaces the react
-    # persona+safety layers wholesale while the factory keeps the framework
-    # contract layers. Plan mode stays the only switched profile — this field
-    # selects a runtime's resident identity, it never switches within a
-    # session.
+    # prompts/profiles.custom_profile: the persona keeps Austere's base
+    # interactive-agent identity, replaces the react role+safety layers, and
+    # keeps the other framework contracts. Plan mode stays the only switched
+    # profile — this field selects a runtime's resident identity, it never
+    # switches within a session.
     prompt_profile: Literal["react", "explorer"] | PromptProfile = "react"
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None

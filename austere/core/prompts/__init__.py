@@ -1,5 +1,6 @@
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
+    AUSTERE_IDENTITY_PROMPT,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
     PLAN_SYSTEM_PROMPT,
@@ -25,6 +26,7 @@ from austere.core.prompts.profiles import (
 )
 
 __all__ = [
+    "AUSTERE_IDENTITY_PROMPT",
     "COMPACT_SYSTEM_PROMPT",
     "COMPACT_TASK_MESSAGE",
     "PLAN_SYSTEM_PROMPT",

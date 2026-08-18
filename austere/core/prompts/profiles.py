@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from austere.core.prompts.catalog import (
+    AUSTERE_IDENTITY_PROMPT,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
     EXPLORER_BOUNDARIES_PROMPT,
@@ -35,10 +36,18 @@ def react_profile() -> PromptProfile:
         name="react",
         layers=(
             PromptLayer(
+                name="austere.identity",
+                role="system",
+                content=AUSTERE_IDENTITY_PROMPT,
+                priority=0,
+                source="austere.core.prompts.catalog.AUSTERE_IDENTITY_PROMPT",
+                tags=frozenset({"framework", "identity"}),
+            ),
+            PromptLayer(
                 name="react.identity",
                 role="system",
                 content=REACT_IDENTITY_PROMPT,
-                priority=0,
+                priority=1,
                 source="austere.core.prompts.catalog.REACT_IDENTITY_PROMPT",
                 tags=frozenset({"react", "identity"}),
             ),
@@ -210,11 +219,12 @@ def explorer_profile() -> PromptProfile:
 def custom_profile(content: str, *, name: str = "custom", source: str = "") -> PromptProfile:
     """User-persona resident profile for the main surface.
 
-    The persona layer replaces the react persona layers (identity, principles,
-    communication, delivery, engineering workflow) AND the safety layer
-    wholesale — a custom persona owns its own red lines. The framework
-    contract layers are kept so the surface still understands runtime
-    reminders, tool-use policy, denial semantics, and turn endings.
+    The framework identity remains fixed: every main surface is Austere, an
+    interactive AI agent. The persona layer replaces the react role and its
+    principles, communication, delivery, engineering workflow, and safety
+    layers wholesale — a custom persona owns its own red lines. The remaining
+    framework contract layers keep runtime reminders, tool-use policy, denial
+    semantics, and turn endings.
     Priorities use the react coordinate system so the instruction band
     (environment 52, project 55, tool guidance 58-65) lands between the
     denial contract (32) and the turn-ending layer (80), matching where the
@@ -229,12 +239,20 @@ def custom_profile(content: str, *, name: str = "custom", source: str = "") -> P
         name=name,
         layers=(
             PromptLayer(
+                name="austere.identity",
+                role="system",
+                content=AUSTERE_IDENTITY_PROMPT,
+                priority=0,
+                source="austere.core.prompts.catalog.AUSTERE_IDENTITY_PROMPT",
+                tags=frozenset({"framework", "identity"}),
+            ),
+            PromptLayer(
                 name="custom.persona",
                 role="system",
                 content=content,
-                priority=0,
+                priority=1,
                 source=source,
-                tags=frozenset({"custom", "identity"}),
+                tags=frozenset({"custom", "persona"}),
             ),
             PromptLayer(
                 name="custom.runtime_reminders",

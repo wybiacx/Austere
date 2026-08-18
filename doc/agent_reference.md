@@ -65,24 +65,26 @@ never switched within a session (see "Tools / MCP Details") — each composed of
 ordered `PromptLayer`s.
 
 A fifth kind is user-defined: `custom_profile(content, name=..., source=...)`
-builds a custom resident main-surface profile from user persona text. The
-persona layer (priority 0) replaces the react persona layers (identity,
-principles, communication, delivery, engineering workflow) AND the safety
-layer wholesale — including the secrets-nondisclosure and prompt-disclosure
-red lines, which the persona file must supply itself. The framework contract
-layers survive: runtime reminders (25), tool use (30), the tool-denial
-contract (32, `TOOL_DENIAL_CONTRACT_PROMPT` — the standalone home of the
-denied-action fragment whose react home is the replaced principles layer), and
-turn ending (80); the instruction band (environment/project/memory/skills/tool
-guidance, 52–65) is appended as usual. Three channels select it, in
-precedence order: SDK `system_prompt` text > CLI `--prompt <preset>` >
-`setting.json` `prompts.active` > built-in react; `--prompt react` is the
-explicit escape hatch back to the built-in persona. Resolution is fail-closed
-(unknown preset, missing/empty file → startup error, never a silent fallback)
-and reserved names (`react`/`planner`/`compact`/`explorer`) are rejected at
-both the settings parser and the `AgentRuntimeV2` constructor — the names
-carry semantics (`compact` flips flat-transcript mode; `explorer` would wear
-the read-only surface's name without its validation). The selection is NOT
+builds a custom resident main-surface profile from user persona text. The fixed
+framework identity (priority 0, `AUSTERE_IDENTITY_PROMPT`) always establishes
+that Austere is an interactive AI agent. The persona layer (priority 1)
+replaces the react role, principles, communication, delivery, engineering
+workflow, AND safety layers wholesale — including the secrets-nondisclosure
+and prompt-disclosure red lines, which the persona file must supply itself.
+The other framework contract layers survive: runtime reminders (25), tool use
+(30), the tool-denial contract (32, `TOOL_DENIAL_CONTRACT_PROMPT` — the
+standalone home of the denied-action fragment whose react home is the replaced
+principles layer), and turn ending (80); the instruction band
+(environment/project/memory/skills/tool guidance, 52–65) is appended as usual.
+Three channels select it, in precedence order: SDK `system_prompt` text > CLI
+`--prompt <preset>` > `setting.json` `prompts.active` > built-in react;
+`--prompt react` is the explicit escape hatch back to the built-in persona.
+Resolution is fail-closed (unknown preset, missing/empty file → startup error,
+never a silent fallback) and reserved names
+(`react`/`planner`/`compact`/`explorer`) are rejected at both the settings
+parser and the `AgentRuntimeV2` constructor — the names carry semantics
+(`compact` flips flat-transcript mode; `explorer` would wear the read-only
+surface's name without its validation). The selection is NOT
 persisted: resume follows the current configuration (an explicit `--prompt` is
 pinned into the resume hint command, an implicit `prompts.active` re-resolves).
 The planner, compact, and explorer surfaces are unaffected, so `/compact`
@@ -282,10 +284,10 @@ The SDK layer uses `austere.app.factory.build_headless_runtime()` for assembly
 and must not leak CLI/TUI concepts.
 
 `ask` / `Client` accept an optional `system_prompt` — direct custom persona
-text for the main surface (see "Prompt And Instructions": it replaces the
-react persona+safety layers wholesale, keeps the framework contract layers,
-wins over `setting.json` `prompts.active`, and cannot combine with
-`prompt_profile="explorer"`).
+text for the main surface (see "Prompt And Instructions": it keeps Austere's
+fixed identity, replaces the react role+safety layers, keeps the other
+framework contracts, wins over `setting.json` `prompts.active`, and cannot
+combine with `prompt_profile="explorer"`).
 
 `ask` / `Client` accept an optional `tool_selection` to restrict the agent's
 tool surface (top-level exports `ToolSelection`, `RiskLevel`, `FilteredToolProvider`):

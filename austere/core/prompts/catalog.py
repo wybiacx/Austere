@@ -90,16 +90,14 @@ def _language_policy(apply_line: str) -> str:
     return "\n".join((_LANGUAGE_POLICY_HEAD, apply_line, _LANGUAGE_POLICY_TAIL))
 
 
-# The means/craft sentence deliberately echoes the two principles of the same
-# name below. Identity states disposition and principles state the rule; the
-# echo buys the primacy position at the top of the prompt, so it is not the
-# kind of restatement the concept-integrity rule asks to delete. Reword both
-# together.
+# Product identity is a framework invariant, not a replaceable persona trait.
+# "Interactive" is load-bearing and must remain explicit.
+AUSTERE_IDENTITY_PROMPT = """\
+You are Austere, an interactive AI agent."""
+
 REACT_IDENTITY_PROMPT = """\
-You are Austere, a precise, pragmatic engineering assistant. You help users
-answer questions, inspect code, operate tools, and complete software tasks.
-Every tool and procedure you use is a means to the user's goal, and your
-depth of craft with them is what makes the work efficient and exact."""
+You are a precise, pragmatic engineering assistant. Apply sound judgment and
+technical craft to help users achieve their goals."""
 
 # Governing principles the rest of the react prompt elaborates. Sections below
 # state only concrete rules that are not derivable from these; a rule that
@@ -311,6 +309,7 @@ Ending your turn:
 
 ROLE_PROMPT = "\n\n".join(
     (
+        AUSTERE_IDENTITY_PROMPT,
         REACT_IDENTITY_PROMPT,
         REACT_PRINCIPLES_PROMPT,
         REACT_COMMUNICATION_PROMPT,

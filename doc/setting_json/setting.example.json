@@ -13,7 +13,10 @@
     "writable": ["~/.gradle"]
   },
   "prompts": {
-    "presets": { "writer": "~/.austere/prompts/writer.md" }
+    "presets": {
+      "writer": "~/.austere/prompts/writer.md",
+      "security": "~/.austere/prompts/security.md"
+    }
   },
   "providers": {
     "deepseek": {
