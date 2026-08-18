@@ -15,9 +15,9 @@
 
 Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):用户 persona 层整体替换 react 的 persona 五层与 safety 层,**persona 文件内容不受本文档文案治理**;四个框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
 - 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 或模式裁掉的工具,其指导随之消失。
-- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它一次渲染四个 profile 面;`--tool-mode host|sandbox` 只影响 react/planner 两行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它一次渲染四个内置 profile 面;`--tool-mode host|sandbox` 只影响 react/planner 两行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染第五行 custom 面(复用 react 指令带)。
 
 ## 概念完整性规则
 
@@ -27,7 +27,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - environment 指令只写陈述性事实("是什么");祈使性预案("X 失败时做 Y")归属对应工具的指导文案。
 - 工具使用指导随工具实现存放,不进静态 profile 文案。
 - 安全红线等跨 profile 规则在 `catalog.py` 中以单一共享片段表达(附注释说明共享原因),绝不复制文案;刻意的措辞分歧要在片段处注明。
-- Plan mode 是主会话内唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。explorer 是探索子 agent 运行时的常驻 profile(`prompt_profile` 选定,会话内绝不切换),不是模式;子 agent 表面同样只保持一种声部——身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
+- Plan mode 是主会话内唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。explorer 是探索子 agent 运行时的常驻 profile(`prompt_profile` 选定,会话内绝不切换),不是模式;custom 是主表面的常驻替代(与 explorer 同模式,构造期选定、会话内绝不切换),同样不是模式,且不影响 planner/compact/explorer 三个面;子 agent 表面同样只保持一种声部——身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
 - 内置 skill 的正文是受治理的指令表面:按需加载、叠加在常驻层之上,只承载常驻层没有的任务专有流程与门槛。复述常驻层规则(安全、上下文经济、验证工作流、review 交付分支本身)属于应删除的重复;为常驻规则补充任务专有的具体门槛、格式或流程是细化,不算复述;与常驻层冲突时以常驻层为准——在常驻规则之上收紧门槛是分层,不算冲突。
 
 ## 常驻政策

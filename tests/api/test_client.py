@@ -384,3 +384,40 @@ async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path)
     assert explore_call.status == "ok"
     assert explore_call.result_text == "notes.md:1 says hello"
     assert "started in background" not in (explore_call.result_text or "")
+
+
+@pytest.mark.asyncio
+async def test_sdk_ask_system_prompt_reaches_the_llm(monkeypatch, tmp_path):
+    # The persona layer sits at the top of the assembled system message; the
+    # ask/Client keyword must thread through HeadlessRuntimeConfig into the
+    # main surface's rendered prompt.
+    captured_messages = []
+
+    class _CapturingLLM(_FinalOnlyLLM):
+        async def generate_stream(self, messages, tools=None):
+            captured_messages.append(messages)
+            async for chunk in super().generate_stream(messages, tools):
+                yield chunk
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _CapturingLLM()))
+
+    result = await austere.ask(
+        "hello",
+        provider="deepseek",
+        workspace=tmp_path,
+        run_store="memory",
+        system_prompt="You are a careful technical writer.",
+    )
+
+    assert result.answer == "ok"
+    first_message = captured_messages[0][0]
+    assert first_message.role == "system"
+    assert first_message.content[0].text.startswith("You are a careful technical writer.")
+
+
+def test_client_threads_system_prompt_into_config(tmp_path):
+    client = austere.Client(
+        provider="deepseek", workspace=tmp_path, run_store="memory", system_prompt="You are a writer."
+    )
+
+    assert client._config.system_prompt == "You are a writer."

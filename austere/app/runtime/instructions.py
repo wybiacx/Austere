@@ -24,7 +24,7 @@ from austere.core.instructions import (
 )
 from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence import SavedRunRecord
-from austere.core.prompts.model import PromptLayer
+from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, explorer_profile, planner_profile, react_profile
 from austere.core.runtime.plan import is_plan_active
 from austere.core.skills import builtin_skills_root, skill_manifest_instruction
@@ -312,9 +312,10 @@ def subagent_instruction_sources(
 
 
 # Resident profile factories for the main (non-plan) surface, selected by
-# AgentRuntimeV2.prompt_profile. Plan/compact contexts are built the same
-# regardless: plan mode is a switch within a session, and the compactor is a
-# generic transcript compressor.
+# AgentRuntimeV2.prompt_profile when it is a name; a PromptProfile object (a
+# custom user persona) is used directly, never through this table. Plan/compact
+# contexts are built the same regardless: plan mode is a switch within a
+# session, and the compactor is a generic transcript compressor.
 _MAIN_PROFILE_FACTORIES = {
     "react": react_profile,
     "explorer": explorer_profile,
@@ -323,12 +324,15 @@ _MAIN_PROFILE_FACTORIES = {
 
 def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
     counter = TiktokenCounter()
-    try:
-        main_profile_factory = _MAIN_PROFILE_FACTORIES[rt.prompt_profile]
-    except KeyError:
-        raise ValueError(
-            f"unknown prompt_profile {rt.prompt_profile!r}; expected one of {sorted(_MAIN_PROFILE_FACTORIES)}"
-        ) from None
+    if isinstance(rt.prompt_profile, PromptProfile):
+        main_profile = rt.prompt_profile
+    else:
+        try:
+            main_profile = _MAIN_PROFILE_FACTORIES[rt.prompt_profile]()
+        except KeyError:
+            raise ValueError(
+                f"unknown prompt_profile {rt.prompt_profile!r}; expected one of {sorted(_MAIN_PROFILE_FACTORIES)}"
+            ) from None
     # The plan-mode-only tools (write_plan/update_plan/exit_plan_mode) are
     # registered with the provider (plan mode must always have its drafting
     # surface and its exit) but only the plan-mode surface may list them.
@@ -338,7 +342,7 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
         token_budget=rt.token_budget,
         token_counter=counter,
         compact_threshold=rt.compact_threshold,
-        prompt_profile=main_profile_factory(),
+        prompt_profile=main_profile,
         instruction_layers=(
             *rt.instruction_layers,
             *react_surface_instruction_layers(rt, {tool.name for tool in react_tools}),

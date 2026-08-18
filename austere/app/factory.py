@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from austere.app.config import (
     resolve_config,
+    resolve_prompt_profile,
     resolve_provider_model_selection,
     resolve_runtime_settings,
     resolve_safety_review_llm_config,
@@ -33,6 +34,8 @@ from austere.core.persistence import (
     snapshot_run,
 )
 from austere.core.persistence.checkpoint import CheckpointKind
+from austere.core.prompts.model import PromptProfile
+from austere.core.prompts.profiles import custom_profile
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.providers import ToolSelection, load_mcp_server_configs
@@ -78,6 +81,13 @@ class HeadlessRuntimeConfig:
     # Resident prompt profile for the main surface (see
     # AgentRuntimeV2.prompt_profile). Subagent runtimes select "explorer".
     prompt_profile: Literal["react", "explorer"] = "react"
+    # Direct custom persona text for the main surface (the SDK channel).
+    # Replaces the react persona+safety layers wholesale; the framework
+    # contract layers (runtime reminders / tool use / tool denials / turn
+    # ending) and the instruction band stay. Only meaningful with
+    # prompt_profile="react"; combining with "explorer" is an error.
+    # Precedence: system_prompt > setting.json prompts.active > built-in react.
+    system_prompt: str | None = None
     # Register the explore spawn tool (read-only exploration subagents).
     # Subagent runtimes themselves are built with False, which is what caps
     # spawn nesting at one level; embedders can also opt out.
@@ -276,6 +286,21 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     workspaces = _normalize_workspaces(config.workspace)
     llm_config = resolve_config(provider, model, settings=settings)
     llm_config = _merge_llm_options(llm_config, config.llm_options)
+    # Main-surface persona: system_prompt > setting.json prompts.active >
+    # built-in react. Guarded to the react main surface so explorer subagent
+    # runtimes (and any embedder selecting "explorer") are structurally
+    # immune to a configured prompts.active.
+    if config.system_prompt is not None and config.prompt_profile != "react":
+        raise ValueError(
+            "system_prompt replaces the react main surface; it cannot combine with prompt_profile='explorer'"
+        )
+    prompt_profile: Literal["react", "explorer"] | PromptProfile = config.prompt_profile
+    if config.system_prompt is not None:
+        prompt_profile = custom_profile(config.system_prompt, source="HeadlessRuntimeConfig.system_prompt")
+    elif config.prompt_profile == "react":
+        resolved_profile = resolve_prompt_profile(None, settings)
+        if resolved_profile is not None:
+            prompt_profile = resolved_profile
     policy = build_default_tool_policy()
     policy.approval_mode = _approval_mode(config.approval)
     run_store_path = (
@@ -335,7 +360,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
-        prompt_profile=config.prompt_profile,
+        prompt_profile=prompt_profile,
         subagent_executor=subagent_executor,
         subagent_background=config.subagent_background,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),

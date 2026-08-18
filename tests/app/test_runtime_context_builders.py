@@ -296,3 +296,51 @@ async def test_context_builder_replays_historical_image_attachments(tmp_path):
     assert any(isinstance(block, ImageBlock) for block in historical.content)
     assert any(isinstance(block, TextBlock) and block.text.startswith("Attachments:\n") for block in historical.content)
     assert not any(isinstance(block, ImageBlock) for block in current.content)
+
+
+def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_path):
+    # A custom PromptProfile object is the main surface's resident identity;
+    # the plan and compact surfaces stay on their built-in profiles.
+    from austere.core.prompts.profiles import custom_profile
+
+    custom = custom_profile("You are a careful technical writer.", name="writer")
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+        prompt_profile=custom,
+    )
+
+    runtime.executor = ToolExecutor(_guidance_probe_provider())
+    llm_context, compact_context = runtime.build_context_builders()
+
+    assert llm_context.react.prompt_profile is custom
+    assert llm_context.plan.prompt_profile.name == "planner"
+    assert compact_context.prompt_profile.name == "compact"
+
+
+@pytest.mark.parametrize("reserved", ["react", "planner", "compact", "explorer"])
+def test_runtime_v2_rejects_reserved_named_profile_objects(tmp_path, reserved):
+    # Runtime-side gate of the reserved-name double gate: bare PromptProfile
+    # objects never pass settings validation, and the names carry semantics
+    # ("compact" flips flat-transcript mode, "explorer" wears the read-only
+    # surface's name without its validation).
+    from austere.core.prompts.model import PromptProfile
+
+    with pytest.raises(ValueError, match="reserved"):
+        AgentRuntimeV2(
+            llm_config={
+                "provider": "chat_completions",
+                "model_name": "test",
+                "api_key": "not-needed",
+                "base_url": "http://127.0.0.1/v1",
+            },
+            mcp_mode="sandbox",
+            instruction_cwd=tmp_path,
+            prompt_profile=PromptProfile(name=reserved),
+        )

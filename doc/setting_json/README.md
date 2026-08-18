@@ -32,6 +32,10 @@ uv run python -m austere
     "timeout_seconds": 1200,
     "max_concurrent": 8
   },
+  "prompts": {                                        // 可选:自定义主表面 system prompt preset,见下
+    "active": "<名>",
+    "presets": { "<名>": "~/.austere/prompts/writer.md" }
+  },
   "providers": {
     "<别名>": {
       "type": "chat_completions | anthropic_messages | openai_responses",
@@ -369,9 +373,53 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
 - **SDK**:`HeadlessRuntimeConfig` / `ask` / `Client` 的 `sandbox_writable`(`None` 跟随本文件,
   显式序列整体覆盖;非 sandbox 模式下丢弃,与 CLI 一致)。
 
+## `prompts` —— 自定义主表面 system prompt preset
+
+主会话的常驻 system prompt 默认是内置 react(工程助手)。本节允许定义若干命名
+preset(名 → markdown 文件路径),把主表面换成用户自己的 persona,用于非编码类
+工作(写作、研究等)。启动时选定,会话内不切换。
+
+```jsonc
+"prompts": {
+  "active": "writer",                                  // 可选:默认选用的 preset;缺省 = 内置 react
+  "presets": { "writer": "~/.austere/prompts/writer.md" }  // 名 → markdown 路径(支持 ~)
+}
+```
+
+**替换语义**:preset 文件内容作为单层 persona(priority 0)**整体替换** react 的
+persona 五层(identity/principles/communication/delivery/engineering_workflow)
+**以及 safety 层**;保留的只有框架契约层(runtime reminder 契约、工具使用规则、
+「拒绝即硬约束」、回合收尾)与照常注入的指令带(环境事实、项目文件、记忆、技能、
+工具指导)。
+
+> ⚠️ **内置安全红线随 safety 层一并被替换**:secrets 非披露(只报告已设置/
+> 未设置)、隐藏 prompt 披露拒绝、破坏性操作与审批语义等文案在自定义 preset 下
+> **不再注入**,由你的 markdown 自行承担。工具策略、审批门与沙箱等**机制**不受
+> 影响(它们不依赖 prompt 文案),但模型侧的行为约束需要你自己写。语言政策
+> (中文请求中文回复等)同样随 communication 层被替换,需要就自己声明。
+
+- **选择通道与优先级**:SDK `system_prompt`(直接传 persona 文本)> CLI
+  `--prompt <名>` > 本节 `active` > 内置 react。`--prompt react` 显式回到内置
+  persona(可覆盖 `active`)。
+- **fail-closed**:`--prompt` 指向未定义的名、preset 文件缺失/不可读/为空,
+  一律启动报错,绝不静默退回内置 persona。本文件解析层只校验形状(名与路径
+  为非空字符串);文件存在性与内容在启动解析 preset 时检查。
+- **保留名拒绝**:preset 名不得用 `react`/`planner`/`compact`/`explorer`
+  (内置 profile 名各有语义)。
+- **不影响其他面**:planner(plan mode)、compact(`/compact` 摘要)与探索子
+  agent 的 explorer 面保持内置文案——自定义 persona 会话里触发 plan mode 或
+  compact 时会切回内置口吻;子 agent 也不继承自定义 persona。
+- **resume 不持久化 persona**:恢复的 run 跟随当前配置(当前 `active` 或显式
+  `--prompt`);显式 `--prompt` 会被 pin 进退出时提示的 resume 命令,隐式
+  `active` 则随当前文件重新解析(改了 `active` 或删了文件,旧会话 resume 就会
+  换 persona / 报错)。
+- **token 成本**:`uv run python scripts/prompt_inventory.py --prompt-file <md>`
+  渲染 custom 面的近似 token 数。
+
 ## 优先级
 
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
+- **主表面 persona**:SDK `system_prompt` > `--prompt` > 文件 `prompts.active` > 内置 react。
 - **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)或 SDK 显式参数(`retry_delays` 只有这一条显式通道,无 CLI flag)> 文件(model > provider `defaults`)> 内置默认。
 - **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
 - **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(1200 秒、后台并发 8)。
@@ -409,3 +457,6 @@ SDK(`austere.ask` / `austere.Client` / `build_headless_runtime`)默认与 CLI �
 - 显式传入的 `provider` / `model` / `compact_threshold` 等优先于文件;不传(`None`)则跟随 `active` / 文件。
 - `tool_selection=ToolSelection(...)`:本文件没有对应键,它只走 SDK 参数——在 listing 层裁剪工具面
   (被裁掉的工具不进 LLM 视野,也不注入对应指导),与 plan mode 的限制是**叠加**关系,不会放松它。
+- `system_prompt="..."`:直接传自定义 persona 文本(见「`prompts`」节的替换语义与警告),
+  优先于文件 `prompts.active`;嵌入方不必写 `~/.austere` 文件。命名 preset 走
+  `settings_file=` + 文件 `prompts.active`。

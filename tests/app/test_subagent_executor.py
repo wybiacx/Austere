@@ -966,3 +966,36 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert "The delegated scope belongs to the subagent" in planner_source.content
     assert "subagent_kill" not in planner_source.content
     assert "austere://subagent/" in planner_source.content
+
+
+def test_explorer_runtime_is_immune_to_prompts_active(tmp_path):
+    """决策回归锁:setting.json 的 prompts.active 只作用于 react 主表面。
+    子 agent 运行时(prompt_profile="explorer")读同一份 settings,persona
+    不得被替换 — 否则探索子 agent 会顶着自定义人格跑只读面。"""
+    import json
+
+    from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+
+    prompt_file = tmp_path / "writer.md"
+    prompt_file.write_text("Persona from settings file.", encoding="utf-8")
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(
+        json.dumps({"prompts": {"active": "writer", "presets": {"writer": str(prompt_file)}}}),
+        encoding="utf-8",
+    )
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=str(tmp_path),
+            run_store="memory",
+            prompt_profile="explorer",
+            tool_selection=SUBAGENT_TOOL_SELECTION,
+            subagent_tool=False,
+            memory_enabled=False,
+            skills_enabled=False,
+            settings_file=settings_path,
+        )
+    )
+
+    assert runtime.prompt_profile == "explorer"

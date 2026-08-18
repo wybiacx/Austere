@@ -65,6 +65,15 @@ _DENIED_ACTION_HARD_CONSTRAINT = """\
 - A denied or blocked tool call, approval, policy check, or hook is a hard
   constraint: replan or change approach instead of repeating the call."""
 
+# Standalone home of the denial contract for custom (user-persona) profiles:
+# their persona layer replaces the react principles layer wholesale, which is
+# where this runtime contract lives on the react surface. Custom profiles keep
+# it as a small dedicated layer instead; react/planner keep embedding the
+# shared fragment directly, so all three surfaces stay verbatim-identical.
+TOOL_DENIAL_CONTRACT_PROMPT = f"""\
+Tool denials:
+{_DENIED_ACTION_HARD_CONSTRAINT}"""
+
 # Prompt-disclosure refusal is a safety red line, so it stays in negative form
 # and is shared verbatim between the react safety layer, the planner prompt,
 # and the explorer safety layer.

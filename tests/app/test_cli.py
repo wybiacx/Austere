@@ -9,12 +9,14 @@ from austere.app.cli import (
     _load_env_file,
     _resolve_tool_mode,
     _resume_command_base,
+    _run,
     _run_store,
     build_parser,
     main,
 )
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
 from austere.core.persistence import SQLiteRunStore
+from austere.core.prompts.model import PromptProfile
 
 
 def test_austere_module_entrypoint_exports_cli_main():
@@ -191,6 +193,26 @@ def test_resume_command_omits_implicit_tool_mode():
     args = build_parser().parse_args([])
 
     assert _resume_command_base(args) == ("austere",)
+
+
+def test_austere_cli_prompt_defaults_to_unset():
+    # Default is None so resolve_prompt_profile can tell "not set on CLI"
+    # apart from an explicit preset name (or the explicit 'react' escape
+    # hatch) and fall through to setting.json prompts.active.
+    args = build_parser().parse_args([])
+
+    assert args.prompt is None
+
+
+def test_resume_command_pins_explicit_prompt():
+    # Same explicit-vs-implicit split as --tool-mode: an explicit persona
+    # choice (including 'react' while prompts.active is set) must survive
+    # resume; an implicit prompts.active selection stays unpinned.
+    named = build_parser().parse_args(["--prompt", "writer"])
+    react = build_parser().parse_args(["--prompt", "react"])
+
+    assert _resume_command_base(named) == ("austere", "--prompt", "writer")
+    assert _resume_command_base(react) == ("austere", "--prompt", "react")
 
 
 def test_austere_cli_compact_threshold_defaults_to_unset():
@@ -376,3 +398,100 @@ def test_austere_cli_sandbox_writable_empty_value_clears_file_config():
     assert args.sandbox_writable == ""
     parsed = [p.strip() for p in args.sandbox_writable.split(",") if p.strip()]
     assert parsed == []
+
+
+# ── _run assembly: --prompt / prompts.active → AgentRuntimeV2 ─────────────────
+# The only _run-level lock in the suite: every link of the persona chain is
+# unit-tested elsewhere (parser, resolve_prompt_profile, the runtime
+# constructor), but a dropped wiring line would silently fall back to the
+# react persona — only driving _run itself can catch that. The capturing fake
+# aborts at the AgentRuntimeV2 construction point, before the TUI adapter
+# session, the REPL, or any store is touched.
+
+
+class _RuntimeCaptured(Exception):
+    def __init__(self, kwargs):
+        super().__init__("runtime constructed")
+        self.kwargs = kwargs
+
+
+class _NullAdapter:
+    def __init__(self, _policy):
+        self.infos = []
+
+    def print_info(self, message):
+        self.infos.append(message)
+
+
+def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
+    import json
+
+    from austere.app import cli as cli_mod
+    from austere.app.settings_file import load_settings as real_load_settings
+
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(json.dumps(settings_data), encoding="utf-8")
+
+    def _capture_runtime(**kwargs):
+        raise _RuntimeCaptured(kwargs)
+
+    monkeypatch.setattr(cli_mod, "load_settings", lambda: real_load_settings(settings_path))
+    monkeypatch.setattr(cli_mod, "TerminalAdapter", _NullAdapter)
+    monkeypatch.setattr(cli_mod, "AgentRuntimeV2", _capture_runtime)
+
+
+async def _captured_prompt_profile(argv, tmp_path):
+    args = build_parser().parse_args(["--tool-mode", "host", "--run-store", "memory", *argv])
+    with pytest.raises(_RuntimeCaptured) as excinfo:
+        await _run(args, workspace=[str(tmp_path)], env_allow=None, sandbox_writable=None)
+    return excinfo.value.kwargs["prompt_profile"]
+
+
+@pytest.mark.asyncio
+async def test_run_assembles_custom_prompt_profile_from_cli_and_active(monkeypatch, tmp_path):
+    prompt_file = tmp_path / "writer.md"
+    prompt_file.write_text("You are a careful technical writer.", encoding="utf-8")
+    _patch_run_assembly(
+        monkeypatch,
+        tmp_path,
+        {"prompts": {"active": "writer", "presets": {"writer": str(prompt_file)}}},
+    )
+
+    explicit = await _captured_prompt_profile(["--prompt", "writer"], tmp_path)
+    implicit = await _captured_prompt_profile([], tmp_path)
+    escape = await _captured_prompt_profile(["--prompt", "react"], tmp_path)
+
+    # --prompt writer and the implicit prompts.active both land the resolved
+    # custom profile in the runtime; --prompt react overrides active back to
+    # the built-in persona literal.
+    assert isinstance(explicit, PromptProfile)
+    assert explicit.name == "writer"
+    assert explicit.layers[0].content == "You are a careful technical writer."
+    assert isinstance(implicit, PromptProfile)
+    assert implicit.name == "writer"
+    assert escape == "react"
+
+
+@pytest.mark.asyncio
+async def test_run_fails_closed_before_runtime_on_bad_preset(monkeypatch, tmp_path):
+    # The ValueError escapes _run before the runtime is constructed; main()
+    # turns exactly this into the [FATAL] stderr line + SystemExit(1).
+    empty_file = tmp_path / "empty.md"
+    empty_file.write_text("   \n", encoding="utf-8")
+    _patch_run_assembly(
+        monkeypatch,
+        tmp_path,
+        {
+            "prompts": {
+                "presets": {
+                    "missing": str(tmp_path / "absent.md"),
+                    "empty": str(empty_file),
+                }
+            }
+        },
+    )
+
+    for argv, match in ((["--prompt", "missing"], "does not exist"), (["--prompt", "empty"], "empty")):
+        args = build_parser().parse_args(["--tool-mode", "host", "--run-store", "memory", *argv])
+        with pytest.raises(ValueError, match=match):
+            await _run(args, workspace=[str(tmp_path)], env_allow=None, sandbox_writable=None)

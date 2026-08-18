@@ -198,3 +198,61 @@ def test_resolve_sandbox_writable_precedence(tmp_path):
     assert resolve_sandbox_writable([], settings) == []
     assert resolve_sandbox_writable(None, settings) == ["/from/file"]
     assert resolve_sandbox_writable(None, None) == []
+
+
+# ── prompts section ───────────────────────────────────────────────────────────
+
+
+def test_prompts_absent_is_none(tmp_path):
+    settings = load_settings(_write(tmp_path, {}))
+    assert settings.prompts is None
+
+
+def test_prompts_parses_full_shape(tmp_path):
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "prompts": {
+                    "active": "writer",
+                    "presets": {"writer": "~/.austere/prompts/writer.md", "researcher": "/abs/researcher.md"},
+                }
+            },
+        )
+    )
+    # Paths are stored verbatim (no expansion); file existence is deferred to
+    # resolve_prompt_profile.
+    assert settings.prompts.presets == {
+        "writer": "~/.austere/prompts/writer.md",
+        "researcher": "/abs/researcher.md",
+    }
+    assert settings.prompts.active == "writer"
+
+
+def test_prompts_allows_presets_without_active(tmp_path):
+    settings = load_settings(_write(tmp_path, {"prompts": {"presets": {"writer": "/w.md"}}}))
+    assert settings.prompts.presets == {"writer": "/w.md"}
+    assert settings.prompts.active is None
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "not-an-object",
+        {"presets": "not-an-object"},
+        {"presets": {"writer": 123}},
+        {"presets": {"writer": ""}},
+        {"presets": {"writer": "   "}},
+        {"presets": {"": "/w.md"}},
+        {"presets": {"react": "/w.md"}},
+        {"presets": {"planner": "/w.md"}},
+        {"presets": {"compact": "/w.md"}},
+        {"presets": {"explorer": "/w.md"}},
+        {"active": 123},
+        {"active": "missing"},
+        {"presets": {"writer": "/w.md"}, "active": "other"},
+    ],
+)
+def test_prompts_rejects_malformed_sections(tmp_path, section):
+    with pytest.raises(SettingsError, match="prompts"):
+        load_settings(_write(tmp_path, {"prompts": section}))

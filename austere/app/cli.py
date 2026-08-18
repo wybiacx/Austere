@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 from austere.app.config import (
     SUPPORTED_PROVIDERS,
     resolve_config,
+    resolve_prompt_profile,
     resolve_provider_model_selection,
     resolve_reasoning_display,
     resolve_runtime_settings,
@@ -75,6 +76,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--model",
         default=None,
         help="Model name, or a model alias when --provider is a setting.json alias",
+    )
+    parser.add_argument(
+        "--prompt",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Custom system prompt preset named in setting.json prompts.presets; "
+            "'react' explicitly selects the built-in persona (overriding prompts.active). "
+            "Default: setting.json prompts.active, else the built-in persona"
+        ),
     )
     parser.add_argument(
         "--tool-mode",
@@ -262,6 +273,10 @@ async def _run(
         model=model,
     )
     llm_config = resolve_config(provider, model, settings=settings)
+    # Main-surface persona precedence: --prompt > setting.json prompts.active >
+    # built-in react. Fail-closed: an unknown preset or a missing/empty preset
+    # file errors at startup instead of silently using the built-in persona.
+    custom_prompt_profile = resolve_prompt_profile(args.prompt, settings)
 
     # Deferred: resolved inside the reviewer's lazy factory so a missing
     # reviewer API key never blocks startup — it degrades to "safety review
@@ -295,6 +310,7 @@ async def _run(
         safety_review_timeout=safety_review_timeout,
         tool_mode=tool_mode,
         mcp_workspace=workspace,
+        prompt_profile=custom_prompt_profile if custom_prompt_profile is not None else "react",
         plan_mode_tool=not args.no_auto_plan,
         max_auto_steps=max_steps,
         token_budget=token_budget,
@@ -403,6 +419,12 @@ def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
     # explicit-vs-implicit split.
     if args.tool_mode is not None:
         command.extend(["--tool-mode", args.tool_mode])
+    # Same explicit-vs-implicit split for the persona: an explicit --prompt
+    # (including --prompt react while prompts.active is set) is pinned; an
+    # implicit prompts.active selection re-resolves against the current
+    # setting.json on resume.
+    if args.prompt is not None:
+        command.extend(["--prompt", args.prompt])
     if args.no_memory:
         command.append("--no-memory")
     if args.no_auto_plan:

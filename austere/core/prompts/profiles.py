@@ -18,9 +18,16 @@ from austere.core.prompts.catalog import (
     REACT_TOOL_USE_PROMPT,
     REACT_TURN_ENDING_PROMPT,
     RUNTIME_REMINDER_CONTRACT_PROMPT,
+    TOOL_DENIAL_CONTRACT_PROMPT,
     TRUTH_AND_CONTEXT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
+
+# Profile names with built-in semantics: react/explorer select resident
+# factories, "compact" switches AdaptiveHistoryBuilder into flat-transcript
+# mode, and planner is the in-session plan-mode surface. Custom (user-persona)
+# profiles must not shadow any of them.
+RESERVED_PROFILE_NAMES = frozenset({"react", "planner", "compact", "explorer"})
 
 
 def react_profile() -> PromptProfile:
@@ -197,6 +204,72 @@ def explorer_profile() -> PromptProfile:
             ),
         ),
         tags=frozenset({"explorer"}),
+    )
+
+
+def custom_profile(content: str, *, name: str = "custom", source: str = "") -> PromptProfile:
+    """User-persona resident profile for the main surface.
+
+    The persona layer replaces the react persona layers (identity, principles,
+    communication, delivery, engineering workflow) AND the safety layer
+    wholesale — a custom persona owns its own red lines. The framework
+    contract layers are kept so the surface still understands runtime
+    reminders, tool-use policy, denial semantics, and turn endings.
+    Priorities use the react coordinate system so the instruction band
+    (environment 52, project 55, tool guidance 58-65) lands between the
+    denial contract (32) and the turn-ending layer (80), matching where the
+    react profile places it."""
+    if not name or name in RESERVED_PROFILE_NAMES:
+        raise ValueError(
+            f"custom profile name {name!r} is empty or reserved; reserved names: {sorted(RESERVED_PROFILE_NAMES)}"
+        )
+    if not content.strip():
+        raise ValueError("custom profile content is empty; a custom persona must provide its full static prompt")
+    return PromptProfile(
+        name=name,
+        layers=(
+            PromptLayer(
+                name="custom.persona",
+                role="system",
+                content=content,
+                priority=0,
+                source=source,
+                tags=frozenset({"custom", "identity"}),
+            ),
+            PromptLayer(
+                name="custom.runtime_reminders",
+                role="system",
+                content=RUNTIME_REMINDER_CONTRACT_PROMPT,
+                priority=25,
+                source="austere.core.prompts.catalog.RUNTIME_REMINDER_CONTRACT_PROMPT",
+                tags=frozenset({"custom", "runtime_reminders"}),
+            ),
+            PromptLayer(
+                name="custom.tool_use",
+                role="system",
+                content=REACT_TOOL_USE_PROMPT,
+                priority=30,
+                source="austere.core.prompts.catalog.REACT_TOOL_USE_PROMPT",
+                tags=frozenset({"custom", "tools"}),
+            ),
+            PromptLayer(
+                name="custom.tool_denials",
+                role="system",
+                content=TOOL_DENIAL_CONTRACT_PROMPT,
+                priority=32,
+                source="austere.core.prompts.catalog.TOOL_DENIAL_CONTRACT_PROMPT",
+                tags=frozenset({"custom", "tools"}),
+            ),
+            PromptLayer(
+                name="custom.turn_ending",
+                role="system",
+                content=REACT_TURN_ENDING_PROMPT,
+                priority=80,
+                source="austere.core.prompts.catalog.REACT_TURN_ENDING_PROMPT",
+                tags=frozenset({"custom", "turn_ending"}),
+            ),
+        ),
+        tags=frozenset({"custom"}),
     )
 
 

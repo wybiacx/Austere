@@ -75,7 +75,8 @@ from austere.core.persistence import (
     ToolOutputStore,
     restore_run,
 )
-from austere.core.prompts.model import PromptLayer
+from austere.core.prompts.model import PromptLayer, PromptProfile
+from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
 from austere.core.resources import AustereResourceResolver
 from austere.core.runtime.event import Event
 from austere.core.runtime.human import (
@@ -167,10 +168,14 @@ class AgentRuntimeV2:
     plan_mode_tool: bool = True
     # Resident prompt profile for the main (non-plan) surface. "react" is the
     # interactive engineering assistant; "explorer" is the read-only
-    # exploration subagent (see prompts/profiles.explorer_profile). Plan mode
-    # stays the only switched profile — this field selects a runtime's
-    # resident identity, it never switches within a session.
-    prompt_profile: Literal["react", "explorer"] = "react"
+    # exploration subagent (see prompts/profiles.explorer_profile). A
+    # PromptProfile object is a custom (user-persona) main surface built by
+    # prompts/profiles.custom_profile: the persona replaces the react
+    # persona+safety layers wholesale while the factory keeps the framework
+    # contract layers. Plan mode stays the only switched profile — this field
+    # selects a runtime's resident identity, it never switches within a
+    # session.
+    prompt_profile: Literal["react", "explorer"] | PromptProfile = "react"
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
     autosave: bool = False
@@ -267,6 +272,7 @@ class AgentRuntimeV2:
     _user_kill_notices: dict[tuple[str, str], task_control_mod.UserKillNotice] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
+        self._validate_prompt_profile()
         self._validate_explorer_surface()
         self._instruction_cwd_path = (
             (Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd())
@@ -806,6 +812,21 @@ class AgentRuntimeV2:
 
     def _snapshot_metadata(self) -> GraphMetadata:
         return instructions_mod.snapshot_metadata(self)
+
+    def _validate_prompt_profile(self) -> None:
+        """Reject custom profile objects that shadow a reserved profile name.
+
+        The runtime-side gate of the reserved-name double gate (the settings
+        parser is the other): SDK text and directly constructed runtimes never
+        pass through settings validation. The names carry semantics — a
+        "compact" object would flip AdaptiveHistoryBuilder into flat-transcript
+        mode, and an "explorer" object would wear the explorer name while
+        skipping `_validate_explorer_surface`'s read-only requirements."""
+        if isinstance(self.prompt_profile, PromptProfile) and self.prompt_profile.name in RESERVED_PROFILE_NAMES:
+            raise ValueError(
+                f"custom prompt_profile name {self.prompt_profile.name!r} is reserved; "
+                f"reserved names: {sorted(RESERVED_PROFILE_NAMES)}"
+            )
 
     def _validate_explorer_surface(self) -> None:
         """Fail closed on prompt/surface contradictions, at the constructor.

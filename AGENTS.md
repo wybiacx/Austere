@@ -90,6 +90,16 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   path into the session's named plan file, the session `plan["file"]` pointer
   gates stale-content submission, and plan review IS the `exit_plan_mode` tool
   approval — never reintroduce a separate review callback.
+- Custom prompt presets (setting.json `prompts` / `--prompt` / SDK
+  `system_prompt`, precedence in that reverse order) replace the react
+  persona+safety layers with one user markdown layer while keeping the
+  framework contract layers and the instruction band; reserved names
+  (react/planner/compact/explorer) are rejected at BOTH the settings parser
+  and the `AgentRuntimeV2` constructor, resolution is fail-closed (unknown
+  preset / missing / empty file errors, never a silent react fallback), the
+  selection is never persisted (resume follows current config), and
+  planner/compact/explorer surfaces plus subagent runtimes are unaffected.
+  See `doc/agent_reference.md` § Prompt And Instructions.
 - Tool-result eviction (microcompaction) markers
   (`HistoryItemKind.EVICTION`, explicit `floor_item_id`) are the durable
   record. Two writers append them — the gate/engine node boundary and

@@ -6,12 +6,15 @@ import math
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from austere.app.provider_presets import BUILTIN_PROVIDER_PRESETS
 from austere.app.settings_file import ProviderEntry, Settings, resolve_api_key
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.prompts.catalog import ROLE_PROMPT
+from austere.core.prompts.model import PromptProfile
+from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, custom_profile
 
 __all__ = [
     "DEFAULT_COMPACT_THRESHOLD",
@@ -21,6 +24,7 @@ __all__ = [
     "ROLE_PROMPT",
     "resolve_config",
     "resolve_model_name",
+    "resolve_prompt_profile",
     "resolve_provider_model_selection",
     "resolve_reasoning_display",
     "resolve_runtime_settings",
@@ -322,6 +326,50 @@ def resolve_sandbox_writable(
     if settings is not None and settings.sandbox is not None:
         return list(settings.sandbox.writable)
     return []
+
+
+def resolve_prompt_profile(
+    cli_prompt: str | None,
+    settings: Settings | None,
+) -> PromptProfile | None:
+    """Resolve the custom main-surface persona (CLI --prompt > file prompts.active).
+
+    ``None`` means the built-in react profile applies. ``--prompt react`` is
+    the explicit escape hatch back to the built-in persona and overrides a
+    configured ``prompts.active``. Fail-closed: an unknown preset name, a
+    missing/unreadable preset file, or an empty file raises ``ValueError``
+    instead of silently falling back to the built-in persona.
+    """
+    if cli_prompt == "react":
+        return None
+    if cli_prompt in RESERVED_PROFILE_NAMES:
+        raise ValueError(
+            f"--prompt {cli_prompt!r} is not a main-surface persona; "
+            "only 'react' (built-in) or a name from setting.json prompts.presets is accepted"
+        )
+    prompts = settings.prompts if settings is not None else None
+    if cli_prompt is not None:
+        if prompts is None or cli_prompt not in prompts.presets:
+            available = sorted(prompts.presets) if prompts is not None else []
+            raise ValueError(
+                f"prompt preset {cli_prompt!r} is not defined under prompts.presets in setting.json; "
+                f"available presets: {available or 'none'}"
+            )
+        preset_name = cli_prompt
+    else:
+        if prompts is None or prompts.active is None:
+            return None
+        preset_name = prompts.active
+    path = Path(prompts.presets[preset_name]).expanduser()
+    if not path.is_file():
+        raise ValueError(f"prompt preset {preset_name!r} file does not exist or is not a file: {path}")
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"prompt preset {preset_name!r} file {path} could not be read: {exc}") from exc
+    if not content.strip():
+        raise ValueError(f"prompt preset {preset_name!r} file {path} is empty")
+    return custom_profile(content, name=preset_name, source=str(path))
 
 
 def _env_api_key(provider_type: str) -> str | None:

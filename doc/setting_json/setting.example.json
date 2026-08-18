@@ -12,6 +12,9 @@
   "sandbox": {
     "writable": ["~/.gradle"]
   },
+  "prompts": {
+    "presets": { "writer": "~/.austere/prompts/writer.md" }
+  },
   "providers": {
     "deepseek": {
       "preset": "deepseek",

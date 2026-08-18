@@ -22,6 +22,10 @@ Structure::
       "sandbox": {
         "writable": ["~/.gradle", "/opt/shared-cache"]
       },
+      "prompts": {
+        "active": "<name>",
+        "presets": {"<name>": "~/.austere/prompts/reviewer.md"}
+      },
       "providers": {
         "<alias>": {
           "type": "chat_completions|anthropic_messages|openai_responses",
@@ -60,10 +64,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
+from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
 
 __all__ = [
     "DEFAULT_SETTINGS_PATH",
     "ModelEntry",
+    "PromptsSettings",
     "ProviderEntry",
     "SafetyReviewEntry",
     "SandboxSettings",
@@ -165,6 +171,20 @@ class SandboxSettings:
 
 
 @dataclass(frozen=True)
+class PromptsSettings:
+    """Named custom system-prompt presets for the main surface.
+
+    ``presets`` maps preset names to markdown file paths (stored verbatim, no
+    expansion); ``active`` selects the default preset. Only the shape is
+    validated here; file existence and non-empty content are enforced
+    fail-closed when the preset is resolved into a profile.
+    """
+
+    presets: dict[str, str] = field(default_factory=dict)
+    active: str | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     providers: dict[str, ProviderEntry] = field(default_factory=dict)
     active_provider: str | None = None
@@ -173,6 +193,7 @@ class Settings:
     safety_review: SafetyReviewEntry | None = None
     subagent: SubagentEntry | None = None
     sandbox: SandboxSettings | None = None
+    prompts: PromptsSettings | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
         return self.providers.get(alias)
@@ -206,6 +227,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
         subagent=_parse_subagent(raw.get("subagent"), providers, settings_path),
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
+        prompts=_parse_prompts(raw.get("prompts"), settings_path),
     )
 
 
@@ -415,6 +437,34 @@ def _parse_sandbox(raw: object, settings_path: Path) -> SandboxSettings | None:
             raise SettingsError(f"'sandbox.writable[{index}]' in {settings_path} must be a non-empty string")
         writable.append(item)
     return SandboxSettings(writable=tuple(writable))
+
+
+def _parse_prompts(raw: object, settings_path: Path) -> PromptsSettings | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'prompts' in {settings_path} must be an object")
+
+    presets_raw = raw.get("presets", {})
+    if not isinstance(presets_raw, dict):
+        raise SettingsError(f"'prompts.presets' in {settings_path} must be an object mapping names to file paths")
+    presets: dict[str, str] = {}
+    for name, path in presets_raw.items():
+        if not isinstance(name, str) or not name.strip():
+            raise SettingsError(f"'prompts.presets' in {settings_path} keys must be non-empty strings")
+        if name in RESERVED_PROFILE_NAMES:
+            raise SettingsError(
+                f"prompts preset name '{name}' in {settings_path} is reserved "
+                f"(reserved names: {sorted(RESERVED_PROFILE_NAMES)})"
+            )
+        if not isinstance(path, str) or not path.strip():
+            raise SettingsError(f"'prompts.presets.{name}' in {settings_path} must be a non-empty file path string")
+        presets[name] = path
+
+    active = _opt_str(raw.get("active"), "prompts.active", settings_path)
+    if active is not None and active not in presets:
+        raise SettingsError(f"prompts.active '{active}' is not defined under 'prompts.presets' in {settings_path}")
+    return PromptsSettings(presets=presets, active=active)
 
 
 def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:

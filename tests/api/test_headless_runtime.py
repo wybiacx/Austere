@@ -414,3 +414,75 @@ def test_headless_runtime_sandbox_writable_follows_settings_file(monkeypatch, tm
     )
 
     assert runtime.sandbox_writable == ["/from/file"]
+
+
+def test_headless_runtime_builds_custom_profile_from_system_prompt(tmp_path):
+    from austere.core.prompts.model import PromptProfile
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            system_prompt="You are a careful technical writer.",
+        )
+    )
+
+    assert isinstance(runtime.prompt_profile, PromptProfile)
+    assert runtime.prompt_profile.name == "custom"
+    assert runtime.prompt_profile.layers[0].content == "You are a careful technical writer."
+    assert runtime.prompt_profile.layers[0].source == "HeadlessRuntimeConfig.system_prompt"
+
+
+def test_headless_runtime_rejects_system_prompt_with_explorer(tmp_path):
+    with pytest.raises(ValueError, match="explorer"):
+        build_headless_runtime(
+            HeadlessRuntimeConfig(
+                provider="deepseek",
+                workspace=tmp_path,
+                run_store="memory",
+                prompt_profile="explorer",
+                system_prompt="You are a careful technical writer.",
+            )
+        )
+
+
+def test_headless_runtime_rejects_empty_system_prompt(tmp_path):
+    with pytest.raises(ValueError, match="empty"):
+        build_headless_runtime(
+            HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", system_prompt="  \n")
+        )
+
+
+def test_headless_runtime_prompts_active_applies_and_system_prompt_wins(monkeypatch, tmp_path):
+    from austere.core.prompts.model import PromptProfile
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    prompt_file = tmp_path / "writer.md"
+    prompt_file.write_text("Persona from settings file.", encoding="utf-8")
+    settings_path = _write_settings(
+        tmp_path,
+        {"prompts": {"active": "writer", "presets": {"writer": str(prompt_file)}}},
+    )
+
+    from_file = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", settings_file=settings_path)
+    )
+    explicit = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            settings_file=settings_path,
+            system_prompt="Explicit persona wins.",
+        )
+    )
+    ignored = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", read_settings=False)
+    )
+
+    assert isinstance(from_file.prompt_profile, PromptProfile)
+    assert from_file.prompt_profile.name == "writer"
+    assert from_file.prompt_profile.layers[0].content == "Persona from settings file."
+    assert explicit.prompt_profile.layers[0].content == "Explicit persona wins."
+    assert ignored.prompt_profile == "react"

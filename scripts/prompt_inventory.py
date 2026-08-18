@@ -6,7 +6,13 @@ from pathlib import Path
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
 from austere.core.prompts.assembler import PromptAssembler
-from austere.core.prompts.profiles import compact_profile, explorer_profile, planner_profile, react_profile
+from austere.core.prompts.profiles import (
+    compact_profile,
+    custom_profile,
+    explorer_profile,
+    planner_profile,
+    react_profile,
+)
 from austere.core.tools.assembly import (
     FILESYSTEM_READ_TOOLS,
     FILESYSTEM_WRITE_TOOLS,
@@ -42,6 +48,7 @@ def build_inventory(
     workspace: Path,
     tool_mode: str,
     execution_tools_enabled: bool,
+    prompt_file: Path | None = None,
 ) -> list[tuple[str, int]]:
     counter = TiktokenCounter()
     runtime_layers = resolve_instructions(
@@ -82,12 +89,20 @@ def build_inventory(
             *first_party_tool_instruction_sources(EXPLORER_TOOL_NAMES),
         )
     )
-    return [
+    rows = [
         ("react", _profile_tokens(react_profile(), react_instructions.layers, counter)),
         ("planner", _profile_tokens(planner_profile(), planner_instructions.layers, counter)),
         ("explorer", _profile_tokens(explorer_profile(), explorer_instructions.layers, counter)),
         ("compact", _profile_tokens(compact_profile(), (), counter)),
     ]
+    if prompt_file is not None:
+        # The custom face reuses the react instruction band: a custom persona
+        # replaces prompt layers, not the tool surface. Missing/empty files
+        # fail loudly (read_text / custom_profile), matching the runtime's
+        # fail-closed preset resolution.
+        custom = custom_profile(prompt_file.read_text(encoding="utf-8"), source=str(prompt_file))
+        rows.append(("custom", _profile_tokens(custom, react_instructions.layers, counter)))
+    return rows
 
 
 def _profile_tokens(profile, instruction_layers, counter: TiktokenCounter) -> int:
@@ -114,12 +129,19 @@ def main() -> int:
         action="store_true",
         help="Omit shell environment details from runtime instructions.",
     )
+    parser.add_argument(
+        "--prompt-file",
+        type=Path,
+        default=None,
+        help="Render a fifth 'custom' row for a custom persona markdown file.",
+    )
     args = parser.parse_args()
 
     rows = build_inventory(
         workspace=args.workspace.expanduser().resolve(strict=False),
         tool_mode=args.tool_mode,
         execution_tools_enabled=not args.no_execution_tools,
+        prompt_file=args.prompt_file.expanduser() if args.prompt_file is not None else None,
     )
     width = max(len(name) for name, _tokens in rows)
     for name, tokens in rows:
