@@ -84,7 +84,21 @@ never a silent fallback) and reserved names
 (`react`/`planner`/`compact`/`explorer`) are rejected at both the settings
 parser and the `AgentRuntimeV2` constructor — the names carry semantics
 (`compact` flips flat-transcript mode; `explorer` would wear the read-only
-surface's name without its validation). The selection is NOT
+surface's name without its validation). `AgentRuntimeV2.prompt_profile` also
+accepts a `PromptProfile` object directly (that is how the three channels pass
+a persona), so the constructor additionally requires every contract layer to
+appear exactly once and to equal what the factory emits — text, role, priority
+and all (`CUSTOM_PROFILE_CONTRACT_LAYERS`, itself derived from `custom_profile`
+so the two cannot drift). Whole-layer comparison is the point: a name alone
+says nothing about what the model receives, so a same-named layer carrying
+other text, another role, or another position is rejected like a dropped one,
+and a duplicate under a contract name is rejected too (it would leave the
+checked layer ambiguous — one validated, both rendered). The guarantee is
+scoped to those layers reaching the model intact, NOT to the rest of the
+profile: the persona layer is deliberately unconstrained (it is the user's, and
+it already replaces the safety layer), extra layers under other names are
+equally unconstrained, and a profile with no persona layer at all is allowed —
+that is a thin surface, not a broken contract. The selection is NOT
 persisted: resume follows the current configuration (an explicit `--prompt` is
 pinned into the resume hint command, an implicit `prompts.active` re-resolves).
 The planner, compact, and explorer surfaces are unaffected, so `/compact`

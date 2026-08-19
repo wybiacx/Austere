@@ -75,7 +75,7 @@ plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子�
 `austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
 
 - `catalog.py` 保存 ROLE、compact、planner、repair 等 prompt 文本。
-- `profiles.py` 定义 `react`、`compact`、`planner`、`explorer` 四类 profile，每个 profile 由有序 `PromptLayer` 组成。`explorer` 是探索子 agent runtime 的常驻 profile（由 `prompt_profile` 一次选定、会话内不切换），不是主会话的模式。
+- `profiles.py` 定义 `react`、`compact`、`planner`、`explorer` 四类内置 profile，每个 profile 由有序 `PromptLayer` 组成。`explorer` 是探索子 agent runtime 的常驻 profile（由 `prompt_profile` 一次选定、会话内不切换），不是主会话的模式。另有第五类用户自定义 custom profile：`custom_profile(content, name=..., source=...)` 用用户 persona 文本替换 react 的角色与 safety 层，但保留固定的 `AUSTERE_IDENTITY_PROMPT` 与 runtime reminder / tool use / tool denial / turn ending 四个框架契约层（名单即 `CUSTOM_PROFILE_CONTRACT_LAYERS`）。选择通道与 fail-closed 规则见 `doc/agent_reference.md` § Prompt And Instructions。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
 `ContextWindow` 仍然是 provider 调用边界，包含 `llm_messages`、`llm_tools`、`estimated_tokens` 和 `truncation_report`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
@@ -86,7 +86,7 @@ memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sourc
 
 skill 子系统（默认开启；`AgentRuntimeV2.skills_enabled=False` 时 manifest 与 `skill` 工具一并关闭，子 agent 运行时即如此）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
-ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers。第一方工具指导层不进 bundle：`build_context_builders` 在 start 后按各 surface 实际列出的工具名推导（`first_party_tool_instruction_sources`）并逐面追加——react 面得到全量指导，plan 面因 planner 工具集更窄而只得到 read/git/ask 指导外加 `exit_plan_mode` 指令层，被 `tool_selection` 裁掉的工具其指导随之消失；主表面 profile 由 `AgentRuntimeV2.prompt_profile` 选定（react 或探索子 agent 的 explorer）；compact context 不注入项目指令。
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers。第一方工具指导层不进 bundle：`build_context_builders` 在 start 后按各 surface 实际列出的工具名推导（`first_party_tool_instruction_sources`）并逐面追加——react 面得到全量指导，plan 面因 planner 工具集更窄而只得到 read/git/ask 指导外加 `exit_plan_mode` 指令层，被 `tool_selection` 裁掉的工具其指导随之消失；主表面 profile 由 `AgentRuntimeV2.prompt_profile` 选定（名字 `react` / 探索子 agent 的 `explorer`，或一个 custom `PromptProfile` 对象；后者在构造器上双重校验：名字不得占用保留名，且每个契约层必须与 `CUSTOM_PROFILE_CONTRACT_LAYERS` 逐层等值且只出现一次——文本、role、priority 全部一致，同名冒充层、同名重复层与缺层一样被拒；该保证只覆盖这几层本身，persona 层与其他附加层同属用户所有、不受约束）；compact context 不注入项目指令。
 
 ## ReAct graph
 

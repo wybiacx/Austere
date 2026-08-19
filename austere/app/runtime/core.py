@@ -76,7 +76,7 @@ from austere.core.persistence import (
     restore_run,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
+from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, contract_layer_violations
 from austere.core.resources import AustereResourceResolver
 from austere.core.runtime.event import Event
 from austere.core.runtime.human import (
@@ -172,9 +172,11 @@ class AgentRuntimeV2:
     # PromptProfile object is a custom (user-persona) main surface built by
     # prompts/profiles.custom_profile: the persona keeps Austere's base
     # interactive-agent identity, replaces the react role+safety layers, and
-    # keeps the other framework contracts. Plan mode stays the only switched
-    # profile — this field selects a runtime's resident identity, it never
-    # switches within a session.
+    # keeps the other framework contracts — which the constructor enforces as
+    # whole layers, exactly once (see _validate_prompt_profile), so any
+    # hand-built profile must carry them as the factory emits them. Plan mode
+    # stays the only switched profile — this field selects a runtime's resident
+    # identity, it never switches within a session.
     prompt_profile: Literal["react", "explorer"] | PromptProfile = "react"
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
@@ -814,18 +816,39 @@ class AgentRuntimeV2:
         return instructions_mod.snapshot_metadata(self)
 
     def _validate_prompt_profile(self) -> None:
-        """Reject custom profile objects that shadow a reserved profile name.
+        """Reject custom profile objects that shadow a reserved profile name
+        or drop the framework contract layers.
 
         The runtime-side gate of the reserved-name double gate (the settings
         parser is the other): SDK text and directly constructed runtimes never
         pass through settings validation. The names carry semantics — a
         "compact" object would flip AdaptiveHistoryBuilder into flat-transcript
         mode, and an "explorer" object would wear the explorer name while
-        skipping `_validate_explorer_surface`'s read-only requirements."""
-        if isinstance(self.prompt_profile, PromptProfile) and self.prompt_profile.name in RESERVED_PROFILE_NAMES:
+        skipping `_validate_explorer_surface`'s read-only requirements.
+
+        The layer check enforces structurally what the field's type only
+        describes: a custom main surface is custom in its persona, and the
+        framework contract layers must reach the model verbatim, exactly once.
+        Checking whole layers (not just their names) is what makes that a
+        guarantee — a same-named layer carrying other text, another role, or
+        another priority would leave the runtime's own protocols undeclared
+        while looking well-formed. What the gate does NOT do is police the rest
+        of the profile: extra layers are no more constrained than the persona
+        text itself, which replaces the react safety layer by design. Same
+        fail-instead-of-degrade posture as `_validate_explorer_surface`."""
+        if not isinstance(self.prompt_profile, PromptProfile):
+            return
+        if self.prompt_profile.name in RESERVED_PROFILE_NAMES:
             raise ValueError(
                 f"custom prompt_profile name {self.prompt_profile.name!r} is reserved; "
                 f"reserved names: {sorted(RESERVED_PROFILE_NAMES)}"
+            )
+        violations = contract_layer_violations(self.prompt_profile)
+        if violations:
+            raise ValueError(
+                f"custom prompt_profile {self.prompt_profile.name!r} does not carry framework contract layers "
+                f"{list(violations)} verbatim exactly once (missing, altered, or duplicated); "
+                f"build it with austere.core.prompts.profiles.custom_profile"
             )
 
     def _validate_explorer_surface(self) -> None:

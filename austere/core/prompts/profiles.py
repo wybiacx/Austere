@@ -291,6 +291,35 @@ def custom_profile(content: str, *, name: str = "custom", source: str = "") -> P
     )
 
 
+# The framework contract layers `custom_profile` pins around a user persona:
+# the fixed Austere identity plus the reminder / tool-use / denial /
+# turn-ending contracts. Derived from the factory itself (persona excluded) so
+# the two can never drift, and compared as whole layers rather than by name —
+# a name alone says nothing about what the model receives, so the contract is
+# the rendered text, its role, and its position. Everything in these layers is
+# persona-independent, which is what makes one snapshot valid for every preset.
+CUSTOM_PROFILE_CONTRACT_LAYERS = tuple(
+    layer for layer in custom_profile("persona placeholder").layers if "persona" not in layer.tags
+)
+
+
+def contract_layer_violations(profile: PromptProfile) -> tuple[str, ...]:
+    """Contract layers a custom main-surface profile fails to carry verbatim.
+
+    Empty = each contract layer appears exactly once, exactly as
+    `custom_profile` emits it. Absent, blanked, re-worded, re-roled and
+    re-prioritized all count the same way: what reaches the model differs from
+    the contract. Exactly-once is part of it — a second layer under a contract
+    name would leave the checked layer ambiguous (one validated, both
+    rendered). Layers under other names are not this function's business: they
+    are the persona's world, and the persona is user-owned by design."""
+    violations = []
+    for required in CUSTOM_PROFILE_CONTRACT_LAYERS:
+        if [layer for layer in profile.layers if layer.name == required.name] != [required]:
+            violations.append(required.name)
+    return tuple(violations)
+
+
 def planner_profile() -> PromptProfile:
     return PromptProfile(
         name="planner",

@@ -96,7 +96,11 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   user markdown layer, and keep the other framework contracts plus the
   instruction band; reserved names
   (react/planner/compact/explorer) are rejected at BOTH the settings parser
-  and the `AgentRuntimeV2` constructor, resolution is fail-closed (unknown
+  and the `AgentRuntimeV2` constructor, which also requires any
+  `PromptProfile` object to carry every `CUSTOM_PROFILE_CONTRACT_LAYERS` layer
+  verbatim exactly once (whole-layer equality; same-named impostors and
+  duplicates are rejected, other layers are as unconstrained as the persona),
+  resolution is fail-closed (unknown
   preset / missing / empty file errors, never a silent react fallback), the
   selection is never persisted (resume follows current config), and
   planner/compact/explorer surfaces plus subagent runtimes are unaffected.
