@@ -1,3 +1,4 @@
+from austere.core.context.calibration import CalibrationAnchor, latest_calibration_anchor
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
@@ -19,6 +20,7 @@ from austere.core.context.window import ContextWindow, TruncationReport
 
 __all__ = [
     "COMPACTION_NOTICE",
+    "CalibrationAnchor",
     "ContextWindow",
     "HistoryItemKind",
     "HistoryItem",
@@ -35,6 +37,7 @@ __all__ = [
     "collect_runtime_reminders",
     "collect_tool_reminders",
     "defuse_reminder_tags",
+    "latest_calibration_anchor",
     "sanitize_reminder_value",
     "render_runtime_reminders",
     "runtime_reminder_message",

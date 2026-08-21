@@ -78,11 +78,14 @@ def _make_run() -> Run:
             llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "make report"}]],
             llm_tools=[LLMToolSchema(name="make_artifact", description="", input_schema={"type": "object"})],
             estimated_tokens=42,
+            estimator_version=1,
+            calibrated_tokens=63,
             truncation_report=TruncationReport(
                 original_tokens=42,
                 final_tokens=42,
                 overflow_tokens=0,
                 strategy="test",
+                calibration_ratio=1.5,
             ),
         ),
         output=StepOutput(

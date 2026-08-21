@@ -352,8 +352,11 @@ def _latest_context_tokens(steps: Sequence[Step]) -> int:
     # that is the slash-command view layer). gate/llm steps carry the
     # projected ContextWindow the model actually saw; a compact step's inputs
     # are the flat transcript and must never be read as a water level.
+    # 校准值(provider 口径)优先:compact_line 是真实口径,分子分母才同单位。
     for step in reversed(steps):
         if step.node_id in ("gate", "llm"):
+            if step.inputs.calibrated_tokens is not None:
+                return step.inputs.calibrated_tokens
             return step.inputs.estimated_tokens
     return 0
 

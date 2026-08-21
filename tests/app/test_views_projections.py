@@ -127,6 +127,7 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.steps == 1
     assert stats.total_tokens == 42
     assert stats.last_reported_prompt_tokens == 31
+    assert stats.last_prompt_estimated_tokens == 75
     assert stats.cache_hit_tokens == 20
     assert stats.cache_miss_tokens == 10
     assert stats.cache_write_tokens == 4
@@ -161,6 +162,35 @@ def test_context_status_view_agrees_with_stats_view(tmp_path):
     assert context.context_tokens == stats.context_tokens == 1234
     assert context.compact_at_tokens == stats.compact_at_tokens
     assert context.context_overflow_tokens == stats.context_overflow_tokens == 66
+
+
+def test_context_status_prefers_calibrated_tokens(tmp_path):
+    # usage 锚定后:展示口径取校准值(与 compact_at 同单位),overflow 同步
+    # 换算;本地原始值仍留在 step 上(下一轮 ratio 的分母)。
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step(
+            id="step_1",
+            node_id="gate",
+            inputs=ContextWindow(
+                estimated_tokens=100,
+                calibrated_tokens=170,
+                truncation_report=TruncationReport(
+                    original_tokens=100, final_tokens=100, overflow_tokens=10, calibration_ratio=1.7
+                ),
+            ),
+            output=StepOutput(text="ok"),
+            usage=None,
+        )
+    )
+
+    context = build_context_status_view(runtime)
+    stats = build_stats_view(runtime)
+
+    assert context.context_tokens == 170
+    assert context.context_overflow_tokens == 17
+    assert stats.context_tokens == 170
+    assert stats.calibration_ratio == 1.7
 
 
 def test_context_status_view_falls_back_when_no_gate_or_llm_step_exists(tmp_path):
@@ -372,3 +402,65 @@ def test_stats_last_reported_prompt_tokens_skips_unreported_usage(tmp_path):
     stats = build_stats_view(runtime)
 
     assert stats.last_reported_prompt_tokens == 31
+    # 配对的估算也来自同一个 step_0,不是最新 step 的 76。
+    assert stats.last_prompt_estimated_tokens == 75
+
+
+def test_stats_pairing_skips_compact_step_usage(tmp_path):
+    # compact/summarize step 的 usage 可能是纠正重试两次请求的合计,inputs 是
+    # flat transcript——配对与校准锚点同源,只认 llm step。
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step(
+            id="step_llm",
+            node_id="llm",
+            inputs=ContextWindow(estimated_tokens=75),
+            output=StepOutput(text="ok"),
+            usage=Usage(prompt_tokens=31, total_tokens=42),
+        )
+    )
+    runtime.run.state.steps.append(
+        Step(
+            id="step_compact",
+            node_id="compact",
+            inputs=ContextWindow(estimated_tokens=999),
+            output=StepOutput(text="<summary>s</summary>"),
+            usage=Usage(prompt_tokens=500, total_tokens=600),
+        )
+    )
+
+    stats = build_stats_view(runtime)
+
+    assert stats.last_reported_prompt_tokens == 31
+    assert stats.last_prompt_estimated_tokens == 75
+
+
+def test_stats_pairs_prompt_tokens_with_same_step_estimate(tmp_path):
+    # react 每轮最后都会过 gate:最新 context 估算(gate)与最近 usage(llm)
+    # 天然错开一个 step。context_tokens 仍取当前投影,但与 usage 并列的估算
+    # 必须取自同一个 llm step,否则两个数字没有可比性。
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step(
+            id="step_llm",
+            node_id="llm",
+            inputs=ContextWindow(estimated_tokens=75),
+            output=StepOutput(text="ok"),
+            usage=Usage(prompt_tokens=31, total_tokens=42),
+        )
+    )
+    runtime.run.state.steps.append(
+        Step(
+            id="step_gate",
+            node_id="gate",
+            inputs=ContextWindow(estimated_tokens=100),
+            output=StepOutput(text="ok"),
+            usage=None,
+        )
+    )
+
+    stats = build_stats_view(runtime)
+
+    assert stats.context_tokens == 100
+    assert stats.last_reported_prompt_tokens == 31
+    assert stats.last_prompt_estimated_tokens == 75

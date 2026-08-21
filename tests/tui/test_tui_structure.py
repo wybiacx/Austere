@@ -354,6 +354,7 @@ _ALLOWED_NON_MESSAGE_TEXT = {
     "latest={}  compact_at={}",
     "budget={}  threshold={}",
     "{}  hit={}  miss={}  write={}",
+    "{}  local_estimate={}",
     "{} include_body",
     # 外部脚本 / 协议载荷：AppleScript 片段、合成的 unified diff、结果解析键、
     # 正则。

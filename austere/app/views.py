@@ -269,6 +269,13 @@ class StatsView:
     context_overflow_tokens: int
     token_budget: int
     compact_threshold: float
+    # 与 last_reported_prompt_tokens 同一个 llm step 的本地 context-cost 估算。
+    # 配对只认 llm step(与校准锚点同源):summarize 纠正重试合计 usage 的
+    # compact step 进不了这一对。estimate 恒为本地原始值——校准 ratio 的分母,
+    # reported 即分子,留作诊断。
+    last_prompt_estimated_tokens: int | None = None
+    # 最新 context step 采用的校准系数;None = 无锚点(context_tokens 为本地值)。
+    calibration_ratio: float | None = None
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
     cache_write_tokens: int = 0
@@ -605,11 +612,23 @@ def build_context_status_view(runtime: AgentRuntimeV2) -> ContextStatusView:
     numbers for the same run.
     """
     context_step = _latest_context_step(runtime.run.state.steps)
-    report = context_step.inputs.truncation_report if context_step is not None else None
+    inputs = context_step.inputs if context_step is not None else None
+    report = inputs.truncation_report if inputs is not None else None
+    ratio = report.calibration_ratio if report is not None else None
+    overflow = report.overflow_tokens if report is not None else 0
+    if inputs is None:
+        context_tokens = 0
+    elif inputs.calibrated_tokens is not None:
+        # usage 锚定校准值(provider 口径)优先:与 compact_at_tokens 同口径,
+        # gauge 的 100% 才真正对应触发线。本地原始值仍在 step 上。
+        context_tokens = inputs.calibrated_tokens
+    else:
+        context_tokens = inputs.estimated_tokens
     return ContextStatusView(
-        context_tokens=context_step.inputs.estimated_tokens if context_step is not None else 0,
+        context_tokens=context_tokens,
         compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
-        context_overflow_tokens=report.overflow_tokens if report is not None else 0,
+        # overflow 是本地口径的量,换算后与上面两个数字同单位。
+        context_overflow_tokens=round(overflow * ratio) if ratio is not None else overflow,
     )
 
 
@@ -620,6 +639,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
     for step in steps:
         steps_by_node[step.node_id] = steps_by_node.get(step.node_id, 0) + 1
     context = build_context_status_view(runtime)
+    context_step = _latest_context_step(steps)
+    context_report = context_step.inputs.truncation_report if context_step is not None else None
+    usage_step = _latest_usage_step(steps)
     cache_hit_tokens = sum((step.usage.cache_hit_tokens if step.usage else 0) for step in steps)
     cache_miss_tokens = sum((step.usage.cache_miss_tokens if step.usage else 0) for step in steps)
     cache_measured_tokens = cache_hit_tokens + cache_miss_tokens
@@ -630,7 +652,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         artifacts=len(run.artifacts.list()),
         summaries=sum(1 for _ in runtime.history.items(kind=HistoryItemKind.SUMMARY)),
         total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
-        last_reported_prompt_tokens=_latest_reported_prompt_tokens(steps),
+        last_reported_prompt_tokens=usage_step.usage.prompt_tokens if usage_step is not None else None,
+        last_prompt_estimated_tokens=(usage_step.inputs.estimated_tokens or None) if usage_step is not None else None,
+        calibration_ratio=context_report.calibration_ratio if context_report is not None else None,
         cache_hit_tokens=cache_hit_tokens,
         cache_miss_tokens=cache_miss_tokens,
         cache_write_tokens=sum((step.usage.cache_write_tokens if step.usage else 0) for step in steps),
@@ -682,11 +706,16 @@ def _latest_context_step(steps) -> Any | None:
     return None
 
 
-def _latest_reported_prompt_tokens(steps) -> int | None:
+def _latest_usage_step(steps) -> Any | None:
+    # 只认 llm step:compact/summarize step 的 usage 可能是纠正重试两次请求的
+    # 合计、inputs 又是 flat transcript——与校准锚点同源过滤,否则 /stats 的
+    # reported/estimate 配对会在 compact 刚跑完的窗口里并列两个不可比的数。
     for step in reversed(steps):
+        if step.node_id != "llm":
+            continue
         usage = step.usage
         if usage and usage.prompt_tokens:
-            return usage.prompt_tokens
+            return step
     return None
 
 

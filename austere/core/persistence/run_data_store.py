@@ -1337,10 +1337,13 @@ def _sqlite_step_dict(step: dict[str, Any]) -> dict[str, Any]:
 
 def _sqlite_context_window_dict(inputs: Any) -> dict[str, Any]:
     data = inputs if isinstance(inputs, dict) else {}
+    calibrated = data.get("calibrated_tokens")
     return {
         "llm_messages": [],
         "llm_tools": None,
         "estimated_tokens": int(data.get("estimated_tokens") or 0),
+        "estimator_version": int(data.get("estimator_version") or 0),
+        "calibrated_tokens": int(calibrated) if calibrated is not None else None,
         "truncation_report": _encode_value(data.get("truncation_report"))
         if data.get("truncation_report") is not None
         else None,

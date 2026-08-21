@@ -6,6 +6,7 @@ from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
 from austere.core.context import COMPACTION_NOTICE, HistoryStore, TiktokenCounter, runtime_reminder_message
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
+from austere.core.context.calibration import CalibrationAnchor
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
@@ -207,6 +208,115 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 
     node_order = [step.node_id for step in run.state.steps]
     assert "compact" in node_order
+
+
+def _anchored_react_run(anchor: CalibrationAnchor):
+    # 本地约 120 tokens 的历史:低于名义线(500×0.3=150),但高于 2× 锚换算后
+    # 的本地口径线(75)。
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "word " * 120}))
+
+    class CompactAwareLLM:
+        async def generate_stream(self, messages, tools=None):
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+                yield StreamChunk(delta_type="text", text="<summary>short</summary>")
+            else:
+                yield StreamChunk(delta_type="text", text="final answer")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 10})
+
+    executor = ToolExecutor(LocalToolProvider())
+    counter = TiktokenCounter()
+    llm_builder = AdaptiveHistoryBuilder(
+        token_budget=500,
+        token_counter=counter,
+        compact_threshold=0.3,
+        tools=executor.llm_tools(),
+        anchor_provider=lambda: anchor,
+    )
+    compact_builder = AdaptiveHistoryBuilder(
+        token_budget=500,
+        token_counter=counter,
+        compact_threshold=0.3,
+        system_prompt=COMPACT_SYSTEM_PROMPT,
+        task_message=COMPACT_TASK_MESSAGE,
+    )
+    graph = build_react_graph(
+        SingleModelRouter(CompactAwareLLM()),
+        executor,
+        llm_context=llm_builder,
+        compact_context=compact_builder,
+    )
+    return graph, Run(id="run_anchored", history=history)
+
+
+@pytest.mark.asyncio
+async def test_react_graph_compacts_when_anchor_reports_double_cost():
+    # provider 实测 2× 本地估算(claude 类 tokenizer):本地未过名义线也应
+    # 提前 compact,否则真实 context 会先撞穿 provider 上限。
+    graph, run = _anchored_react_run(CalibrationAnchor(usage_tokens=200, local_tokens=100))
+
+    await GraphEngine(max_auto_steps=10).run(graph, run)
+
+    assert "compact" in [step.node_id for step in run.state.steps]
+
+
+@pytest.mark.asyncio
+async def test_react_graph_does_not_compact_when_anchor_matches_local():
+    graph, run = _anchored_react_run(CalibrationAnchor(usage_tokens=100, local_tokens=100))
+
+    await GraphEngine(max_auto_steps=10).run(graph, run)
+
+    assert "compact" not in [step.node_id for step in run.state.steps]
+
+
+@pytest.mark.asyncio
+async def test_react_graph_does_not_compact_over_reasoning_blobs():
+    # reasoning-heavy 历史的容量口径:加密 blob 不按文本计,不应假触发 compact。
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hi"}))
+    history.append_message(
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": "previous answer",
+                "reasoning_details": [
+                    {
+                        "type": "reasoning",
+                        "id": "rs_1",
+                        "encrypted_content": "x" * 50_000,
+                        "summary": [{"type": "summary_text", "text": "short summary"}],
+                    }
+                ],
+            }
+        )
+    )
+
+    class FinalAnswerLLM:
+        async def generate_stream(self, messages, tools=None):
+            yield StreamChunk(delta_type="text", text="final answer")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 10})
+
+    executor = ToolExecutor(LocalToolProvider())
+    run = Run(id="run_reasoning_no_compact", history=history)
+    llm_builder = AdaptiveHistoryBuilder(
+        token_budget=500,
+        token_counter=TiktokenCounter(),
+        compact_threshold=0.3,
+        tools=executor.llm_tools(),
+    )
+
+    await GraphEngine(max_auto_steps=10).run(
+        build_react_graph(
+            SingleModelRouter(FinalAnswerLLM()),
+            executor,
+            llm_context=llm_builder,
+        ),
+        run,
+    )
+
+    node_order = [step.node_id for step in run.state.steps]
+    assert "compact" not in node_order
+    assert is_awaiting_human(run.state) is True
 
 
 @pytest.mark.asyncio

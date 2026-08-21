@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 
 from austere.core.context.builders.base import ContextBuilder
+from austere.core.context.calibration import CalibrationAnchor
 from austere.core.context.eviction import (
     EVICTION_EXEMPT_TAIL_RATIO,
     EVICTION_WATERMARK_RATIO,
@@ -14,7 +16,7 @@ from austere.core.context.eviction import (
     stub_token_saving,
 )
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
-from austere.core.context.token_counter import TokenCounter
+from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION, TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import (
@@ -221,6 +223,10 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         # 未传入时保留 system_prompt/task_message 兼容路径。
         instruction_layers: tuple[PromptLayer, ...] = (),
         # 运行期解析出的 environment/project/user instruction layers。
+        anchor_provider: Callable[[], CalibrationAnchor | None] | None = None,
+        # usage 锚定校准的锚点来源,在 build() 时刻调用(与 PlanModeSwitchBuilder
+        # 的谓词同源:闭包持运行时、调用时取 run 执行态,resume/clear 换 run 后
+        # 语义不变)。None = 无校准,纯本地估算。
     ):
         self.token_budget = token_budget
         self.system_prompt = system_prompt
@@ -231,6 +237,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         self.compact_threshold = compact_threshold
         self.prompt_profile = prompt_profile
         self.instruction_layers = instruction_layers
+        self.anchor_provider = anchor_provider
 
     async def build(
         self,
@@ -261,18 +268,21 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             messages.extend(_project_items(items))
 
         tokens = self._count(messages, self.llm_tools)
+        ratio = self._calibration_ratio()
         truncated = 0
         suggestion: EvictionRecord | None = None
         final_tokens = tokens
         if self.token_budget > 0:
-            budget_at = int(self.token_budget * self.compact_threshold)
+            # 有锚点时把触发线换算到本地口径(≡ 用 calibrated 与
+            # budget×threshold 比较),淘汰试算与水位保持本地对本地。
+            budget_at = int(self.token_budget * self.compact_threshold / (ratio if ratio is not None else 1.0))
             if tokens > budget_at:
                 # 第一级:先试算工具结果淘汰(零 LLM 成本)。overflow 按试算
                 # 淘汰后的总数计——淘汰足够则 gate 直接放行给 llm,不够才落
                 # 到全量 LLM 压缩。flat transcript 模式(compact 节点)只
                 # 应用已有标记,不再试算。
                 if not self._uses_flat_transcript():
-                    suggestion = self._propose_eviction(items, tokens, budget_at)
+                    suggestion = self._propose_eviction(items, tokens, budget_at, ratio)
                 if suggestion is not None:
                     final_tokens = tokens - suggestion.tokens_saved
                 truncated = max(final_tokens - budget_at, 0)
@@ -280,22 +290,47 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         return ContextWindow(
             llm_messages=messages,
             llm_tools=self.llm_tools,
+            # estimated_tokens 恒为本地计数:它落到 step 后是下一次 ratio 的
+            # 分母,写校准值会自反馈复利。
             estimated_tokens=tokens,
+            estimator_version=getattr(self.token_counter, "estimator_version", 0),
+            calibrated_tokens=round(tokens * ratio) if ratio is not None else None,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
                 final_tokens=final_tokens,
                 overflow_tokens=truncated,
                 strategy="adaptive",
+                calibration_ratio=ratio,
                 eviction_suggestion=suggestion,
             ),
         )
 
-    def _propose_eviction(self, items: list[HistoryItem], tokens: int, budget_at: int) -> EvictionRecord | None:
+    def _calibration_ratio(self) -> float | None:
+        if self.anchor_provider is None:
+            return None
+        # 锚点分母经选步过滤为 TOKEN_ESTIMATOR_VERSION 口径;当前 counter 未声明
+        # 同一口径(自定义实现/None 按 0)时不套用校准比,避免跨口径乘比。
+        if getattr(self.token_counter, "estimator_version", 0) != TOKEN_ESTIMATOR_VERSION:
+            return None
+        anchor = self.anchor_provider()
+        if anchor is None:
+            return None
+        return anchor.ratio()
+
+    def _propose_eviction(
+        self,
+        items: list[HistoryItem],
+        tokens: int,
+        budget_at: int,
+        ratio: float | None = None,
+    ) -> EvictionRecord | None:
         if self.token_counter is None:
             return None
         # 淘汰到滞后水位而非 trigger 本身,避免"刚淘汰又撞线"的每 turn
         # 前缀突变;豁免投影尾部最近 EVICTION_EXEMPT_TAIL_RATIO × budget
         # token 的条目(模型正在依赖的近期工作集,不看 turn 边界)。
+        # budget_at 已按校准 ratio 换算到本地口径,水位随之自动缩放;豁免
+        # 窗的语义是"真实容量 25% 的近期工作集",同样换算。
         return propose_eviction(
             items,
             saving_for=self._eviction_saving,
@@ -304,7 +339,9 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             exempt_from_index=exempt_tail_boundary(
                 items,
                 size_for=self._item_projected_size,
-                exempt_budget=int(self.token_budget * EVICTION_EXEMPT_TAIL_RATIO),
+                exempt_budget=int(
+                    self.token_budget * EVICTION_EXEMPT_TAIL_RATIO / (ratio if ratio is not None else 1.0)
+                ),
             ),
             reason="auto",
         )

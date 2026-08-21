@@ -90,6 +90,20 @@ def test_context_watermark_fires_tier1_and_names_the_context():
     assert "compaction line" in reminders[0].content
 
 
+def test_context_watermark_reads_calibrated_tokens_when_present():
+    # usage 锚定后水位分子取校准值:compact line 是真实口径,本地 60,000 不到
+    # 80%,校准 76,000 过线。
+    runtime = _StubRuntime(token_budget=100_000, compact_threshold=0.9)
+    step = _context_step("gate", 60_000)
+    step.inputs.calibrated_tokens = 76_000
+    runtime.run.state.steps.append(step)
+    provider = _provider(runtime)
+
+    reminders = provider(_observation())
+
+    assert [reminder.name for reminder in reminders] == [_BUDGET_TIER1_NAME]
+
+
 def test_compact_step_window_is_not_read_as_a_water_level():
     runtime = _StubRuntime(token_budget=100_000, compact_threshold=0.9)
     runtime.run.state.steps.append(_context_step("llm", 1_000))

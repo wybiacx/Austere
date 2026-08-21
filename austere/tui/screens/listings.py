@@ -139,7 +139,7 @@ def print_stats(view: StatsView) -> None:
         (_field("usage_tokens"), f"{view.total_tokens:,}"),
         (
             _field("last_prompt_tokens"),
-            f"{view.last_reported_prompt_tokens:,}" if view.last_reported_prompt_tokens is not None else "-",
+            _format_last_prompt_tokens(view),
         ),
         (
             _field("cache_hit_rate"),
@@ -147,7 +147,7 @@ def print_stats(view: StatsView) -> None:
         ),
         (
             _field("context_estimate"),
-            f"latest={view.context_tokens:,}  compact_at={view.compact_at_tokens:,}",
+            _format_context_estimate(view),
         ),
         (
             _field("context"),
@@ -194,6 +194,27 @@ def _print_raw_tool_names_note(console) -> None:
 def _field(name: str) -> str:
     """key_value 列表的标签列。字段名与目录键同形，一个字段一条。"""
     return messages.text(f"screens.field.{name}")
+
+
+def _format_context_estimate(view: StatsView) -> str:
+    # latest= 是 usage 锚定校准后的口径(与 compact_at= 同单位);有锚时附
+    # calibration= 系数,读者可据此换回本地原始估算。字段名按 D10 留渲染层。
+    value = f"latest={view.context_tokens:,}  compact_at={view.compact_at_tokens:,}"
+    if view.calibration_ratio is not None:
+        value += f"  calibration={view.calibration_ratio:.2f}x"
+    return value
+
+
+def _format_last_prompt_tokens(view: StatsView) -> str:
+    # local_estimate= 是与 provider 数值同一 llm step 的本地原始估算——校准
+    # ratio 的分母,刻意不叫 context_estimate:下一行同名字段的 latest= 是校准
+    # 后的口径,二者有锚时必然不相等。按 D10 内联字段名留在渲染层。
+    if view.last_reported_prompt_tokens is None:
+        return "-"
+    reported = f"{view.last_reported_prompt_tokens:,}"
+    if view.last_prompt_estimated_tokens is None:
+        return reported
+    return f"{reported}  local_estimate={view.last_prompt_estimated_tokens:,}"
 
 
 def _format_cache_hit_rate(view: StatsView) -> str:

@@ -194,6 +194,71 @@ Growth is bounded on two independent axes:
 Oversized images are rejected at attachment ingestion or before provider
 materialization.
 
+### Reasoning token counting
+
+The context-cost estimate counts each piece of readable reasoning text as
+often as the adapters actually put it on the wire
+(`reasoning_countable_texts` in `core/llm/reasoning_details.py`): details win
+over `reasoning.text` when they carry text (the Anthropic and Responses
+serializers send one or the other, and counting both double-counted Anthropic
+thinking) — EXCEPT that the Chat Completions serializer ships
+`reasoning.text` alongside details that do not require structured replay, and
+the counter mirrors that double-send. Among OpenAI Responses details only raw
+`type=="reasoning"` items count, gated strictly on
+`wire_format == "openai_responses"` (streamed `*.done` fragments duplicate
+them and never ship); untagged reasoning cannot come from an adapter, so it
+falls to the generic path and mirrors the chat double-send instead.
+Protocol blobs — signatures, `encrypted_content`, `data`, raw item JSON — are
+never tokenized as text; providers do not bill the local JSON serialization,
+and doing so overestimated reasoning-heavy Responses runs ~1.6× and triggered
+compaction early (issue 018). Opaque-only items count 0, which biases the raw
+local estimate LOW on encrypted-only Responses runs: that bias — and every
+other local-tokenizer mismatch — is absorbed by the usage-anchored
+calibration below rather than per-item constants.
+
+### Usage-anchored context calibration
+
+The raw cl100k estimate diverges per provider tokenizer (a claude-opus run
+measured 0.565× of reported prompt tokens — auto-compact would never have
+fired before the provider context limit; issue 019). Every llm step already
+persists the pair (local `inputs.estimated_tokens`, provider
+`usage.prompt_tokens`), so `AdaptiveHistoryBuilder` learns a ratio from the
+latest qualifying llm step and multiplies: `calibrated = local × ratio`,
+which is algebraically identical to anchoring on the last real call
+(`usage_last + ratio × (local_now − local_last)`), so projection shrinkage
+from SUMMARY/EVICTION needs no special-casing and every call re-anchors.
+Mechanics (`core/context/calibration.py`):
+
+- Anchor selection: latest step with `node_id == "llm"`, non-zero
+  `usage.prompt_tokens`, non-zero `inputs.estimated_tokens`, and a matching
+  `inputs.estimator_version` (`TOKEN_ESTIMATOR_VERSION`; bump it whenever
+  `TiktokenCounter`'s counting semantics change — a resumed run recorded
+  under an older caliber must never supply the ratio's denominator, and old
+  snapshots decode to version 0 so they never anchor). Compact steps never
+  qualify — a summarize retry sums two requests' usage and its window is the
+  flat transcript. The ratio is clamped to [0.25, 4.0] against degenerate
+  anchors.
+- Injection is a constructor closure (`anchor_provider`, same pattern as the
+  plan-mode predicate) wired only in `build_context_builders`; the react and
+  plan builders share one anchor (historical steps carry no profile tag; the
+  prefix mismatch is a bounded few percent), the compact builder gets none,
+  and builder-direct tests/default graphs stay purely local.
+- Units: eviction savings/watermarks stay local-vs-local; only the compact
+  trigger is rescaled (`budget × threshold / ratio`), which is equivalent to
+  comparing the calibrated total against the real trigger. Display surfaces
+  (status row, /stats context estimate, subagent water level, manual /compact
+  tally) show the calibrated number; the /stats prompt-tokens pairing row
+  keeps the raw local value — it documents the ratio's denominator.
+- Feedback red line: `step.inputs.estimated_tokens` must remain the raw local
+  count (it is the next ratio's denominator; storing the calibrated value
+  would compound the ratio). The calibrated value rides the separate
+  `calibrated_tokens`/`calibration_ratio` fields, persisted alongside it.
+- Accepted bounds: the first call of a run (and the first call after resuming
+  a run recorded with a different model) runs uncalibrated or on the stale
+  ratio until one real call re-learns it; adapters owe `prompt_tokens`
+  normalized to the FULL input (anthropic: input + cache_read +
+  cache_creation) or the ratio under-reads.
+
 ## LLM Layer
 
 Nodes acquire their LLM through a `ModelRouter` rather than holding a direct

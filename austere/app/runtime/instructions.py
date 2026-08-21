@@ -12,7 +12,7 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from austere.core.context import TiktokenCounter
+from austere.core.context import CalibrationAnchor, TiktokenCounter, latest_calibration_anchor
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.builders.switch import PlanModeSwitchBuilder
@@ -338,6 +338,14 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
     # surface and its exit) but only the plan-mode surface may list them.
     react_tools = [tool for tool in rt.executor.llm_tools() if tool.name not in PLAN_MODE_ONLY_TOOLS]
     plan_tools = planner_llm_tools(rt.executor.provider)
+
+    # usage 锚定校准:闭包在 build() 时读当前 run 的 steps(resume/clear/
+    # rollback 整体换 run 后自动跟随)。plan/react 两面共享同一 ratio——历史
+    # step 无面标记,前缀差异有界且 provider tokenizer 偏差与面无关;compact
+    # builder 不锚定(flat transcript 口径不同,其估算也无路由消费者)。
+    def anchor_provider() -> CalibrationAnchor | None:
+        return latest_calibration_anchor(rt.run.state.steps)
+
     react_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,
         token_counter=counter,
@@ -348,6 +356,7 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
             *react_surface_instruction_layers(rt, {tool.name for tool in react_tools}),
         ),
         tools=react_tools,
+        anchor_provider=anchor_provider,
     )
     plan_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,
@@ -359,6 +368,7 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
             *plan_mode_instruction_layers(rt, {tool.name for tool in plan_tools}),
         ),
         tools=plan_tools,
+        anchor_provider=anchor_provider,
     )
     llm_context = PlanModeSwitchBuilder(
         lambda: is_plan_active(rt.run.state),

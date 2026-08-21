@@ -131,7 +131,12 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   chunk is a consumer contract — delta-accumulating nodes must drop their
   buffers on it. See `doc/agent_reference.md` § Stream Retry.
 - `AdaptiveHistoryBuilder` only projects context (summarization belongs in
-  `SummarizeNode`); `Graph` stays pure topology.
+  `SummarizeNode`); `Graph` stays pure topology. Its one execution-state input
+  is the injected calibration-anchor closure (usage-anchored estimate, read at
+  build() time): `estimated_tokens` stays the raw local count — it is the next
+  ratio's denominator, never store the calibrated value there — while the
+  calibrated estimate rides `calibrated_tokens`/`calibration_ratio`. See
+  `doc/agent_reference.md` § Usage-anchored context calibration.
 - `/rollback` only exactly reverts first-party filesystem `write_file` /
   `update_file` workspace mutations.
 

@@ -114,6 +114,8 @@ def _stats():
             summaries=1,
             total_tokens=123456,
             last_reported_prompt_tokens=45678,
+            last_prompt_estimated_tokens=51000,
+            calibration_ratio=1.1,
             context_tokens=52000,
             compact_at_tokens=96000,
             context_overflow_tokens=0,

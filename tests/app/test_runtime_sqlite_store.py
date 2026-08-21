@@ -69,11 +69,14 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
                         LLMToolSchema(name="large_tool", description=long_text, input_schema={"type": "object"})
                     ],
                     estimated_tokens=100 + index,
+                    estimator_version=1,
+                    calibrated_tokens=150 + index,
                     truncation_report=TruncationReport(
                         original_tokens=200 + index,
                         final_tokens=100 + index,
                         overflow_tokens=index,
                         strategy="adaptive",
+                        calibration_ratio=1.5,
                     ),
                 ),
                 output=StepOutput(text=f"ok {index}"),
@@ -88,8 +91,11 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
     assert loaded.state.steps[-1].inputs.llm_messages == []
     assert loaded.state.steps[-1].inputs.llm_tools is None
     assert loaded.state.steps[-1].inputs.estimated_tokens == 102
+    assert loaded.state.steps[-1].inputs.calibrated_tokens == 152
+    assert loaded.state.steps[-1].inputs.estimator_version == 1
     assert loaded.state.steps[-1].inputs.truncation_report is not None
     assert loaded.state.steps[-1].inputs.truncation_report.original_tokens == 202
+    assert loaded.state.steps[-1].inputs.truncation_report.calibration_ratio == 1.5
     with sqlite3.connect(store.run_db_path(runtime.run.id)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM run_checkpoints").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM checkpoint_step_refs").fetchone()[0] == 0

@@ -149,6 +149,8 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
             summaries=0,
             total_tokens=12345,
             last_reported_prompt_tokens=8612,
+            last_prompt_estimated_tokens=8990,
+            calibration_ratio=1.1,
             context_tokens=8177,
             compact_at_tokens=800000,
             context_overflow_tokens=0,
@@ -166,6 +168,8 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
     assert "12,345" in output
     assert "last reported prompt tokens" in output
     assert "8,612" in output
+    assert "local_estimate=8,990" in output
+    assert "calibration=1.10x" in output
     assert "cache hit rate" in output
     assert "80.0%" in output
     assert "hit=80" in output

@@ -278,6 +278,46 @@ def test_runtime_exposes_skill_roots_as_readonly(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_context_builder_calibrates_against_recorded_llm_usage():
+    from austere.core.context import ContextWindow
+    from austere.core.runtime.step import Step, StepOutput, Usage
+
+    runtime = _make_runtime()
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    builder = runtime.build_context_builders()[0]
+    baseline = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+
+    # 无 llm step → 无锚,纯本地。
+    assert baseline.calibrated_tokens is None
+
+    runtime.run.state.steps.append(
+        Step(
+            id="s1",
+            node_id="llm",
+            inputs=ContextWindow(
+                estimated_tokens=baseline.estimated_tokens,
+                estimator_version=baseline.estimator_version,
+            ),
+            output=StepOutput(text="ok"),
+            usage=Usage(prompt_tokens=baseline.estimated_tokens * 2, total_tokens=baseline.estimated_tokens * 2),
+        )
+    )
+    window = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+
+    assert window.truncation_report.calibration_ratio == 2.0
+    assert window.calibrated_tokens == window.estimated_tokens * 2
+    # 反馈环红线:有锚时本地估算不受影响。
+    assert window.estimated_tokens == baseline.estimated_tokens
+
+    # /clear 整体换 run 后,同一 builder 的闭包锚点自动跟随新 run(无 steps → 无锚)。
+    runtime.clear_history()
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    fresh = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+
+    assert fresh.calibrated_tokens is None
+
+
+@pytest.mark.asyncio
 async def test_context_builder_replays_historical_image_attachments(tmp_path):
     # Historical images stay in the projection: rewriting a past user message
     # would mutate the prompt prefix and break provider prompt caching.

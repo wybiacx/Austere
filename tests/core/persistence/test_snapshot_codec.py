@@ -205,6 +205,9 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     assert artifact is not None
     assert artifact.content == b"report bytes"
     assert restored.state.steps[0].inputs.truncation_report.strategy == "test"
+    assert restored.state.steps[0].inputs.calibrated_tokens == 63
+    assert restored.state.steps[0].inputs.estimator_version == 1
+    assert restored.state.steps[0].inputs.truncation_report.calibration_ratio == 1.5
     assert restored.state.steps[0].events[0].kind == EventKind.TOOL_CALL_COMPLETED
     assert restored.events[0].payload["arguments"] == {"format": "txt"}
 

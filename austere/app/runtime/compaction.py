@@ -105,7 +105,10 @@ async def manual_compact_first_tier(rt: AgentRuntimeV2) -> ManualCompactTier | N
     window = await llm_context.build(rt.run.history, node_id="gate", run_id=rt.run.id)
     report = window.truncation_report
     overflow = report.overflow_tokens if report else 0
-    return ManualCompactTier(record=record, skip_llm=overflow <= 0, context_tokens=window.estimated_tokens)
+    # 用户看到的 "context is now ~N tokens" 取校准口径(有锚时);skip 判据
+    # 只看 overflow 符号,单位无关。
+    context_tokens = window.calibrated_tokens if window.calibrated_tokens is not None else window.estimated_tokens
+    return ManualCompactTier(record=record, skip_llm=overflow <= 0, context_tokens=context_tokens)
 
 
 def _apply_manual_eviction(rt: AgentRuntimeV2) -> EvictionRecord | None:

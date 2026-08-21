@@ -454,6 +454,8 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
             "llm_messages": [],
             "llm_tools": None,
             "estimated_tokens": window.estimated_tokens,
+            "estimator_version": window.estimator_version,
+            "calibrated_tokens": window.calibrated_tokens,
             "truncation_report": (
                 _encode_truncation_report(window.truncation_report) if window.truncation_report else None
             ),
@@ -464,6 +466,8 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
             [_encode_llm_tool_schema(tool) for tool in window.llm_tools] if window.llm_tools is not None else None
         ),
         "estimated_tokens": window.estimated_tokens,
+        "estimator_version": window.estimator_version,
+        "calibrated_tokens": window.calibrated_tokens,
         "truncation_report": (
             _encode_truncation_report(window.truncation_report) if window.truncation_report else None
         ),
@@ -476,6 +480,7 @@ def _decode_context_window(data: dict[str, Any]) -> ContextWindow:
     if data.get("messages") or data.get("tools") or "llm_messages" not in data:
         raise SnapshotVersionError("unsupported context window schema: expected llm_messages/llm_tools")
     report_data = data.get("truncation_report")
+    calibrated = data.get("calibrated_tokens")
     return ContextWindow(
         llm_messages=[_decode_llm_message(message_data) for message_data in data.get("llm_messages", [])],
         llm_tools=(
@@ -484,6 +489,9 @@ def _decode_context_window(data: dict[str, Any]) -> ContextWindow:
             else None
         ),
         estimated_tokens=int(data.get("estimated_tokens", 0)),
+        # 旧快照没有这两个键 → 0 / None:旧口径估算永不成锚。
+        estimator_version=int(data.get("estimator_version", 0)),
+        calibrated_tokens=int(calibrated) if calibrated is not None else None,
         truncation_report=(_decode_truncation_report(report_data) if report_data is not None else None),
     )
 
@@ -494,15 +502,18 @@ def _encode_truncation_report(report: TruncationReport) -> dict[str, Any]:
         "final_tokens": report.final_tokens,
         "overflow_tokens": report.overflow_tokens,
         "strategy": report.strategy,
+        "calibration_ratio": report.calibration_ratio,
     }
 
 
 def _decode_truncation_report(data: dict[str, Any]) -> TruncationReport:
+    ratio = data.get("calibration_ratio")
     return TruncationReport(
         original_tokens=int(data.get("original_tokens", 0)),
         final_tokens=int(data.get("final_tokens", 0)),
         overflow_tokens=int(data.get("overflow_tokens", 0)),
         strategy=str(data.get("strategy", "")),
+        calibration_ratio=float(ratio) if ratio is not None else None,
     )
 
 

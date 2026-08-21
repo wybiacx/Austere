@@ -36,7 +36,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from austere.app.config import ROLE_PROMPT, SUPPORTED_PROVIDERS, resolve_config
 from austere.core.agents import build_react_graph
-from austere.core.context import TiktokenCounter
+from austere.core.context import TiktokenCounter, latest_calibration_anchor
 from austere.core.context.builders.adaptive import (
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
@@ -258,6 +258,12 @@ def _print_summary(history: HistoryStore) -> None:
     print()
 
 
+def _playground_anchor(state: PlaygroundState):
+    # playground 每 turn 新建 Run(共享 history),锚点跨 run 从全部 steps 里选,
+    # 与生产 gate 的校准判定保持同款,否则此处的路由预览会与 engine 分叉。
+    return latest_calibration_anchor([step for run in state.runs for step in run.state.steps])
+
+
 async def _print_context(history: HistoryStore, state: PlaygroundState, executor: ToolExecutor) -> None:
     """Print the context window that the ReAct gate would inspect."""
     builder = AdaptiveHistoryBuilder(
@@ -265,6 +271,7 @@ async def _print_context(history: HistoryStore, state: PlaygroundState, executor
         token_counter=TiktokenCounter(),
         compact_threshold=state.compact_threshold,
         tools=executor.llm_tools(),
+        anchor_provider=lambda: _playground_anchor(state),
     )
     window = await builder.build(history, node_id="gate", run_id=None)
     report = window.truncation_report
@@ -420,6 +427,7 @@ async def _run_turn(
         token_counter=counter,
         compact_threshold=state.compact_threshold,
         tools=executor.llm_tools(),
+        anchor_provider=lambda: _playground_anchor(state),
     )
     compact_context = AdaptiveHistoryBuilder(
         token_budget=state.token_budget,
