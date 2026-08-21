@@ -24,7 +24,6 @@ from austere.tui.controls.input_keys import build_input_key_bindings
 from austere.tui.controls.select import build_select_app
 from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.controls.wizard import (
-    answer_text,
     build_question_wizard_app,
     option_id,
     option_label,
@@ -38,7 +37,6 @@ __all__ = [
     "PanelNavState",
     "ReplInputController",
     "V2CommandCompleter",
-    "answer_text",
     "build_input_key_bindings",
     "build_question_wizard_app",
     "build_select_app",

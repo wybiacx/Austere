@@ -53,6 +53,7 @@ from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mod
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.core.tools.implementations.user_question import (
     AskUserQuestionResult,
+    build_question_answer,
     normalize_ask_user_question_arguments,
 )
 from austere.tui import messages
@@ -63,7 +64,6 @@ from austere.tui.controls import (
     PanelNavState,
     ReplInputController,
     V2CommandCompleter,
-    answer_text,
     build_question_wizard_app,
     build_select_app,
     create_input_history,
@@ -397,14 +397,7 @@ class TerminalAdapter:
         answers: dict[str, dict[str, object]] = {}
         for index, (spec, (selected_ids, custom)) in enumerate(zip(specs, outcome, strict=True), start=1):
             question = spec["question"]
-            multiple = spec["multiple"]
-            ids = list(selected_ids) if multiple else list(selected_ids[:1])
-            answers[str(question.get("id") or f"q{index}")] = {
-                "mode": "multiple" if multiple else "single",
-                "selected": ids,
-                "custom": custom,
-                "text": answer_text(spec["options"], ids, custom),
-            }
+            answers[str(question.get("id") or f"q{index}")] = build_question_answer(question, selected_ids, custom)
         return AskUserQuestionResult(answered=True, answers=answers, continue_graph=True)
 
     async def _run_question_wizard(self, specs: list[dict[str, object]]) -> list[tuple[list[str], str]] | None:

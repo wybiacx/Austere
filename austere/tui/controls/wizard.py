@@ -29,13 +29,6 @@ from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
-#: 答案文本的**模型侧**写法（D24）。`answer_text` 拼出的串同时进工具结果喂给模型
-#: 并被持久化，翻译它会让工具结果与审计记录随 UI locale 变——判据同 D13 对工具
-#: 显示名的那条，也同渲染层既有的 `user question canceled`。所以这两个常量不进
-#: 目录，`zh-CN` 下工具结果里读到的仍然是 `custom: …` 与 `; `。
-_ANSWER_JOIN = "; "
-_CUSTOM_PREFIX = "custom: "
-
 #: 自定义答案行占住 mark 那一列的空位。它**不该**拿一个真 mark：`answered()` 与
 #: `collect()` 都把自定义文本与选项**并列**而非互斥，给它 `◉`/`☑` 会读成同一个
 #: 选项组的成员。但那一列得空出来，否则自定义行的文本比上面每个选项行左移一格。
@@ -61,12 +54,11 @@ def option_label(option: dict[str, object]) -> str:
     return label
 
 
-def answer_text(options: list[dict[str, object]], selected_ids: list[str], custom: str) -> str:
-    labels = {str(option.get("id") or "").strip(): str(option.get("label") or "").strip() for option in options}
-    parts = [labels.get(option_id, option_id) for option_id in selected_ids if option_id]
-    if custom:
-        parts.append(f"{_CUSTOM_PREFIX}{custom}")
-    return _ANSWER_JOIN.join(part for part in parts if part)
+#: 答案文本的**模型侧**写法（D24）不在这里，住 core 那一侧的
+#: `user_question/answers.py`（`build_question_answer` / `build_answer_text`）。
+#: 它拼出的串进工具结果喂模型并被持久化，翻译它会让工具结果与审计记录随 UI
+#: locale 变——判据同 D13 对工具显示名的那条。落在 core 而不是渲染层，是因为
+#: 终端之外的任何前端都要拼同一个形状，一份实现才谈得上「契约」。
 
 
 def question_wizard_view(specs: list[dict[str, object]]) -> list[dict]:
