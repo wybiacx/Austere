@@ -58,6 +58,36 @@ async def test_m3_adaptive_builder_marks_truncated_when_over_budget():
 
 
 @pytest.mark.asyncio
+async def test_adaptive_builder_reasoning_blobs_do_not_trigger_overflow():
+    # 协议 blob(encrypted_content 等)不按文本计:200k 字符的加密 reasoning
+    # 不应把远未满的 context 推过 compact 阈值。
+    counter = TiktokenCounter()
+    builder = AdaptiveHistoryBuilder(token_budget=2000, token_counter=counter)
+    store = HistoryStore()
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    store.append_message(
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": "done",
+                "reasoning_details": [
+                    {
+                        "type": "reasoning",
+                        "id": "rs_1",
+                        "encrypted_content": "x" * 200_000,
+                        "summary": [{"type": "summary_text", "text": "short summary"}],
+                    }
+                ],
+            }
+        )
+    )
+
+    window = await builder.build(store, node_id="test", run_id="r1")
+
+    assert window.truncation_report.overflow_tokens == 0
+
+
+@pytest.mark.asyncio
 async def test_m3_adaptive_builder_includes_tool_observations():
     counter = TiktokenCounter()
     builder = AdaptiveHistoryBuilder(token_budget=10000, token_counter=counter)

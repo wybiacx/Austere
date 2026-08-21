@@ -1,6 +1,71 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from austere.core.llm.messages import ReasoningContent
+
+
+def reasoning_countable_texts(reasoning: ReasoningContent) -> list[str]:
+    """提取 reasoning 中模型可见、实际会上 wire 的文本,供 token 估算按文本计数。
+
+    规则镜像各 adapter 序列化器实际发送的份数:
+
+    - wire_format 为 openai_responses 且 details 含 raw item
+      (``type == "reasoning"``)时只取这些 item 的嵌套 summary/content 文本——
+      流式 ``*.done`` 文本碎片与 raw item 重复且不上 wire,跳过。未标注
+      wire_format 的 reasoning 不走此分支:adapter 产出的消息必带标注且标注随
+      快照往返,未标注只可能来自非 adapter 构造;各序列化器都接受 None,按其中
+      会双发的 chat 口径保守计数(通用路径 + 双发镜像);
+    - 否则提取每个 detail 的可读文本字段(``thinking`` / ``text`` / str 型
+      ``summary``);
+    - chat_completions 序列化器对不要求结构化回放的 details 会把
+      ``reasoning.text`` 与 details **同时**上 wire(两份都计费),该情形两份
+      都计;其余 wire 上二者互斥,details 有文本则忽略 ``reasoning.text``;
+    - details 无可读文本时回退 ``reasoning.text``。
+
+    ``signature`` / ``encrypted_content`` / ``data`` 等协议 blob 永不按文本计:
+    provider 不会把这份本地 JSON 当普通文本 tokenize。opaque-only item 当前计
+    0——估算因此偏低,若要按 provider 回放计费补偿,应在此处按真实 run 标定
+    per-item 常数。
+    """
+    wire_format = reasoning.metadata.get("wire_format")
+    details = reasoning.details or []
+    dict_details = [detail for detail in details if isinstance(detail, dict)]
+    if wire_format == "openai_responses":
+        raw_response_items = [detail for detail in dict_details if detail.get("type") == "reasoning"]
+        if raw_response_items:
+            return [text for item in raw_response_items for text in _nested_reasoning_part_texts(item)]
+    texts: list[str] = []
+    for detail in dict_details:
+        for key in ("thinking", "text", "summary"):
+            value = detail.get(key)
+            if isinstance(value, str) and value:
+                texts.append(value)
+        texts.extend(_nested_reasoning_part_texts(detail))
+    if not texts:
+        return [reasoning.text] if reasoning.text else []
+    if (
+        reasoning.text
+        and wire_format in {None, "chat_completions"}
+        and not requires_structured_reasoning_replay(normalize_chat_reasoning_details(details))
+    ):
+        return [reasoning.text, *texts]
+    return texts
+
+
+def _nested_reasoning_part_texts(item: dict[str, Any]) -> list[str]:
+    texts: list[str] = []
+    for key in ("summary", "content"):
+        parts = item.get(key)
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if isinstance(part, dict):
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    texts.append(text)
+    return texts
 
 
 def normalize_chat_reasoning_details(details: list[Any] | None) -> list[Any]:

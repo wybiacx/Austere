@@ -7,6 +7,7 @@ from austere.core.llm.messages import (
     ImageBlock,
     LLMMessage,
     LLMToolResult,
+    ReasoningContent,
     TextBlock,
 )
 from tests.helpers.llm_messages import llm_assistant, llm_user
@@ -105,6 +106,116 @@ def test_m3_tiktoken_counter_does_not_inflate_small_image_context_cost():
     messages = [LLMMessage(role="user", content=[ImageBlock(source="base64", data="a" * 1024, mime_type="image/png")])]
 
     assert counter.count(messages, include_image_payload=False) < IMAGE_CONTEXT_TOKEN_CAP
+
+
+def _assistant_with_reasoning(reasoning: ReasoningContent) -> LLMMessage:
+    return LLMMessage(role="assistant", content=[TextBlock("final answer")], reasoning=reasoning)
+
+
+def test_reasoning_thinking_is_counted_once_not_twice():
+    counter = TiktokenCounter()
+    thinking = "step by step reasoning " * 50
+    duplicated = _assistant_with_reasoning(
+        ReasoningContent(
+            text=thinking,
+            details=[{"type": "thinking", "thinking": thinking, "signature": "sig" * 300}],
+        )
+    )
+    text_only = _assistant_with_reasoning(ReasoningContent(text=thinking))
+
+    assert counter.count([duplicated]) == counter.count([text_only])
+
+
+def test_reasoning_opaque_blobs_do_not_inflate_count():
+    counter = TiktokenCounter()
+
+    def message(blob_size: int) -> LLMMessage:
+        return _assistant_with_reasoning(
+            ReasoningContent(
+                details=[
+                    {
+                        "type": "reasoning",
+                        "id": "rs_1",
+                        "encrypted_content": "x" * blob_size,
+                        "summary": [{"type": "summary_text", "text": "short summary"}],
+                    }
+                ],
+            )
+        )
+
+    without_reasoning = LLMMessage(role="assistant", content=[TextBlock("final answer")])
+
+    assert counter.count([message(100)]) == counter.count([message(100_000)])
+    assert counter.count([message(100)]) > counter.count([without_reasoning])
+
+
+def test_responses_stream_details_do_not_double_count():
+    # responses 流式消息必带 wire_format 戳;`.done` 碎片与 raw item 并存时
+    # 只计 raw item 一份。
+    counter = TiktokenCounter()
+    metadata = {"wire_format": "openai_responses"}
+    raw_item = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "streamed summary " * 30}],
+    }
+    mixed = _assistant_with_reasoning(
+        ReasoningContent(
+            details=[{"type": "reasoning_summary_text.done", "text": "streamed summary " * 30}, raw_item],
+            metadata=dict(metadata),
+        )
+    )
+    raw_only = _assistant_with_reasoning(ReasoningContent(details=[raw_item], metadata=dict(metadata)))
+
+    assert counter.count([mixed]) == counter.count([raw_only])
+
+
+def test_signed_reasoning_details_replace_text():
+    # 带签名的 details 走结构化回放,wire 不再发 reasoning.text,只计 details 一份。
+    counter = TiktokenCounter()
+    with_stale_text = _assistant_with_reasoning(
+        ReasoningContent(
+            text="a very long duplicated reasoning transcript " * 40,
+            details=[{"type": "reasoning.text", "text": "tiny", "signature": "sig"}],
+        )
+    )
+    details_text_only = _assistant_with_reasoning(ReasoningContent(text="tiny"))
+
+    assert counter.count([with_stale_text]) == counter.count([details_text_only])
+
+
+def test_chat_unsigned_double_send_counts_text_and_details():
+    # chat 序列化器对非结构化回放 details 双发 reasoning.text + details,
+    # 计数应恰为两份之和(以不带 reasoning 的同内容消息为基线)。
+    counter = TiktokenCounter()
+    metadata = {"wire_format": "chat_completions"}
+    base = LLMMessage(role="assistant", content=[TextBlock("final answer")])
+    text_only = _assistant_with_reasoning(ReasoningContent(text="chat hidden", metadata=dict(metadata)))
+    details_only = _assistant_with_reasoning(
+        ReasoningContent(details=[{"type": "summary", "text": "chat detail"}], metadata=dict(metadata))
+    )
+    both = _assistant_with_reasoning(
+        ReasoningContent(
+            text="chat hidden",
+            details=[{"type": "summary", "text": "chat detail"}],
+            metadata=dict(metadata),
+        )
+    )
+
+    assert counter.count([both]) == counter.count([text_only]) + counter.count([details_only]) - counter.count([base])
+
+
+def test_reasoning_text_fallback_when_details_opaque_only():
+    counter = TiktokenCounter()
+    fallback = _assistant_with_reasoning(
+        ReasoningContent(
+            text="visible reasoning",
+            details=[{"type": "reasoning.encrypted", "data": "blob" * 500}],
+        )
+    )
+    text_only = _assistant_with_reasoning(ReasoningContent(text="visible reasoning"))
+
+    assert counter.count([fallback]) == counter.count([text_only])
 
 
 def test_m3_tiktoken_counter_accumulates_image_context_cost_per_image():

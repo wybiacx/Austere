@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema, TextBlock
+from austere.core.llm.reasoning_details import reasoning_countable_texts
 
 # Providers downscale oversized images before tokenizing, so one image costs at
 # most ~1.6k context tokens (Anthropic caps near 1600) regardless of file size.
@@ -13,8 +14,19 @@ from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema, Tex
 # uncapped payload estimate stays for media/wire-size concerns.
 IMAGE_CONTEXT_TOKEN_CAP = 1600
 
+# 估算口径版本:TiktokenCounter 的计数语义变化时必须递增。窗口带着它持久化,
+# usage 校准锚点只认同版本的 step——否则旧口径的 estimated_tokens 会作为分母
+# 污染 ratio(如 issue 018 前的 reasoning JSON 口径,分母虚高 →resume 后首调
+# 用 calibrated 大幅低估)。旧快照无此键,按 0 处理,永不成锚。
+TOKEN_ESTIMATOR_VERSION = 1
+
 
 class TokenCounter(Protocol):
+    # 实现声明自己的计数口径版本(TiktokenCounter 用 TOKEN_ESTIMATOR_VERSION,
+    # 语义变化时递增)。未声明按 0 处理:产出的估算不作校准锚点分母,builder
+    # 也不对其套用校准比——口径未知就不跨口径乘比。
+    estimator_version: int
+
     def count(
         self,
         messages: list[LLMMessage],
@@ -25,6 +37,8 @@ class TokenCounter(Protocol):
 
 
 class TiktokenCounter:
+    estimator_version = TOKEN_ESTIMATOR_VERSION
+
     def __init__(self, model: str = "cl100k_base"):
         import tiktoken
 
@@ -54,9 +68,10 @@ class TiktokenCounter:
         else:
             total = self._count_blocks(message.content, include_image_payload=include_image_payload)
         if message.reasoning is not None:
-            total += len(self._encoder.encode(message.reasoning.text))
-            if message.reasoning.details:
-                total += len(self._encoder.encode(json.dumps(message.reasoning.details, ensure_ascii=False)))
+            # 按 wire 语义每段可读 reasoning 文本恰计一次;协议 blob(签名/加密
+            # 内容/raw item JSON)不按文本计,否则会数倍高估 provider 实际输入。
+            for reasoning_text in reasoning_countable_texts(message.reasoning):
+                total += len(self._encoder.encode(reasoning_text))
         for call in message.tool_calls:
             total += len(self._encoder.encode(call.name))
             total += len(self._encoder.encode(json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)))
