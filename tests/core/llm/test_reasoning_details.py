@@ -164,6 +164,10 @@ def test_responses_stream_prefers_raw_item_over_done_fragments():
 
 
 def test_responses_stream_done_fragments_count_without_raw_item():
+    # 故意偏离「镜像 wire 份数」的一条:序列化器只发 type=="reasoning" 的 raw
+    # item,这个形态下 wire 上一份都没有,这里却计一份。不是漏改——模型确实
+    # 产出过这段推理,只是 provider 没回 output item(或流被打断),宁可保守
+    # 高估也不把它计成 0。别按总则「修」成 []。
     reasoning = ReasoningContent(
         details=[{"type": "reasoning_summary_text.done", "text": "summary one"}],
         metadata={"wire_format": "openai_responses"},

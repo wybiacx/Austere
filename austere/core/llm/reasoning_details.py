@@ -13,7 +13,10 @@ def reasoning_countable_texts(reasoning: ReasoningContent) -> list[str]:
 
     - wire_format 为 openai_responses 且 details 含 raw item
       (``type == "reasoning"``)时只取这些 item 的嵌套 summary/content 文本——
-      流式 ``*.done`` 文本碎片与 raw item 重复且不上 wire,跳过。未标注
+      流式 ``*.done`` 文本碎片与 raw item 重复且不上 wire,跳过。一个 raw item
+      都没有(provider 未回 reasoning output item)时是本函数唯一**故意**偏离
+      「镜像 wire 份数」的地方:碎片同样不上 wire,却仍按文本计——模型确实产出
+      过这段推理,宁可保守高估也不计 0。未标注
       wire_format 的 reasoning 不走此分支:adapter 产出的消息必带标注且标注随
       快照往返,未标注只可能来自非 adapter 构造;各序列化器都接受 None,按其中
       会双发的 chat 口径保守计数(通用路径 + 双发镜像);
