@@ -291,6 +291,8 @@ MESSAGES: dict[str, str] = {
     "tools.execution.out_of_sandbox": "out of sandbox",
     # ── tools / filesystem ─────────────────────────────────────────────
     "tools.filesystem.list.depth": "{path} (depth {depth})",
+    "tools.filesystem.read.image": "{path} ({mime} {width}x{height}, {size})",
+    "tools.filesystem.read.image_no_dims": "{path} ({mime}, {size})",
     "tools.filesystem.update.diff_no_context": "diff (no file context)",
     "tools.filesystem.update.missing_old_string": "missing argument: old_string",
     "tools.filesystem.update.will_not_apply": "will not apply: {error}",

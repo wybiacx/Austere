@@ -107,3 +107,21 @@ def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path
         description = definitions[tool_name].schema["properties"][property_name]["description"]
         assert supported_path_forms in description
         assert target_term in description
+
+
+@pytest.mark.asyncio
+async def test_filesystem_provider_threads_vision_capability_to_read_file(tmp_path):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0d" + b"IHDR" + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
+    (tmp_path / "shot.png").write_bytes(png)
+
+    gated = build_filesystem_provider(mode="host", workspace=[str(tmp_path)], vision_capability=lambda: True)
+    result = await gated.invoke("read_file", {"file_path": "shot.png"})
+    assert result.status == "ok"
+    assert result.artifacts and result.artifacts[0].mime_type == "image/png"
+
+    # Default None = fail-closed: no injected gate, no image content, and no
+    # setting.json advice (nothing in configuration can wire the gate here).
+    ungated = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
+    fallback = await ungated.invoke("read_file", {"file_path": "shot.png"})
+    assert not fallback.artifacts
+    assert "not available in this runtime" in fallback.text

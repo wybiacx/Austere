@@ -1,43 +1,139 @@
 from __future__ import annotations
 
 import base64
+import logging
 from dataclasses import replace
 from pathlib import Path
 
 from austere.core.artifacts import ArtifactStore
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
-from austere.core.llm.messages import ContentBlock, ImageBlock, LLMMessage
+from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.messages import ContentBlock, ImageBlock, LLMMessage, TextBlock
+
+_LOG = logging.getLogger(__name__)
 
 
-def resolve_artifact_images_for_llm(messages: list[LLMMessage], artifacts: ArtifactStore) -> list[LLMMessage]:
-    return [_resolve_message(message, artifacts) for message in messages]
+def resolve_artifact_images_for_llm(
+    messages: list[LLMMessage],
+    artifacts: ArtifactStore,
+    *,
+    capabilities: ModelCapabilities | None = None,
+) -> list[LLMMessage]:
+    """Materialize artifact-backed image blocks to base64 for the wire.
+
+    A request never dies over a historical image: any materialization failure
+    (missing artifact, unreadable local_path fallback, oversized payload,
+    missing MIME) drops that block and surfaces an
+    `[image unavailable: <refs>]` marker instead of raising — a raise here
+    would re-fire on every context rebuild with no self-heal path. The marker
+    follows the byte-budget strip's merge discipline (_strip_image_blocks):
+    merged into the message's last text block so single-block wire shapes
+    survive (strict chat-completions gateways may only accept string content
+    for tool messages), standalone only when no text block remains.
+
+    Capability degrade covers exactly the tool-image surface: tool-result
+    images were minted under an explicit vision=True gate, so when
+    `capabilities` says the CURRENT model is not explicitly vision=True (a
+    cross-config resume onto a non-vision model — False would fail the
+    pre-flight check on every request, None would ship and be rejected by the
+    provider), tool-message images degrade to an `[image omitted ...]` marker
+    and the run continues. User-message images (attachments) keep their
+    pre-existing semantics untouched: explicit vision=False still fails the
+    capability pre-flight loudly — better feedback for a current-turn paste —
+    and None still ships optimistically.
+    """
+    degrade_tool_images = capabilities is not None and capabilities.vision is not True
+    return [_resolve_message(message, artifacts, degrade_tool_images=degrade_tool_images) for message in messages]
 
 
-def _resolve_message(message: LLMMessage, artifacts: ArtifactStore) -> LLMMessage:
-    content = _resolve_blocks(message.content, artifacts)
+def _resolve_message(
+    message: LLMMessage,
+    artifacts: ArtifactStore,
+    *,
+    degrade_tool_images: bool = False,
+) -> LLMMessage:
     tool_result = message.tool_result
     if tool_result is not None:
-        tool_result = replace(tool_result, content=_resolve_blocks(tool_result.content, artifacts))
-    if content is message.content and tool_result is message.tool_result:
+        # Tool messages: resolve the payload list once and mirror it onto the
+        # message body. Every wire serializer reads tool_result.content for
+        # role="tool"; resolving both lists independently would base64-encode
+        # each image twice, and after byte-budget stripping the two lists can
+        # diverge — tool_result.content is the authoritative one.
+        if degrade_tool_images:
+            resolved = _degrade_image_blocks(tool_result.content)
+        else:
+            resolved = _resolve_blocks(tool_result.content, artifacts)
+        if resolved is tool_result.content and message.content is tool_result.content:
+            return message
+        return replace(message, content=resolved, tool_result=replace(tool_result, content=resolved))
+    content = _resolve_blocks(message.content, artifacts)
+    if content is message.content:
         return message
-    return replace(message, content=content, tool_result=tool_result)
+    return replace(message, content=content)
+
+
+def _degrade_image_blocks(blocks: list[ContentBlock]) -> list[ContentBlock]:
+    refs = [block.artifact_id or block.uri or "unknown" for block in blocks if isinstance(block, ImageBlock)]
+    if not refs:
+        return blocks
+    kept: list[ContentBlock] = [block for block in blocks if not isinstance(block, ImageBlock)]
+    marker = f"[image omitted (the active model has no vision capability): {', '.join(refs)}]"
+    return _merge_marker(kept, marker)
 
 
 def _resolve_blocks(blocks: list[ContentBlock], artifacts: ArtifactStore) -> list[ContentBlock]:
-    resolved: list[ContentBlock] | None = None
-    for index, block in enumerate(blocks):
-        replacement = _resolve_block(block, artifacts)
-        if replacement is block:
+    kept: list[ContentBlock] = []
+    failed_refs: list[str] = []
+    changed = False
+    for block in blocks:
+        if not isinstance(block, ImageBlock) or block.source != "artifact":
+            kept.append(block)
             continue
-        if resolved is None:
-            resolved = list(blocks)
-        resolved[index] = replacement
-    return blocks if resolved is None else resolved
+        changed = True
+        try:
+            kept.append(_materialize_artifact_block(block, artifacts))
+        except Exception as error:
+            ref = block.artifact_id or block.uri or "unknown"
+            _log_materialization_failure(ref, error)
+            failed_refs.append(ref)
+    if not changed:
+        return blocks
+    if failed_refs:
+        kept = _merge_marker(kept, f"[image unavailable: {', '.join(failed_refs)}]")
+    return kept
 
 
-def _resolve_block(block: ContentBlock, artifacts: ArtifactStore) -> ContentBlock:
-    if not isinstance(block, ImageBlock) or block.source != "artifact":
-        return block
+def _merge_marker(blocks: list[ContentBlock], marker: str) -> list[ContentBlock]:
+    merged = list(blocks)
+    last_text = next(
+        (index for index in range(len(merged) - 1, -1, -1) if isinstance(merged[index], TextBlock)),
+        None,
+    )
+    if last_text is None:
+        merged.append(TextBlock(marker))
+    else:
+        last_block = merged[last_text]
+        assert isinstance(last_block, TextBlock)
+        merged[last_text] = TextBlock(f"{last_block.text}\n{marker}")
+    return merged
+
+
+# Refs that already logged a materialization warning in this process: a
+# permanently broken historical image re-degrades on every context rebuild,
+# so without dedup one bad artifact would log one warning per LLM request
+# until compaction carries it out of the projection. First failure warns,
+# repeats drop to debug. Refs are artifact UUIDs, so the set stays bounded
+# by the number of distinct broken artifacts.
+_WARNED_REFS: set[str] = set()
+
+
+def _log_materialization_failure(ref: str, error: Exception) -> None:
+    level = logging.DEBUG if ref in _WARNED_REFS else logging.WARNING
+    _WARNED_REFS.add(ref)
+    _LOG.log(level, "image artifact %s could not be materialized for the LLM request: %s", ref, error)
+
+
+def _materialize_artifact_block(block: ImageBlock, artifacts: ArtifactStore) -> ImageBlock:
     artifact_id = block.artifact_id
     artifact = artifacts.get(artifact_id)
     if artifact is None:

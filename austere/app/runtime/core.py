@@ -222,6 +222,13 @@ class AgentRuntimeV2:
     # Strict git scope for unattended runtimes: escalate when the discovered
     # repository root lies outside the workspace (see GitToolset).
     git_confine_to_workspace: bool = False
+    # Whether read_file may deliver image files as vision input. Gated twice:
+    # this flag wires the capability closure at assembly time, and the closure
+    # itself reports the resolved model capability vision=True at call time —
+    # so the gate follows the live LLM instance, not a captured snapshot.
+    # Subagent runtimes set False: their image artifacts could never reach the
+    # parent's context, and the explorer model has no declared vision.
+    tool_vision: bool = True
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
@@ -891,10 +898,19 @@ class AgentRuntimeV2:
             problems.append("skills_enabled=False")
         if self.subagent_executor is not None:
             problems.append("no subagent_executor (nesting stays structurally capped)")
+        if self.tool_vision:
+            problems.append("tool_vision=False (image artifacts cannot reach the parent's context)")
         if problems:
             raise ValueError(
                 "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)
             )
+
+    def _model_vision_enabled(self) -> bool:
+        # read_file's vision gate: only an explicit resolved vision=True opens
+        # it. None (the chat-completions default, e.g. DeepSeek) stays closed —
+        # fail-closed beats a whole-request provider rejection after the model
+        # already spent a turn reading the image.
+        return getattr(getattr(self._llm, "capabilities", None), "vision", None) is True
 
     def _execution_tools_enabled(self) -> bool:
         # Predicted from the static selection (bash/shell register with

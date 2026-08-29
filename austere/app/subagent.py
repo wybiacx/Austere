@@ -184,6 +184,10 @@ def build_subagent_spawn_executor(
                 # repository lets default git calls walk up and expose
                 # sibling content the read-only boundary promises to exclude.
                 git_confine_to_workspace=True,
+                # No vision gate: sub-run image artifacts live in the sub-run's
+                # own memory store and could never reach the parent's context,
+                # so read_file degrades to image metadata text here.
+                tool_vision=False,
                 read_settings=read_settings,
                 settings_file=settings_file,
             )

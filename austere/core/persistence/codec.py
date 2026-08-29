@@ -98,9 +98,7 @@ def snapshot_run(
         updated_at=updated_at if updated_at is not None else now,
         state=_encode_run_state(run.state),
         history=[_encode_history_item(item) for item in run.history.items()],
-        artifacts=[
-            _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
-        ],
+        artifacts=[_encode_artifact(artifact, include_exempt_content=True) for artifact in run.artifacts.list()],
         steps=[_encode_step(step) for step in run.state.steps],
         events=[_encode_event(event) for event in graph_events],
         runtime_instructions=runtime_instructions,
@@ -855,14 +853,33 @@ def _decode_artifact_entry(data: dict[str, Any]) -> Artifact | ArtifactRef:
     return _decode_artifact_ref(data.get("value", {}))
 
 
+# Artifact sources whose byte content is guaranteed to live in run.artifacts
+# (run-level encodes keep it via include_exempt_content=True), so the
+# per-observation/journal copies would be pure storage amplification — each
+# image read would add a ~1.33x base64 copy outside the artifact entities'
+# sha256 dedup. A crash between journal-finish and the next checkpoint loses
+# only these bytes: journal recovery stores the content-less artifact into
+# run.artifacts (store_observation_artifacts), so send-time materialization
+# falls back to metadata["local_path"] — and an unreadable file degrades that
+# block to a text placeholder, never a raised request (see
+# resolve_artifact_images_for_llm). Deliberately a source whitelist, not a structural
+# image rule: a future bytes-bearing source without a local_path fallback must
+# opt in explicitly, not silently lose its crash-recovery payload.
+_CONTENT_EXEMPT_ARTIFACT_SOURCES = frozenset({"user_attachment", "read_file"})
+
+
+def _omit_artifact_content(artifact: Artifact) -> bool:
+    return artifact.metadata.get("source") in _CONTENT_EXEMPT_ARTIFACT_SOURCES
+
+
 def _encode_artifact(
     artifact: Artifact,
     *,
-    include_user_attachment_content: bool = False,
+    include_exempt_content: bool = False,
 ) -> dict[str, Any]:
     content = artifact.content
     metadata = dict(artifact.metadata)
-    if artifact.metadata.get("source") == "user_attachment" and not include_user_attachment_content:
+    if not include_exempt_content and _omit_artifact_content(artifact):
         content = None
     return {
         "id": artifact.id,

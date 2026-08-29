@@ -106,7 +106,14 @@ def normalize_tool_schema(tool: dict[str, Any]) -> LLMToolSchema:
 
 def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
     content_text = tool_observation_content(observation)
-    content = [TextBlock(content_text)] if content_text else []
+    content: list[ContentBlock] = [TextBlock(content_text)] if content_text else []
+    # Image-mime artifacts additionally project as ImageBlocks so the model can
+    # see them. Capability gating lives at the tool layer (read_file only mints
+    # image artifacts when the runtime's vision gate is open); the projection
+    # is capability-blind and derives blocks fresh from the persisted artifacts
+    # on every build. The "Artifacts:" summary line stays in the text above —
+    # it is the model-visible remnant when the byte budget strips the image.
+    content.extend(_tool_result_image_blocks(observation))
     metadata = {
         "tool_name": observation.tool_name,
         "arguments": observation.arguments,
@@ -172,6 +179,30 @@ def _tool_result_output_metadata(output) -> dict:
     return {key: value for key, value in data.items() if value is not None and value != ""}
 
 
+def _tool_result_image_blocks(observation: ToolObservation) -> list[ImageBlock]:
+    blocks: list[ImageBlock] = []
+    for artifact in observation.result.artifacts:
+        mime_type = artifact.mime_type or ""
+        if not mime_type.startswith("image/"):
+            continue
+        # Only metadata["size_bytes"] feeds the block metadata: Artifact and
+        # its post-engine ArtifactRef swap share metadata, so the projection
+        # stays byte-identical across the swap (prompt-prefix stability).
+        metadata: dict[str, Any] = {}
+        size_bytes = artifact.metadata.get("size_bytes")
+        if size_bytes is not None:
+            metadata["size_bytes"] = size_bytes
+        blocks.append(
+            ImageBlock(
+                source="artifact",
+                artifact_id=artifact.id,
+                mime_type=mime_type,
+                metadata=metadata,
+            )
+        )
+    return blocks
+
+
 def tool_observation_content(observation: ToolObservation) -> str:
     content = observation.result.text
     if observation.result.artifacts:
@@ -186,7 +217,32 @@ def serialize_llm_messages_to_openai_chat(
     *,
     include_reasoning: bool = True,
 ) -> list[dict[str, Any]]:
-    return [serialize_llm_message_to_openai_chat(message, include_reasoning=include_reasoning) for message in messages]
+    # The Chat Completions API only accepts images in user-role messages, so
+    # tool-result images ride a bridge: the tool message carries a text
+    # placeholder, and after each contiguous run of tool messages one user
+    # message is injected with the run's images (run order preserved).
+    # Injecting after the whole run keeps every tool message directly behind
+    # its assistant tool_calls message. Placeholders and labels derive only
+    # from tool_call_id/artifact_id/uri, so the injected prefix is stable
+    # across builds (prompt caching).
+    serialized: list[dict[str, Any]] = []
+    pending_bridge_parts: list[dict[str, Any]] = []
+
+    def flush_bridge() -> None:
+        if pending_bridge_parts:
+            serialized.append({"role": "user", "content": list(pending_bridge_parts)})
+            pending_bridge_parts.clear()
+
+    for message in messages:
+        if message.role == "tool":
+            assert message.tool_result is not None
+            serialized.append(serialize_llm_message_to_openai_chat(message, include_reasoning=include_reasoning))
+            pending_bridge_parts.extend(_tool_result_bridge_parts(message.tool_result))
+            continue
+        flush_bridge()
+        serialized.append(serialize_llm_message_to_openai_chat(message, include_reasoning=include_reasoning))
+    flush_bridge()
+    return serialized
 
 
 def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoning: bool = True) -> dict[str, Any]:
@@ -195,7 +251,7 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoni
         return {
             "role": "tool",
             "tool_call_id": message.tool_result.tool_call_id,
-            "content": _blocks_to_openai_content(message.tool_result.content),
+            "content": _tool_blocks_to_openai_content(message.tool_result.content),
         }
 
     serialized: dict[str, Any] = {
@@ -286,6 +342,50 @@ def tool_call_wire_arguments(call: LLMToolCall) -> str:
 def _looks_like_openai_tool_schema(raw: dict[str, Any]) -> bool:
     function = raw.get("function") if isinstance(raw, dict) else None
     return raw.get("type") == "function" and isinstance(function, dict) and "name" in function
+
+
+def _tool_blocks_to_openai_content(blocks: list[ContentBlock]) -> Any:
+    # Text-only tool results serialize byte-identically to the generic path;
+    # images become placeholders because the API rejects image parts in
+    # role="tool" — the actual image ships in the bridge user message.
+    if not any(isinstance(block, ImageBlock) for block in blocks):
+        return _blocks_to_openai_content(blocks)
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            if block.text:
+                parts.append(block.text)
+        else:
+            parts.append(f"[image {_image_block_ref(block)} attached in the following user message]")
+    return "\n".join(parts)
+
+
+def _tool_result_bridge_parts(tool_result: LLMToolResult) -> list[dict[str, Any]]:
+    image_parts: list[dict[str, Any]] = []
+    for block in tool_result.content:
+        if not isinstance(block, ImageBlock):
+            continue
+        if block.source == "url":
+            image_parts.append({"type": "image_url", "image_url": {"url": block.uri}})
+        elif block.source == "base64":
+            image_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{block.mime_type};base64,{block.data}"},
+                }
+            )
+        else:
+            # Unmaterialized artifact/file blocks never reach a healthy wire
+            # path; degrade to the same text ref the generic path emits.
+            image_parts.append({"type": "text", "text": _image_block_ref(block)})
+    if not image_parts:
+        return []
+    label = {"type": "text", "text": f"[image output of tool call {tool_result.tool_call_id}]"}
+    return [label, *image_parts]
+
+
+def _image_block_ref(block: ImageBlock) -> str:
+    return block.artifact_id or block.uri or block.mime_type or "image"
 
 
 def _blocks_to_openai_content(blocks: list[ContentBlock]) -> Any:

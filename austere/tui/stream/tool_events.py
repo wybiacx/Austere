@@ -128,6 +128,17 @@ def _on_tool_call_completed(event: Event) -> None:
         index = _find_read_only_batch_call(ctx)
         batch = get_event_stream_state().read_only_batch
         if ok:
+            if isinstance(ctx.display_metadata.get("image"), dict):
+                # An image read leaves the quiet batch: the aggregate
+                # "Read N files" line would hide that a multi-MB image just
+                # entered the context, and the renderer's info line (format,
+                # dimensions, size) is the live counterpart of what replay
+                # already shows.
+                if index is not None:
+                    batch.pop(index)
+                _flush_read_only_batch()
+                _print_tool_result(ctx)
+                return
             if index is not None:
                 batch[index].status = "ok"
             return

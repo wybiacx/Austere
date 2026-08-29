@@ -30,6 +30,45 @@ from austere.core.tools.contracts.observation import ToolObservation
 logger = logging.getLogger(__name__)
 
 
+def store_observation_artifacts(
+    observation: ToolObservation,
+    run: Run,
+    *,
+    node_id: str,
+    step_id: str,
+) -> ToolObservation:
+    """Store bytes-bearing artifacts into run.artifacts and swap ArtifactRefs
+    into the observation.
+
+    The single artifact-landing path: the engine calls it at the node boundary,
+    and journal crash recovery calls it before re-appending a recovered
+    observation — an artifact referenced from a history observation must always
+    be resolvable in run.artifacts, or send-time image materialization would
+    dangle on every following request.
+    """
+    if not observation.result.artifacts:
+        return observation
+    refs: list[ArtifactRef] = []
+    for artifact in observation.result.artifacts:
+        if isinstance(artifact, Artifact):
+            stored = run.artifacts.put(artifact)
+            ref = stored.to_ref()
+            run.history.append_artifact_ref(
+                ref,
+                metadata=HistoryMetadata(
+                    run_id=run.id,
+                    node_id=node_id,
+                    step_id=step_id,
+                    tool_call_id=observation.tool_call_id,
+                    tool_name=observation.tool_name,
+                ),
+            )
+        else:
+            ref = artifact
+        refs.append(ref)
+    return replace(observation, result=replace(observation.result, artifacts=refs))
+
+
 class GraphEngine:
     def __init__(
         self,
@@ -286,27 +325,7 @@ class GraphEngine:
         node_id: str,
         step_id: str,
     ) -> ToolObservation:
-        if not observation.result.artifacts:
-            return observation
-        refs: list[ArtifactRef] = []
-        for artifact in observation.result.artifacts:
-            if isinstance(artifact, Artifact):
-                stored = run.artifacts.put(artifact)
-                ref = stored.to_ref()
-                run.history.append_artifact_ref(
-                    ref,
-                    metadata=HistoryMetadata(
-                        run_id=run.id,
-                        node_id=node_id,
-                        step_id=step_id,
-                        tool_call_id=observation.tool_call_id,
-                        tool_name=observation.tool_name,
-                    ),
-                )
-            else:
-                ref = artifact
-            refs.append(ref)
-        return replace(observation, result=replace(observation.result, artifacts=refs))
+        return store_observation_artifacts(observation, run, node_id=node_id, step_id=step_id)
 
     def _update_pending_tools(self, result: NodeResult, state: RunState) -> None:
         if result.tool_calls:

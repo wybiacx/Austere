@@ -10,6 +10,7 @@
 from austere.tui.layout.counting import (
     READ_BATCH_RECENT_OPS,
     count_phrase,
+    format_byte_size,
     format_duration,
     format_turn_duration,
     omitted_earlier_note,
@@ -47,6 +48,7 @@ __all__ = [
     "compact",
     "count_phrase",
     "display_tool_name",
+    "format_byte_size",
     "format_duration",
     "format_turn_duration",
     "info_line",

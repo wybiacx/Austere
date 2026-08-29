@@ -905,6 +905,7 @@ def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
         plan_mode_tool=False,
         memory_enabled=False,
         skills_enabled=False,
+        tool_vision=False,
     )
     assert direct.prompt_profile == "explorer"
 
@@ -918,6 +919,7 @@ def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
             subagent_tool=False,
             memory_enabled=False,
             skills_enabled=False,
+            tool_vision=False,
         )
     )
     assert runtime.prompt_profile == "explorer"
@@ -994,6 +996,7 @@ def test_explorer_runtime_is_immune_to_prompts_active(tmp_path):
             subagent_tool=False,
             memory_enabled=False,
             skills_enabled=False,
+            tool_vision=False,
             settings_file=settings_path,
         )
     )

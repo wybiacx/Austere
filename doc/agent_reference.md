@@ -156,6 +156,11 @@ record is a `HistoryItemKind.EVICTION` marker in history:
   that text while keeping artifact summary lines — so stubbed items always
   drop below the 2000-char eligibility line and flip-once is structural, not
   tokenizer-dependent.
+- Eviction deliberately does NOT reclaim images: an image-bearing tool result
+  carries a short text (never eligible), and even a stubbed observation keeps
+  its artifacts — which is exactly what the projection re-derives ImageBlocks
+  from. Image context pressure is released only by the historical-image byte
+  budget and by full compaction (which flattens images to artifact refs).
 - Markers are applied only by `AdaptiveHistoryBuilder` projections and are
   never themselves projected to the LLM. The llm projection and the compact
   flat transcript deliberately share the evicted view: evicted outputs are not
@@ -189,7 +194,21 @@ Growth is bounded on two independent axes:
   the next real user message (even text-only) does — so the current turn's
   images always reach the LLM, each image flips from kept to stripped at most
   once, and a run that hit a request-too-large error self-heals on the next
-  user turn.
+  user turn. Tool results can bear images too (`read_file`), so several
+  image-bearing messages may arrive within one turn: the exemption then
+  TRANSFERS to the newest one mid-turn, and an older same-turn image whose
+  newest-first cumulative load exceeds the budget is stripped — possibly
+  before the model ever saw it. Every strip appends an
+  `[image dropped from context: <refs>]` marker to the surviving text (both
+  user and tool messages): the remnant otherwise still claims an image was
+  delivered, and the model must never believe it saw pixels that were
+  stripped. That is accepted:
+  exempting the whole turn would let a loop of large reads pin the payload far
+  past provider caps with no self-heal until the next user turn. Flip-once
+  still holds — a message's load only grows as history appends and exemption
+  loss (a newer image message, or a real user message) is monotone — and the
+  worst-case retained payload stays budget + one exempt image, under the 32MB
+  cap.
 
 Oversized images are rejected at attachment ingestion or before provider
 materialization.
@@ -281,6 +300,11 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 `other`'s non-`None` fields override `self`, so a model's `capabilities` block in
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
+`vision` does double duty: besides the pre-flight image rejection when
+explicitly `false`, the resolved value gates `read_file`'s image branch —
+only an explicit `True` lets the tool attach image content (see the
+filesystem tools section), so chat-completions endpoints (default `None`)
+need `"capabilities": {"vision": true}` in setting.json to opt in.
 
 ### Stream Retry / Restart / Pause
 
@@ -1043,6 +1067,72 @@ exact string replacement. Multiple matches without `replace_all` are an error;
 preserving mode; the LLM-visible result is a diff-less summary and the unified
 diff travels on `ToolResult.display_diff` (out of the LLM projection, but
 persisted so live and resume/replay both render it).
+
+`read_file` reads images as well as text. A file whose leading bytes match a
+supported image magic (PNG/JPEG/GIF/WebP — content-authoritative, the
+extension is never consulted) takes the image branch instead of the UTF-8 text
+path. With the vision gate open the tool returns a short deterministic text
+line plus a bytes-bearing image artifact mirroring the user-attachment shape
+(`kind="image"`, `metadata` `source`/`size_bytes`/`local_path` and best-effort
+`width`/`height`); the engine stores it in `run.artifacts` and the projection
+(`tool_observation_to_llm_message`) re-derives an
+`ImageBlock(source="artifact")` from image-mime artifacts on every build, so
+send-time materialization, the historical-image byte budget, the capped
+per-image token estimate, and artifact persistence are all shared with user
+attachments — no new codec or persistence path. The gate is
+`FirstPartyToolConfig.vision_capability`, an app→core closure
+(`AgentRuntimeV2.tool_vision` wires `_model_vision_enabled`) that reports
+whether the RESOLVED model capability `vision` is exactly `True` at call time;
+subagent runtimes set `tool_vision=False` (enforced by the explorer surface
+validator — a sub-run's image artifacts could never reach the parent's
+context). No injected gate, a falsy report, and a raising probe all fail
+closed: the tool returns image metadata text (format, dimensions, byte size)
+and the run continues — deliberately, because a hard `LLMCapabilityError`
+after the model already spent a turn reading the image is the worst outcome.
+The two closed states carry different guidance: a wired gate reporting no
+vision adds the hint to set `"capabilities": {"vision": true}` on the model
+entry in setting.json, while an unwired gate (`vision_capability is None` —
+subagent runtimes, embedder opt-out) says image content is not available in
+this runtime, with no configuration hint, because none would help and an
+explorer would relay the false advice upward. Journal and per-observation
+encodes omit the artifact bytes via the codec content exemption (shared with
+user attachments — run-level snapshots keep them). Journal crash recovery
+lands recovered artifacts through the same path as the engine's node boundary
+(`store_observation_artifacts`: put into `run.artifacts` + ArtifactRef swap),
+so a crash-recovered observation re-materializes from `metadata["local_path"]`
+at send time; and image materialization never fails a request — any
+unmaterializable artifact block (missing artifact, unreadable file, oversized
+payload) is dropped and an `[image unavailable: <refs>]` marker is merged
+into the message's last text block (the byte-budget strip's merge discipline,
+so tool messages keep their single-block wire shape for strict
+chat-completions gateways; standalone only when no text block remains),
+because a raise there would re-fire on every context rebuild with no
+self-heal path. The failure logs one warning per artifact ref, then drops to
+debug — a permanently broken image would otherwise log every request.
+Cross-config resume onto a non-vision model is handled at the same layer:
+LLM nodes acquire the model first and pass its capabilities into resolution,
+and when the resolved `vision` is not explicitly `True`, tool-message images
+degrade to an `[image omitted (the active model has no vision capability):
+<refs>]` marker — a run that read images under a vision model keeps working
+after resuming on DeepSeek (`vision` unset, which would otherwise ship the
+image and be rejected by the provider) or on an explicit `vision: false`
+model (which would otherwise fail the pre-flight capability check on every
+request). User-attachment images keep their pre-existing semantics
+untouched: explicit `vision=False` still fails `require_vision_capability`
+loudly — better feedback for a current-turn paste — and unset still ships
+optimistically. Images over `MAX_IMAGE_ATTACHMENT_BYTES` (10MiB) are an
+error, `offset`/`limit` are ignored on the image branch with a note in the
+result text, and `austere://` resource URIs always stay on the text path
+(`ResourceCapability` has no binary read). On the wire, Anthropic serializes
+tool-result images as native `tool_result` image blocks; OpenAI Chat
+Completions rejects image parts in `role="tool"` messages, so the list
+serializer bridges them — deterministic text placeholders inside the tool
+message, plus one injected user message carrying the images after each
+contiguous run of tool messages (labels derive only from
+`tool_call_id`/`artifact_id`, so the injected prefix is stable for prompt
+caching); OpenAI Responses emits the `function_call_output` content-parts form
+(`input_text` + `input_image`) only when images are present, keeping text-only
+wire shapes byte-identical to before.
 
 The filesystem implementation is split into focused modules while
 `toolset.py` remains the public facade and per-provider state binder:

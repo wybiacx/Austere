@@ -229,13 +229,13 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 | `json_mode` | bool | 声明模型是否支持 JSON mode;当前主要作为能力元数据保留。 |
 | `structured_output` | bool | 声明模型是否支持 structured output;当前主要作为能力元数据保留。 |
 | `reasoning` | bool | `false` 时过滤 reasoning/thinking 请求参数,并不把历史 reasoning/thinking blocks 回传给模型。 |
-| `vision` | bool | `false` 时,如果消息里有图片输入,直接报错。 |
+| `vision` | bool | `false` 时,如果消息里有图片输入,直接报错。同时门控 `read_file` 的图片分支:只有解析后的 `vision` 为显式 `true` 时工具才会把图片作为 vision 输入返回,否则降级为图片元信息文本。 |
 | `stream_usage` | bool | 声明 streaming 是否能返回 usage;当前主要作为能力元数据保留。 |
 | `parallel_tool_calls` | bool | `false` 时过滤 `parallel_tool_calls` 请求参数。 |
 | `context_window` | int | runtime 启动后用 `min(token_budget, context_window)` 收窄上下文预算。 |
 | `max_output_tokens` | int | 请求构造时把 `max_tokens`/`max_output_tokens` cap 到该值。 |
 
-> 注意:`None`/未设置不是"关闭"。例如 `chat_completions` 默认没有显式设置 `vision`,但这只表示 Austere 不主动拒绝图片;真实端点是否支持图片仍由 provider/API 决定。
+> 注意:`None`/未设置不是"关闭"。例如 `chat_completions` 默认没有显式设置 `vision`,但这只表示 Austere 不主动拒绝图片;真实端点是否支持图片仍由 provider/API 决定。但 `read_file` 的图片分支是 fail-closed 的:`vision` 未显式为 `true`(含 `None`)时不产出图片——在 OpenAI 兼容端点上用 vision 模型读图,需要在该 model 的 `capabilities` 里显式声明 `"vision": true`。
 
 #### adapter 默认能力
 

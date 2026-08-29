@@ -51,10 +51,18 @@ class LLMStructNode:
         usage: dict[str, Any] | None = None
         final_message: LLMMessage | None = None
         tools = ctx.window.llm_tools
-        llm_messages = resolve_artifact_images_for_llm(ctx.window.llm_messages, ctx.artifacts)
 
         try:
+            # Acquire before resolution: materialization degrades tool images
+            # against the CURRENT model's capabilities; inside the try so a
+            # user stop during acquire rides the same cancel handling (see
+            # llm_node).
             llm = await self.model_router.acquire(self.id, self.purpose)
+            llm_messages = resolve_artifact_images_for_llm(
+                ctx.window.llm_messages,
+                ctx.artifacts,
+                capabilities=getattr(llm, "capabilities", None),
+            )
             async for chunk in generate_stream_with_retries(
                 lambda: llm.generate_stream(llm_messages, tools or None),
                 on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),

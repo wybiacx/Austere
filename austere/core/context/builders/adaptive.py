@@ -88,10 +88,19 @@ def _apply_image_byte_budget(messages: list[LLMMessage], real_user_flags: list[b
     # the exemption, so an over-budget image message cannot pin the payload
     # above provider request-body caps forever: a run that hit
     # request-too-large self-heals on the next user turn. Exempt bytes still
-    # count, so older images are evicted first to make room. Cumulative
-    # newest-first size only grows and the exemption ends at most once, so
-    # each image flips from kept to stripped at most once — the prefix
-    # mutation stays bounded.
+    # count, so older images are evicted first to make room. Tool results can
+    # also bear images, so several image messages may arrive within one turn:
+    # the exemption then TRANSFERS to the newest one mid-turn, and an older
+    # same-turn image whose newest-first cumulative load exceeds the budget is
+    # stripped — possibly before the model ever saw it (its text remnant
+    # survives). That is accepted: exempting the whole turn would let a loop
+    # of large reads pin the payload far past provider caps with no self-heal
+    # until the next user turn. Flip-once still holds — a message's load
+    # (its own image bytes plus all newer messages') only grows as history
+    # appends, and exemption loss (a newer image message, or a real user
+    # message) is monotone too, so kept→stripped happens at most once per
+    # message and the prefix mutation stays bounded. Worst-case retained
+    # payload is budget + one exempt image, under Anthropic's 32MB body cap.
     newest = image_indexes[-1]
     turn_in_flight = not any(real_user_flags[newest + 1 :])
     exempt_index = newest if turn_in_flight else None
@@ -133,12 +142,31 @@ def _image_block_raw_bytes(block: ImageBlock) -> int:
 def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     blocks = _message_blocks(message)
     kept: list[ContentBlock] = [block for block in blocks if not isinstance(block, ImageBlock)]
-    if not kept:
-        images = [block for block in blocks if isinstance(block, ImageBlock)]
-        refs = ", ".join(ref for ref in ((block.artifact_id or block.uri) for block in images) if ref)
-        kept = [TextBlock(f"[image dropped from context: {refs or 'unknown'}]")]
+    images = [block for block in blocks if isinstance(block, ImageBlock)]
+    refs = ", ".join(ref for ref in ((block.artifact_id or block.uri) for block in images) if ref)
+    marker = f"[image dropped from context: {refs or 'unknown'}]"
+    # The marker rides EVERY strip, not just image-only messages: the
+    # surviving text (a read_file result line, an Attachments summary) still
+    # claims an image was delivered, and without the correction the model
+    # would believe it saw pixels that were stripped — possibly before they
+    # ever reached it (mid-turn exemption transfer). Merged into the last
+    # text block so single-block wire shapes survive (strict chat-completions
+    # gateways may only accept string content for tool messages).
+    last_text = next(
+        (index for index in range(len(kept) - 1, -1, -1) if isinstance(kept[index], TextBlock)),
+        None,
+    )
+    if last_text is None:
+        kept.append(TextBlock(marker))
+    else:
+        last_block = kept[last_text]
+        assert isinstance(last_block, TextBlock)
+        kept[last_text] = TextBlock(f"{last_block.text}\n{marker}")
     if message.role == "tool" and message.tool_result is not None:
-        return replace(message, tool_result=replace(message.tool_result, content=kept))
+        # The projection mirrors tool_result.content onto message.content;
+        # strip both or the dropped image would still materialize (and count)
+        # through the mirror list.
+        return replace(message, content=kept, tool_result=replace(message.tool_result, content=kept))
     return replace(message, content=kept)
 
 

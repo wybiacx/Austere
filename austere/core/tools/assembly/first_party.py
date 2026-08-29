@@ -60,6 +60,10 @@ class FirstPartyToolConfig:
     # lies outside the workspace (subagent runtimes set this; interactive
     # runtimes keep the monorepo-subdirectory walk-up).
     git_confine_to_workspace: bool = False
+    # None = read_file never attaches image content (fail-closed). The app
+    # layer injects a closure reporting the resolved model capability
+    # vision=True at call time; subagent runtimes leave this unset.
+    vision_capability: Callable[[], bool] | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -71,6 +75,7 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             workspace=config.workspace,
             readonly_roots_provider=config.readonly_roots_provider,
             resource_resolver=config.resource_resolver,
+            vision_capability=config.vision_capability,
         ),
         build_execution_provider(
             mode=config.tool_mode,

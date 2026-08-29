@@ -193,3 +193,44 @@ def test_sqlite_compact_removes_objects_for_orphan_artifact_entities(tmp_path):
     assert remaining_hashes == {current_hash}
     assert not (tmp_path / "runs" / "runs" / run.id / "objects" / "sha256" / first_hash[:2] / first_hash).exists()
     assert (tmp_path / "runs" / "runs" / run.id / "objects" / "sha256" / current_hash[:2] / current_hash).exists()
+
+
+def test_sqlite_tool_image_artifact_round_trips_and_reprojects_image_block(tmp_path):
+    # read_file image path: the engine stores the bytes-bearing artifact in
+    # run.artifacts and the observation keeps an ArtifactRef; a restored run
+    # must re-project the ImageBlock and re-materialize the bytes even when
+    # the source file is gone.
+    from austere.core.llm.messages import tool_observation_to_llm_message
+    from austere.core.tools.contracts.observation import ToolObservation
+    from austere.core.tools.contracts.result import ToolResult
+
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="tool_image", history=HistoryStore())
+    artifact = run.artifacts.put(
+        Artifact(
+            name="shot.png",
+            kind="image",
+            mime_type="image/png",
+            content=b"png bytes",
+            metadata={"source": "read_file", "size_bytes": 9, "local_path": str(tmp_path / "gone.png")},
+        )
+    )
+    run.history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="read_file",
+            arguments={"file_path": "shot.png"},
+            result=ToolResult(status="ok", text="Read image file: shot.png", artifacts=[artifact.to_ref()]),
+        )
+    )
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
+
+    restored = restore_run(store.load(run.id))
+    observation = next(item.content for item in restored.history.items() if item.kind.value == "tool_result")
+    message = tool_observation_to_llm_message(observation)
+    assert any(isinstance(block, ImageBlock) for block in message.tool_result.content)
+
+    [resolved] = resolve_artifact_images_for_llm([message], restored.artifacts)
+    image_block = next(block for block in resolved.tool_result.content if isinstance(block, ImageBlock))
+    assert image_block.source == "base64"
+    assert restored.artifacts.get(image_block.artifact_id).content == b"png bytes"

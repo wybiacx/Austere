@@ -463,3 +463,42 @@ def test_subagent_action_with_unusable_arguments_falls_back_to_the_raw_line():
         '→ git_log({"max_count": ["nope"]})',
     ):
         assert format_subagent_action(line) == line
+
+
+def test_image_read_result_leaves_batch_and_prints_info_line(recording_console):
+    """图片读取不能被 "Read N files" 聚合吞掉:几 MB 的 wire 负载进上下文必须
+    在 live transcript 可见(渲染器 info 行是 replay 输出的 live 对应物)。"""
+    text_args = {"file_path": "/repo/a.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=text_args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments=text_args,
+            status="ok",
+            text="1\thello",
+        )
+    )
+    image_args = {"file_path": "/repo/shot.png"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=image_args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments=image_args,
+            status="ok",
+            text="Read image file: /repo/shot.png (image/png, 1024x768, 2097152 bytes)",
+            display_metadata={"image": {"mime_type": "image/png", "width": 1024, "height": 768, "size_bytes": 2097152}},
+        )
+    )
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+    out = recording_console.export_text()
+    # 前面的纯文本读仍聚合;图片读单独成行,带格式/尺寸/大小。
+    assert "Read 1 file" in out
+    assert "shot.png" in out
+    assert "image/png" in out
+    assert "1024x768" in out
+    assert "2.0 MB" in out

@@ -4,13 +4,31 @@ import datetime
 import os
 import stat as stat_module
 
+from austere.core.artifacts import Artifact
 from austere.core.resources import ResourceCapability
+from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.implementations.filesystem.common import _json_result
-from austere.core.tools.implementations.filesystem.paths import _display_path_for_resource, _resolve
+from austere.core.tools.implementations.filesystem.paths import (
+    _display_path_for_resource,
+    _is_resource_uri,
+    _resolve,
+)
+from austere.core.tools.implementations.filesystem.state import _state_var
+
+_IMAGE_SNIFF_BYTES = 32
+# Best-effort dimension parsing on the vision-disabled path reads only a
+# prefix; JPEG SOFn markers can sit behind large EXIF blocks, so give the
+# scan some room without pulling whole files into memory just for metadata.
+_IMAGE_DIMENSION_SCAN_BYTES = 256 * 1024
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
+def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str | ToolResult:
     """Read a text file with optional line-range pagination, returning cat -n style output.
+
+    Image files (PNG/JPEG/GIF/WebP, detected by magic bytes) return the image
+    itself when the runtime's vision gate is open, or a metadata description
+    when it is closed.
 
     Args:
         file_path: Absolute path, workspace-relative path, or supported austere:// resource URI.
@@ -29,6 +47,13 @@ def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
     except PermissionError as e:
         return f"Error: {e}"
     display_path = _display_path_for_resource(safe_path, file_path)
+
+    # Resource URIs stay on the text path: ResourceCapability has no binary
+    # read, so austere:// content is text by contract.
+    if not _is_resource_uri(file_path):
+        image_result = _maybe_read_image(safe_path, display_path, offset=offset, limit=limit)
+        if image_result is not None:
+            return image_result
 
     try:
         with open(safe_path, encoding="utf-8") as f:
@@ -55,6 +80,218 @@ def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
     for i, line in enumerate(selected, start=start + 1):
         formatted.append(f"{i:>{width}}\t{line}")
     return "\n".join(formatted)
+
+
+def _maybe_read_image(safe_path: str, display_path: str, *, offset: int, limit: int) -> str | ToolResult | None:
+    """Image branch of read_file. Returns None for non-image files (and any
+    sniff failure) so the caller falls through to the text path and its
+    established error messages."""
+    try:
+        with open(safe_path, "rb") as f:
+            header = f.read(_IMAGE_SNIFF_BYTES)
+    except OSError:
+        return None
+    mime_type = _sniff_image_mime(header)
+    if mime_type is None:
+        return None
+    # GIF ("GIF87a"/"GIF89a") and WebP ("RIFF....WEBP") magics are pure ASCII
+    # and can legitimately start a text document; PNG/JPEG magics cannot begin
+    # valid UTF-8. For the ASCII magics, require binary corroboration: if a
+    # generous prefix still decodes as clean UTF-8, treat the file as text —
+    # a real GIF/WebP payload fails that within its first compressed bytes.
+    if mime_type in ("image/gif", "image/webp") and _is_probably_text(
+        _read_prefix(safe_path, _IMAGE_DIMENSION_SCAN_BYTES)
+    ):
+        return None
+
+    gate = _state_var.get().vision_capability
+    if gate is None or not _gate_reports_open(gate):
+        try:
+            size_bytes = os.path.getsize(safe_path)
+        except OSError:
+            size_bytes = None
+        dimensions = _image_dimensions(mime_type, _read_prefix(safe_path, _IMAGE_DIMENSION_SCAN_BYTES))
+        details = _image_details(mime_type, dimensions, size_bytes)
+        if gate is None:
+            # Structurally unwired (subagent runtimes, embedder opt-out): no
+            # setting.json hint — no configuration can open this gate, and a
+            # subagent would relay the false advice to the parent and user.
+            hint = "Image content is not available in this runtime, so the image cannot be shown."
+        else:
+            hint = (
+                "This model runtime has vision disabled, so the image cannot be shown. "
+                "If the active model supports images, set "
+                '"capabilities": {"vision": true} on the model entry in setting.json.'
+            )
+        return f"Image file: {display_path} ({details}). {hint}"
+
+    # Import here, not at module level: core/tools reaches into core/llm only
+    # lazily (the executor and safety review do the same) to keep the packages
+    # import-order independent.
+    from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+
+    try:
+        with open(safe_path, "rb") as f:
+            data = f.read(MAX_IMAGE_ATTACHMENT_BYTES + 1)
+    except OSError as e:
+        return f"Error reading file: {e}"
+    if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
+        return f"Error: image file exceeds the {MAX_IMAGE_ATTACHMENT_BYTES} byte image attachment limit: {display_path}"
+    if not data:
+        # Defensive only: the sniff already saw magic bytes, so this is
+        # reachable solely through a TOCTOU truncation between the two opens.
+        return f"Error: image file is empty: {display_path}"
+
+    dimensions = _image_dimensions(mime_type, data)
+    details = _image_details(mime_type, dimensions, len(data))
+    text = f"Read image file: {display_path} ({details})"
+    if offset > 1 or limit != -1:
+        text += ". Note: offset/limit do not apply to image content and were ignored"
+
+    metadata = {"source": "read_file", "local_path": safe_path, "size_bytes": len(data)}
+    display_image = {"mime_type": mime_type, "size_bytes": len(data)}
+    if dimensions is not None:
+        metadata["width"], metadata["height"] = dimensions
+        display_image["width"], display_image["height"] = dimensions
+    artifact = Artifact(
+        name=os.path.basename(safe_path) or display_path,
+        kind="image",
+        mime_type=mime_type,
+        content=data,
+        metadata=metadata,
+    )
+    return ToolResult(
+        status="ok",
+        text=text,
+        artifacts=[artifact],
+        display_metadata={"image": display_image},
+    )
+
+
+def _gate_reports_open(gate) -> bool:
+    try:
+        # Fail-closed: a broken capability probe must never open the gate.
+        return bool(gate())
+    except Exception:
+        return False
+
+
+def _is_probably_text(prefix: bytes) -> bool:
+    if b"\x00" in prefix:
+        return False
+    # The prefix may cut a multibyte sequence at the boundary; tolerate up to
+    # three trailing bytes before deciding the content is binary.
+    for trim in range(4):
+        data = prefix[: len(prefix) - trim] if trim else prefix
+        try:
+            data.decode("utf-8")
+            return True
+        except UnicodeDecodeError:
+            continue
+    return False
+
+
+def _sniff_image_mime(header: bytes) -> str | None:
+    if header.startswith(_PNG_MAGIC):
+        return "image/png"
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _read_prefix(path: str, count: int) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            return f.read(count)
+    except OSError:
+        return b""
+
+
+def _image_details(mime_type: str, dimensions: tuple[int, int] | None, size_bytes: int | None) -> str:
+    parts = [mime_type]
+    if dimensions is not None:
+        parts.append(f"{dimensions[0]}x{dimensions[1]}")
+    if size_bytes is not None:
+        parts.append(f"{size_bytes} bytes")
+    return ", ".join(parts)
+
+
+def _image_dimensions(mime_type: str, data: bytes) -> tuple[int, int] | None:
+    """Best-effort header parse; any failure yields None, never an error."""
+    try:
+        if mime_type == "image/png":
+            return _png_dimensions(data)
+        if mime_type == "image/jpeg":
+            return _jpeg_dimensions(data)
+        if mime_type == "image/gif":
+            return _gif_dimensions(data)
+        if mime_type == "image/webp":
+            return _webp_dimensions(data)
+    except Exception:
+        return None
+    return None
+
+
+def _png_dimensions(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def _gif_dimensions(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 10:
+        return None
+    return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+
+
+def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    index = 2
+    while index + 9 < len(data):
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker in (0xFF, 0x01) or 0xD0 <= marker <= 0xD9:
+            index += 2
+            continue
+        length = int.from_bytes(data[index + 2 : index + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return (
+                int.from_bytes(data[index + 7 : index + 9], "big"),
+                int.from_bytes(data[index + 5 : index + 7], "big"),
+            )
+        if length < 2:
+            return None
+        index += 2 + length
+    return None
+
+
+def _webp_dimensions(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 30:
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8X":
+        return (
+            int.from_bytes(data[24:27], "little") + 1,
+            int.from_bytes(data[27:30], "little") + 1,
+        )
+    if chunk == b"VP8 ":
+        if data[23:26] != b"\x9d\x01\x2a":
+            return None
+        return (
+            int.from_bytes(data[26:28], "little") & 0x3FFF,
+            int.from_bytes(data[28:30], "little") & 0x3FFF,
+        )
+    if chunk == b"VP8L":
+        if data[20] != 0x2F:
+            return None
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    return None
 
 
 def list_directory(path: str = ".", depth: int = 1) -> str:

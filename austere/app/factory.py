@@ -103,6 +103,10 @@ class HeadlessRuntimeConfig:
     # lies outside the workspace. Subagent runtimes set True so a workspace
     # nested in a larger repository cannot expose sibling content.
     git_confine_to_workspace: bool = False
+    # Whether read_file may deliver image files as vision input (see
+    # AgentRuntimeV2.tool_vision). The gate additionally requires the resolved
+    # model capability vision=True at call time. Subagent runtimes set False.
+    tool_vision: bool = True
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
@@ -365,6 +369,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         subagent_background=config.subagent_background,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
         git_confine_to_workspace=config.git_confine_to_workspace,
+        tool_vision=config.tool_vision,
     )
 
 

@@ -6,7 +6,7 @@ from rich.text import Text
 
 from austere.tui import messages
 from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
-from austere.tui.layout import count_phrase, info_line, key_value_lines
+from austere.tui.layout import count_phrase, format_byte_size, info_line, key_value_lines
 from austere.tui.tools.base import ToolRenderer, preview_value, tool_head
 from austere.tui.tools.registry import register
 
@@ -29,6 +29,27 @@ class ReadFileRenderer(ToolRenderer):
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "."))
         return tool_head(self.name, path)
+
+    def render_result(self, ctx):
+        # Image reads break the quiet-on-ok rule with one info line: the call
+        # block only names the path, and what the model actually received (an
+        # image, its format/dimensions/weight) is invisible in the transcript
+        # otherwise. display_metadata is persisted, so replay renders the same.
+        image = ctx.display_metadata.get("image")
+        ok = ctx.status == "ok" or ctx.status == ""
+        if ok and isinstance(image, dict):
+            path = str(ctx.arguments_for_display.get("file_path", ""))
+            mime = str(image.get("mime_type", "") or "image")
+            size = format_byte_size(int(image.get("size_bytes", 0) or 0))
+            width, height = image.get("width"), image.get("height")
+            if width and height:
+                extra = messages.text(
+                    "tools.filesystem.read.image", path=path, mime=mime, width=width, height=height, size=size
+                )
+            else:
+                extra = messages.text("tools.filesystem.read.image_no_dims", path=path, mime=mime, size=size)
+            return info_line(self.name, extra=extra)
+        return super().render_result(ctx)
 
 
 class FindFilesRenderer(ToolRenderer):

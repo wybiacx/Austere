@@ -172,6 +172,24 @@ def format_duration(ms: int, *, locale: str | None = None) -> str:
     return f"{total // 60}m {total % 60}s"
 
 
+def format_byte_size(size_bytes: int, *, locale: str | None = None) -> str:
+    """字节大小展示的单一策略：`512 B` / `2.0 KB` / `1.5 MB`。
+
+    1024 进制、KB 起一位小数。与 D16 的时长策略同族：算法住 layout 层，
+    调用方只喂原始字节数。`locale` 是 i18n 接口预留（来源见 D12），当前
+    不参与分支。
+    """
+    del locale
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    value = size_bytes / 1024
+    for unit in ("KB", "MB", "GB"):
+        if value < 1024:
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
 def format_turn_duration(seconds: float, *, locale: str | None = None) -> str:
     """turn 级表面（spinner、turn 标记、面板行、subagent 成本）的整秒喂入口。
 

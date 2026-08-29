@@ -60,6 +60,7 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
             subagent_registry=rt.subagent_registry,
             subagent_output_store=rt.subagent_output_store,
             git_confine_to_workspace=rt.git_confine_to_workspace,
+            vision_capability=rt._model_vision_enabled if rt.tool_vision else None,
         )
     )
     providers: list[ToolProvider] = [first_party]

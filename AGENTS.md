@@ -195,6 +195,15 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   In-workspace first-party writes must record rollback mutation data via the
   tool execution context; out-of-workspace writes are `UNTRACKED` and their
   preview/preflight must not leak file-derived content to the model.
+- `read_file` also reads images (png/jpeg/gif/webp, magic-sniffed, ≤10MiB,
+  real filesystem paths only — never `austere://` URIs) but attaches them as
+  vision input ONLY when the injected `FirstPartyToolConfig.vision_capability`
+  gate reports the resolved model capability `vision=True` at call time
+  (wired by `AgentRuntimeV2.tool_vision`); otherwise it returns metadata text,
+  fail-closed. Image-mime tool artifacts project as `ImageBlock`s in
+  `tool_observation_to_llm_message`; Chat Completions serialization bridges
+  tool-result images into one injected user message per tool run (the API
+  rejects images in `role="tool"`). Subagent runtimes set `tool_vision=False`.
 - Bash sandbox mode (Seatbelt/bwrap) confines writes to the workspace +
   scratch + configured extra roots; git metadata is read-only inside them, a
   symlinked workspace `.git` fails closed on backends that cannot protect it,

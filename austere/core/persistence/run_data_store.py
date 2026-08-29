@@ -117,9 +117,7 @@ class RunDataStore:
             state_hash = self._upsert_state(conn, _encode_run_state(run.state))
             self._set_current_state(conn, state_hash)
             history = [_encode_history_item(item) for item in run.history.items()]
-            artifacts = [
-                _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
-            ]
+            artifacts = [_encode_artifact(artifact, include_exempt_content=True) for artifact in run.artifacts.list()]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
             self._replace_current_refs(conn, history, artifacts, steps, events)
@@ -217,9 +215,7 @@ class RunDataStore:
                 state_hash=state_hash,
             )
             history = [_encode_history_item(item) for item in run.history.items()]
-            artifacts = [
-                _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
-            ]
+            artifacts = [_encode_artifact(artifact, include_exempt_content=True) for artifact in run.artifacts.list()]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
             self._replace_checkpoint_refs(conn, checkpoint_id, history, artifacts, steps, events)

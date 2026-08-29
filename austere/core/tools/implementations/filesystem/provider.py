@@ -41,6 +41,7 @@ def build_filesystem_provider(
     readonly_roots: list[str] | None = None,
     readonly_roots_provider: Callable[[], list[str]] | None = None,
     resource_resolver: AustereResourceResolver | None = None,
+    vision_capability: Callable[[], bool] | None = None,
 ) -> LocalToolProvider:
     toolset = FilesystemToolset(
         mode=mode,
@@ -48,11 +49,14 @@ def build_filesystem_provider(
         readonly_roots=readonly_roots,
         readonly_roots_provider=readonly_roots_provider,
         resource_resolver=resource_resolver,
+        vision_capability=vision_capability,
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "read_file",
-        "Read a text file from the filesystem with optional line offset and limit. Returns cat -n style output.",
+        "Read a file from the filesystem. Text files return cat -n style output with optional"
+        " line offset and limit. Image files (PNG/JPEG/GIF/WebP) are returned as an image you"
+        " can see when the active model has vision enabled, otherwise as image metadata.",
         {
             "type": "object",
             "properties": {

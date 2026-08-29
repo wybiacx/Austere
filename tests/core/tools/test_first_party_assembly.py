@@ -147,3 +147,20 @@ async def test_first_party_filesystem_providers_keep_independent_workspaces(tmp_
     assert "second" not in first_result.text
     assert "second" in second_result.text
     assert "first" not in second_result.text
+
+
+@pytest.mark.asyncio
+async def test_first_party_config_threads_vision_capability_to_read_file(tmp_path):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0d" + b"IHDR" + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
+    (tmp_path / "shot.png").write_bytes(png)
+
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], vision_capability=lambda: True)
+    )
+    result = await provider.invoke("read_file", {"file_path": "shot.png"})
+    assert result.artifacts and result.artifacts[0].kind == "image"
+
+    # Subagent runtimes leave the field unset: read_file never attaches images.
+    unset = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
+    fallback = await unset.invoke("read_file", {"file_path": "shot.png"})
+    assert not fallback.artifacts

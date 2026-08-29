@@ -22,6 +22,7 @@ from austere.core.context import (
 )
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind
+from austere.core.orchestration.engine import store_observation_artifacts
 from austere.core.persistence import SQLiteRunStore, SQLiteToolInvocationJournal
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.plan import (
@@ -139,6 +140,12 @@ def _append_journal_observation_if_missing(rt: AgentRuntimeV2, record: ToolInvoc
             run_id=record.run_id,
         )
     metadata = metadata.merge(HistoryMetadata(recovered_from_journal=True))
+    # Same artifact landing as the engine's node boundary: without the put +
+    # ref swap, a recovered image observation would project an ImageBlock
+    # whose artifact resolves to nothing, and every following LLM request
+    # would degrade it (journal artifacts carry no exempt-source bytes; the
+    # store copy re-materializes from metadata["local_path"] at send time).
+    observation = store_observation_artifacts(observation, rt.run, node_id=record.node_id, step_id=record.step_id)
     rt.run.history.append_tool_observation(observation, metadata=metadata)
     return True
 

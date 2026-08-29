@@ -62,3 +62,43 @@ def test_read_file_renders_error(recording_console):
     rendered = get_renderer("read_file").render_result(ctx)
     out = _render_to_text(recording_console, rendered)
     assert "no such file" in out
+
+
+def test_read_file_image_result_renders_info_line(recording_console):
+    ctx = ToolRenderContext(
+        name="read_file",
+        arguments={"file_path": "assets/shot.png"},
+        status="ok",
+        result_text="Read image file: assets/shot.png (image/png, 1024x768, 2097152 bytes)",
+        display_metadata={"image": {"mime_type": "image/png", "width": 1024, "height": 768, "size_bytes": 2097152}},
+    )
+    out = _render_to_text(recording_console, get_renderer("read_file").render_result(ctx))
+    assert "Read" in out
+    assert "assets/shot.png" in out
+    assert "image/png" in out
+    assert "1024x768" in out
+    assert "2.0 MB" in out
+
+
+def test_read_file_image_result_without_dimensions_omits_them(recording_console):
+    ctx = ToolRenderContext(
+        name="read_file",
+        arguments={"file_path": "assets/shot.png"},
+        status="ok",
+        display_metadata={"image": {"mime_type": "image/png", "size_bytes": 512}},
+    )
+    out = _render_to_text(recording_console, get_renderer("read_file").render_result(ctx))
+    assert "image/png" in out
+    assert "512 B" in out
+    assert "x" not in out.replace("png", "").replace("512 B", "")
+
+
+def test_read_file_image_error_keeps_error_rendering(recording_console):
+    ctx = ToolRenderContext(
+        name="read_file",
+        status="error",
+        result_text="Error: image file exceeds the limit",
+        display_metadata={"image": {"mime_type": "image/png", "size_bytes": 1}},
+    )
+    out = _render_to_text(recording_console, get_renderer("read_file").render_result(ctx))
+    assert "exceeds the limit" in out

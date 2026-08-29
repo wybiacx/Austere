@@ -189,11 +189,20 @@ def serialize_llm_messages_to_openai_responses(
             continue
         if message.role == "tool":
             assert message.tool_result is not None
+            blocks = message.tool_result.content
+            # Image-bearing tool results use the content-parts form the API
+            # accepts for function_call_output; text-only results keep the
+            # plain-string flatten so existing wire shapes (and their cached
+            # prefixes) stay byte-identical.
+            if any(isinstance(block, ImageBlock) for block in blocks):
+                output: Any = serialize_content_blocks_to_openai_responses(blocks)
+            else:
+                output = content_blocks_text(blocks, include_non_text_refs=True)
             input_items.append(
                 {
                     "type": "function_call_output",
                     "call_id": message.tool_result.tool_call_id,
-                    "output": content_blocks_text(message.tool_result.content, include_non_text_refs=True),
+                    "output": output,
                 }
             )
             continue

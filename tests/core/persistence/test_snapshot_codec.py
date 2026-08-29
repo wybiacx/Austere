@@ -278,3 +278,35 @@ def test_m5_snapshot_round_trips_image_block_metadata_with_codec_values():
     image_block = next(block for block in message.content if isinstance(block, ImageBlock))
 
     assert image_block.metadata == {"size_bytes": 9, "digest": b"abc", "shape": ("rgb", 3)}
+
+
+def test_journal_encode_omits_exempt_artifact_content_but_snapshot_keeps_it():
+    # The content exemption covers every source whose bytes are guaranteed in
+    # run.artifacts (user_attachment AND read_file): per-observation/journal
+    # encodes would otherwise store a redundant ~1.33x base64 copy per image
+    # read, outside the artifact entities' sha256 dedup. Other sources keep
+    # their bytes — the whitelist is deliberate (see codec.py).
+    from austere.core.artifacts import Artifact
+    from austere.core.orchestration.metadata import GraphMetadata
+    from austere.core.persistence.codec import _decode_value, _encode_tool_result, snapshot_run
+
+    def _image_artifact(source: str | None) -> Artifact:
+        metadata = {"size_bytes": 9, "local_path": "/tmp/shot.png"}
+        if source is not None:
+            metadata["source"] = source
+        return Artifact(name="shot.png", kind="image", mime_type="image/png", content=b"png bytes", metadata=metadata)
+
+    def _encoded_content(source: str | None):
+        result = ToolResult(status="ok", text="ok", artifacts=[_image_artifact(source)])
+        return _encode_tool_result(result)["artifacts"][0]["value"]["content"]
+
+    assert _encoded_content("read_file") is None
+    assert _encoded_content("user_attachment") is None
+    assert _decode_value(_encoded_content("web_fetch")) == b"png bytes"
+    assert _decode_value(_encoded_content(None)) == b"png bytes"
+
+    # Run-level snapshots are the durable byte home and keep exempt content.
+    run = Run(id="exempt", history=HistoryStore())
+    run.artifacts.put(_image_artifact("read_file"))
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
+    assert _decode_value(snapshot.artifacts[0]["content"]) == b"png bytes"

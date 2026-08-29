@@ -75,3 +75,79 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     )
     assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
     assert decision.rule_name == "manual_approval_for_risky_tools"
+
+
+@pytest.mark.asyncio
+async def test_runtime_v2_wires_read_file_vision_gate_from_live_model_capabilities(monkeypatch, tmp_path):
+    from austere.app.runtime import assembly as assembly_mod
+
+    class _FakeCapabilities:
+        def __init__(self) -> None:
+            self.vision = True
+
+    class _FakeLLM:
+        def __init__(self) -> None:
+            self.capabilities = _FakeCapabilities()
+
+    fake_llm = _FakeLLM()
+    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: fake_llm)
+    captured = {}
+    real_build = assembly_mod.build_first_party_provider
+
+    def capture(config):
+        captured["config"] = config
+        return real_build(config)
+
+    monkeypatch.setattr(assembly_mod, "build_first_party_provider", capture)
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        tool_mode="host",
+        mcp_workspace=[str(tmp_path)],
+    )
+    await runtime.start(approval_callback=None)
+
+    gate = captured["config"].vision_capability
+    assert gate is not None
+    assert gate() is True
+    # The closure reads the resolved capability at call time, not an assembly
+    # snapshot — and only an explicit True opens the gate.
+    fake_llm.capabilities.vision = None
+    assert gate() is False
+    fake_llm.capabilities.vision = False
+    assert gate() is False
+
+
+@pytest.mark.asyncio
+async def test_runtime_v2_tool_vision_false_leaves_gate_unwired(monkeypatch, tmp_path):
+    from austere.app.runtime import assembly as assembly_mod
+
+    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
+    captured = {}
+    real_build = assembly_mod.build_first_party_provider
+
+    def capture(config):
+        captured["config"] = config
+        return real_build(config)
+
+    monkeypatch.setattr(assembly_mod, "build_first_party_provider", capture)
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        tool_mode="host",
+        mcp_workspace=[str(tmp_path)],
+        tool_vision=False,
+    )
+    await runtime.start(approval_callback=None)
+
+    assert captured["config"].vision_capability is None

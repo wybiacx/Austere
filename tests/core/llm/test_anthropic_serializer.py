@@ -217,3 +217,43 @@ def test_phase4_anthropic_does_not_synthesize_thinking_from_reasoning_text():
             "content": [{"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {"text": "hi"}}],
         }
     ]
+
+
+def test_anthropic_tool_result_images_serialize_as_image_source_blocks():
+    # Regression lock for the read_file image path: the Anthropic tool_result
+    # serializer reuses the content-block serializer, so a materialized
+    # tool-result image ships as a real image source block — no bridge needed.
+    from austere.core.llm.messages import ImageBlock, LLMToolResult
+
+    content: list = [
+        TextBlock("read"),
+        ImageBlock(source="base64", data="aGk=", mime_type="image/png", artifact_id="artifact_a"),
+    ]
+    _, serialized = serialize_llm_messages_to_anthropic(
+        [
+            LLMMessage(
+                role="tool",
+                content=content,
+                tool_result=LLMToolResult(tool_call_id="call_1", content=content),
+            )
+        ]
+    )
+
+    assert serialized == [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "call_1",
+                    "content": [
+                        {"type": "text", "text": "read"},
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": "image/png", "data": "aGk="},
+                        },
+                    ],
+                }
+            ],
+        }
+    ]

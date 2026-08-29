@@ -49,6 +49,7 @@ class FilesystemToolset:
         readonly_roots: list[str] | None = None,
         readonly_roots_provider: Callable[[], list[str]] | None = None,
         resource_resolver: AustereResourceResolver | None = None,
+        vision_capability: Callable[[], bool] | None = None,
     ) -> None:
         self._state = _FilesystemState()
         _apply_config(
@@ -58,6 +59,7 @@ class FilesystemToolset:
             readonly_roots=readonly_roots,
             readonly_roots_provider=readonly_roots_provider,
             resource_resolver=resource_resolver,
+            vision_capability=vision_capability,
         )
 
     def _call(self, func: Callable[..., T], *args, **kwargs) -> T:
@@ -141,7 +143,7 @@ class FilesystemToolset:
             no_default_exclude=no_default_exclude,
         )
 
-    def read_file(self, file_path: str, offset: int = 0, limit: int = -1) -> str:
+    def read_file(self, file_path: str, offset: int = 0, limit: int = -1) -> str | ToolResult:
         return self._call(read_file, file_path=file_path, offset=offset, limit=limit)
 
     def write_file(self, file_path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:

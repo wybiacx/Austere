@@ -247,3 +247,33 @@ def test_phase4_openai_responses_translates_chat_style_json_schema_format():
             "strict": True,
         }
     }
+
+
+def test_openai_responses_tool_result_images_emit_content_parts():
+    # Image-bearing function_call_output uses the content-parts form (late-2025
+    # API support); text-only results keep the plain-string flatten so existing
+    # wire shapes and their cached prefixes stay byte-identical.
+    content: list = [
+        TextBlock("read"),
+        ImageBlock(source="base64", data="aGk=", mime_type="image/png", artifact_id="artifact_a"),
+    ]
+    _, items = serialize_llm_messages_to_openai_responses(
+        [
+            LLMMessage(
+                role="tool",
+                content=content,
+                tool_result=LLMToolResult(tool_call_id="call_1", content=content),
+            )
+        ]
+    )
+
+    assert items == [
+        {
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": [
+                {"type": "input_text", "text": "read"},
+                {"type": "input_image", "image_url": "data:image/png;base64,aGk=", "detail": "auto"},
+            ],
+        }
+    ]
