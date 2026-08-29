@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 
 from austere.core.llm import ModelRouter
+from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -87,10 +88,20 @@ class SummarizeNode:
         )
 
     async def _generate(self, llm, messages: list[LLMMessage], ctx: NodeContext) -> tuple[str, dict | None]:
+        # The default compact builder flattens history to a text transcript,
+        # but compact_context is a public parameter: a projecting builder
+        # hands this node ImageBlock(source="artifact") content, which the
+        # wire serializers reject unresolved — same materialization contract
+        # as LLMNode/LLMStructNode.
+        llm_messages = resolve_artifact_images_for_llm(
+            messages,
+            ctx.artifacts,
+            capabilities=getattr(llm, "capabilities", None),
+        )
         content = ""
         usage: dict | None = None
         async for chunk in generate_stream_with_retries(
-            lambda: llm.generate_stream(messages, None),
+            lambda: llm.generate_stream(llm_messages, None),
             on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
             delays=self.retry_delays,
         ):

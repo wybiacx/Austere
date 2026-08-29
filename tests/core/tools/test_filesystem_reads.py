@@ -27,6 +27,13 @@ def _jpeg_bytes(width: int = 6, height: int = 7) -> bytes:
     return b"\xff\xd8" + sof + b"\x03\x00\x00\x00"
 
 
+def _jpeg_bytes_with_fill_padding(width: int = 6, height: int = 7) -> bytes:
+    # Any number of 0xFF fill bytes may pad a marker (T.81 B.1.1.2): FF FF C0
+    # must parse as fill + SOF0, not derail the scan past the marker.
+    sof = b"\xff\xff\xc0" + (11).to_bytes(2, "big") + b"\x08" + height.to_bytes(2, "big") + width.to_bytes(2, "big")
+    return b"\xff\xd8" + sof + b"\x03\x00\x00\x00"
+
+
 def _webp_bytes(width: int = 8, height: int = 9) -> bytes:
     body = b"WEBPVP8X" + (10).to_bytes(4, "little")
     body += b"\x00\x00\x00\x00" + (width - 1).to_bytes(3, "little") + (height - 1).to_bytes(3, "little")
@@ -108,7 +115,9 @@ def test_read_file_image_without_gate_returns_runtime_metadata_text(tmp_path):
 
 def test_read_file_image_with_closed_gate_hints_at_settings(tmp_path):
     # Wired but reporting no vision (e.g. DeepSeek's unset capability): the
-    # setting.json hint is actionable here and stays.
+    # setting.json hint is actionable here and stays — but phrased as
+    # something to RELAY, never as an instruction the model should execute
+    # against an out-of-workspace file.
     _use_host_workspace(tmp_path, vision_capability=lambda: False)
     target = tmp_path / "shot.png"
     target.write_bytes(_png_bytes(width=2, height=3))
@@ -118,9 +127,10 @@ def test_read_file_image_with_closed_gate_hints_at_settings(tmp_path):
     assert isinstance(result, str)
     assert "vision disabled" in result
     assert "setting.json" in result
+    assert "tell the user" in result
 
 
-def test_read_file_image_gate_failure_fails_closed(tmp_path):
+def test_read_file_image_gate_failure_fails_closed(tmp_path, caplog):
     def broken_gate() -> bool:
         raise RuntimeError("probe exploded")
 
@@ -128,10 +138,14 @@ def test_read_file_image_gate_failure_fails_closed(tmp_path):
     target = tmp_path / "shot.png"
     target.write_bytes(_png_bytes())
 
-    result = read_file(str(target))
+    with caplog.at_level("WARNING", logger="austere.core.tools.implementations.filesystem.reads"):
+        result = read_file(str(target))
 
     assert isinstance(result, str)
     assert "vision disabled" in result
+    # Fail-closed but never silent: a crashed probe must be distinguishable
+    # from vision being configured off.
+    assert any("vision capability probe failed" in record.message for record in caplog.records)
 
 
 def test_read_file_image_over_attachment_limit_errors(tmp_path, monkeypatch):
@@ -180,6 +194,7 @@ def test_read_file_image_ignores_offset_and_limit_with_note(tmp_path):
         (_png_bytes, "image/png", "2x3"),
         (_gif_bytes, "image/gif", "4x5"),
         (_jpeg_bytes, "image/jpeg", "6x7"),
+        (_jpeg_bytes_with_fill_padding, "image/jpeg", "6x7"),
         (_webp_bytes, "image/webp", "8x9"),
     ],
 )

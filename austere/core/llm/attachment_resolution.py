@@ -8,7 +8,13 @@ from pathlib import Path
 from austere.core.artifacts import ArtifactStore
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.messages import ContentBlock, ImageBlock, LLMMessage, TextBlock
+from austere.core.llm.messages import (
+    ContentBlock,
+    ImageBlock,
+    LLMMessage,
+    image_block_ref,
+    merge_marker_into_blocks,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -25,11 +31,9 @@ def resolve_artifact_images_for_llm(
     (missing artifact, unreadable local_path fallback, oversized payload,
     missing MIME) drops that block and surfaces an
     `[image unavailable: <refs>]` marker instead of raising — a raise here
-    would re-fire on every context rebuild with no self-heal path. The marker
-    follows the byte-budget strip's merge discipline (_strip_image_blocks):
-    merged into the message's last text block so single-block wire shapes
-    survive (strict chat-completions gateways may only accept string content
-    for tool messages), standalone only when no text block remains.
+    would re-fire on every context rebuild with no self-heal path. Markers
+    follow the shared merge discipline (merge_marker_into_blocks), same as the
+    byte-budget strip's.
 
     Capability degrade covers exactly the tool-image surface: tool-result
     images were minted under an explicit vision=True gate, so when
@@ -73,12 +77,12 @@ def _resolve_message(
 
 
 def _degrade_image_blocks(blocks: list[ContentBlock]) -> list[ContentBlock]:
-    refs = [block.artifact_id or block.uri or "unknown" for block in blocks if isinstance(block, ImageBlock)]
+    refs = [image_block_ref(block) for block in blocks if isinstance(block, ImageBlock)]
     if not refs:
         return blocks
     kept: list[ContentBlock] = [block for block in blocks if not isinstance(block, ImageBlock)]
     marker = f"[image omitted (the active model has no vision capability): {', '.join(refs)}]"
-    return _merge_marker(kept, marker)
+    return merge_marker_into_blocks(kept, marker)
 
 
 def _resolve_blocks(blocks: list[ContentBlock], artifacts: ArtifactStore) -> list[ContentBlock]:
@@ -93,29 +97,14 @@ def _resolve_blocks(blocks: list[ContentBlock], artifacts: ArtifactStore) -> lis
         try:
             kept.append(_materialize_artifact_block(block, artifacts))
         except Exception as error:
-            ref = block.artifact_id or block.uri or "unknown"
+            ref = image_block_ref(block)
             _log_materialization_failure(ref, error)
             failed_refs.append(ref)
     if not changed:
         return blocks
     if failed_refs:
-        kept = _merge_marker(kept, f"[image unavailable: {', '.join(failed_refs)}]")
+        kept = merge_marker_into_blocks(kept, f"[image unavailable: {', '.join(failed_refs)}]")
     return kept
-
-
-def _merge_marker(blocks: list[ContentBlock], marker: str) -> list[ContentBlock]:
-    merged = list(blocks)
-    last_text = next(
-        (index for index in range(len(merged) - 1, -1, -1) if isinstance(merged[index], TextBlock)),
-        None,
-    )
-    if last_text is None:
-        merged.append(TextBlock(marker))
-    else:
-        last_block = merged[last_text]
-        assert isinstance(last_block, TextBlock)
-        merged[last_text] = TextBlock(f"{last_block.text}\n{marker}")
-    return merged
 
 
 # Refs that already logged a materialization warning in this process: a

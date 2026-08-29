@@ -125,3 +125,17 @@ async def test_filesystem_provider_threads_vision_capability_to_read_file(tmp_pa
     fallback = await ungated.invoke("read_file", {"file_path": "shot.png"})
     assert not fallback.artifacts
     assert "not available in this runtime" in fallback.text
+
+
+def test_read_file_description_follows_vision_gate_wiring(tmp_path):
+    # The schema follows the wiring: an unwired gate (subagent runtimes) can
+    # never open regardless of the active model, so its description must not
+    # advertise a "when vision enabled" branch the model cannot satisfy.
+    wired = build_filesystem_provider(mode="host", workspace=[str(tmp_path)], vision_capability=lambda: False)
+    wired_description = next(tool.description for tool in wired.list() if tool.name == "read_file")
+    assert "when the active model has vision enabled" in wired_description
+
+    unwired = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
+    unwired_description = next(tool.description for tool in unwired.list() if tool.name == "read_file")
+    assert "cannot attach image content" in unwired_description
+    assert "vision enabled" not in unwired_description

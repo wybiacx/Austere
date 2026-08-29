@@ -25,7 +25,9 @@ from austere.core.llm.messages import (
     LLMMessage,
     LLMToolSchema,
     TextBlock,
+    image_block_ref,
     llm_message_text,
+    merge_marker_into_blocks,
     tool_observation_to_llm_message,
 )
 from austere.core.prompts.assembler import PromptAssembler
@@ -143,25 +145,14 @@ def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     blocks = _message_blocks(message)
     kept: list[ContentBlock] = [block for block in blocks if not isinstance(block, ImageBlock)]
     images = [block for block in blocks if isinstance(block, ImageBlock)]
-    refs = ", ".join(ref for ref in ((block.artifact_id or block.uri) for block in images) if ref)
-    marker = f"[image dropped from context: {refs or 'unknown'}]"
+    refs = ", ".join(image_block_ref(block) for block in images)
+    marker = f"[image dropped from context: {refs}]"
     # The marker rides EVERY strip, not just image-only messages: the
     # surviving text (a read_file result line, an Attachments summary) still
     # claims an image was delivered, and without the correction the model
     # would believe it saw pixels that were stripped — possibly before they
-    # ever reached it (mid-turn exemption transfer). Merged into the last
-    # text block so single-block wire shapes survive (strict chat-completions
-    # gateways may only accept string content for tool messages).
-    last_text = next(
-        (index for index in range(len(kept) - 1, -1, -1) if isinstance(kept[index], TextBlock)),
-        None,
-    )
-    if last_text is None:
-        kept.append(TextBlock(marker))
-    else:
-        last_block = kept[last_text]
-        assert isinstance(last_block, TextBlock)
-        kept[last_text] = TextBlock(f"{last_block.text}\n{marker}")
+    # ever reached it (mid-turn exemption transfer).
+    kept = merge_marker_into_blocks(kept, marker)
     if message.role == "tool" and message.tool_result is not None:
         # The projection mirrors tool_result.content onto message.content;
         # strip both or the dropped image would still materialize (and count)

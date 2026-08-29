@@ -858,11 +858,11 @@ def _decode_artifact_entry(data: dict[str, Any]) -> Artifact | ArtifactRef:
 # per-observation/journal copies would be pure storage amplification — each
 # image read would add a ~1.33x base64 copy outside the artifact entities'
 # sha256 dedup. A crash between journal-finish and the next checkpoint loses
-# only these bytes: journal recovery stores the content-less artifact into
-# run.artifacts (store_observation_artifacts), so send-time materialization
-# falls back to metadata["local_path"] — and an unreadable file degrades that
-# block to a text placeholder, never a raised request (see
-# resolve_artifact_images_for_llm). Deliberately a source whitelist, not a structural
+# only these bytes: journal recovery rehydrates them from
+# metadata["local_path"] once at load, size-verified — a changed, missing, or
+# unreadable file degrades that image to a text placeholder instead of
+# shipping mismatched pixels (see _rehydrate_recovered_artifacts in
+# app/runtime/recovery.py). Deliberately a source whitelist, not a structural
 # image rule: a future bytes-bearing source without a local_path fallback must
 # opt in explicitly, not silently lose its crash-recovery payload.
 _CONTENT_EXEMPT_ARTIFACT_SOURCES = frozenset({"user_attachment", "read_file"})

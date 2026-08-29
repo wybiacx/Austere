@@ -52,11 +52,24 @@ def build_filesystem_provider(
         vision_capability=vision_capability,
     )
     provider = LocalToolProvider(provider_name="first_party")
+    # The description follows the wiring, not just the runtime state: with no
+    # vision gate injected (subagent runtimes, embedder opt-out) the image
+    # branch can never open regardless of the active model, and advertising a
+    # conditional the model cannot satisfy wastes a turn on a read that was
+    # always going to return metadata.
+    if vision_capability is None:
+        read_file_image_clause = (
+            " Image files (PNG/JPEG/GIF/WebP) return image metadata; this runtime cannot attach image content."
+        )
+    else:
+        read_file_image_clause = (
+            " Image files (PNG/JPEG/GIF/WebP) are returned as an image you"
+            " can see when the active model has vision enabled, otherwise as image metadata."
+        )
     provider.register(
         "read_file",
         "Read a file from the filesystem. Text files return cat -n style output with optional"
-        " line offset and limit. Image files (PNG/JPEG/GIF/WebP) are returned as an image you"
-        " can see when the active model has vision enabled, otherwise as image metadata.",
+        " line offset and limit." + read_file_image_clause,
         {
             "type": "object",
             "properties": {

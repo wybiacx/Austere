@@ -1090,8 +1090,10 @@ closed: the tool returns image metadata text (format, dimensions, byte size)
 and the run continues — deliberately, because a hard `LLMCapabilityError`
 after the model already spent a turn reading the image is the worst outcome.
 The two closed states carry different guidance: a wired gate reporting no
-vision adds the hint to set `"capabilities": {"vision": true}` on the model
-entry in setting.json, while an unwired gate (`vision_capability is None` —
+vision adds a relay-phrased hint (tell the user they can set
+`"capabilities": {"vision": true}` on the model entry in setting.json — an
+imperative would read as an instruction to edit an out-of-workspace file),
+while an unwired gate (`vision_capability is None` —
 subagent runtimes, embedder opt-out) says image content is not available in
 this runtime, with no configuration hint, because none would help and an
 explorer would relay the false advice upward. Journal and per-observation
@@ -1099,8 +1101,11 @@ encodes omit the artifact bytes via the codec content exemption (shared with
 user attachments — run-level snapshots keep them). Journal crash recovery
 lands recovered artifacts through the same path as the engine's node boundary
 (`store_observation_artifacts`: put into `run.artifacts` + ArtifactRef swap),
-so a crash-recovered observation re-materializes from `metadata["local_path"]`
-at send time; and image materialization never fails a request — any
+rehydrating the omitted bytes from `metadata["local_path"]` once at load,
+size-verified — a changed, missing, or unreadable file drops the fallback
+instead, so the image degrades to the unavailable marker rather than shipping
+pixels that no longer match the observation text; and image materialization
+never fails a request — any
 unmaterializable artifact block (missing artifact, unreadable file, oversized
 payload) is dropped and an `[image unavailable: <refs>]` marker is merged
 into the message's last text block (the byte-budget strip's merge discipline,

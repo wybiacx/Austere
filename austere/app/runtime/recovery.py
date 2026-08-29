@@ -11,10 +11,13 @@ runtime 实例上，经属性查找调用。
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from austere.app.runtime.reminders import plan_approval_reminder_content, task_reminders
 from austere.app.runtime.shared import _approved_file_from_result
+from austere.core.artifacts import Artifact
 from austere.core.context import (
     RuntimeReminder,
     append_split_reminders,
@@ -143,11 +146,58 @@ def _append_journal_observation_if_missing(rt: AgentRuntimeV2, record: ToolInvoc
     # Same artifact landing as the engine's node boundary: without the put +
     # ref swap, a recovered image observation would project an ImageBlock
     # whose artifact resolves to nothing, and every following LLM request
-    # would degrade it (journal artifacts carry no exempt-source bytes; the
-    # store copy re-materializes from metadata["local_path"] at send time).
+    # would degrade it. Journal artifacts carry no exempt-source bytes, so
+    # rehydrate them ONCE here before the put — never leave a content-less
+    # store copy behind for send-time local_path re-reads.
+    observation = _rehydrate_recovered_artifacts(observation)
     observation = store_observation_artifacts(observation, rt.run, node_id=record.node_id, step_id=record.step_id)
     rt.run.history.append_tool_observation(observation, metadata=metadata)
     return True
+
+
+def _rehydrate_recovered_artifacts(observation: ToolObservation) -> ToolObservation:
+    """Read journal-omitted artifact bytes back from ``local_path``, once.
+
+    The journal deliberately stores no copy of exempt-source bytes (codec's
+    ``_CONTENT_EXEMPT_ARTIFACT_SOURCES``); without this step the store would
+    keep a content-less artifact forever and every LLM request would re-read
+    the CURRENT file — silently shipping new pixels under an observation whose
+    text still describes the original read. Verify against the recorded size:
+    a matching file rehydrates the store copy; a changed, missing, or
+    unreadable file drops the ``local_path`` fallback instead, so send-time
+    materialization degrades that image to an honest ``[image unavailable]``
+    marker rather than a mismatched payload.
+    """
+    artifacts = observation.result.artifacts
+    if not any(_needs_rehydration(artifact) for artifact in artifacts):
+        return observation
+    rehydrated = [_rehydrate_artifact(artifact) if _needs_rehydration(artifact) else artifact for artifact in artifacts]
+    return replace(observation, result=replace(observation.result, artifacts=rehydrated))
+
+
+def _needs_rehydration(artifact) -> bool:
+    return (
+        isinstance(artifact, Artifact)
+        and artifact.content is None
+        and isinstance(artifact.metadata.get("local_path"), str)
+    )
+
+
+def _rehydrate_artifact(artifact: Artifact) -> Artifact:
+    expected = artifact.metadata.get("size_bytes")
+    if isinstance(expected, int):
+        path = Path(artifact.metadata["local_path"]).expanduser()
+        try:
+            # Stat before read: a size mismatch must not cost reading an
+            # arbitrarily large replacement file into memory.
+            if path.stat().st_size == expected:
+                content = path.read_bytes()
+                if len(content) == expected:
+                    return replace(artifact, content=content)
+        except OSError:
+            pass
+    metadata = {key: value for key, value in artifact.metadata.items() if key != "local_path"}
+    return replace(artifact, metadata=metadata)
 
 
 def _current_pending_recovered_records(

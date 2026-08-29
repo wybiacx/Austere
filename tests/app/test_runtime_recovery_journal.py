@@ -186,7 +186,7 @@ def test_runtime_load_stores_recovered_image_artifacts_and_resolution_survives(t
     # following LLM request degrades it even though the source file is fine.
     from austere.core.artifacts import Artifact
     from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
-    from austere.core.llm.messages import ImageBlock, TextBlock, tool_observation_to_llm_message
+    from austere.core.llm.messages import ImageBlock, tool_observation_to_llm_message
 
     image_path = tmp_path / "shot.png"
     image_path.write_bytes(b"png bytes")
@@ -232,12 +232,14 @@ def test_runtime_load_stores_recovered_image_artifacts_and_resolution_survives(t
     [tool_item] = runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)
     observation = tool_item.content
     [ref] = observation.result.artifacts
-    # The observation carries a ref and the store holds the artifact (its
-    # journal copy is content-exempt, so bytes come back via local_path).
+    # The observation carries a ref and the store holds the artifact with its
+    # bytes REHYDRATED from local_path at load (the journal copy is
+    # content-exempt). A content-less store copy would re-read the current
+    # file on every request — new pixels under the old observation text.
     assert type(ref).__name__ == "ArtifactRef"
     stored = runtime.run.artifacts.get(ref.id)
     assert stored is not None
-    assert stored.content is None
+    assert stored.content == b"png bytes"
     assert list(runtime.history.items(kind=HistoryItemKind.ARTIFACT))
 
     message = tool_observation_to_llm_message(observation)
@@ -245,12 +247,82 @@ def test_runtime_load_stores_recovered_image_artifacts_and_resolution_survives(t
     image_block = next(block for block in resolved.tool_result.content if isinstance(block, ImageBlock))
     assert image_block.source == "base64"
 
-    # Crash-window residue (source file gone): the block degrades to a
-    # placeholder instead of killing every following request.
+    # Rehydration makes the store copy self-sufficient: the source file going
+    # away after load must not degrade anything.
     image_path.unlink()
-    [degraded] = resolve_artifact_images_for_llm([message], runtime.run.artifacts)
-    assert not any(isinstance(block, ImageBlock) for block in degraded.tool_result.content)
-    assert any(
-        isinstance(block, TextBlock) and f"[image unavailable: {ref.id}]" in block.text
-        for block in degraded.tool_result.content
-    )
+    [resolved_again] = resolve_artifact_images_for_llm([message], runtime.run.artifacts)
+    image_block = next(block for block in resolved_again.tool_result.content if isinstance(block, ImageBlock))
+    assert image_block.source == "base64"
+
+
+def test_runtime_load_degrades_recovered_image_artifact_when_source_file_diverged(tmp_path):
+    # The size-verified rehydration path: a source file that changed (or
+    # vanished) between the journal write and the load must NOT be read back —
+    # that would ship new pixels under an observation whose text describes the
+    # original read. The local_path fallback is dropped instead, so send-time
+    # materialization degrades to the honest unavailable marker.
+    from austere.core.artifacts import Artifact
+    from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
+    from austere.core.llm.messages import ImageBlock, TextBlock, tool_observation_to_llm_message
+
+    for run_id, mutate in (
+        ("run_image_changed", lambda path: path.write_bytes(b"regenerated screenshot")),
+        ("run_image_deleted", lambda path: path.unlink()),
+    ):
+        image_path = tmp_path / f"{run_id}.png"
+        image_path.write_bytes(b"png bytes")
+        store = SQLiteRunStore(tmp_path / f"runs_{run_id}")
+        _save_pending_tool_run(store, run_id)
+        journal = SQLiteToolInvocationJournal(store.db_path)
+        invocation_id = f"{run_id}:step_tools:call_1:1"
+        journal.record_planned(
+            ToolInvocationRecord(
+                invocation_id=invocation_id,
+                run_id=run_id,
+                step_id="step_tools",
+                node_id="tools",
+                tool_call_id="call_1",
+                batch_index=0,
+                tool_name="read_file",
+                arguments={"file_path": str(image_path)},
+                risk=RiskLevel.READS_FS,
+                provider="local",
+            )
+        )
+        journal.record_started(invocation_id)
+        journal.record_finished(
+            invocation_id,
+            ToolResult(
+                status="ok",
+                text="Read image file: shot.png",
+                artifacts=[
+                    Artifact(
+                        name="shot.png",
+                        kind="image",
+                        mime_type="image/png",
+                        content=b"png bytes",
+                        metadata={"source": "read_file", "size_bytes": 9, "local_path": str(image_path)},
+                    )
+                ],
+            ),
+        )
+        mutate(image_path)
+
+        runtime = _runtime_for_sqlite_journal(tmp_path, store)
+        runtime.load_run(run_id)
+
+        [tool_item] = runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        observation = tool_item.content
+        [ref] = observation.result.artifacts
+        stored = runtime.run.artifacts.get(ref.id)
+        assert stored is not None
+        assert stored.content is None
+        assert "local_path" not in stored.metadata, run_id
+
+        message = tool_observation_to_llm_message(observation)
+        [degraded] = resolve_artifact_images_for_llm([message], runtime.run.artifacts)
+        assert not any(isinstance(block, ImageBlock) for block in degraded.tool_result.content), run_id
+        assert any(
+            isinstance(block, TextBlock) and f"[image unavailable: {ref.id}]" in block.text
+            for block in degraded.tool_result.content
+        ), run_id

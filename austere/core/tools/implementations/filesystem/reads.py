@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import logging
 import os
 import stat as stat_module
 
@@ -14,6 +15,8 @@ from austere.core.tools.implementations.filesystem.paths import (
     _resolve,
 )
 from austere.core.tools.implementations.filesystem.state import _state_var
+
+_LOG = logging.getLogger(__name__)
 
 _IMAGE_SNIFF_BYTES = 32
 # Best-effort dimension parsing on the vision-disabled path reads only a
@@ -89,58 +92,59 @@ def _maybe_read_image(safe_path: str, display_path: str, *, offset: int, limit: 
     try:
         with open(safe_path, "rb") as f:
             header = f.read(_IMAGE_SNIFF_BYTES)
+            mime_type = _sniff_image_mime(header)
+            if mime_type is None:
+                return None
+            # One handle serves sniff, corroboration, dimensions, and (gate
+            # open) the payload itself; text files never read past the sniff.
+            prefix = header + f.read(_IMAGE_DIMENSION_SCAN_BYTES - len(header))
+            # GIF ("GIF87a"/"GIF89a") and WebP ("RIFF....WEBP") magics are
+            # pure ASCII and can legitimately start a text document; PNG/JPEG
+            # magics cannot begin valid UTF-8. For the ASCII magics, require
+            # binary corroboration: if a generous prefix still decodes as
+            # clean UTF-8, treat the file as text — a real GIF/WebP payload
+            # fails that within its first compressed bytes.
+            if mime_type in ("image/gif", "image/webp") and _is_probably_text(prefix):
+                return None
+
+            gate = _state_var.get().vision_capability
+            if gate is None or not _gate_reports_open(gate):
+                try:
+                    size_bytes = os.fstat(f.fileno()).st_size
+                except OSError:
+                    size_bytes = None
+                dimensions = _image_dimensions(mime_type, prefix)
+                details = _image_details(mime_type, dimensions, size_bytes)
+                if gate is None:
+                    # Structurally unwired (subagent runtimes, embedder
+                    # opt-out): no setting.json hint — no configuration can
+                    # open this gate, and a subagent would relay the false
+                    # advice to the parent and user.
+                    hint = "Image content is not available in this runtime, so the image cannot be shown."
+                else:
+                    # Phrased as something to RELAY: this text is read by the
+                    # model, and an imperative "set ... in setting.json" reads
+                    # as an instruction to edit an out-of-workspace file.
+                    hint = (
+                        "This model runtime has vision disabled, so the image cannot be shown. "
+                        "If the active model supports images, tell the user they can enable it by setting "
+                        '"capabilities": {"vision": true} on the model entry in setting.json.'
+                    )
+                return f"Image file: {display_path} ({details}). {hint}"
+
+            # Import here, not at module level: core/tools reaches into
+            # core/llm only lazily (the executor and safety review do the
+            # same) to keep the packages import-order independent.
+            from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+
+            try:
+                data = prefix + f.read(max(MAX_IMAGE_ATTACHMENT_BYTES + 1 - len(prefix), 0))
+            except OSError as e:
+                return f"Error reading file: {e}"
     except OSError:
         return None
-    mime_type = _sniff_image_mime(header)
-    if mime_type is None:
-        return None
-    # GIF ("GIF87a"/"GIF89a") and WebP ("RIFF....WEBP") magics are pure ASCII
-    # and can legitimately start a text document; PNG/JPEG magics cannot begin
-    # valid UTF-8. For the ASCII magics, require binary corroboration: if a
-    # generous prefix still decodes as clean UTF-8, treat the file as text —
-    # a real GIF/WebP payload fails that within its first compressed bytes.
-    if mime_type in ("image/gif", "image/webp") and _is_probably_text(
-        _read_prefix(safe_path, _IMAGE_DIMENSION_SCAN_BYTES)
-    ):
-        return None
-
-    gate = _state_var.get().vision_capability
-    if gate is None or not _gate_reports_open(gate):
-        try:
-            size_bytes = os.path.getsize(safe_path)
-        except OSError:
-            size_bytes = None
-        dimensions = _image_dimensions(mime_type, _read_prefix(safe_path, _IMAGE_DIMENSION_SCAN_BYTES))
-        details = _image_details(mime_type, dimensions, size_bytes)
-        if gate is None:
-            # Structurally unwired (subagent runtimes, embedder opt-out): no
-            # setting.json hint — no configuration can open this gate, and a
-            # subagent would relay the false advice to the parent and user.
-            hint = "Image content is not available in this runtime, so the image cannot be shown."
-        else:
-            hint = (
-                "This model runtime has vision disabled, so the image cannot be shown. "
-                "If the active model supports images, set "
-                '"capabilities": {"vision": true} on the model entry in setting.json.'
-            )
-        return f"Image file: {display_path} ({details}). {hint}"
-
-    # Import here, not at module level: core/tools reaches into core/llm only
-    # lazily (the executor and safety review do the same) to keep the packages
-    # import-order independent.
-    from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
-
-    try:
-        with open(safe_path, "rb") as f:
-            data = f.read(MAX_IMAGE_ATTACHMENT_BYTES + 1)
-    except OSError as e:
-        return f"Error reading file: {e}"
     if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
         return f"Error: image file exceeds the {MAX_IMAGE_ATTACHMENT_BYTES} byte image attachment limit: {display_path}"
-    if not data:
-        # Defensive only: the sniff already saw magic bytes, so this is
-        # reachable solely through a TOCTOU truncation between the two opens.
-        return f"Error: image file is empty: {display_path}"
 
     dimensions = _image_dimensions(mime_type, data)
     details = _image_details(mime_type, dimensions, len(data))
@@ -173,22 +177,24 @@ def _gate_reports_open(gate) -> bool:
         # Fail-closed: a broken capability probe must never open the gate.
         return bool(gate())
     except Exception:
+        # But never silently: a crashed probe is otherwise indistinguishable
+        # from vision being configured off, and the setting.json advice would
+        # send the user in circles with zero diagnostics.
+        _LOG.warning("vision capability probe failed; treating vision as disabled", exc_info=True)
         return False
 
 
 def _is_probably_text(prefix: bytes) -> bool:
     if b"\x00" in prefix:
         return False
-    # The prefix may cut a multibyte sequence at the boundary; tolerate up to
-    # three trailing bytes before deciding the content is binary.
-    for trim in range(4):
-        data = prefix[: len(prefix) - trim] if trim else prefix
-        try:
-            data.decode("utf-8")
-            return True
-        except UnicodeDecodeError:
-            continue
-    return False
+    try:
+        prefix.decode("utf-8")
+    except UnicodeDecodeError as error:
+        # The prefix may cut a multibyte sequence at the read boundary;
+        # tolerate an invalid tail within the last three bytes (everything
+        # before the error position already decoded cleanly).
+        return error.start >= len(prefix) - 3
+    return True
 
 
 def _sniff_image_mime(header: bytes) -> str | None:
@@ -201,14 +207,6 @@ def _sniff_image_mime(header: bytes) -> str | None:
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
         return "image/webp"
     return None
-
-
-def _read_prefix(path: str, count: int) -> bytes:
-    try:
-        with open(path, "rb") as f:
-            return f.read(count)
-    except OSError:
-        return b""
 
 
 def _image_details(mime_type: str, dimensions: tuple[int, int] | None, size_bytes: int | None) -> str:
@@ -255,7 +253,13 @@ def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
             index += 1
             continue
         marker = data[index + 1]
-        if marker in (0xFF, 0x01) or 0xD0 <= marker <= 0xD9:
+        if marker == 0xFF:
+            # Fill byte: any number of 0xFF may pad a marker (T.81 B.1.1.2).
+            # Advance ONE byte so the next iteration re-reads FF+marker;
+            # skipping two would land on the marker code itself and miss it.
+            index += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD9:
             index += 2
             continue
         length = int.from_bytes(data[index + 2 : index + 4], "big")

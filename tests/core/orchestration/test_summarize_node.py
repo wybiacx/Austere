@@ -51,6 +51,68 @@ async def test_m3_summarize_node_returns_summary_field():
 
 
 @pytest.mark.asyncio
+async def test_summarize_node_materializes_artifact_images_before_the_wire():
+    # compact_context is a public parameter: a projecting (non-flat) builder
+    # hands this node ImageBlock(source="artifact") content, which the wire
+    # serializers reject unresolved — the node must materialize exactly like
+    # LLMNode/LLMStructNode instead of dying on an opaque provider error.
+    from austere.core.artifacts import Artifact, InMemoryArtifactStore
+    from austere.core.context.window import ContextWindow
+    from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolResult, TextBlock
+    from austere.core.orchestration.node import NodeContext
+
+    artifacts = InMemoryArtifactStore()
+    stored = artifacts.put(Artifact(name="shot.png", kind="image", mime_type="image/png", content=b"png bytes"))
+
+    captured: list[list[LLMMessage]] = []
+
+    class CapturingLLM:
+        async def generate_stream(self, messages, tools=None):
+            captured.append(messages)
+            yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+            yield StreamChunk(delta_type="done", usage={})
+
+    tool_content = [
+        TextBlock("Read image file: shot.png"),
+        ImageBlock(source="artifact", artifact_id=stored.id, mime_type="image/png"),
+    ]
+    window = ContextWindow(
+        llm_messages=[
+            LLMMessage(role="user", content=[TextBlock("please compact")]),
+            LLMMessage(
+                role="tool",
+                content=tool_content,
+                tool_result=LLMToolResult(tool_call_id="call_1", content=tool_content),
+            ),
+        ]
+    )
+    node = SummarizeNode("compact", SingleModelRouter(CapturingLLM()))
+    ctx = NodeContext(
+        window=window,
+        history=HistoryStore(),
+        state=object(),  # type: ignore
+        run_id="r1",
+        step_id="s1",
+        node_id="compact",
+        emit=lambda k, p: None,
+        artifacts=artifacts,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.summary
+    [sent] = captured
+    image_blocks = [
+        block
+        for message in sent
+        for block in (message.tool_result.content if message.tool_result else message.content)
+        if isinstance(block, ImageBlock)
+    ]
+    assert image_blocks
+    assert all(block.source == "base64" for block in image_blocks)
+
+
+@pytest.mark.asyncio
 async def test_m3_compact_transcript_is_fenced_as_data():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "please do the thing"}))

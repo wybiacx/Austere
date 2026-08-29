@@ -356,7 +356,7 @@ def _tool_blocks_to_openai_content(blocks: list[ContentBlock]) -> Any:
             if block.text:
                 parts.append(block.text)
         else:
-            parts.append(f"[image {_image_block_ref(block)} attached in the following user message]")
+            parts.append(f"[image {image_block_ref(block)} attached in the following user message]")
     return "\n".join(parts)
 
 
@@ -377,15 +377,43 @@ def _tool_result_bridge_parts(tool_result: LLMToolResult) -> list[dict[str, Any]
         else:
             # Unmaterialized artifact/file blocks never reach a healthy wire
             # path; degrade to the same text ref the generic path emits.
-            image_parts.append({"type": "text", "text": _image_block_ref(block)})
+            image_parts.append({"type": "text", "text": image_block_ref(block)})
     if not image_parts:
         return []
     label = {"type": "text", "text": f"[image output of tool call {tool_result.tool_call_id}]"}
     return [label, *image_parts]
 
 
-def _image_block_ref(block: ImageBlock) -> str:
+def image_block_ref(block: ImageBlock) -> str:
+    """Canonical display name for an image block.
+
+    The single fallback chain for every user/model-facing marker (dropped,
+    omitted, unavailable, bridge placeholders): one image must print under one
+    name on every path, or a transcript cannot correlate them.
+    """
     return block.artifact_id or block.uri or block.mime_type or "image"
+
+
+def merge_marker_into_blocks(blocks: list[ContentBlock], marker: str) -> list[ContentBlock]:
+    """Append a correction marker, merged into the last text block.
+
+    Shared merge discipline for every image-removal path (byte-budget strip,
+    send-time degrade/unavailable): merged so single-block wire shapes survive
+    (strict chat-completions gateways may only accept string content for tool
+    messages), standalone only when no text block remains.
+    """
+    merged = list(blocks)
+    last_text = next(
+        (index for index in range(len(merged) - 1, -1, -1) if isinstance(merged[index], TextBlock)),
+        None,
+    )
+    if last_text is None:
+        merged.append(TextBlock(marker))
+    else:
+        last_block = merged[last_text]
+        assert isinstance(last_block, TextBlock)
+        merged[last_text] = TextBlock(f"{last_block.text}\n{marker}")
+    return merged
 
 
 def _blocks_to_openai_content(blocks: list[ContentBlock]) -> Any:
