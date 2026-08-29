@@ -4,6 +4,7 @@ import base64
 import logging
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 from austere.core.artifacts import ArtifactStore
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
@@ -24,6 +25,7 @@ def resolve_artifact_images_for_llm(
     artifacts: ArtifactStore,
     *,
     capabilities: ModelCapabilities | None = None,
+    degrade_scope: Literal["tool", "all"] = "tool",
 ) -> list[LLMMessage]:
     """Materialize artifact-backed image blocks to base64 for the wire.
 
@@ -45,9 +47,24 @@ def resolve_artifact_images_for_llm(
     pre-existing semantics untouched: explicit vision=False still fails the
     capability pre-flight loudly — better feedback for a current-turn paste —
     and None still ships optimistically.
+
+    `degrade_scope="all"` widens the SCOPE of that degrade (same trigger) to
+    every message role. It exists for the compact path: the summarizer is a
+    background call whose default flat projection never ships pixels anyway,
+    and a loud pre-flight failure there wedges auto-compact instead of giving
+    anyone feedback — so user-message images degrade to the omission marker
+    too rather than tripping require_vision_capability.
     """
-    degrade_tool_images = capabilities is not None and capabilities.vision is not True
-    return [_resolve_message(message, artifacts, degrade_tool_images=degrade_tool_images) for message in messages]
+    degrade = capabilities is not None and capabilities.vision is not True
+    return [
+        _resolve_message(
+            message,
+            artifacts,
+            degrade_tool_images=degrade,
+            degrade_user_images=degrade and degrade_scope == "all",
+        )
+        for message in messages
+    ]
 
 
 def _resolve_message(
@@ -55,6 +72,7 @@ def _resolve_message(
     artifacts: ArtifactStore,
     *,
     degrade_tool_images: bool = False,
+    degrade_user_images: bool = False,
 ) -> LLMMessage:
     tool_result = message.tool_result
     if tool_result is not None:
@@ -70,7 +88,10 @@ def _resolve_message(
         if resolved is tool_result.content and message.content is tool_result.content:
             return message
         return replace(message, content=resolved, tool_result=replace(tool_result, content=resolved))
-    content = _resolve_blocks(message.content, artifacts)
+    if degrade_user_images:
+        content = _degrade_image_blocks(message.content)
+    else:
+        content = _resolve_blocks(message.content, artifacts)
     if content is message.content:
         return message
     return replace(message, content=content)

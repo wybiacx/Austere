@@ -6,7 +6,12 @@ import time
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
-from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
+from austere.core.artifacts import (
+    CONTENT_EXEMPT_ARTIFACT_SOURCES,
+    Artifact,
+    ArtifactRef,
+    InMemoryArtifactStore,
+)
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -853,23 +858,19 @@ def _decode_artifact_entry(data: dict[str, Any]) -> Artifact | ArtifactRef:
     return _decode_artifact_ref(data.get("value", {}))
 
 
-# Artifact sources whose byte content is guaranteed to live in run.artifacts
-# (run-level encodes keep it via include_exempt_content=True), so the
-# per-observation/journal copies would be pure storage amplification — each
+# Bytes for CONTENT_EXEMPT_ARTIFACT_SOURCES (defined with the Artifact model;
+# the whitelist discipline lives there) stay in run.artifacts — run-level
+# encodes keep them via include_exempt_content=True — so the
+# per-observation/journal copies would be pure storage amplification: each
 # image read would add a ~1.33x base64 copy outside the artifact entities'
 # sha256 dedup. A crash between journal-finish and the next checkpoint loses
-# only these bytes: journal recovery rehydrates them from
-# metadata["local_path"] once at load, size-verified — a changed, missing, or
-# unreadable file degrades that image to a text placeholder instead of
-# shipping mismatched pixels (see _rehydrate_recovered_artifacts in
-# app/runtime/recovery.py). Deliberately a source whitelist, not a structural
-# image rule: a future bytes-bearing source without a local_path fallback must
-# opt in explicitly, not silently lose its crash-recovery payload.
-_CONTENT_EXEMPT_ARTIFACT_SOURCES = frozenset({"user_attachment", "read_file"})
-
-
+# only these bytes; the engine's artifact landing rehydrates them from
+# metadata["local_path"] once at load, size-verified — a file that fails the
+# size check (or cannot be read) degrades that image to a text placeholder
+# instead of shipping pixels that no longer match the observation text (see
+# store_observation_artifacts).
 def _omit_artifact_content(artifact: Artifact) -> bool:
-    return artifact.metadata.get("source") in _CONTENT_EXEMPT_ARTIFACT_SOURCES
+    return artifact.metadata.get("source") in CONTENT_EXEMPT_ARTIFACT_SOURCES
 
 
 def _encode_artifact(

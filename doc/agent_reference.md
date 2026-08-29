@@ -1102,9 +1102,12 @@ user attachments — run-level snapshots keep them). Journal crash recovery
 lands recovered artifacts through the same path as the engine's node boundary
 (`store_observation_artifacts`: put into `run.artifacts` + ArtifactRef swap),
 rehydrating the omitted bytes from `metadata["local_path"]` once at load,
-size-verified — a changed, missing, or unreadable file drops the fallback
-instead, so the image degrades to the unavailable marker rather than shipping
-pixels that no longer match the observation text; and image materialization
+size-verified — a file that fails the size check (or cannot be read) drops
+the fallback instead, so the image degrades to the unavailable marker rather
+than shipping pixels that no longer match the observation text (verification
+stops at the byte count: a same-size rewrite passes); the rehydration lives
+inside `store_observation_artifacts` itself, so every landing path gets it
+and it never raises out of `load_run`; and image materialization
 never fails a request — any
 unmaterializable artifact block (missing artifact, unreadable file, oversized
 payload) is dropped and an `[image unavailable: <refs>]` marker is merged
@@ -1125,7 +1128,11 @@ model (which would otherwise fail the pre-flight capability check on every
 request). User-attachment images keep their pre-existing semantics
 untouched: explicit `vision=False` still fails `require_vision_capability`
 loudly — better feedback for a current-turn paste — and unset still ships
-optimistically. Images over `MAX_IMAGE_ATTACHMENT_BYTES` (10MiB) are an
+optimistically. The one exception is the compact path
+(`degrade_scope="all"`): the summarizer is a background call whose default
+flat projection never ships pixels anyway, so `SummarizeNode` degrades
+user-message images too instead of letting the pre-flight failure wedge
+auto-compact. Images over `MAX_IMAGE_ATTACHMENT_BYTES` (10MiB) are an
 error, `offset`/`limit` are ignored on the image branch with a note in the
 result text, and `austere://` resource URIs always stay on the text path
 (`ResourceCapability` has no binary read). On the wire, Anthropic serializes

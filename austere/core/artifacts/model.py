@@ -4,6 +4,16 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+# Artifact sources whose byte content lives canonically in run.artifacts and
+# can be re-read once from metadata["local_path"]. Two consumers keep the
+# contract symmetric: persistence omits these bytes from per-observation and
+# journal encodes (codec), and the engine's artifact landing rehydrates
+# journal-recovered content-less copies, size-verified
+# (store_observation_artifacts). Deliberately a source whitelist, not a
+# structural image rule: a future bytes-bearing source must opt in explicitly
+# on BOTH sides, or it silently loses its crash-recovery payload.
+CONTENT_EXEMPT_ARTIFACT_SOURCES = frozenset({"user_attachment", "read_file"})
+
 
 @dataclass(frozen=True)
 class ArtifactRef:

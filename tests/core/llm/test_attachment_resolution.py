@@ -213,3 +213,34 @@ def test_user_attachment_images_are_untouched_by_capability_degrade():
     [block] = resolved.content
     assert isinstance(block, ImageBlock)
     assert block.source == "base64"
+
+
+def test_degrade_scope_all_covers_user_message_images():
+    # The compact path's scope: same vision trigger, but user-message images
+    # degrade to the omission marker too instead of materializing into a
+    # payload that trips require_vision_capability and wedges auto-compact.
+    store, artifact = _store_with_image()
+    for vision in (False, None):
+        message = LLMMessage(role="user", content=[TextBlock("paste"), _artifact_block(artifact)])
+
+        [resolved] = resolve_artifact_images_for_llm(
+            [message], store, capabilities=_capabilities(vision), degrade_scope="all"
+        )
+
+        expected = TextBlock(f"paste\n[image omitted (the active model has no vision capability): {artifact.id}]")
+        assert resolved.content == [expected]
+
+
+def test_degrade_scope_all_still_materializes_under_explicit_vision():
+    # Scope widens WHERE the degrade applies, never WHEN: an explicitly
+    # vision=True model materializes user images on the compact path too.
+    store, artifact = _store_with_image()
+    message = LLMMessage(role="user", content=[_artifact_block(artifact)])
+
+    [resolved] = resolve_artifact_images_for_llm(
+        [message], store, capabilities=_capabilities(True), degrade_scope="all"
+    )
+
+    [block] = resolved.content
+    assert isinstance(block, ImageBlock)
+    assert block.source == "base64"

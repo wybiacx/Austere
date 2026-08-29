@@ -145,6 +145,10 @@ def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     blocks = _message_blocks(message)
     kept: list[ContentBlock] = [block for block in blocks if not isinstance(block, ImageBlock)]
     images = [block for block in blocks if isinstance(block, ImageBlock)]
+    # Caller invariant: only image-bearing messages reach a strip
+    # (_apply_image_byte_budget filters on _message_image_bytes > 0), so the
+    # marker always names at least one ref.
+    assert images
     refs = ", ".join(image_block_ref(block) for block in images)
     marker = f"[image dropped from context: {refs}]"
     # The marker rides EVERY strip, not just image-only messages: the

@@ -113,6 +113,134 @@ async def test_summarize_node_materializes_artifact_images_before_the_wire():
 
 
 @pytest.mark.asyncio
+async def test_summarize_node_degrades_all_images_on_a_non_vision_compact_model():
+    # degrade_scope="all": on an explicitly non-vision compact model even
+    # user-message images become omission markers — materializing them would
+    # trip require_vision_capability and wedge auto-compact, and the default
+    # flat projection never ships pixels anyway.
+    from austere.core.artifacts import Artifact, InMemoryArtifactStore
+    from austere.core.context.window import ContextWindow
+    from austere.core.llm.capabilities import ModelCapabilities
+    from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolResult, TextBlock
+    from austere.core.orchestration.node import NodeContext
+
+    artifacts = InMemoryArtifactStore()
+    stored = artifacts.put(Artifact(name="shot.png", kind="image", mime_type="image/png", content=b"png bytes"))
+    image_block = ImageBlock(source="artifact", artifact_id=stored.id, mime_type="image/png")
+
+    captured: list[list[LLMMessage]] = []
+
+    class NonVisionLLM:
+        capabilities = ModelCapabilities(vision=False)
+
+        async def generate_stream(self, messages, tools=None):
+            captured.append(messages)
+            yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+            yield StreamChunk(delta_type="done", usage={})
+
+    tool_content = [TextBlock("Read image file: shot.png"), image_block]
+    window = ContextWindow(
+        llm_messages=[
+            LLMMessage(role="user", content=[TextBlock("pasted screenshot"), image_block]),
+            LLMMessage(
+                role="tool",
+                content=tool_content,
+                tool_result=LLMToolResult(tool_call_id="call_1", content=tool_content),
+            ),
+        ]
+    )
+    node = SummarizeNode("compact", SingleModelRouter(NonVisionLLM()))
+    ctx = NodeContext(
+        window=window,
+        history=HistoryStore(),
+        state=object(),  # type: ignore
+        run_id="r1",
+        step_id="s1",
+        node_id="compact",
+        emit=lambda k, p: None,
+        artifacts=artifacts,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.summary
+    [sent] = captured
+    for message in sent:
+        blocks = message.tool_result.content if message.tool_result else message.content
+        assert not any(isinstance(block, ImageBlock) for block in blocks)
+    user_text = "\n".join(block.text for block in sent[0].content if isinstance(block, TextBlock))
+    assert "[image omitted (the active model has no vision capability)" in user_text
+
+
+@pytest.mark.asyncio
+async def test_summarize_node_resolves_images_once_across_the_corrective_retry():
+    # The corrective retry reuses the resolved window (it only appends text
+    # messages): the SAME materialized block objects must ride both calls, or
+    # every artifact image would be pulled from the store and base64-encoded
+    # a second time on the already-degraded retry path.
+    from austere.core.artifacts import Artifact, InMemoryArtifactStore
+    from austere.core.context.window import ContextWindow
+    from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolResult, TextBlock
+    from austere.core.orchestration.node import NodeContext
+
+    artifacts = InMemoryArtifactStore()
+    stored = artifacts.put(Artifact(name="shot.png", kind="image", mime_type="image/png", content=b"png bytes"))
+
+    captured: list[list[LLMMessage]] = []
+
+    class NonCompliantThenSummaryLLM:
+        async def generate_stream(self, messages, tools=None):
+            captured.append(messages)
+            if len(captured) == 1:
+                yield StreamChunk(delta_type="text", text="this is not a summary")
+            else:
+                yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+            yield StreamChunk(delta_type="done", usage={})
+
+    tool_content = [
+        TextBlock("Read image file: shot.png"),
+        ImageBlock(source="artifact", artifact_id=stored.id, mime_type="image/png"),
+    ]
+    window = ContextWindow(
+        llm_messages=[
+            LLMMessage(role="user", content=[TextBlock("please compact")]),
+            LLMMessage(
+                role="tool",
+                content=tool_content,
+                tool_result=LLMToolResult(tool_call_id="call_1", content=tool_content),
+            ),
+        ]
+    )
+    node = SummarizeNode("compact", SingleModelRouter(NonCompliantThenSummaryLLM()))
+    ctx = NodeContext(
+        window=window,
+        history=HistoryStore(),
+        state=object(),  # type: ignore
+        run_id="r1",
+        step_id="s1",
+        node_id="compact",
+        emit=lambda k, p: None,
+        artifacts=artifacts,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.summary
+    assert len(captured) == 2
+
+    def _materialized_image(messages: list[LLMMessage]) -> ImageBlock:
+        for message in messages:
+            blocks = message.tool_result.content if message.tool_result else message.content
+            for block in blocks:
+                if isinstance(block, ImageBlock):
+                    assert block.source == "base64"
+                    return block
+        raise AssertionError("no image block sent")
+
+    assert _materialized_image(captured[0]) is _materialized_image(captured[1])
+
+
+@pytest.mark.asyncio
 async def test_m3_compact_transcript_is_fenced_as_data():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "please do the thing"}))

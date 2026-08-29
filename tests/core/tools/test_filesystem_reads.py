@@ -130,22 +130,29 @@ def test_read_file_image_with_closed_gate_hints_at_settings(tmp_path):
     assert "tell the user" in result
 
 
-def test_read_file_image_gate_failure_fails_closed(tmp_path, caplog):
+def test_read_file_image_gate_failure_fails_closed(tmp_path, caplog, monkeypatch):
+    import austere.core.tools.implementations.filesystem.reads as reads_module
+
     def broken_gate() -> bool:
         raise RuntimeError("probe exploded")
 
+    monkeypatch.setattr(reads_module, "_WARNED_PROBE_FAILURE", False)
     _use_host_workspace(tmp_path, vision_capability=broken_gate)
     target = tmp_path / "shot.png"
     target.write_bytes(_png_bytes())
 
     with caplog.at_level("WARNING", logger="austere.core.tools.implementations.filesystem.reads"):
         result = read_file(str(target))
+        repeat = read_file(str(target))
 
     assert isinstance(result, str)
     assert "vision disabled" in result
-    # Fail-closed but never silent: a crashed probe must be distinguishable
-    # from vision being configured off.
-    assert any("vision capability probe failed" in record.message for record in caplog.records)
+    assert "vision disabled" in repeat
+    # Fail-closed but never silent — and never flooding: a persistently
+    # broken probe fails on every image read, so the first failure warns and
+    # repeats drop to debug.
+    warnings = [record for record in caplog.records if "vision capability probe failed" in record.message]
+    assert len(warnings) == 1
 
 
 def test_read_file_image_over_attachment_limit_errors(tmp_path, monkeypatch):

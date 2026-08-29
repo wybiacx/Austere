@@ -95,51 +95,57 @@ def _maybe_read_image(safe_path: str, display_path: str, *, offset: int, limit: 
             mime_type = _sniff_image_mime(header)
             if mime_type is None:
                 return None
-            # One handle serves sniff, corroboration, dimensions, and (gate
-            # open) the payload itself; text files never read past the sniff.
-            prefix = header + f.read(_IMAGE_DIMENSION_SCAN_BYTES - len(header))
-            # GIF ("GIF87a"/"GIF89a") and WebP ("RIFF....WEBP") magics are
-            # pure ASCII and can legitimately start a text document; PNG/JPEG
-            # magics cannot begin valid UTF-8. For the ASCII magics, require
-            # binary corroboration: if a generous prefix still decodes as
-            # clean UTF-8, treat the file as text — a real GIF/WebP payload
-            # fails that within its first compressed bytes.
-            if mime_type in ("image/gif", "image/webp") and _is_probably_text(prefix):
-                return None
-
-            gate = _state_var.get().vision_capability
-            if gate is None or not _gate_reports_open(gate):
-                try:
-                    size_bytes = os.fstat(f.fileno()).st_size
-                except OSError:
-                    size_bytes = None
-                dimensions = _image_dimensions(mime_type, prefix)
-                details = _image_details(mime_type, dimensions, size_bytes)
-                if gate is None:
-                    # Structurally unwired (subagent runtimes, embedder
-                    # opt-out): no setting.json hint — no configuration can
-                    # open this gate, and a subagent would relay the false
-                    # advice to the parent and user.
-                    hint = "Image content is not available in this runtime, so the image cannot be shown."
-                else:
-                    # Phrased as something to RELAY: this text is read by the
-                    # model, and an imperative "set ... in setting.json" reads
-                    # as an instruction to edit an out-of-workspace file.
-                    hint = (
-                        "This model runtime has vision disabled, so the image cannot be shown. "
-                        "If the active model supports images, tell the user they can enable it by setting "
-                        '"capabilities": {"vision": true} on the model entry in setting.json.'
-                    )
-                return f"Image file: {display_path} ({details}). {hint}"
-
-            # Import here, not at module level: core/tools reaches into
-            # core/llm only lazily (the executor and safety review do the
-            # same) to keep the packages import-order independent.
-            from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
-
             try:
+                # One handle serves sniff, corroboration, dimensions, and
+                # (gate open) the payload itself; text files never read past
+                # the sniff.
+                prefix = header + f.read(_IMAGE_DIMENSION_SCAN_BYTES - len(header))
+                # GIF ("GIF87a"/"GIF89a") and WebP ("RIFF....WEBP") magics are
+                # pure ASCII and can legitimately start a text document;
+                # PNG/JPEG magics cannot begin valid UTF-8. For the ASCII
+                # magics, require binary corroboration: if a generous prefix
+                # still decodes as clean UTF-8, treat the file as text — a
+                # real GIF/WebP payload fails that within its first
+                # compressed bytes.
+                if mime_type in ("image/gif", "image/webp") and _is_probably_text(prefix):
+                    return None
+
+                gate = _state_var.get().vision_capability
+                if gate is None or not _gate_reports_open(gate):
+                    try:
+                        size_bytes = os.fstat(f.fileno()).st_size
+                    except OSError:
+                        size_bytes = None
+                    dimensions = _image_dimensions(mime_type, prefix)
+                    details = _image_details(mime_type, dimensions, size_bytes)
+                    if gate is None:
+                        # Structurally unwired (subagent runtimes, embedder
+                        # opt-out): no setting.json hint — no configuration
+                        # can open this gate, and a subagent would relay the
+                        # false advice to the parent and user.
+                        hint = "Image content is not available in this runtime, so the image cannot be shown."
+                    else:
+                        # Phrased as something to RELAY: this text is read by
+                        # the model, and an imperative "set ... in
+                        # setting.json" reads as an instruction to edit an
+                        # out-of-workspace file.
+                        hint = (
+                            "This model runtime has vision disabled, so the image cannot be shown. "
+                            "If the active model supports images, tell the user they can enable it by setting "
+                            '"capabilities": {"vision": true} on the model entry in setting.json.'
+                        )
+                    return f"Image file: {display_path} ({details}). {hint}"
+
+                # Import here, not at module level: core/tools reaches into
+                # core/llm only lazily (the executor and safety review do the
+                # same) to keep the packages import-order independent.
+                from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+
                 data = prefix + f.read(max(MAX_IMAGE_ATTACHMENT_BYTES + 1 - len(prefix), 0))
             except OSError as e:
+                # The magic bytes already identified an image: report the read
+                # failure instead of falling through to the text path, which
+                # would mislabel it "cannot decode as UTF-8".
                 return f"Error reading file: {e}"
     except OSError:
         return None
@@ -172,7 +178,15 @@ def _maybe_read_image(safe_path: str, display_path: str, *, offset: int, limit: 
     )
 
 
+# Whether this process already logged a probe-failure WARNING: a persistently
+# broken gate fails on every image read, and a full traceback per read would
+# flood a directory scan. First failure warns, repeats drop to debug — the
+# same dedup discipline as attachment_resolution._WARNED_REFS.
+_WARNED_PROBE_FAILURE = False
+
+
 def _gate_reports_open(gate) -> bool:
+    global _WARNED_PROBE_FAILURE
     try:
         # Fail-closed: a broken capability probe must never open the gate.
         return bool(gate())
@@ -180,7 +194,9 @@ def _gate_reports_open(gate) -> bool:
         # But never silently: a crashed probe is otherwise indistinguishable
         # from vision being configured off, and the setting.json advice would
         # send the user in circles with zero diagnostics.
-        _LOG.warning("vision capability probe failed; treating vision as disabled", exc_info=True)
+        level = logging.DEBUG if _WARNED_PROBE_FAILURE else logging.WARNING
+        _WARNED_PROBE_FAILURE = True
+        _LOG.log(level, "vision capability probe failed; treating vision as disabled", exc_info=True)
         return False
 
 

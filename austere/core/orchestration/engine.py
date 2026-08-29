@@ -5,8 +5,9 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from pathlib import Path
 
-from austere.core.artifacts import Artifact, ArtifactRef
+from austere.core.artifacts import CONTENT_EXEMPT_ARTIFACT_SOURCES, Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.runtime_reminders import (
@@ -17,6 +18,7 @@ from austere.core.context.runtime_reminders import (
     runtime_reminder_message,
 )
 from austere.core.context.window import ContextWindow
+from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -44,14 +46,17 @@ def store_observation_artifacts(
     and journal crash recovery calls it before re-appending a recovered
     observation — an artifact referenced from a history observation must always
     be resolvable in run.artifacts, or send-time image materialization would
-    dangle on every following request.
+    dangle on every following request. Content-exempt sources land through the
+    rehydration step below, so a journal-recovered copy never stays
+    content-less in the store; on the live path artifacts carry their bytes
+    and the step is a no-op.
     """
     if not observation.result.artifacts:
         return observation
     refs: list[ArtifactRef] = []
     for artifact in observation.result.artifacts:
         if isinstance(artifact, Artifact):
-            stored = run.artifacts.put(artifact)
+            stored = run.artifacts.put(_rehydrate_content_exempt_artifact(artifact))
             ref = stored.to_ref()
             run.history.append_artifact_ref(
                 ref,
@@ -67,6 +72,43 @@ def store_observation_artifacts(
             ref = artifact
         refs.append(ref)
     return replace(observation, result=replace(observation.result, artifacts=refs))
+
+
+def _rehydrate_content_exempt_artifact(artifact: Artifact) -> Artifact:
+    """Read journal-omitted artifact bytes back from ``local_path``, once.
+
+    Journal encodes omit CONTENT_EXEMPT_ARTIFACT_SOURCES bytes (see the
+    whitelist in core.artifacts.model); without this step a journal-recovered
+    copy would stay content-less in the store forever and every LLM request
+    would re-read the CURRENT file — silently shipping new pixels under an
+    observation whose text still describes the original read. Rehydration is
+    size-verified: a file that fails the size check (or cannot be read) drops
+    the ``local_path`` fallback instead, so send-time materialization degrades
+    that image to an honest ``[image unavailable]`` marker. Verification stops
+    at the byte count — a same-size rewrite passes. Never raises: this runs
+    inside load_run, and a broken artifact must degrade one image, not kill
+    every resume (same discipline as send-time _resolve_blocks).
+    """
+    if (
+        artifact.content is not None
+        or artifact.metadata.get("source") not in CONTENT_EXEMPT_ARTIFACT_SOURCES
+        or not isinstance(artifact.metadata.get("local_path"), str)
+    ):
+        return artifact
+    expected = artifact.metadata.get("size_bytes")
+    if isinstance(expected, int) and 0 < expected <= MAX_IMAGE_ATTACHMENT_BYTES:
+        try:
+            path = Path(artifact.metadata["local_path"]).expanduser()
+            # Stat before read: a mismatch must not cost reading an
+            # arbitrarily large replacement file into memory.
+            if path.stat().st_size == expected:
+                content = path.read_bytes()
+                if len(content) == expected:
+                    return replace(artifact, content=content)
+        except Exception:
+            pass
+    metadata = {key: value for key, value in artifact.metadata.items() if key != "local_path"}
+    return replace(artifact, metadata=metadata)
 
 
 class GraphEngine:

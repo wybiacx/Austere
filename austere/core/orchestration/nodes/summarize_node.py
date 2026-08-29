@@ -57,13 +57,29 @@ class SummarizeNode:
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         llm = await self.model_router.acquire(self.id, self.purpose)
-        content, usage = await self._generate(llm, ctx.window.llm_messages, ctx)
+        # The default compact builder flattens history to a text transcript,
+        # but compact_context is a public parameter: a projecting builder
+        # hands this node ImageBlock(source="artifact") content, which the
+        # wire serializers reject unresolved. Resolved ONCE here and shared
+        # with the corrective retry (which only appends text messages) — the
+        # retry must not materialize every artifact image a second time.
+        # degrade_scope="all": the summarizer is a background call, so on a
+        # non-vision compact model user-message images degrade to the omission
+        # marker too instead of tripping the loud capability pre-flight and
+        # wedging auto-compact.
+        messages = resolve_artifact_images_for_llm(
+            ctx.window.llm_messages,
+            ctx.artifacts,
+            capabilities=getattr(llm, "capabilities", None),
+            degrade_scope="all",
+        )
+        content, usage = await self._generate(llm, messages, ctx)
         total_usage = Usage.from_dict(usage or {})
         summary = _compliant_summary(content)
         if summary is None:
             ctx.emit(EventKind.LLM_RETRYING, {"reason": "summary_not_compliant"})
             correction = [
-                *ctx.window.llm_messages,
+                *messages,
                 LLMMessage(role="assistant", content=[TextBlock(content)]),
                 LLMMessage(role="user", content=[TextBlock(_SUMMARY_CORRECTION_MESSAGE)]),
             ]
@@ -88,20 +104,10 @@ class SummarizeNode:
         )
 
     async def _generate(self, llm, messages: list[LLMMessage], ctx: NodeContext) -> tuple[str, dict | None]:
-        # The default compact builder flattens history to a text transcript,
-        # but compact_context is a public parameter: a projecting builder
-        # hands this node ImageBlock(source="artifact") content, which the
-        # wire serializers reject unresolved — same materialization contract
-        # as LLMNode/LLMStructNode.
-        llm_messages = resolve_artifact_images_for_llm(
-            messages,
-            ctx.artifacts,
-            capabilities=getattr(llm, "capabilities", None),
-        )
         content = ""
         usage: dict | None = None
         async for chunk in generate_stream_with_retries(
-            lambda: llm.generate_stream(llm_messages, None),
+            lambda: llm.generate_stream(messages, None),
             on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
             delays=self.retry_delays,
         ):
