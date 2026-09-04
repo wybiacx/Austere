@@ -243,7 +243,9 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
         to_ref = str(entry.arguments.get("to_ref", ""))
         path = str(entry.arguments.get("path", "") or "")
 
-        parts: list[str] = []
+        # 不再带注解:同一函数里 git_log 分支已声明过 `parts: list[str]`,
+        # Cython 把带注解的赋值视为 C 级声明,同作用域重复声明会编译失败。
+        parts = []
         if staged:
             parts.append("--staged")
         elif from_ref:

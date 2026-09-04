@@ -447,6 +447,16 @@ AUSTERE_BUILD_CYTHON=1 uv build --wheel
 uv run python scripts/check_platform_wheel.py dist
 ```
 
+The `[build-system]` requirement carries an upper bound, `Cython>=3,<3.3`.
+Cython 3.3.0 introduced a per-module string-constant table whose bit-field
+width is `max(length).bit_length()`; a module whose only bytes constant is
+empty (`b""`) yields a zero-width named bit-field, which every C compiler
+rejects (`austere/app/attachments.py` hits this). Upstream master still has
+the bare computation, so the bound stays until a release fixes it — then lift
+it and rebuild. Cython 3.3 also rejects a second annotated declaration of the
+same local name inside one function (`x: list[str] = []` twice); that is
+legitimate strictness that will persist, so keep annotating each local once.
+
 `scripts/clean_build.py` removes `build/`, `*.egg-info`, and editable Cython
 extensions under `austere/**/*.so` or `austere/**/*.pyd`. It only removes
 `dist/` when passed `--include-dist`.

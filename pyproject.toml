@@ -26,7 +26,10 @@ dev = [
 ]
 
 [build-system]
-requires = ["setuptools", "wheel", "Cython>=3"]
+# Cython 3.3.0 (2026-08-22) 对只含空 bytes 字面量 (b"") 的模块生成零宽位域,
+# C 编译必失败 (Compiler/Code.py: `max(index).bit_length()`),上游尚未修复;
+# 待修复版本发布后再放开上界。
+requires = ["setuptools", "wheel", "Cython>=3,<3.3"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
