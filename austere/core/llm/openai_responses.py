@@ -259,6 +259,12 @@ def _sanitize_responses_input_item(item: dict[str, Any]) -> dict[str, Any]:
     if item_type == "message":
         sanitized.pop("id", None)
     elif item_type == "function_call":
+        # Older histories may contain the SDK's Python name instead of its wire alias.
+        if "async_" in sanitized:
+            legacy_async = sanitized.pop("async_")
+            sanitized.setdefault("async", legacy_async)
+        if sanitized.get("async") is None:
+            sanitized.pop("async", None)
         # input 侧 call_id 是必填字段;id-only item 的 id 值就是配对
         # function_call_output.call_id 所用的值(解析侧 call_id or id 的 fallback)。
         if not sanitized.get("call_id"):
@@ -735,7 +741,7 @@ class OpenAIResponsesLLM(BaseLLM):
             prompt_cache_run_id=self._prompt_cache_run_id(),
         )
         response = await self.client.responses.create(**request.payload)
-        return parse_openai_responses_response(response.model_dump())
+        return parse_openai_responses_response(response.model_dump(by_alias=True))
 
     async def generate_stream(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
@@ -754,7 +760,7 @@ class OpenAIResponsesLLM(BaseLLM):
         state = OpenAIResponsesStreamParseState()
         try:
             async for event in stream:
-                raw = event.model_dump() if hasattr(event, "model_dump") else dict(event)
+                raw = event.model_dump(by_alias=True) if hasattr(event, "model_dump") else dict(event)
                 for chunk in parse_openai_responses_stream_event(raw, state):
                     yield chunk
         except openai.APIError as exc:

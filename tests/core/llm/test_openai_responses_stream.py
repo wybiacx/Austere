@@ -313,7 +313,8 @@ class _FakeResponsesEvent:
     def __init__(self, raw):
         self._raw = raw
 
-    def model_dump(self):
+    def model_dump(self, *, by_alias=False):
+        assert by_alias is True
         return self._raw
 
 

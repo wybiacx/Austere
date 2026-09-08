@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from copy import deepcopy
+
+import pytest
+
 from austere.core.llm.messages import (
     ImageBlock,
     LLMMessage,
@@ -192,6 +196,49 @@ def test_phase4_openai_responses_input_sanitize_does_not_mutate_metadata():
         }
     ]
     assert result.message.metadata["responses_output_items"] == [function_call_item]
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected_fields"),
+    [
+        ({}, {}),
+        ({"async": True}, {"async": True}),
+        ({"async": False}, {"async": False}),
+        ({"async": None}, {}),
+        ({"async_": True}, {"async": True}),
+        ({"async_": False}, {"async": False}),
+        ({"async_": None}, {}),
+        ({"async": False, "async_": True}, {"async": False}),
+        ({"async": True, "async_": False}, {"async": True}),
+        ({"async": None, "async_": True}, {}),
+    ],
+)
+@pytest.mark.parametrize("id_only", [False, True])
+def test_responses_input_normalizes_async_alias_without_mutating_history(fields, expected_fields, id_only):
+    item = {
+        "type": "function_call",
+        "id": "call_1" if id_only else "fc_1",
+        "name": "echo",
+        "arguments": '{"text":"hi"}',
+        "status": "completed",
+        **fields,
+    }
+    if not id_only:
+        item["call_id"] = "call_1"
+    message = LLMMessage(role="assistant", metadata={"responses_output_items": [item]})
+    original = deepcopy(message.metadata)
+    tool_result = LLMMessage(
+        role="tool",
+        tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("hi")]),
+    )
+
+    _, input_items = serialize_llm_messages_to_openai_responses([message, tool_result])
+
+    assert input_items == [
+        {"type": "function_call", "call_id": "call_1", "name": "echo", "arguments": '{"text":"hi"}', **expected_fields},
+        {"type": "function_call_output", "call_id": "call_1", "output": "hi"},
+    ]
+    assert message.metadata == original
 
 
 def test_phase4_openai_responses_does_not_synthesize_reasoning_input_items():
