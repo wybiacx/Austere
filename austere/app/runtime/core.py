@@ -36,6 +36,7 @@ from austere.app.runtime.reminders import (
     build_background_completion_reminder,
     build_subagent_completion_reminder,
     emit_reminder_display_events,
+    ensure_plan_state_reminder,
 )
 from austere.app.runtime.reminders import (
     register_builtin_providers as register_builtin_reminder_providers,
@@ -166,7 +167,7 @@ class AgentRuntimeV2:
     # explicit approval="auto" auto-approves before the callback, executing
     # the plan unreviewed — the configured full-auto semantics.)
     plan_mode_tool: bool = True
-    # Resident prompt profile for the main (non-plan) surface. "react" is the
+    # Resident prompt profile for the main surface. "react" is the
     # interactive engineering assistant; "explorer" is the read-only
     # exploration subagent (see prompts/profiles.explorer_profile). A
     # PromptProfile object is a custom (user-persona) main surface built by
@@ -175,8 +176,7 @@ class AgentRuntimeV2:
     # keeps the other framework contracts — which the constructor enforces as
     # whole layers, exactly once (see _validate_prompt_profile), so any
     # hand-built profile must carry them as the factory emits them. Plan mode
-    # stays the only switched profile — this field selects a runtime's resident
-    # identity, it never switches within a session.
+    # adds a runtime reminder without switching this resident identity.
     prompt_profile: Literal["react", "explorer"] | PromptProfile = "react"
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
@@ -433,10 +433,8 @@ class AgentRuntimeV2:
         tool-batch channels. Returns None — leaving run state untouched — when
         nothing is pending (already drained elsewhere), so a stale doorbell
         never produces an empty turn whose history would end without a
-        user-role message. Plan mode defers the bash source only
-        (bash_output/bash_kill are planner-unavailable); subagent completions
-        wake a planning session normally — see
-        reminders.subagent_completion_reminders. The user-kill mailbox is the
+        user-role message. Both bash and subagent completions can wake a
+        planning session. The user-kill mailbox is the
         third wake source (the kill suppressed a completion the agent may be
         idle-waiting on); it is drained by the trailing
         append_runtime_reminders pass, which runs after the checkpoint — a
@@ -449,9 +447,7 @@ class AgentRuntimeV2:
         synchronous (no await), and nothing else drains while no turn is
         active, so peek/mark cannot race.
         """
-        bash_pending = (
-            () if is_plan_active(self.run.state) else shell_background.pending_exit_notifications(self.run.id)
-        )
+        bash_pending = shell_background.pending_exit_notifications(self.run.id)
         subagent_pending = (
             self.subagent_registry.pending_completion_notifications(self.run.id)
             if self.subagent_registry is not None
@@ -527,10 +523,11 @@ class AgentRuntimeV2:
     ) -> Run:
         """User-initiated plan-mode entry: flip the flag, then an ordinary turn.
 
-        The user message is plain history — the context layer switches gate/llm
-        to the planner profile via the plan-mode flag, not via message
-        metadata.
+        The user message is plain history; the normal begin-turn reminder
+        projects the plan state without replacing the resident prompt.
         """
+        if self.prompt_profile == "explorer":
+            raise ValueError("explorer runtimes cannot enter plan mode")
         activate_plan_mode(self.run.state, user_input, entered_by="user")
         return self.begin_turn(user_input, attachments=attachments, on_event=on_event)
 
@@ -539,6 +536,7 @@ class AgentRuntimeV2:
         if not is_plan_active(self.run.state):
             return False
         deactivate_plan_mode(self.run.state)
+        ensure_plan_state_reminder(self)
         return True
 
     def _cancel_pending_tool_calls_before_new_input(self, default_reason: str = _DEFAULT_CANCEL_REASON) -> str | None:
@@ -816,8 +814,8 @@ class AgentRuntimeV2:
     def _filesystem_readonly_roots(self) -> list[str]:
         return instructions_mod.filesystem_readonly_roots(self)
 
-    def _subagent_instruction_sources(self, *, planner: bool = False) -> tuple[InstructionSource, ...]:
-        return instructions_mod.subagent_instruction_sources(self, planner=planner)
+    def _subagent_instruction_sources(self) -> tuple[InstructionSource, ...]:
+        return instructions_mod.subagent_instruction_sources(self)
 
     def _snapshot_metadata(self) -> GraphMetadata:
         return instructions_mod.snapshot_metadata(self)
@@ -862,11 +860,12 @@ class AgentRuntimeV2:
         """Fail closed on prompt/surface contradictions, at the constructor.
 
         The explorer profile claims a read-only, spawnless surface. Risk
-        subsetting alone cannot honor that claim: the plan-drafting tools
-        are SAFE and selection-exempt (write_plan is a write path once plan
-        mode is entered), the skill/task tools are SAFE, and bash_output is
-        READS_FS. Enforced here — not only in the headless factory — so a
-        directly constructed runtime cannot bypass it. Same
+        subsetting alone cannot honor that claim: skill/task tools are SAFE
+        and bash_output is READS_FS. Assembly omits plan tools structurally;
+        requiring plan_mode_tool=False also rejects an entry configuration
+        that contradicts this profile instead of silently ignoring it.
+        Enforced here — not only in the headless factory — so directly
+        constructed runtimes honor the same configuration contract. Same
         fail-instead-of-degrade posture as an explicit ``--tool-mode
         sandbox`` without a backend."""
         if self.prompt_profile != "explorer":
@@ -891,7 +890,7 @@ class AgentRuntimeV2:
             if stray:
                 problems.append(f"a tool_selection that removes {', '.join(stray)}")
         if self.plan_mode_tool:
-            problems.append("plan_mode_tool=False (the selection-exempt plan-drafting tools are a write path)")
+            problems.append("plan_mode_tool=False (plan entry contradicts the explorer profile)")
         if self.memory_enabled:
             problems.append("memory_enabled=False")
         if self.skills_enabled:

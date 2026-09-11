@@ -247,8 +247,8 @@ def test_repaint_slows_down_when_only_static_chips_are_on_screen():
 async def test_the_last_task_finishing_gets_a_final_repaint():
     # The frame on screen when the loop condition goes false is the one that
     # still counted the task. Nothing else is guaranteed to repaint it away —
-    # bash exit notifications defer for all of plan mode, and --no-auto-wake
-    # removes the doorbell — so the ticker owes one repaint on its way out.
+    # with --no-auto-wake, an exit notice may wait until the next turn or tool
+    # batch — so the ticker owes one repaint on its way out.
     frontend = _frontend()
     controller = _ChipNav(frontend)
     tasks = [ShellTaskRow("s1", "npm run dev", 5.0)]

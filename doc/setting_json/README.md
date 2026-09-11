@@ -407,10 +407,10 @@ communication、delivery、engineering workflow **以及 safety 层**;同时保�
   一律启动报错,绝不静默退回内置 persona。本文件解析层只校验形状(名与路径
   为非空字符串);文件存在性与内容在启动解析 preset 时检查。
 - **保留名拒绝**:preset 名不得用 `react`/`planner`/`compact`/`explorer`
-  (内置 profile 名各有语义)。
-- **不影响其他面**:planner(plan mode)、compact(`/compact` 摘要)与探索子
-  agent 的 explorer 面保持内置文案——自定义 persona 会话里触发 plan mode 或
-  compact 时会切回内置口吻;子 agent 也不继承自定义 persona。
+  (`planner` 继续保留,其独立 profile 已移除)。
+- **规划期保留 persona**:plan mode 通过短运行时提醒切换交付目标,不替换
+  system 或工具 schema。compact(`/compact` 摘要)与探索子 agent 的 explorer
+  面保持内置文案;子 agent 不继承自定义 persona。
 - **resume 不持久化 persona**:恢复的 run 跟随当前配置(当前 `active` 或显式
   `--prompt`);显式 `--prompt` 会被 pin 进退出时提示的 resume 命令,隐式
   `active` 则随当前文件重新解析(改了 `active` 或删了文件,旧会话 resume 就会

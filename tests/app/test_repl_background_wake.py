@@ -90,8 +90,11 @@ class WakeCapableSubmissionReplUI(SubmissionReplUI):
 
 
 @pytest.mark.asyncio
-async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("planning", [False, True])
+async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monkeypatch, planning):
     runtime = _runtime(tmp_path)
+    if planning:
+        runtime.begin_plan_turn("inspect the pending work")
     runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
     fake = _install_background_exits(monkeypatch, [_bg_task_exit()])

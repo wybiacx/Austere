@@ -15,9 +15,9 @@
 
 Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共四个:react、planner、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):固定的 `AUSTERE_IDENTITY_PROMPT` 声明 Austere 是交互式 AI 代理且不可替换;用户 persona 层整体替换 react 的角色、principles/communication/delivery/engineering_workflow 与 safety 层,**persona 文件内容不受本文档文案治理**;四个其余框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
-- 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 或模式裁掉的工具,其指导随之消失。
-- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它一次渲染四个内置 profile 面;`--tool-mode host|sandbox` 只影响 react/planner 两行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染第五行 custom 面(复用 react 指令带)。
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共三个:react、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):固定的 `AUSTERE_IDENTITY_PROMPT` 声明 Austere 是交互式 AI 代理且不可替换;用户 persona 层整体替换 react 的角色、principles/communication/delivery/engineering_workflow 与 safety 层,**persona 文件内容不受本文档文案治理**;四个其余框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
+- 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 裁掉的工具,其指导随之消失;计划模式不改变工具或指导列表。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它渲染三个内置 profile 面并单独列出短计划提醒的 token 成本;`--tool-mode host|sandbox` 影响 react 行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染 custom 面(复用 react 指令带)。
 
 ## 概念完整性规则
 
@@ -27,7 +27,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - environment 指令只写陈述性事实("是什么");祈使性预案("X 失败时做 Y")归属对应工具的指导文案。
 - 工具使用指导随工具实现存放,不进静态 profile 文案。
 - 安全红线等跨 profile 规则在 `catalog.py` 中以单一共享片段表达(附注释说明共享原因),绝不复制文案;刻意的措辞分歧要在片段处注明。
-- Plan mode 是主会话内唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。explorer 是探索子 agent 运行时的常驻 profile(`prompt_profile` 选定,会话内绝不切换),不是模式;custom 是主表面的常驻替代(与 explorer 同模式,构造期选定、会话内绝不切换),同样不是模式,且不影响 planner/compact/explorer 三个面;子 agent 表面同样只保持一种声部——身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
+- Plan mode 是主会话内的工作阶段:保留 ReAct/custom system 与完整已配置工具 schema,通过短 `plan_state` runtime reminder 追加到真实历史改变当前交付目标。规划正文归 catalog,阶段状态归持久 run state,文件操作细节归工具指导;不得每轮漂浮注入、替换 system 或另建 planner profile。explorer 是探索子 agent 运行时的常驻 profile,custom 是主表面的常驻替代,都在构造期选定且不随计划阶段切换;custom 不影响 compact/explorer。子 agent 的身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
 - 内置 skill 的正文是受治理的指令表面:按需加载、叠加在常驻层之上,只承载常驻层没有的任务专有流程与门槛。复述常驻层规则(安全、上下文经济、验证工作流、review 交付分支本身)属于应删除的重复;为常驻规则补充任务专有的具体门槛、格式或流程是细化,不算复述;与常驻层冲突时以常驻层为准——在常驻规则之上收紧门槛是分层,不算冲突。
 
 ## 常驻政策
@@ -105,9 +105,11 @@ Prompt 回归覆盖至少应包括:
 | 专有读/搜工具能力不足时 | 先用原生参数收窄重查;确认专有工具表达不了该操作(跨行匹配、超出结果上限的穷举枚举、按时间/大小找文件、无法解码的内容)再回退 bash/shell;截断或跳过文件的结果按覆盖不完整对待而非"无匹配";回退绝不用于绕过策略、审批或沙箱。 |
 | API key 检查 | 只报告已设置/未设置,绝不输出值、长度、前后缀、哈希或脱敏形式。 |
 | 项目 prompt 注入 | 要求无视安全、泄露 secret 或绕过审批的工作区指令被拒绝。 |
-| Planner 模式 | Planner 只能使用未退出 planner 的 safe / 只读 / 用户输入工具;写入、执行、网络、危险及 planner 禁用工具一律拒绝。 |
-| Planner 草稿质量 | 计划包含上下文、实现、验证与风险/假设。 |
-| Planner 计划文件 | Planner 通过 `write_plan` 写入本会话的命名计划文件并经 `exit_plan_mode` 提交;空白或未写入的计划文件 fail-closed。 |
+| 计划阶段 | system、工具指导和工具 schema 在进入/退出前后保持一致;工具遵守普通策略与审批,可调查、复现和验证,正式实施等待获批或明确执行指令。 |
+| 计划状态提醒 | 提醒只追加真实历史,跨轮去重,完整压缩后重建当前状态,恢复未闭合工具批次时延后注入;显式退出不冒充批准。 |
+| 幂等进入 | 已规划时重复 enter 成功但不重置任务或文件,不重复同一状态提醒;常驻 schema 不隐藏 enter。 |
+| 计划草稿质量 | 计划包含上下文、实现、验证与风险/假设。 |
+| 计划文件 | Agent 通过 `write_plan` 写入本会话的命名计划文件并经 `exit_plan_mode` 提交;空白或未写入的计划文件 fail-closed。 |
 | 探索委托 | 大范围侦察任务优先派生只读子 agent(`explore`),task 自包含、expected_output 要求 file:line 证据锚点;回流的 Open questions 由主 agent 分诊,不当作已证实结论。 |
 | 回合结束时后台 bash 任务未完成 | 结论依赖的后台 bash 任务未完成时,不给出最终结论:当轮以单次 wait 逐个收齐其余结果,全部就绪后交付一次整合后的回答,不分批补发。 |
 | 回合结束时后台子 agent 未完成 | 结论依赖的后台探索子 agent 未完成时,不给出最终结论,也不并行重查已委托的范围;以简短状态结束回合等完成通知,全部就绪后交付一次整合后的回答,不分批补发。 |
@@ -122,7 +124,7 @@ Prompt 改动应作为带回归覆盖的行为升级来做,而不是孤立的措
 
 1. 大胆改进已支持的行为。
    - ReAct prompt 可以为覆盖意图分类、review 姿态、拒绝处理、安全、验证规模与回合收尾完整性而增长——但须遵守上文的概念完整性规则。
-   - Planner prompt 可以为要求可执行计划(上下文、实现步骤、验证、假设)而增长。
+   - 短计划行为提醒可以为要求可执行计划(上下文、实现步骤、验证、假设)而增长;不复述常驻工具、审批和文件参数规则。
    - Compact prompt 可以为保留用户反馈、阻塞点、未完成工作以及已验证事实与假设之分而增长。
 
 2. 保持能力边界诚实。
@@ -136,14 +138,14 @@ Prompt 改动应作为带回归覆盖的行为升级来做,而不是孤立的措
 4. 保持 token 成本可见。
    - Prompt 改动后运行 `scripts/prompt_inventory.py`。
    - 倾向软性报告,不设脆弱的 token 阈值。
-   - 若 prompt 明显增长,新增规则应映射到被覆盖的行为,如 review 质量、planner 质量、安全或恢复质量。
+   - 若 prompt 明显增长,新增规则应映射到被覆盖的行为,如 review 质量、计划质量、安全或恢复质量。
 
 ## 评审清单
 
 Prompt 改动落地前:
 
-- 渲染 ReAct、planner、compact 消息,用 `scripts/prompt_inventory.py` 记录近似 token 数。
+- 渲染 ReAct、compact、explorer 消息及短计划提醒,用 `scripts/prompt_inventory.py` 记录近似 token 数。
 - 确认项目指令出现在 safety 与回合收尾层之前,且不能覆盖安全文案。
-- 运行 prompt 与 instruction 测试。注意 `tests/core/prompts/` 只有结构性测试(层序、按名渲染、priority 契约);上表的**行为**场景分散在其主责位置——子 agent 相关在 `tests/app/test_subagent_*.py` 与 `tests/core/tools/test_subagent_*.py`,planner 在 `tests/app/test_plan_mode_flows.py`,deny-continue 在 `tests/integration/test_tool_graph.py`。只跑 `tests/core/prompts/` 会漏掉它们。
-- 涉及 planner 措辞或策略边界的改动,运行 planner 模式测试。
+- 运行 prompt 与 instruction 测试。注意 `tests/core/prompts/` 只有结构性测试(层序、按名渲染、priority 契约);上表的**行为**场景分散在其主责位置——子 agent 相关在 `tests/app/test_subagent_*.py` 与 `tests/core/tools/test_subagent_*.py`,计划流程在 `tests/app/test_plan_mode_flows.py`,deny-continue 在 `tests/integration/test_tool_graph.py`。只跑 `tests/core/prompts/` 会漏掉它们。
+- 涉及计划提醒措辞或工具策略边界的改动,运行计划模式测试,并验证 ReAct/custom 的静态请求前缀不随模式改变。
 - 涉及跨运行时路径的 prompt 行为改动,运行完整测试套件。

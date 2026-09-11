@@ -5,6 +5,7 @@ import json
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.runtime.reminders import ensure_plan_state_reminder
 from austere.core.agents import build_react_graph
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.runtime_reminders import (
@@ -14,6 +15,7 @@ from austere.core.context.runtime_reminders import (
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
+from austere.core.orchestration.node import NodeResult
 from austere.core.persistence.plan_file import PLAN_URI_PREFIX, plan_uri
 from austere.core.runtime.plan import (
     is_plan_active,
@@ -21,7 +23,7 @@ from austere.core.runtime.plan import (
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
-from austere.core.tools.flow.policy import build_default_tool_policy
+from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.implementations.plan_mode import (
     EXIT_PLAN_MODE_TOOL,
     WRITE_PLAN_TOOL,
@@ -29,19 +31,21 @@ from austere.core.tools.implementations.plan_mode import (
 )
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.llm_messages import llm_text
+from tests.helpers.plan_mode import _is_planning
 from tests.helpers.runtime_reminder_tools import _observation, _task, _tool_call_chunks
 from tests.helpers.runtime_reminders import _runtime
-
-PLAN_SYSTEM_MARKER = "You are Austere in plan mode"
 
 
 class _PlanApproveLLM:
     """Plan turn: write_plan → exit_plan_mode(+trailing batched call) → react text."""
 
+    def __init__(self):
+        self.requests = []
+
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
+        self.requests.append(list(messages))
         transcript = "\n".join(str(llm_text(message) or "") for message in messages)
-        if PLAN_SYSTEM_MARKER in system:
+        if _is_planning(messages):
             if f"wrote {PLAN_URI_PREFIX}" not in transcript:
                 for chunk in _tool_call_chunks("write_1", WRITE_PLAN_TOOL, {"content": "Plan: do the thing"}):
                     yield chunk
@@ -55,9 +59,9 @@ class _PlanApproveLLM:
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
-def _plan_runtime(tmp_path) -> AgentRuntimeV2:
+def _plan_runtime(tmp_path, llm=None) -> AgentRuntimeV2:
     runtime = _runtime(tmp_path)
-    runtime.model_router = SingleModelRouter(_PlanApproveLLM())
+    runtime.model_router = SingleModelRouter(llm or _PlanApproveLLM())
     provider = build_plan_mode_provider(
         lambda: runtime.run.state.data,
         plan_files=runtime.plan_file_store,
@@ -115,15 +119,22 @@ def test_plan_approval_reminder_fires_only_for_ok_exit(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_approved_exit_appends_execution_reminder_after_whole_batch(tmp_path):
-    runtime = _plan_runtime(tmp_path)
+@pytest.mark.parametrize("approval_mode", list(ApprovalMode))
+async def test_approved_exit_appends_execution_reminder_after_whole_batch(tmp_path, approval_mode):
+    llm = _PlanApproveLLM()
+    runtime = _plan_runtime(tmp_path, llm)
+    runtime.executor.policy.approval_mode = approval_mode
     runtime.begin_plan_turn("ship the feature")
 
     await _run_plan_graph(runtime)
 
     items = list(runtime.history.items())
     tool_indexes = [index for index, item in enumerate(items) if item.kind == HistoryItemKind.TOOL_RESULT]
-    reminder_indexes = [index for index, item in enumerate(items) if item.metadata.runtime_reminder]
+    reminder_indexes = [
+        index
+        for index, item in enumerate(items)
+        if item.metadata.runtime_reminder and "Begin executing" in llm_text(item.content)
+    ]
 
     # The approved exit and its batch-canceled trailing call both landed.
     exit_ok = [
@@ -153,6 +164,28 @@ async def test_approved_exit_appends_execution_reminder_after_whole_batch(tmp_pa
     # The react LLM call after the reminder produced the execution response.
     transcript = "\n".join(str(llm_text(item.content) or "") for item in items if item.kind == HistoryItemKind.MESSAGE)
     assert "executing approved plan" in transcript
+    # Inspect the actual post-approval request, not just the scripted answer.
+    # State follows carried instructions and must reinforce their handoff.
+    _assert_execution_handoff(llm.requests[-1])
+
+    # Full compact regenerates state after carried approval. Repeated
+    # compaction must preserve the same execution signal without duplicates.
+    engine = GraphEngine(summary_reminder_provider=runtime.collect_summary_reminders)
+    for summary in ("First summary", "Second summary"):
+        engine._persist_result(NodeResult(summary=summary), runtime.run, "compact", "summary", emit=lambda *_: None)
+        builder, _ = runtime.build_context_builders()
+        window = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+        _assert_execution_handoff(window.llm_messages)
+
+
+def _assert_execution_handoff(messages):
+    users = [llm_text(message) for message in messages if message.role == "user"]
+    assert sum("Begin executing that plan now" in text for text in users) == 1
+    assert "Mode: inactive" in users[-1]
+    assert "still-applicable plan approval" in users[-1]
+    assert "proceed under that approval" in users[-1]
+    assert "without asking for confirmation again" in " ".join(users[-1].split())
+    assert "does not mean a plan was approved" not in users[-1]
 
 
 @pytest.mark.asyncio
@@ -170,7 +203,8 @@ async def test_no_reminder_repeats_on_later_turns(tmp_path):
     assert sum(1 for item in runtime.history.items() if item.metadata.runtime_reminder) == reminders_after_run
 
 
-def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
+@pytest.mark.asyncio
+async def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
     # Crash window: same-batch write_plan + exit_plan_mode finished ok in the
     # journal, but the node-boundary autosave never ran — the persisted
     # snapshot still has plan mode active with an EMPTY file pointer (the
@@ -186,8 +220,8 @@ def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
     run = Run(id="run_exit_crash", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.data["plan"] = {"active": True, "task": "ship", "entered_by": "user", "file": ""}
-    # Pre-existing unfinished work whose snapshot a plan-mode compaction
-    # dropped: the replay must restore task visibility like the live path.
+    # This restored run has unfinished work without a visible task snapshot:
+    # replay must restore task visibility like the live path.
     run.state.data["tasks"] = {"seq": 1, "items": {"1": _task("1", "pending", "existing work")}}
     run.state.pending_tool_calls = [
         ToolCall(id="call_1", name=WRITE_PLAN_TOOL, arguments=json.dumps({"content": "Plan"})),
@@ -267,3 +301,9 @@ def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
     assert snapshot_item.metadata.runtime_reminder_no_carry is True
     assert "[1] (pending) existing work" in llm_text(snapshot_item.content)
     assert "restored from the invocation journal" in llm_text(items[reminder_indexes[2]].content)
+    # Entry repair appends current state after the replayed approval and
+    # recovery notices; the resulting LLM request still supports execution.
+    ensure_plan_state_reminder(runtime)
+    builder, _ = runtime.build_context_builders()
+    window = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+    _assert_execution_handoff(window.llm_messages)

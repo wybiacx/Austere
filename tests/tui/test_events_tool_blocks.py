@@ -134,6 +134,30 @@ def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
     assert _bullet_triplet(recording_console).hex == PALETTE["success"]
 
 
+def test_repeated_enter_plan_mode_displays_current_mode_without_new_task(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task": "Replace the current task"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="enter_plan_mode", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="enter_plan_mode",
+            arguments=args,
+            status="ok",
+            text="Already in plan mode. Continue the current plan.",
+            display_metadata={"plan_entry": "already_active"},
+        )
+    )
+
+    out = recording_console.export_text(clear=False)
+    assert out.count("EnterPlanMode") == 1
+    assert "already in plan mode; continue the current plan" in out
+    assert "Replace the current task" not in out
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
 def test_web_search_commits_one_block_with_green_bullet(recording_console):
     from austere.tui.theme import PALETTE
 

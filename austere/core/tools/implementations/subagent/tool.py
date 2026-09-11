@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from austere.core.persistence.subagent_outputs import subagent_uri
 from austere.core.runtime.event import Event, EventKind
-from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolPlanning
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
 from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult
 from austere.core.tools.flow.execution_context import (
     emit_tool_output_delta,
@@ -219,8 +219,6 @@ def build_subagent_provider(
         if task_id is None:
             return ToolResult(
                 status="error",
-                # 不提 subagent_kill:该工具 planner-unlisted,而这条错误在
-                # plan mode 同样会出现——建议必须在两种模式下都可执行。
                 text=(
                     f"subagent concurrency limit ({registry.max_concurrent}) reached; "
                     "wait for a completion notification, then re-spawn."
@@ -273,12 +271,9 @@ def build_subagent_provider(
             SUBAGENT_KILL_SCHEMA,
             subagent_kill,
             # Zero-approval: ownership is enforced in the implementation — it
-            # only stops tasks this run spawned. Planner-unlisted like
-            # bash_kill (MANAGES_PROCESS is outside the plan-mode surface);
-            # completion notifications still deliver during plan mode.
+            # only stops tasks this run spawned.
             risk=RiskLevel.MANAGES_PROCESS,
             category=ToolCategory.SUBAGENT,
-            planning=ToolPlanning(available=False),
         )
     return provider
 

@@ -69,8 +69,8 @@ class ToolSelection:
 class FilteredToolProvider(ToolProvider):
     """Owning wrapper that restricts an inner provider to a ToolSelection.
 
-    Unlike the planner's read-only view, this replaces the runtime's canonical
-    ``provider``, so it owns the wrapped provider's lifecycle and delegates
+    This replaces the runtime's canonical ``provider``, so it owns the wrapped
+    provider's lifecycle and delegates
     ``preview`` / ``preflight`` / ``close`` — dropping them would regress the
     approval preview channel and leak MCP subprocesses.
     """

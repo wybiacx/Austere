@@ -48,8 +48,9 @@ is a persistent run-state flag, not a subgraph: `@planner <task>` /
 `/plan <task>` call `AgentRuntimeV2.begin_plan_turn()` (flag + ordinary turn),
 the agent can set the flag itself via the `enter_plan_mode(task)` tool,
 ordinary input does not cancel plan mode, and bare `/plan` is the explicit
-exit. While active, the gate/llm context switches to the planner profile with
-a restricted read-only tool surface. The full plan-mode contract — named plan
+exit. Plan mode keeps the selected main profile and complete configured tool
+surface fixed; an append-only runtime reminder changes the current work stage.
+The full plan-mode contract — named plan
 files, the session file pointer, review-at-exit — lives in "Tools / MCP
 Details" below. `austere.core.agents` exposes `build_react_graph` (snapshot
 `graph_name` remains `"plannable_react"` for resume compatibility of older
@@ -58,13 +59,13 @@ runs paused at normal nodes).
 ## Prompt And Instructions
 
 `austere.core.prompts` stores the static prompt catalog, profiles, and assembler
-that renders profile layers into provider-neutral `LLMMessage`s. Four built-in
-profiles exist: `react`, `compact`, `planner`, and `explorer` — the resident
+that renders profile layers into provider-neutral `LLMMessage`s. Three built-in
+profiles exist: `react`, `compact`, and `explorer` — the resident
 profile of exploration subagent runtimes, selected once by `prompt_profile` and
 never switched within a session (see "Tools / MCP Details") — each composed of
 ordered `PromptLayer`s.
 
-A fifth kind is user-defined: `custom_profile(content, name=..., source=...)`
+A fourth kind is user-defined: `custom_profile(content, name=..., source=...)`
 builds a custom resident main-surface profile from user persona text. The fixed
 framework identity (priority 0, `AUSTERE_IDENTITY_PROMPT`) always establishes
 that Austere is an interactive AI agent. The persona layer (priority 1)
@@ -101,8 +102,9 @@ equally unconstrained, and a profile with no persona layer at all is allowed —
 that is a thin surface, not a broken contract. The selection is NOT
 persisted: resume follows the current configuration (an explicit `--prompt` is
 pinned into the resume hint command, an implicit `prompts.active` re-resolves).
-The planner, compact, and explorer surfaces are unaffected, so `/compact`
-summaries and plan mode keep the built-in voice, and subagent runtimes are
+Plan mode retains the selected main persona. The compact and explorer
+surfaces are unaffected, so `/compact` summaries keep the built-in voice, and
+subagent runtimes are
 structurally immune to `prompts.active` (it applies only when
 `prompt_profile == "react"`).
 
@@ -122,14 +124,15 @@ When memory is enabled (`memory_enabled=True`, the default; disable with the CLI
 See "Memory" below.
 
 `AgentRuntimeV2` resolves the `InstructionBundle` before building context
-builders. `gate` / `llm` share one `PlanModeSwitchBuilder` — the SAME
+builders. `gate` / `llm` share one `AdaptiveHistoryBuilder` — the SAME
 instance, so the gate's token accounting always matches the context and tool
 schemas the llm call actually sends; two separately constructed builders
-could drift — that delegates to a
-react `AdaptiveHistoryBuilder` (shared layers + react-only write/shell/web
-guidance) or a plan-mode `AdaptiveHistoryBuilder` (planner profile, shared
-layers + the `exit_plan_mode` instruction layer, restricted tool schemas)
-depending on the live plan flag. Compact context does not inject project
+could drift. The builder keeps the selected ReAct/custom profile, instruction
+layers, tool guidance, and tool schemas unchanged across plan entry and exit;
+tool guidance follows the configured listing. The current work stage is carried
+by a persisted `RuntimeReminder(name="plan_state", carry=False)` in user-role
+history, never a new system message or a floating per-window injection.
+Compact context does not inject project
 instructions; after summarization the next turn re-injects the current static
 instructions.
 
@@ -408,8 +411,8 @@ await ask(task, tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SA
 risk (`allow_risks` / `deny_risks`); `deny` wins over `allow`, and an unset `allow_*`
 means "no whitelist on that axis". See "Tools / MCP Details" for the
 `FilteredToolProvider` listing-layer mechanism, why this (not a policy deny)
-is the correct way to drop `ask_user_question` for unattended runs, and how
-the wrapper composes with the plan-mode restriction.
+is the correct way to drop `ask_user_question` for unattended runs, and the
+plan drafting/exit tools' filtering exemption.
 
 ## Agent Session Protocol
 
@@ -635,9 +638,10 @@ The explorer prompt/surface invariant is enforced fail-closed by the
 `AgentRuntimeV2` constructor itself (`_validate_explorer_surface`, so direct
 construction cannot bypass it): a tool_selection with allow_risks ⊆
 {SAFE, READS_FS} that also removes `bash_output` and the task tools, plus
-`plan_mode_tool=False` (the selection-exempt plan-drafting tools are a write
-path), `memory_enabled=False`, `skills_enabled=False`, and no subagent
-executor. Failures and the wall-clock timeout flow back as partial results
+`plan_mode_tool=False`, `memory_enabled=False`, `skills_enabled=False`, and no
+subagent executor. Explorer assembly additionally omits all plan tools because
+the selection-exempt drafting tools are a write path, and explicit plan entry
+is rejected. Failures and the wall-clock timeout flow back as partial results
 with the failure reason and an
 explored-trail; sync-path sub-run progress streams through
 `emit_tool_output_delta`. Nesting is capped at one level structurally
@@ -812,8 +816,8 @@ peek + `mark_notified`), feeding one payload builder
 bash task exits — begin_turn and the engine's tool-batch hook drain through
 `subagent_completion_reminders()`, `begin_wake_turn` peeks/marks around its
 own checkpoint (the registry's completion listener is the wake doorbell's
-second producer). Unlike bash, plan mode does NOT defer the drain: `explore`
-is planner-listable, so completions must reach a planning session. The
+second producer). Both bash and subagent completions reach planning sessions
+through the same delivery paths without deferring their drain. The
 completion path persists the canonical answer text (`outcome_to_text`,
 identical to the sync tool-result text) to the read-only
 `austere://subagent/<task-id>.md` namespace BEFORE the notification fires —
@@ -836,8 +840,8 @@ the namespace by content for answers whose file name has left context. Reminders
 answers at or under ~2KB and otherwise ship a head preview plus the URI
 (tag-defused via `defuse_reminder_tags`, never display-truncated). A user
 stop leaves background subagents running (the spawn task is outside the turn
-task's cancel tree); `subagent_kill` (MANAGES_PROCESS, owner-scoped,
-planner-unlisted like `bash_kill`), `clear_history`, and `runtime.close()`
+task's cancel tree); `subagent_kill` (MANAGES_PROCESS, owner-scoped),
+`clear_history`, and `runtime.close()`
 are the kill paths. Tasks and their registry never survive a restart:
 `load_run` scans the restored history's stable text markers (spawn line,
 completion header, kill line, prior lost notice) and stashes a one-shot
@@ -875,15 +879,12 @@ plus a text summary; provider calls materialize image artifacts to base64 at
 send time. Historical image retention and the token/byte budgets are covered
 in "Context Projection And Compaction" above.
 
-Plan mode restricts the tool surface via
-`austere/core/tools/flow/planning_scope.py`: only `SAFE`, `READS_FS`, and
-`USER_INPUT` tools with `planning.available` are listed to the LLM
-(`planner_llm_tools`) and invocable (`ToolExecutor.evaluate_policy` denies the
-rest while the flag is active, escalated out-of-scope reads included,
-fail-closed on a throwing risk resolver). Allowed calls still pass through the
-original `PolicySet`; writes, code execution, network, dangerous tools, and
-planning-disabled read tools must be denied in plan mode even if present in
-the base provider.
+Plan mode changes the current deliverable, not tool permissions. All configured
+tools keep the same listing and follow the ordinary `PolicySet`, approval,
+path-scope, sandbox, audit, and rollback rules. The agent may investigate,
+reproduce, and validate assumptions with tools while planning; implementing the
+task still requires an approved plan or the user's explicit move to execution.
+There is no planner-only risk classification, profile, or tool whitelist.
 
 `FilteredToolProvider` (`austere/core/tools/providers/filtered.py`) is the
 general listing-layer subset mechanism. When the SDK/runtime receives a
@@ -891,13 +892,15 @@ general listing-layer subset mechanism. When the SDK/runtime receives a
 wins), `AgentRuntimeV2.start()` wraps the assembled `CompositeToolProvider` in it
 so filtered tools never enter `list()` and never reach the LLM. It is *owning* (it replaces `self.provider`), so it
 delegates `preview` / `preflight` / `close` to keep the approval-preview channel
-and MCP subprocess teardown intact. It composes with the plan-mode restriction
-as an intersection (plan mode stays at most read-only). The plan-mode-only
+and MCP subprocess teardown intact. The plan-mode-only
 tools (`PLAN_MODE_ONLY_TOOLS` = `write_plan`/`update_plan`/`exit_plan_mode`)
 are exempt from filtering (`FilteredToolProvider(exempt_names=...)`): a
 selection that omitted or denied them would strand an entered plan mode
-without a drafting surface or a model-usable exit, and the react surface
-never lists them anyway. Primary use: headless callers
+without a drafting surface or a model-usable exit. They are listed in both
+ordinary and planning stages, with an inactive-state guard before approval.
+An enabled `enter_plan_mode` is also listed in both stages but remains subject
+to tool selection and its registration flag. Explorer runtimes structurally
+omit all plan tools and reject explicit plan entry. Primary use: headless callers
 drop `ask_user_question` — a `USER_INPUT` tool that `should_auto_approve` never
 auto-approves, so leaving it listed would stall an unattended run.
 
@@ -926,14 +929,13 @@ single/multiple-choice decisions from the user.
 
 Task tools (`task_create`, `task_list`, `task_get`, `task_update`) are
 `RiskLevel.SAFE` but not side-effect free: they mutate (and `task_update` can
-delete) tracked tasks in run state. Task tracking is an execution concern, so
-all four carry `ToolPlanning(available=False)` and none is available in plan
-mode — the plan text describes the task breakdown, and the tracker is
-populated during execution, after approval. Runtime assembly stores their
+delete) tracked tasks in run state. They are available during planning under
+the ordinary policy, and task-state reminders remain active. Runtime assembly
+stores their
 per-run state in `RunState.data["tasks"]`; direct first-party provider
 assembly must pass `task_state_provider` to register them. Their when-to-use
-guidance is injected only when the tools are registered, and only into ReAct
-context (never plan-mode context).
+guidance is injected only when the tools are registered and remains fixed
+across plan entry and exit.
 
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
@@ -951,15 +953,22 @@ pointer (`plan["file"]`, reset by every activation, set only by a successful
 re-entered plan mode cannot submit or preview any existing plan file until
 `write_plan` succeeds in the new session — explicitly rewriting an existing
 name and submitting that rewrite is a supported flow. `enter_plan_mode(task)`
-(`RiskLevel.SAFE`, `ToolPlanning(available=False)` so plan-mode context never
-lists it — no recursive entry) activates the flag; it denies when plan mode is
-already active and is limited to one auto entry per user turn
+(`RiskLevel.SAFE`) activates the flag and returns `data={"entered": True}`;
+an actual auto entry is limited to one per user turn
 (`plan_enter_used_this_turn`, cleared at the next `begin_turn`), with the
 `--no-auto-plan` CLI flag / `FirstPartyToolConfig.enter_plan_mode_enabled`
 disabling it entirely (`/plan` and `@planner` keep working).
 
+An already-active call succeeds with `data={"entered": False}` before task
+or per-turn validation, preserving the current task, file, entry source, and
+per-turn flag. Its UI-only `display_metadata["plan_entry"] = "already_active"`
+selects the same concise already-active message in live and replay rendering;
+the repeated call's task is not shown as a replacement plan. Both successful
+cases stop the batch. Leaving and actually re-entering in the same user turn
+still respects the per-turn entry limit.
+
 `write_plan(content, name?)` and `update_plan(old_string, new_string,
-replace_all)` (both `RiskLevel.SAFE`, `ToolPlanning(available=True)`, no
+replace_all)` (both `RiskLevel.SAFE`, no
 approval, not stop-batch) are the plan files' only write path: `write_plan`
 creates or rewrites the whole document (target resolution: explicit validated
 `name` > the session pointer > auto `plan-<n>.md`; a successful write sets
@@ -980,7 +989,7 @@ through the URI (no WRITE_TEXT capability) and at the bare real paths (the
 plan directory is registered as a read-only filesystem root).
 
 The argumentless `exit_plan_mode`
-(`RiskLevel.SAFE`, `ToolPlanning(available=True)`; a legacy `plan` kwarg is
+(`RiskLevel.SAFE`; a legacy `plan` kwarg is
 tolerated and ignored) is the review gate: it errors when the session pointer
 is unset (nothing written this session — the stale-plan guard) or the pointed
 file is blank, and the `plan_exit_requires_review` policy rule in
@@ -1015,16 +1024,14 @@ either — it stays reserved for provider protocol data and IS copied into
 the projected message metadata. After a human approval the TUI collapses
 the result to one line (the panel already showed the plan), while on the
 unreviewed `auto` path — where no panel ever appears — rendering it is the
-user's only view of what was approved. The execute-now handoff rides the
-result text itself — "begin executing now; if the task tools are available,
-start by converting the plan's steps into tasks with `task_create`" (the
-conditional phrasing matters: `tool_selection` may have filtered the task
-tools out, and an unconditional directive would send the model at a tool it
-cannot see) — which is a real history event at the
-exact tail position the next LLM call reads last, persists and drifts back
-with the conversation like any observation, and stays append-only for prefix
-caching (a floating per-window reminder would break the incremental prompt
-cache on every call during execution).
+user's only view of what was approved. The execute-now handoff is carried by
+the result text and the existing user-role approval reminder, including the
+conditional instruction to convert the plan's steps into tasks when task
+tools are available. The conditional phrasing matters: `tool_selection` may
+have filtered those tools out. Both channels are real history events that
+remain at their original positions as the conversation grows, preserving
+incremental prompt prefixes; the context builder never adds a floating
+per-window execution reminder.
 
 Every result `enter_plan_mode`/`exit_plan_mode` returns — success, denial, or
 a validation error — carries `ToolResult.stop_batch=True`, so tool calls
@@ -1034,8 +1041,10 @@ enforced mechanically, not by prompt text. The one path outside the promise
 is raw arguments that fail JSON parsing: `ToolNode` synthesizes that error
 before the provider is reached and does not stop the batch, which is why the
 descriptions and instructions tell the model to call these tools alone. Crash
-recovery replays the same semantics: a journaled ok `enter_plan_mode`
-re-activates the flag (task rebuilt from the journal arguments) and a
+recovery replays the same semantics: a journaled ok `enter_plan_mode` with
+`data.entered=True` re-activates the flag (task rebuilt from the journal
+arguments); `entered=False` preserves state, and old successful records missing
+the field retain the original activation semantics. A
 journaled ok `exit_plan_mode` deactivates it, and any non-denied
 `continue_batch=False` terminal record cancels the remaining same-batch
 pending calls on resume; `write_plan`/`update_plan` need no replay because
@@ -1043,6 +1052,27 @@ their effect is the on-disk plan file, which survives the crash itself.
 Registration of the enter tool is gated by `plan_mode_tool` (headless
 `HeadlessRuntimeConfig.plan_mode_tool` defaults to `False` — an unattended
 `manual`/`auto_edits` run would stall at the unapprovable exit).
+
+The plan-state reminder is generated from `run.state.data["plan"]`, with its
+task and current plan-file URI (or an explicit unbound-file note); no parallel
+activation id or injected-state flag is persisted. Its fixed behavior text
+lives in the core prompt catalog. The app appends it only at valid history
+boundaries: normal/wake turns, after every observation in a tool batch has
+landed, and graph entry for resume/rollback. A pending tool batch defers the
+graph-entry repair until the batch closes. Deduplication compares the complete
+last marked plan-state reminder since the latest summary with the current
+generated text; an earlier matching state must not hide a newer transition.
+`carry=False` prevents stale state from being copied over a full compact, and
+the current state is regenerated afterward; eviction alone leaves the reminder
+in place. Explicit exit appends an off reminder that invalidates old planning
+instructions without claiming approval. The existing approval reminder
+provides the approved-execution handoff. Because carried directives precede
+regenerable state, the off reminder positively defers to still-applicable
+approval and the latest user request; it must not follow an approval with a
+generic non-approval warning, including after compaction or crash recovery.
+A session that has never entered plan
+mode does not receive an off reminder. Repeated entry does not append an
+identical reminder, while a changed file pointer does.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
 search tool, and `file_info`; write tools are `write_file` and `update_file`. The text search tool is chosen once at provider assembly by
@@ -1541,12 +1571,12 @@ task id (and OS pid) immediately instead of blocking. `bash_output`/`shell_outpu
 incremental output and report status; `bash_kill`/`shell_kill` stop a task.
 `bash_output`/`shell_output` are `READS_FS`; `bash_kill`/`shell_kill` are
 `MANAGES_PROCESS` — zero-approval in default policy, but not read-only: the
-risk level is excluded from planner mode and counted by the rollback
+risk level is counted by the rollback
 unknown-side-effect audit. Ownership is enforced in the implementation:
 background tasks record the creating run's id from the tool execution
 context, and output/kill refuse tasks owned by another run (tasks created
 without a context, e.g. direct embedding, stay unrestricted). Both
-companions are planner-unavailable (`ToolPlanning(available=False)`).
+companions remain available during planning under the ordinary policy.
 
 Background task exits are push-notified: the tool guidance tells the model
 NOT to poll `bash_output` for completion. The drain source lives in
@@ -1559,13 +1589,11 @@ unconfirmed still-terminating kill marks it notified — so an asked-for exit
 is never announced. The shared payload builder is
 `build_background_completion_reminder()` in
 `austere/app/runtime/reminders.py`. The begin-turn and tool-batch paths drain
-through `background_completion_reminders()` (silent in plan mode without
-draining — the companions are planner-unavailable), while the idle wake path
+through `background_completion_reminders()`, while the idle wake path
 calls the same builder directly around its checkpoint-controlled peek/mark
 sequence (`begin_wake_turn()`: a turn opened by the completion reminder with
-no user message; `None` when nothing is pending) — and skips the bash source
-in plan mode just like the other two, so no path drains a bash exit into a
-planning session.
+no user message; `None` when nothing is pending). All three paths deliver bash
+exits during planning, including wake turns for experiments started there.
 A daemon waiter thread per task (`watch_task_exit`) fires a process-global
 exit listener that rings the session's wake doorbell; the interactive REPL
 races the idle prompt against the doorbell when the UI declares
@@ -1655,7 +1683,7 @@ escalates to `DANGEROUS` via `GitToolset.resolve_out_of_scope_risk` (shared
 containment primitives in `implementations/shared/path_scope.py`, judged on the
 argument target so a workspace nested inside a larger repository can still walk
 up to its own root). That means manual approval in `manual`/`auto_edits`, an
-outright deny in plan mode and in read-only subagent runs (where the denial
+outright deny in read-only subagent runs (where the denial
 flows back as an observation and the sub-run continues), and auto-approval
 only under `auto` — the same semantics as out-of-scope filesystem reads.
 With `confine_to_workspace` (set by subagent runtimes via

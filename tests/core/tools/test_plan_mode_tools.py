@@ -12,6 +12,7 @@ from austere.core.runtime.plan import (
     get_plan_task,
     is_plan_active,
     plan_entered_by,
+    set_plan_file,
 )
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.implementations.plan_mode import (
@@ -247,22 +248,45 @@ def test_update_plan_mirrors_update_file_semantics():
     assert "+Step Y" in single.display_diff
 
 
-def test_enter_plan_mode_activates_flag_and_denies_reentry():
+@pytest.mark.parametrize("task", ["second entry", "", "   "])
+def test_enter_plan_mode_is_idempotent_while_active(task):
     data: dict = {}
     provider = _plan_provider(lambda: data)
     state = _StateData(data)
 
     ok = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
     assert ok.status == "ok"
+    assert ok.data == {"entered": True}
     assert ok.stop_batch is True
     assert is_plan_active(state) is True
     assert get_plan_task(state) == "first entry"
     assert plan_entered_by(state) == "agent"
+    set_plan_file(state, "plan-existing.md")
+    original = {key: value.copy() if isinstance(value, dict) else value for key, value in data.items()}
 
-    denied = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
-    assert denied.status == "denied"
-    assert "Already in plan mode" in denied.text
-    assert denied.stop_batch is True
+    repeated = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": task}))
+    assert repeated.status == "ok"
+    assert repeated.data == {"entered": False}
+    assert repeated.display_metadata == {"plan_entry": "already_active"}
+    assert "Already in plan mode" in repeated.text
+    assert repeated.stop_batch is True
+    assert data == original
+
+
+def test_enter_plan_mode_preserves_user_entered_session_and_unused_turn_budget():
+    data: dict = {}
+    provider = _plan_provider(lambda: data)
+    state = _StateData(data)
+    activate_plan_mode(state, "user task", entered_by="user")
+    set_plan_file(state, "plan-current.md")
+    original = data["plan"].copy()
+
+    result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {}))
+    assert result.status == "ok"
+    assert result.data == {"entered": False}
+    assert result.stop_batch is True
+    assert data["plan"] == original
+    assert PLAN_ENTER_USED_KEY not in data
 
 
 def test_enter_plan_mode_rejects_empty_task():

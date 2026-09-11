@@ -622,8 +622,7 @@ def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
 
     runtime.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
-    assert llm_context.react.instruction_layers == ()
-    assert llm_context.plan.instruction_layers == ()
+    assert llm_context.instruction_layers == ()
 
 
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):

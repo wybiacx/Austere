@@ -39,7 +39,7 @@ from austere.app.runners import run_react_v2  # noqa: E402
 from austere.app.views import StatsView, build_stats_view  # noqa: E402
 from austere.core.runtime.event import Event, EventKind  # noqa: E402
 from austere.core.tools.contracts.approval import ToolApprovalResult  # noqa: E402
-from austere.core.tools.contracts.provider import RiskLevel, ToolPlanning  # noqa: E402
+from austere.core.tools.contracts.provider import RiskLevel  # noqa: E402
 from austere.core.tools.contracts.result import ToolResult  # noqa: E402
 from austere.core.tools.implementations.user_question import AskUserQuestionResult  # noqa: E402
 from austere.core.tools.providers.composite import CompositeToolProvider  # noqa: E402
@@ -195,7 +195,6 @@ def make_spawn_explorer_provider(args, records: list[SubAgentRecord]) -> LocalTo
         },
         func=spawn_explorer,
         risk=RiskLevel.READS_FS,
-        planning=ToolPlanning(available=False),
     )
     return provider
 

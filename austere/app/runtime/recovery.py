@@ -219,7 +219,12 @@ def _apply_recovered_batch_controls(
                 # the on-disk plan file, which survives the crash itself.
                 if record.tool_name == ENTER_PLAN_MODE_TOOL:
                     task = record.arguments.get("task")
-                    if isinstance(task, str) and task.strip():
+                    data = record.result.data
+                    # Old successful entries predate this flag. A current
+                    # idempotent re-entry must never clear an existing file
+                    # pointer or overwrite the original task and actor.
+                    entered = data.get("entered", True) if isinstance(data, dict) else True
+                    if entered is True and isinstance(task, str) and task.strip():
                         activate_plan_mode(rt.run.state, task.strip(), entered_by="agent")
                         mark_plan_entry_used(rt.run.state)
                 elif record.tool_name == EXIT_PLAN_MODE_TOOL:

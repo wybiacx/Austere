@@ -16,7 +16,7 @@ class RiskLevel(StrEnum):
     # Controls the lifecycle of tasks/processes the run itself started (e.g.
     # stopping a run_in_background task). Zero-approval under the default
     # policy, but NOT read-only: it has irreversible side effects, so it is
-    # excluded from planner mode and surfaced by rollback side-effect audits.
+    # surfaced by rollback side-effect audits.
     MANAGES_PROCESS = "manages_process"
     WRITES_FS = "writes_fs"
     RUNS_CODE = "runs_code"
@@ -43,11 +43,6 @@ class OutputPersistenceKind(StrEnum):
 
 
 @dataclass(frozen=True)
-class ToolPlanning:
-    available: bool = True
-
-
-@dataclass(frozen=True)
 class ToolOutputHandling:
     persistence: OutputPersistenceKind = OutputPersistenceKind.INLINE
 
@@ -71,7 +66,6 @@ class ToolDefinition:
     risk: RiskLevel = RiskLevel.SAFE
     provider: str = ""
     category: ToolCategory | None = None
-    planning: ToolPlanning = field(default_factory=ToolPlanning)
     output_handling: ToolOutputHandling = field(default_factory=ToolOutputHandling)
     llm_options: ToolLLMOptions = field(default_factory=ToolLLMOptions)
     provider_info: ToolProviderInfo = field(default_factory=ToolProviderInfo)

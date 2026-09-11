@@ -68,8 +68,8 @@ class TestRegistration:
 
 class TestOutOfScopeRiskResolver:
     """repo_path outside every workspace root escalates to DANGEROUS so it
-    needs approval (denied outright in read-only subagent runs and plan
-    mode); in-scope and absent targets keep the static READS_FS."""
+    needs approval (denied outright in read-only subagent runs); in-scope
+    and absent targets keep the static READS_FS."""
 
     def _toolset(self, workspace: Path):
         from austere.core.tools.implementations.git.provider import GitToolset
@@ -201,7 +201,7 @@ async def test_first_party_git_status_uses_configured_workspace_not_process_cwd(
 # The two tests below invoke the provider directly, bypassing ToolExecutor
 # risk resolution: they pin the FUNCTIONAL contract (out-of-workspace repos
 # stay readable). The approval gate lives in resolve_out_of_scope_risk and is
-# enforced at the executor/planner layer (see TestOutOfScopeRiskResolver).
+# enforced at the executor layer (see TestOutOfScopeRiskResolver).
 
 
 @pytest.mark.asyncio

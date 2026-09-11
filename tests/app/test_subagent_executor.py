@@ -676,17 +676,17 @@ async def test_subagent_denied_call_does_not_cancel_batch_siblings(monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tmp_path):
-    """双 surface 注入的回归锁:explore 在 react 与 plan 两档都可用,
-    build_context_builders 装配出的两个上下文必须同时携带 subagent_tool
-    指令层;工具未注册时两边都不得出现(能力诚实)。"""
+    """进入规划前后指导均跟随 explore 是否注册，不随阶段变化。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _ReadThenAnswerLLM()))
 
     def surface_layer_names(runtime) -> tuple[set[str], set[str]]:
         llm_context, _compact = runtime.build_context_builders()
-        react = {layer.name for layer in llm_context.react.instruction_layers}
-        plan = {layer.name for layer in llm_context.plan.instruction_layers}
+        react = {layer.name for layer in llm_context.instruction_layers}
+        runtime.begin_plan_turn("Investigate the implementation")
+        plan_context, _ = runtime.build_context_builders()
+        plan = {layer.name for layer in plan_context.instruction_layers}
         return react, plan
 
     enabled = build_headless_runtime(HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory"))
@@ -857,7 +857,7 @@ def test_subagent_background_gate_and_passthrough(monkeypatch, tmp_path):
 def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
     """explorer profile 声称只读无派生;完整不变量在 AgentRuntimeV2 构造器
     fail-closed(不只 factory),拒绝一切矛盾组合:风险上限、bash_output/task
-    残留、plan mode(豁免的 plan 起草工具是写路径)、memory/skills、派生。"""
+    残留、启用与 explorer 不一致的 plan entry、memory/skills、派生。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
     from austere.app.runtime import AgentRuntimeV2
 
@@ -868,8 +868,8 @@ def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
             )
         )
 
-    # 风险集合合规但开着 plan mode:enter_plan_mode(SAFE)会在 react 面列出,
-    # 豁免的 write_plan/update_plan 构成写路径 — 必须拒绝。
+    # 风险集合合规时,仍拒绝 explorer + plan_mode_tool=True 的矛盾配置,
+    # 不因装配会省略 plan 工具就静默忽略这个开关。
     with pytest.raises(ValueError, match="plan_mode_tool"):
         build_headless_runtime(
             HeadlessRuntimeConfig(
@@ -961,13 +961,6 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert "user explicitly requests" in background_source.content
     assert "austere://subagent/" in background_source.content
     assert background_source.content.count("Completed answers persist") == 1
-
-    [planner_source] = background_runtime._subagent_instruction_sources(planner=True)
-    assert "proactively delegate to explore" in planner_source.content
-    assert "end the turn and let the automatic completion notification" in planner_source.content
-    assert "The delegated scope belongs to the subagent" in planner_source.content
-    assert "subagent_kill" not in planner_source.content
-    assert "austere://subagent/" in planner_source.content
 
 
 def test_explorer_runtime_is_immune_to_prompts_active(tmp_path):

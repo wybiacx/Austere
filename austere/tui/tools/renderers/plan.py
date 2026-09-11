@@ -32,6 +32,8 @@ class EnterPlanModeRenderer(ToolRenderer):
     def render_result(self, ctx):
         if ctx.status != "ok":
             return result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+        if ctx.display_metadata.get("plan_entry") == "already_active":
+            return info_line("enter_plan_mode", extra=messages.text("tools.plan.already_active"))
         task = compact(str(ctx.arguments.get("task", "") or ""))
         head = info_line("enter_plan_mode")
         if not task:

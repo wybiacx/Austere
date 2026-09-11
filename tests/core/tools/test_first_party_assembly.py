@@ -41,11 +41,9 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[execution_tool].category == ToolCategory.EXECUTION
     assert definitions[execution_tool].output_handling.persistence == OutputPersistenceKind.FOREGROUND
     assert definitions[output_tool].risk == RiskLevel.READS_FS
-    assert definitions[output_tool].planning.available is False
     assert definitions[output_tool].category == ToolCategory.EXECUTION
     assert definitions[output_tool].output_handling.persistence == OutputPersistenceKind.BACKGROUND
     assert definitions[kill_tool].risk == RiskLevel.MANAGES_PROCESS
-    assert definitions[kill_tool].planning.available is False
     assert definitions[kill_tool].category == ToolCategory.EXECUTION
     assert definitions["git_status"].category == ToolCategory.GIT
     assert definitions[ASK_USER_QUESTION_TOOL].category == ToolCategory.USER_QUESTION

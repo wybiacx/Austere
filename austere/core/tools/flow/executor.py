@@ -26,11 +26,6 @@ from austere.core.tools.flow.approval_flow import ToolApprovalFlow
 from austere.core.tools.flow.audit_events import ToolAuditEventFactory
 from austere.core.tools.flow.journal import NullToolInvocationJournal, ToolInvocationJournal
 from austere.core.tools.flow.outcome import ToolAuditEvent, ToolAuditSink, ToolExecutionOutcome
-from austere.core.tools.flow.planning_scope import (
-    PLAN_ALLOWED_RISKS,
-    is_planner_listable,
-    planner_resolved_risk,
-)
 from austere.core.tools.flow.policy.set import (
     ApprovalMode,
     PolicyDecision,
@@ -86,8 +81,8 @@ class ToolExecutor:
         self.provider = provider
         self.policy = policy or PolicySet()
         # Returns the live run state (an object with `.data`). When set,
-        # evaluate_policy enforces the read-only planner surface while plan
-        # mode is active, and denies exit_plan_mode while it is not.
+        # evaluate_policy rejects drafting/review tools while plan mode is
+        # inactive. All other calls follow the ordinary policy in both modes.
         self.plan_state_provider = plan_state_provider
         # True when first-party shell commands actually run inside the OS
         # sandbox (tool-mode sandbox AND a backend is available). Consulted only
@@ -263,12 +258,7 @@ class ToolExecutor:
         return normalize_policy_result(self.policy.decide(enriched))
 
     def _plan_mode_policy(self, invocation: ToolInvocation) -> PolicyResult | None:
-        """Plan-mode overlay on the policy: read-only surface while active.
-
-        Returns None when the overlay has nothing to say (no state provider,
-        or the invocation is fine under the current mode) so the ordinary
-        PolicySet decides.
-        """
+        """Reject out-of-phase plan tools before any approval is requested."""
         if self.plan_state_provider is None:
             return None
         # Deferred imports: runtime.plan and implementations.plan_mode both
@@ -278,29 +268,11 @@ class ToolExecutor:
         from austere.core.tools.implementations.plan_mode import PLAN_MODE_ONLY_TOOLS
 
         state = self.plan_state_provider()
-        if not is_plan_active(state):
-            if invocation.tool_name in PLAN_MODE_ONLY_TOOLS:
-                return PolicyResult(
-                    decision=PolicyDecision.DENY,
-                    reason=f"{invocation.tool_name} is only available while in plan mode.",
-                    rule_name="plan_tools_require_plan_mode",
-                )
-            return None
-        definition = self.definition(invocation.tool_name)
-        if definition is None or not is_planner_listable(definition):
+        if not is_plan_active(state) and invocation.tool_name in PLAN_MODE_ONLY_TOOLS:
             return PolicyResult(
                 decision=PolicyDecision.DENY,
-                reason="Plan mode allows only safe or read-only tools.",
-                rule_name="planner_read_only_tools",
-            )
-        # A read tool's resolver may escalate an out-of-scope target beyond the
-        # read-only set — deny that during planning (e.g. reading outside the
-        # workspace), while ordinary in-scope reads pass.
-        if planner_resolved_risk(definition, invocation.arguments) not in PLAN_ALLOWED_RISKS:
-            return PolicyResult(
-                decision=PolicyDecision.DENY,
-                reason="Plan mode allows only reads within the workspace; out-of-scope access is blocked.",
-                rule_name="planner_read_only_tools",
+                reason=f"{invocation.tool_name} is only available while in plan mode.",
+                rule_name="plan_tools_require_plan_mode",
             )
         return None
 

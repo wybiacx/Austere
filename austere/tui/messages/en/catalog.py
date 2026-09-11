@@ -308,6 +308,7 @@ MESSAGES: dict[str, str] = {
     "tools.interaction.answer_sep": ": ",
     "tools.interaction.canceled": "user question canceled",
     # ── tools / plan ───────────────────────────────────────────────────
+    "tools.plan.already_active": "already in plan mode; continue the current plan",
     "tools.plan.approved": "plan approved",
     "tools.plan.empty": "(empty plan)",
     "tools.plan.executing": "executing",

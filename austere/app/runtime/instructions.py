@@ -2,7 +2,7 @@
 
 被 core 装配、持久化、回滚多方调用的最宽簇。`_runtime_owned_instructions`
 所有权旗标的语义（调用方自带 bundle 绝不覆盖）在各函数内保持原样；
-:func:`build_context_builders` 返回的 ``PlanModeSwitchBuilder`` 必须由调用方
+:func:`build_context_builders` 返回的 ``AdaptiveHistoryBuilder`` 必须由调用方
 以同一实例注册给 gate 与 llm（AGENTS.md 载荷契约），这里只构造一次。
 """
 
@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 from austere.core.context import CalibrationAnchor, TiktokenCounter, latest_calibration_anchor
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
-from austere.core.context.builders.switch import PlanModeSwitchBuilder
 from austere.core.instructions import (
     InstructionBundle,
     InstructionSource,
@@ -25,17 +24,13 @@ from austere.core.instructions import (
 from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence import SavedRunRecord
 from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import compact_profile, explorer_profile, planner_profile, react_profile
-from austere.core.runtime.plan import is_plan_active
+from austere.core.prompts.profiles import compact_profile, explorer_profile, react_profile
 from austere.core.skills import builtin_skills_root, skill_manifest_instruction
 from austere.core.tools.assembly import (
     first_party_tool_instruction_sources,
 )
-from austere.core.tools.flow.planning_scope import planner_llm_tools
 from austere.core.tools.implementations.plan_mode import (
     ENTER_PLAN_MODE_TOOL,
-    PLAN_MODE_ONLY_TOOLS,
-    exit_plan_mode_instruction,
     plan_mode_tool_instruction,
 )
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_NAME, subagent_tool_instruction
@@ -266,32 +261,11 @@ def react_surface_instruction_layers(rt: AgentRuntimeV2, tool_names: set[str]) -
     )
 
 
-def plan_mode_instruction_layers(rt: AgentRuntimeV2, tool_names: set[str]) -> tuple[PromptLayer, ...]:
-    """Tool-guidance layers for the plan-mode surface.
-
-    Same derivation as the react surface — the planner's narrower tool list
-    yields read/git/ask guidance only — plus the exit_plan_mode contract.
-    Skipped for caller-owned instruction bundles."""
-    if not rt._runtime_owned_instructions:
-        return ()
-    sources = (
-        *first_party_tool_instruction_sources(tool_names),
-        exit_plan_mode_instruction(),
-        *subagent_instruction_sources(rt, planner=True, tool_names=tool_names),
-    )
-    return tuple(source.to_prompt_layer() for source in sources)
-
-
 def subagent_instruction_sources(
-    rt: AgentRuntimeV2, *, planner: bool = False, tool_names: set[str] | None = None
+    rt: AgentRuntimeV2, *, tool_names: set[str] | None = None
 ) -> tuple[InstructionSource, ...]:
-    # The explore tool is available in BOTH react and plan mode (read-only,
-    # planner-listable), so unlike the react-only sources above its
-    # guidance is appended to both surfaces — always conditional on the
-    # tool actually being registered (capability honesty: a subagent's own
-    # runtime has no spawn tool and never sees this). When the caller knows
-    # the surface's listed tool names, the guidance additionally follows the
-    # listing: a ToolSelection denying `explore` by name takes it with it.
+    # Guidance follows the actual listing, including caller tool selections.
+    # Subagent runtimes have no spawn tool and never see this instruction.
     if rt.subagent_executor is None:
         return ()
     if tool_names is not None and SUBAGENT_TOOL_NAME not in tool_names:
@@ -299,23 +273,19 @@ def subagent_instruction_sources(
     # Background bullets (parallel fan-out) follow the registry, not the
     # executor: a sync-only surface must not describe notifications it
     # cannot send. The austere://subagent/ re-read bullet follows the
-    # output store instead — sync completions persist there too. The
-    # planner variant additionally omits the subagent_kill sentence — that
-    # tool is planner-unlisted, and guidance must not point at it there.
+    # output store instead — sync completions persist there too.
     return (
         subagent_tool_instruction(
             background=rt.subagent_registry is not None,
-            planner=planner,
             persists=rt.subagent_output_store is not None,
         ),
     )
 
 
-# Resident profile factories for the main (non-plan) surface, selected by
+# Resident profile factories for the main surface, selected by
 # AgentRuntimeV2.prompt_profile when it is a name; a PromptProfile object (a
-# custom user persona) is used directly, never through this table. Plan/compact
-# contexts are built the same regardless: plan mode is a switch within a
-# session, and the compactor is a generic transcript compressor.
+# custom user persona) is used directly. Planning changes history reminders,
+# not the profile; the compactor remains a generic transcript compressor.
 _MAIN_PROFILE_FACTORIES = {
     "react": react_profile,
     "explorer": explorer_profile,
@@ -333,47 +303,27 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
             raise ValueError(
                 f"unknown prompt_profile {rt.prompt_profile!r}; expected one of {sorted(_MAIN_PROFILE_FACTORIES)}"
             ) from None
-    # The plan-mode-only tools (write_plan/update_plan/exit_plan_mode) are
-    # registered with the provider (plan mode must always have its drafting
-    # surface and its exit) but only the plan-mode surface may list them.
-    react_tools = [tool for tool in rt.executor.llm_tools() if tool.name not in PLAN_MODE_ONLY_TOOLS]
-    plan_tools = planner_llm_tools(rt.executor.provider)
+    # Keep tool schemas stable across planning transitions. Stage-specific
+    # operations validate their preconditions at invocation time.
+    tools = rt.executor.llm_tools()
 
     # usage 锚定校准:闭包在 build() 时读当前 run 的 steps(resume/clear/
-    # rollback 整体换 run 后自动跟随)。plan/react 两面共享同一 ratio——历史
-    # step 无面标记,前缀差异有界且 provider tokenizer 偏差与面无关;compact
+    # rollback 整体换 run 后自动跟随)。compact
     # builder 不锚定(flat transcript 口径不同,其估算也无路由消费者)。
     def anchor_provider() -> CalibrationAnchor | None:
         return latest_calibration_anchor(rt.run.state.steps)
 
-    react_context = AdaptiveHistoryBuilder(
+    llm_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,
         token_counter=counter,
         compact_threshold=rt.compact_threshold,
         prompt_profile=main_profile,
         instruction_layers=(
             *rt.instruction_layers,
-            *react_surface_instruction_layers(rt, {tool.name for tool in react_tools}),
+            *react_surface_instruction_layers(rt, {tool.name for tool in tools}),
         ),
-        tools=react_tools,
+        tools=tools,
         anchor_provider=anchor_provider,
-    )
-    plan_context = AdaptiveHistoryBuilder(
-        token_budget=rt.token_budget,
-        token_counter=counter,
-        compact_threshold=rt.compact_threshold,
-        prompt_profile=planner_profile(),
-        instruction_layers=(
-            *rt.instruction_layers,
-            *plan_mode_instruction_layers(rt, {tool.name for tool in plan_tools}),
-        ),
-        tools=plan_tools,
-        anchor_provider=anchor_provider,
-    )
-    llm_context = PlanModeSwitchBuilder(
-        lambda: is_plan_active(rt.run.state),
-        plan=plan_context,
-        react=react_context,
     )
     compact_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,

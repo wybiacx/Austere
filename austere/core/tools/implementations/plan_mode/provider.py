@@ -19,7 +19,7 @@ from austere.core.runtime.plan import (
     set_plan_file,
 )
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolPlanning
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.implementations.filesystem.replace import (
     _MAX_PERSISTED_DIFF_CHARS,
@@ -35,9 +35,8 @@ WRITE_PLAN_TOOL = "write_plan"
 UPDATE_PLAN_TOOL = "update_plan"
 
 # Tools that only make sense while the plan flag is active. Single source of
-# truth for the executor's inactive-mode denial, the react-context name filter,
-# and the tool-selection filtering exemption — three layers that must never
-# drift apart.
+# truth for the executor's inactive-mode denial and the tool-selection
+# exemption. Their schemas remain listed across planning transitions.
 PLAN_MODE_ONLY_TOOLS = frozenset({EXIT_PLAN_MODE_TOOL, WRITE_PLAN_TOOL, UPDATE_PLAN_TOOL})
 
 ENTER_PLAN_MODE_SCHEMA: dict[str, Any] = {
@@ -47,8 +46,8 @@ ENTER_PLAN_MODE_SCHEMA: dict[str, Any] = {
             "type": "string",
             "description": (
                 "The task to plan, stated as a self-contained request: the goal, "
-                "known constraints, and any decisions already made. The planner "
-                "sees the conversation so far, but this text anchors the plan."
+                "known constraints, and any decisions already made. The conversation "
+                "remains available; this text anchors the plan."
             ),
         },
     },
@@ -139,7 +138,6 @@ class PlanModeToolset:
 
     def enter_plan_mode(self, task: str = "") -> ToolResult:
         state = _StateView(self._state_provider())
-        task = (task or "").strip()
         # stop_batch on every return upholds the description's promise that
         # every result this tool returns cancels the calls batched after it:
         # the model may batch side-effecting calls relying on plan review
@@ -148,16 +146,19 @@ class PlanModeToolset:
         # fail JSON parsing — ToolNode answers those before the provider is
         # reached and, as with any tool, does not stop the batch; that is why
         # the description and instruction tell the model to call this alone.
+        if is_plan_active(state):
+            return ToolResult(
+                status="ok",
+                text="Already in plan mode; continue planning and present the plan via exit_plan_mode.",
+                data={"entered": False},
+                display_metadata={"plan_entry": "already_active"},
+                stop_batch=True,
+            )
+        task = (task or "").strip()
         if not task:
             return ToolResult(
                 status="error",
                 text="enter_plan_mode requires a non-empty 'task'.",
-                stop_batch=True,
-            )
-        if is_plan_active(state):
-            return ToolResult(
-                status="denied",
-                text="Already in plan mode; continue planning and present the plan via exit_plan_mode.",
                 stop_batch=True,
             )
         if plan_entry_used(state):
@@ -174,10 +175,13 @@ class PlanModeToolset:
         return ToolResult(
             status="ok",
             text=(
-                "Entered plan mode. Explore read-only context as needed, draft the "
-                "plan into this session's plan file with write_plan, then present "
-                "it for review by calling exit_plan_mode."
+                "Entered plan mode. Use the available tools to investigate, reproduce, "
+                "and validate assumptions under the current approval policy. Draft the "
+                "plan with write_plan and submit it for review with exit_plan_mode. "
+                "Entering plan mode does not authorize implementation; wait for plan "
+                "approval or the user's explicit instruction to execute."
             ),
+            data={"entered": True},
             stop_batch=True,
         )
 
@@ -302,7 +306,7 @@ class PlanModeToolset:
             status="ok",
             text=(
                 "Your plan was approved under the current approval policy. Plan mode "
-                "is now off and the full tool surface is available. The approved plan "
+                "is now off. The approved plan "
                 f"is saved at {plan_uri(target)} — re-read it with read_file if it is "
                 "no longer in context. Begin executing the approved plan now; do not "
                 "re-plan unless the user asks. If the task tools are available, start "
@@ -409,13 +413,15 @@ def build_plan_mode_provider(
         provider.register(
             name=ENTER_PLAN_MODE_TOOL,
             description=(
-                "Switch into plan mode: a persistent read-only planning mode where "
-                "you draft a step-by-step plan in a named plan file that is "
-                "reviewed (via the exit_plan_mode approval) before execution. Use "
+                "Enter a persistent planning phase: investigate with the available "
+                "tools under the current approval policy, then draft a step-by-step "
+                "plan in a named plan file for exit_plan_mode review. Implementation "
+                "waits for approval or the user's explicit instruction to execute. Use "
                 "it when the user explicitly asks for a plan "
                 "or proposal, and for complex multi-step work spanning several files "
                 "or with competing approaches worth weighing. Do not use it for "
-                "simple or direct tasks. Call it alone, not batched with other "
+                "simple or direct tasks. Already active calls succeed without resetting "
+                "the planning session. Call it alone, not batched with other "
                 "tools; every result this tool returns cancels the calls batched "
                 "after it."
             ),
@@ -423,7 +429,6 @@ def build_plan_mode_provider(
             func=toolset.enter_plan_mode,
             risk=RiskLevel.SAFE,
             category=ToolCategory.BUILTIN,
-            planning=ToolPlanning(available=False),
         )
     provider.register(
         name=WRITE_PLAN_TOOL,
@@ -441,7 +446,6 @@ def build_plan_mode_provider(
         func=toolset.write_plan,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
-        planning=ToolPlanning(available=True),
     )
     provider.register(
         name=UPDATE_PLAN_TOOL,
@@ -457,7 +461,6 @@ def build_plan_mode_provider(
         func=toolset.update_plan,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
-        planning=ToolPlanning(available=True),
     )
     provider.register(
         name=EXIT_PLAN_MODE_TOOL,
@@ -475,6 +478,5 @@ def build_plan_mode_provider(
         preview=toolset.preview_exit_plan_mode,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
-        planning=ToolPlanning(available=True),
     )
     return provider

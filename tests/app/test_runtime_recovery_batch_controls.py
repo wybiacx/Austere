@@ -78,7 +78,8 @@ def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_
     assert runtime.can_resume() is True
 
 
-def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(tmp_path):
+@pytest.mark.parametrize("result_data", [None, {"entered": True}])
+def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(tmp_path, result_data):
     # Crash window: enter_plan_mode finished in the journal (continue_batch=False,
     # ToolResult.stop_batch) but the tools node boundary was never autosaved.
     # Recovery must cancel the same-batch trailing call instead of executing it.
@@ -108,7 +109,7 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     )
     journal.record_finished(
         invocation_id,
-        ToolResult(status="ok", text="Entering plan mode"),
+        ToolResult(status="ok", text="Entering plan mode", data=result_data),
         continue_batch=False,
         continue_graph=True,
     )
@@ -136,6 +137,53 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     assert is_plan_active(runtime.run.state) is True
     assert get_plan_task(runtime.run.state) == "refactor"
     assert runtime.run.state.data[PLAN_ENTER_USED_KEY] is True
+
+
+@pytest.mark.parametrize("entry_used", [False, True])
+def test_recovered_noop_plan_entry_preserves_state_and_stops_batch(tmp_path, entry_used):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_plan_noop", history=HistoryStore())
+    run.state.current_node = "tools"
+    original = {"active": True, "task": "original", "file": "draft.md", "entered_by": "user"}
+    run.state.data["plan"] = dict(original)
+    if entry_used:
+        run.state.data[PLAN_ENTER_USED_KEY] = True
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="enter_plan_mode", arguments='{"task": "replacement"}'),
+        ToolCall(id="call_2", name="write_file", arguments='{"path": "out.txt"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_plan_noop:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=run.id,
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="enter_plan_mode",
+            arguments={"task": "replacement"},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_finished(
+        invocation_id,
+        ToolResult(status="ok", text="Already in plan mode", data={"entered": False}),
+        continue_batch=False,
+        continue_graph=True,
+    )
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run(run.id)
+    assert runtime.run.state.data["plan"] == original
+    assert bool(runtime.run.state.data.get(PLAN_ENTER_USED_KEY)) is entry_used
+    assert runtime.run.state.pending_tool_calls == []
+    observations = [item.content for item in runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)]
+    assert observations[0].result.data == {"entered": False}
+    assert observations[1].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "'enter_plan_mode' stopped the tool batch" in observations[1].result.text
 
 
 def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_path):

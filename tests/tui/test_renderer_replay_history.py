@@ -59,6 +59,30 @@ def test_history_replay_renders_update_file_display_diff(recording_console):
     assert "+ new" in output
 
 
+def test_history_replay_preserves_repeated_plan_entry_display_metadata(recording_console):
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="enter_plan_mode",
+            arguments={"task": "Replace the current task"},
+            result=ToolResult(
+                status="ok",
+                text="Already in plan mode. Continue the current plan.",
+                data={"entered": False},
+                display_metadata={"plan_entry": "already_active"},
+            ),
+        )
+    )
+
+    print_run_replay(build_replay_view(history))
+
+    output = recording_console.export_text()
+    assert output.count("EnterPlanMode") == 1
+    assert "already in plan mode; continue the current plan" in output
+    assert "Replace the current task" not in output
+
+
 def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     history = HistoryStore()
     history.append_tool_observation(

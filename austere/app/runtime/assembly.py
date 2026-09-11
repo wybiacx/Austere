@@ -52,7 +52,7 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
             # resolve_runtime_instructions / reload_skills.
             skill_registry=rt.skill_registry if rt.skills_enabled else None,
             task_state_provider=lambda: rt.run.state.data,
-            plan_state_provider=lambda: rt.run.state.data,
+            plan_state_provider=(lambda: rt.run.state.data) if rt.prompt_profile != "explorer" else None,
             plan_file_store=rt.plan_file_store,
             current_run_id=lambda: rt.run.id,
             enter_plan_mode_enabled=rt.plan_mode_tool,
@@ -79,9 +79,9 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
             # Plan mode must always keep its drafting surface and its
             # model-usable exit: a selection that filtered write_plan or
             # exit_plan_mode out would strand an entered plan mode (denied
-            # at both listing and invoke). The react surface never lists
-            # these tools anyway (build_context_builders strips them), so
-            # the exemption widens nothing outside plan mode.
+            # at both listing and invoke). These schemas stay resident;
+            # inactive-stage calls are denied before approval. Explorer
+            # runtimes never register these tools in the first place.
             exempt_names=PLAN_MODE_ONLY_TOOLS,
         )
     else:

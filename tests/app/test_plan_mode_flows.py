@@ -30,7 +30,7 @@ from austere.core.tools.implementations.user_question import (
 )
 from tests.helpers.llm_messages import llm_text
 from tests.helpers.plan_mode import (
-    PLAN_SYSTEM_MARKER,
+    _is_planning,
     _plan_text,
     _runtime,
     _SilentReplUI,
@@ -70,7 +70,11 @@ async def _run_graph(runtime: AgentRuntimeV2, approval: _ApprovalScript, *, max_
         llm_context=llm_context,
         compact_context=compact_context,
     )
-    await GraphEngine(max_auto_steps=max_auto_steps).run(graph, runtime.run)
+    await GraphEngine(
+        max_auto_steps=max_auto_steps,
+        tool_reminder_provider=runtime.collect_tool_reminders,
+        summary_reminder_provider=runtime.collect_summary_reminders,
+    ).run(graph, runtime.run)
 
 
 @pytest.mark.asyncio
@@ -136,7 +140,7 @@ def test_begin_plan_turn_appends_plain_user_message(tmp_path):
 
     assert is_plan_active(run.state) is True
     assert get_plan_task(run.state) == "draft a migration plan"
-    last = list(runtime.history.items())[-1]
+    last = next(item for item in runtime.history.items() if not item.metadata.runtime_reminder)
     assert last.metadata.plan_internal is False
     assert last.metadata.node_id == ""
     assert llm_text(last.content) == "draft a migration plan"
@@ -146,10 +150,9 @@ class BatchedEnterLLM:
     """Batches enter_plan_mode with a trailing side-effect call."""
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
         tool_names = {schema.name for schema in tools or []}
         transcript = "\n".join(str(llm_text(message) or "") for message in messages)
-        if PLAN_SYSTEM_MARKER in system:
+        if _is_planning(messages):
             if f"wrote {PLAN_URI_PREFIX}" not in transcript:
                 chunks = _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
             else:
@@ -195,9 +198,8 @@ class BatchedExitLLM:
     """In plan mode, batches exit_plan_mode with a trailing read call."""
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
         transcript = "\n".join(str(llm_text(message) or "") for message in messages)
-        if PLAN_SYSTEM_MARKER in system:
+        if _is_planning(messages):
             if f"wrote {PLAN_URI_PREFIX}" not in transcript:
                 for chunk in _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)}):
                     yield chunk
@@ -263,9 +265,8 @@ class ClarifyingPlanLLM:
     """Asks a user question during planning before drafting the plan."""
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
         transcript = "\n".join(str(llm_text(message) or "") for message in messages)
-        if PLAN_SYSTEM_MARKER in system:
+        if _is_planning(messages):
             if not any(message.role == "tool" for message in messages):
                 questions = {
                     "questions": [

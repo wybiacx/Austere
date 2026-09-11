@@ -307,8 +307,8 @@ async def test_plan_mode_delivers_the_kill_notice(tmp_path, monkeypatch):
     runtime.begin_plan_turn("plan something")
 
     assert is_plan_active(runtime.run.state)
-    # Unlike bash completion notices (companion tools are planner-unavailable),
-    # the kill notice only references read_file and delivers during planning.
+    # Planning receives user-kill notices through the same delivery paths as
+    # ordinary turns, so waiting work can account for the stopped task.
     assert any("killed by the user" in text for text in _reminder_texts(runtime))
     assert runtime._user_kill_notices == {}
 

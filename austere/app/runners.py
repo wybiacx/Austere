@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from austere.app.attachments import AttachmentInput
 from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
+from austere.app.runtime.reminders import ensure_plan_state_reminder
 from austere.core.agents import build_manual_compact_graph, build_react_graph
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import Event
@@ -142,6 +143,7 @@ async def _execute_with_reason_capture(
     if run_graph is None:
         run_graph = _run_current_react
     try:
+        ensure_plan_state_reminder(runtime)
         await run_graph(runtime, run, on_event, interactions)
     except KeyboardInterrupt:
         run.state.data.setdefault(

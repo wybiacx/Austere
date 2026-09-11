@@ -13,7 +13,6 @@ from austere.core.tools.contracts.provider import (
     ToolDefinition,
     ToolLLMOptions,
     ToolOutputHandling,
-    ToolPlanning,
     ToolProvider,
     ToolProviderInfo,
 )
@@ -41,7 +40,6 @@ class LocalToolProvider(ToolProvider):
         resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None,
         resolver_only_args: frozenset[str] | None = None,
         category: ToolCategory | None = None,
-        planning: ToolPlanning | None = None,
         output_handling: ToolOutputHandling | None = None,
         llm_options: ToolLLMOptions | None = None,
         provider_info: ToolProviderInfo | None = None,
@@ -54,7 +52,6 @@ class LocalToolProvider(ToolProvider):
             risk=risk,
             provider=self.provider_name,
             category=category,
-            planning=planning or ToolPlanning(),
             output_handling=output_handling or ToolOutputHandling(),
             llm_options=llm_options or ToolLLMOptions(),
             provider_info=provider_info or ToolProviderInfo(),

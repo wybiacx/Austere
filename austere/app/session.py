@@ -237,13 +237,6 @@ class AgentSession:
         # on, and the notice is not plan-gated.
         user_kill_pending = bool(self.runtime._user_kill_notices)
         subagent_pending = self._subagent_completions_pending()
-        if self.plan_mode_active():
-            # Bash notifications defer during plan mode (their output/kill
-            # companions are planner-unavailable; the reminder provider defers
-            # the drain, so answering for them would busy-loop the wait/submit
-            # pair). Subagent completions wake a planning session normally —
-            # explore is planner-listable and its results feed the plan.
-            return subagent_pending or user_kill_pending
         return (
             subagent_pending
             or user_kill_pending

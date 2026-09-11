@@ -6,9 +6,11 @@ import pytest
 
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
+from austere.core.context.history_store import HistoryItemKind
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.messages import llm_message_text
 from austere.core.persistence import restore_run
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptStateKey
@@ -381,6 +383,14 @@ def _task_exit(task_id: str = "abc123") -> shell_background.BackgroundTaskExit:
     )
 
 
+def _background_notice_texts(runtime):
+    return [
+        llm_message_text(item.content)
+        for item in runtime.history.items(kind=HistoryItemKind.MESSAGE)
+        if item.metadata.runtime_reminder and "Background task(s) finished:" in llm_message_text(item.content)
+    ]
+
+
 @pytest.mark.asyncio
 async def test_submit_background_wake_runs_turn(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
@@ -442,18 +452,26 @@ async def test_submit_background_wake_noop_without_pending(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_submit_background_wake_noop_when_disabled_or_plan_active(tmp_path, monkeypatch):
+async def test_submit_background_wake_noop_when_disabled_or_already_delivered(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
-    _install_background_exits(monkeypatch, [_task_exit()])
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
 
     disabled = AgentSession(runtime)
     assert disabled.has_pending_background_wake() is False
     assert (await disabled.submit_background_wake()).status == "noop"
+    assert fake.marked == []
+    assert len(fake.pending(runtime.run.id)) == 1
 
     session = AgentSession(runtime, background_wake=True)
     runtime.begin_plan_turn("plan something")
+    # Entry delivers the existing notification, so a separate wake is empty.
+    assert fake.marked == ["abc123"]
+    assert fake.pending(runtime.run.id) == ()
+    assert len(_background_notice_texts(runtime)) == 1
+    assert "task 'abc123'" in _background_notice_texts(runtime)[0]
     assert session.has_pending_background_wake() is False
     assert (await session.submit_background_wake()).status == "noop"
+    assert len(_background_notice_texts(runtime)) == 1
 
 
 @pytest.mark.asyncio
@@ -674,13 +692,15 @@ async def test_kill_promises_a_bubble_only_when_the_notice_can_be_delivered(tmp_
 
 @pytest.mark.asyncio
 async def test_kill_wakes_during_plan_mode(tmp_path, monkeypatch):
-    # Bash completions defer for all of plan mode, but the kill notice is not
-    # plan-gated — a planning session waiting on a killed task must not idle.
+    # Entry drains existing completions; a later kill creates a new wake.
     runtime = _runtime(tmp_path)
-    _install_background_exits(monkeypatch, [_task_exit()])
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
     session = AgentSession(runtime, background_wake=True)
     runtime.begin_plan_turn("plan something")
-    assert session.has_pending_background_wake() is False  # bash defers
+    assert fake.marked == ["abc123"]
+    assert fake.pending(runtime.run.id) == ()
+    assert "task 'abc123'" in _background_notice_texts(runtime)[0]
+    assert session.has_pending_background_wake() is False  # already delivered
 
     monkeypatch.setattr(
         shell_background,
@@ -711,21 +731,31 @@ async def test_subagent_completion_counts_as_pending_wake(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_subagent_completion_wakes_during_plan_mode_bash_does_not(tmp_path, monkeypatch):
+async def test_bash_and_subagent_completions_wake_during_plan_mode(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
-    _install_background_exits(monkeypatch, [_task_exit()])
+    fake = _install_background_exits(monkeypatch, [])
     session = AgentSession(runtime, background_wake=True)
     runtime.begin_plan_turn("plan something")
 
-    # bash-only pending defers during plan mode (existing behavior)…
     assert session.has_pending_background_wake() is False
+    # Arrivals after entry must trigger wakes, rather than being consumed by
+    # begin_plan_turn before the test exercises the session's wake decision.
+    fake.entries.append(_task_exit())
+    assert session.has_pending_background_wake() is True
+    result = await session.submit_background_wake()
+    assert result.status == "ok"
+    assert fake.marked == ["abc123"]
+    assert "task 'abc123'" in _background_notice_texts(runtime)[0]
+    assert session.has_pending_background_wake() is False
+    assert session.plan_mode_active() is True
 
-    # …but a subagent completion wakes a planning session.
     registry = _install_subagent_completions(runtime, ("aaaabbbbcccc", "recon", _sub_outcome()))
     assert session.has_pending_background_wake() is True
     result = await session.submit_background_wake()
     assert result.status == "ok"
     assert registry.tasks["aaaabbbbcccc"].notified is True
+    assert session.has_pending_background_wake() is False
+    assert session.plan_mode_active() is True
 
 
 @pytest.mark.asyncio

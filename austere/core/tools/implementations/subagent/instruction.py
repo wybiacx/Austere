@@ -36,9 +36,7 @@ _SUBAGENT_BACKGROUND_GUIDANCE_HEAD = """
   yourself in parallel, and do not let your own partial look substitute for
   its results."""
 
-# React surface only: subagent_kill is planner-unlisted (MANAGES_PROCESS is
-# outside the plan-mode surface), so the plan-mode variant must omit this
-# bullet — guidance must never point at a tool the current surface cannot call.
+# Background task control follows the registry and stays available while planning.
 _SUBAGENT_BACKGROUND_KILL_SENTENCE = """
 - Do not use subagent_kill merely because other work is finished or to avoid
   waiting. Use it only when the overall task objective is already satisfied
@@ -57,15 +55,14 @@ _SUBAGENT_PERSISTENCE_GUIDANCE = """
 
 
 def subagent_tool_instruction(
-    *, background: bool = False, planner: bool = False, persists: bool = False, priority: int = SUBAGENT_TOOL_PRIORITY
+    *, background: bool = False, persists: bool = False, priority: int = SUBAGENT_TOOL_PRIORITY
 ):
     from austere.core.instructions.model import InstructionSource
 
     content = _SUBAGENT_GUIDANCE
     if background:
         content += _SUBAGENT_BACKGROUND_GUIDANCE_HEAD
-        if not planner:
-            content += _SUBAGENT_BACKGROUND_KILL_SENTENCE
+        content += _SUBAGENT_BACKGROUND_KILL_SENTENCE
     if persists:
         content += _SUBAGENT_PERSISTENCE_GUIDANCE
     return InstructionSource(

@@ -247,7 +247,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         instruction_layers: tuple[PromptLayer, ...] = (),
         # 运行期解析出的 environment/project/user instruction layers。
         anchor_provider: Callable[[], CalibrationAnchor | None] | None = None,
-        # usage 锚定校准的锚点来源,在 build() 时刻调用(与 PlanModeSwitchBuilder
+        # usage 锚定校准的锚点来源,在 build() 时刻调用(与 runtime state
         # 的谓词同源:闭包持运行时、调用时取 run 执行态,resume/clear 换 run 后
         # 语义不变)。None = 无校准,纯本地估算。
     ):

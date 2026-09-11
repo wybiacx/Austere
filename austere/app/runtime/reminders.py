@@ -26,10 +26,12 @@ from austere.core.context import (
 )
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind
+from austere.core.context.runtime_reminders import RUNTIME_REMINDER_CLOSE, RUNTIME_REMINDER_OPEN
 from austere.core.llm.messages import llm_message_text
 from austere.core.persistence import plan_uri, subagent_uri
+from austere.core.prompts.catalog import PLAN_MODE_BEHAVIOR_PROMPT, PLAN_MODE_INACTIVE_PROMPT, PLAN_STATE_HEADER
 from austere.core.runtime.event import Event, EventKind
-from austere.core.runtime.plan import is_plan_active
+from austere.core.runtime.plan import PlanStateKey, get_plan_file, get_plan_task, is_plan_active
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.shell import background as shell_background
@@ -57,7 +59,7 @@ _SUBAGENT_SUMMARY_LINES = 15
 
 
 def register_builtin_providers(rt: AgentRuntimeV2) -> None:
-    """内建 reminder provider 的唯一注册点（顺序即注入顺序）。"""
+    """内建 provider 的唯一注册点；同一 carry 分组内保持注册顺序。"""
     # Built-in plan-approval reminder: fires right after an approved
     # exit_plan_mode lands in history, then nothing further is tracked.
     rt.register_tool_reminder_provider(partial(plan_approval_reminders, rt))
@@ -70,11 +72,12 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
     rt.register_tool_reminder_provider(partial(subagent_completion_tool_reminders, rt))
     rt.register_tool_reminder_provider(partial(user_kill_tool_reminders, rt))
     # Task snapshot refresh behind an approved plan exit (no-op via dedup
-    # unless a plan-mode compaction dropped the previous snapshot).
+    # unless a compaction dropped the previous snapshot).
     rt.register_tool_reminder_provider(partial(plan_exit_task_reminders, rt))
-    # Built-in begin_turn reminders, in injection order: world-state
-    # uncertainty first (crash recovery), then why the previous turn was
-    # cut short, then the standing task snapshot.
+    rt.register_tool_reminder_provider(partial(plan_state_tool_reminders, rt))
+    # begin_turn first collects carried notices: recovery, interruptions,
+    # and background completions. Regenerable plan state and task snapshots
+    # follow; append_split_reminders preserves order within each carry group.
     rt.register_runtime_reminder_provider(partial(recovery_reminders, rt))
     rt.register_runtime_reminder_provider(partial(lost_subagent_reminders, rt))
     rt.register_runtime_reminder_provider(partial(interrupt_reminders, rt))
@@ -83,22 +86,81 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
     rt.register_runtime_reminder_provider(partial(background_completion_reminders, rt))
     rt.register_runtime_reminder_provider(partial(subagent_completion_reminders, rt))
     rt.register_runtime_reminder_provider(partial(user_kill_reminders, rt))
+    rt.register_runtime_reminder_provider(partial(plan_state_reminders, rt))
     rt.register_runtime_reminder_provider(partial(task_reminders, rt))
     # The task snapshot is a regenerable projection (carry=False):
     # compaction drops the stale copy and this regenerates a fresh one
     # behind the summary — or nothing, when every task completed mid-turn.
     rt.register_summary_reminder_provider(partial(task_reminders, rt))
+    rt.register_summary_reminder_provider(partial(plan_state_reminders, rt))
+
+
+def latest_visible_plan_state_text(rt: AgentRuntimeV2) -> str | None:
+    """Read the latest complete state reminder in the projected history window."""
+    summary = rt.history.latest_summary()
+    window = rt.history.items_after(summary.id) if summary is not None else rt.history.items()
+    latest = None
+    for item in window:
+        if item.kind != HistoryItemKind.MESSAGE or not item.metadata.runtime_reminder:
+            continue
+        text = llm_message_text(item.content)
+        for segment in text.split(RUNTIME_REMINDER_OPEN)[1:]:
+            body, closed, _ = segment.partition(RUNTIME_REMINDER_CLOSE)
+            if closed and body.startswith("\n" + PLAN_STATE_HEADER + "\n"):
+                latest = body.removeprefix("\n").removesuffix("\n")
+    return latest
+
+
+def plan_state_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
+    """Project authoritative plan state without an injection flag or history mutation."""
+    if rt.prompt_profile == "explorer":
+        return ()
+    latest = latest_visible_plan_state_text(rt)
+    active = is_plan_active(rt.run.state)
+    if not active and PlanStateKey.PLAN.value not in rt.run.state.data and latest is None:
+        return ()
+    if active:
+        task = sanitize_reminder_value(get_plan_task(rt.run.state))
+        name = get_plan_file(rt.run.state)
+        file = sanitize_reminder_value(plan_uri(name)) if name else "(not written yet)"
+        content = f"{PLAN_STATE_HEADER}\nMode: planning\nTask: {task}\nPlan file: {file}\n{PLAN_MODE_BEHAVIOR_PROMPT}"
+    else:
+        content = f"{PLAN_STATE_HEADER}\nMode: inactive\n{PLAN_MODE_INACTIVE_PROMPT}"
+    if content == latest:
+        return ()
+    return (RuntimeReminder(name="plan_state", content=content, carry=False),)
+
+
+def plan_state_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+    # The engine collects every observation's providers before appending any
+    # reminder. Only the final observation may project state, or a pure
+    # provider would repeat the same missing reminder once per batch member.
+    last = next(reversed(list(rt.history.items(kind=HistoryItemKind.TOOL_RESULT))), None)
+    if last is None or last.metadata.tool_call_id != observation.tool_call_id:
+        return ()
+    return plan_state_reminders(rt)
+
+
+def ensure_plan_state_reminder(rt: AgentRuntimeV2) -> None:
+    """Repair a closed batch at an execution boundary, including direct resume.
+
+    An open batch must finish before a user-role reminder can land. Its final
+    observation calls the same state provider, so no deferred mailbox is needed.
+    """
+    if rt.run.state.pending_tool_calls:
+        return
+    reminders = plan_state_reminders(rt)
+    if reminders:
+        append_split_reminders(rt.history, reminders, HistoryMetadata(run_id=rt.run.id))
 
 
 def plan_approval_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
     """Same-turn execution nudge after an approved exit_plan_mode.
 
-    The exit result's execute-now directive is a tool-role message and the
-    react profile (switched back at the same moment) carries no
-    plan-execution rule, so a soft miss parks the run at HumanNode. A
-    user-role reminder right behind the observation is the strongest
-    signal the next LLM call reads. Actor-neutral wording on purpose: in
-    `auto` approval mode no human reviewed the plan.
+    The exit result's execute-now directive is a tool-role message. This
+    user-role reminder reinforces it after the full tool batch. Regenerable
+    state follows the carried directive and defers to any applicable approval.
+    Actor-neutral wording on purpose: in `auto` mode no human reviewed the plan.
     """
     if observation.tool_name != EXIT_PLAN_MODE_TOOL or observation.result.status != "ok":
         return ()
@@ -112,7 +174,7 @@ def plan_approval_reminder_content(name: str) -> tuple[RuntimeReminder, ...]:
             name="plan_approved",
             content=(
                 f"The plan at {uri} was just approved under the current approval "
-                "policy; plan mode is off and the full tool surface is available. "
+                "policy; plan mode is off. "
                 "Begin executing that plan now with tool calls: do not stop at an "
                 "acknowledgement, do not ask for another confirmation, and do not "
                 "re-plan unless the user asks. If the task tools are available, "
@@ -125,16 +187,7 @@ def plan_approval_reminder_content(name: str) -> tuple[RuntimeReminder, ...]:
 
 
 def plan_exit_task_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-    """Restore task visibility right after an approved plan exit.
-
-    A compaction during planning drops the previous task snapshot
-    (no-carry) and regenerates nothing (the provider is plan-mode
-    silent), while the exit directive tells the model to convert plan
-    steps into tasks — without the snapshot it duplicates existing ones.
-    The exit tool flipped the flag off before its observation landed, so
-    task_reminders runs normally here; when the old snapshot is still
-    visible its dedup makes this a no-op.
-    """
+    """Refresh task visibility before acting on an approved plan, if needed."""
     if observation.tool_name != EXIT_PLAN_MODE_TOOL or observation.result.status != "ok":
         return ()
     return task_reminders(rt)
@@ -204,13 +257,8 @@ def background_completion_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder
     same builder), so a task's exit reaches the model exactly once
     (bash_output reading an exited status marks the task notified too).
     Marking before return is safe on these channels: the only step after
-    the drain is an in-memory history append. Plan mode returns without
-    draining — bash_output/bash_kill are planner-unavailable, so the
-    notice waits for the next react-surface injection point instead of
-    dead-ending a planning session.
+    the drain is an in-memory history append.
     """
-    if is_plan_active(rt.run.state):
-        return ()
     pending = shell_background.pending_exit_notifications(rt.run.id)
     if not pending:
         return ()
@@ -275,11 +323,9 @@ def background_completion_tool_reminders(
 def subagent_completion_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
     """One-shot notice for background subagent tasks that completed unseen.
 
-    Same drain discipline as the bash provider above (peek → build →
-    mark), with one deliberate difference: plan mode does NOT defer.
-    explore is planner-listable and its results are read-only planning
-    material — deferring would starve a planning session of the very
-    explorations it spawned.
+    Same drain discipline as the bash provider above (peek → build → mark).
+    Both channels deliver during planning so completed background work can
+    inform the plan.
     """
     registry = rt.subagent_registry
     if registry is None:
@@ -371,9 +417,8 @@ def user_kill_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
 
     The kill path already suppressed the normal completion notification
     (the task can never notify), so this mailbox is the model's only
-    account of the exit. Deliberately not plan-gated: the notice only
-    references read_file (planner-available), and a planning session
-    waiting on a killed explore would otherwise idle forever.
+    account of the exit. Deliver it during both planning and execution so
+    a session waiting on the killed task can resolve that wait.
     """
     notices = tuple(rt._user_kill_notices.values())
     rt._user_kill_notices.clear()
@@ -487,8 +532,8 @@ def task_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
     """Task-list snapshot while unfinished tasks exist.
 
     The task state feeds only the TUI panel; after a compaction the model
-    loses every task-tool result and forgets the list. Skipped in plan
-    mode, where the task tools are not on the surface at all.
+    loses every task-tool result and forgets the list. It remains visible
+    during planning so the agent can account for existing work.
 
     Snapshots are persistent history messages, so growth control matters:
     only unfinished tasks are listed (completed ones fold into a count,
@@ -497,8 +542,6 @@ def task_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
     after the latest summary — compaction drops old snapshots from the
     window, which makes the visibility check false and re-injects.
     """
-    if is_plan_active(rt.run.state):
-        return ()
     container = rt.run.state.data.get(TASK_STATE_KEY)
     items = container.get("items") if isinstance(container, dict) else None
     tasks = [task for task in items.values() if isinstance(task, dict)] if isinstance(items, dict) else []
@@ -542,8 +585,8 @@ def task_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
         + "\n"
         + "\n".join(lines)
         + completed_line
-        + "\nAddress the user's latest message first, then keep working "
-        "through the unfinished tasks, updating each with task_update as "
+        + "\nAddress the user's latest message first and follow the current "
+        "planning state when working through unfinished tasks, updating each with task_update as "
         "you go. Clean up tasks that are no longer relevant."
     )
     if latest_snapshot is not None and content in latest_snapshot:

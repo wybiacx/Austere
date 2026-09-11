@@ -8,7 +8,6 @@ from austere.core.tools.contracts.provider import (
     RiskLevel,
     ToolCategory,
     ToolOutputHandling,
-    ToolPlanning,
 )
 from austere.core.tools.implementations.shell.background import MAX_WAIT_SECONDS
 from austere.core.tools.implementations.shell.command_risk import resolve_bash_risk
@@ -16,7 +15,6 @@ from austere.core.tools.providers.local import LocalToolProvider
 
 _FOREGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.FOREGROUND)
 _BACKGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.BACKGROUND)
-_PLANNING_UNAVAILABLE = ToolPlanning(available=False)
 
 
 def execution_tool_name() -> str:
@@ -84,7 +82,6 @@ def build_execution_provider(
             toolset.shell_output,
             risk=RiskLevel.READS_FS,
             category=ToolCategory.EXECUTION,
-            planning=_PLANNING_UNAVAILABLE,
             output_handling=_BACKGROUND_OUTPUT_HANDLING,
         )
         provider.register(
@@ -96,7 +93,6 @@ def build_execution_provider(
             # only stops tasks this run started via run_in_background.
             risk=RiskLevel.MANAGES_PROCESS,
             category=ToolCategory.EXECUTION,
-            planning=_PLANNING_UNAVAILABLE,
         )
         return provider
 
@@ -132,7 +128,6 @@ def build_execution_provider(
         toolset.bash_output,
         risk=RiskLevel.READS_FS,
         category=ToolCategory.EXECUTION,
-        planning=_PLANNING_UNAVAILABLE,
         output_handling=_BACKGROUND_OUTPUT_HANDLING,
     )
     provider.register(
@@ -144,7 +139,6 @@ def build_execution_provider(
         # only stops tasks this run started via run_in_background.
         risk=RiskLevel.MANAGES_PROCESS,
         category=ToolCategory.EXECUTION,
-        planning=_PLANNING_UNAVAILABLE,
     )
     return provider
 

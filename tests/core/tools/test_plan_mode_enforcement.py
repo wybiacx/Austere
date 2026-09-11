@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import os
+
+import pytest
 
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.plan import (
     activate_plan_mode,
+    deactivate_plan_mode,
     is_plan_active,
 )
 from austere.core.runtime.run import Run
 from austere.core.tools.assembly.first_party import build_first_party_provider
+from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.flow.executor import ToolExecutor
-from austere.core.tools.flow.planning_scope import planner_llm_tools
 from austere.core.tools.flow.policy import (
     ApprovalMode,
     PolicyDecision,
+    PolicyRule,
     build_default_tool_policy,
 )
 from austere.core.tools.implementations.plan_mode import (
@@ -32,7 +36,6 @@ from austere.core.tools.implementations.user_question import (
 )
 from austere.core.tools.providers import FilteredToolProvider, ToolSelection
 from austere.core.tools.providers.composite import CompositeToolProvider
-from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.plan_mode import (
     _first_party_plan_config,
     _plan_executor,
@@ -70,20 +73,20 @@ def test_exit_plan_mode_rule_survives_bash_prefix_policy_rebuild(tmp_path):
     assert result.rule_name == "plan_exit_requires_review"
 
 
-def test_executor_denies_non_planner_tools_while_plan_active():
+def test_executor_plan_mode_preserves_default_tool_policy():
     run = Run(id="run_enforce", history=HistoryStore())
     executor = _plan_executor(run)
     activate_plan_mode(run.state, "task")
 
-    denied = executor.evaluate_policy(_invocation("write_file", {"path": "x"}))
-    assert denied.decision == PolicyDecision.DENY
-    assert denied.rule_name == "planner_read_only_tools"
+    write = executor.evaluate_policy(_invocation("write_file", {"path": "x"}))
+    assert write.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert write.rule_name == "manual_approval_for_risky_tools"
 
     network = executor.evaluate_policy(_invocation("web_search", {"query": "q"}))
-    assert network.decision == PolicyDecision.DENY
+    assert network.decision == PolicyDecision.REQUIRE_APPROVAL
 
-    unavailable = executor.evaluate_policy(_invocation("bash_output", {"task_id": "t"}))
-    assert unavailable.decision == PolicyDecision.DENY
+    output = executor.evaluate_policy(_invocation("bash_output", {"task_id": "t"}))
+    assert output.decision == PolicyDecision.ALLOW
 
     read = executor.evaluate_policy(_invocation("read_file", {"path": "x"}))
     assert read.decision == PolicyDecision.ALLOW
@@ -91,7 +94,7 @@ def test_executor_denies_non_planner_tools_while_plan_active():
     question = executor.evaluate_policy(_invocation(ASK_USER_QUESTION_TOOL, {"questions": []}))
     assert question.decision == PolicyDecision.ALLOW
 
-    # The drafting tools are SAFE and planner-listable: no approval friction.
+    # Drafting stays approval-free; submitting the plan still requires review.
     draft = executor.evaluate_policy(_invocation(WRITE_PLAN_TOOL, {"content": "p"}))
     assert draft.decision == PolicyDecision.ALLOW
     revise = executor.evaluate_policy(_invocation(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
@@ -115,7 +118,7 @@ def test_executor_denies_plan_only_tools_when_inactive():
     assert write.decision == PolicyDecision.REQUIRE_APPROVAL
 
 
-def test_executor_plan_mode_blocks_out_of_scope_and_failing_resolver_reads(tmp_path):
+def test_executor_plan_mode_keeps_out_of_scope_read_approval(tmp_path):
     from austere.core.tools.implementations.filesystem import build_filesystem_provider
 
     ws = tmp_path / "ws"
@@ -142,11 +145,11 @@ def test_executor_plan_mode_blocks_out_of_scope_and_failing_resolver_reads(tmp_p
     assert in_scope.decision == PolicyDecision.ALLOW
 
     out_of_scope = executor.evaluate_policy(_invocation("read_file", {"file_path": str(outside)}))
-    assert out_of_scope.decision == PolicyDecision.DENY
-    assert out_of_scope.rule_name == "planner_read_only_tools"
+    assert out_of_scope.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert out_of_scope.rule_name == "manual_approval_for_risky_tools"
 
 
-def test_executor_plan_mode_blocks_out_of_scope_git_reads(tmp_path):
+def test_executor_plan_mode_keeps_out_of_scope_git_approval(tmp_path):
     from austere.core.tools.implementations.git import build_git_provider
 
     ws = tmp_path / "ws"
@@ -172,50 +175,66 @@ def test_executor_plan_mode_blocks_out_of_scope_git_reads(tmp_path):
     assert in_scope.decision == PolicyDecision.ALLOW
 
     out_of_scope = executor.evaluate_policy(_invocation("git_show", {"repo_path": str(outside), "ref": "HEAD"}))
-    assert out_of_scope.decision == PolicyDecision.DENY
-    assert out_of_scope.rule_name == "planner_read_only_tools"
+    assert out_of_scope.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert out_of_scope.rule_name == "manual_approval_for_risky_tools"
 
 
-def test_executor_plan_mode_fails_closed_on_throwing_resolver():
-    def _boom(_arguments):
-        raise RuntimeError("resolver failure")
-
-    provider = LocalToolProvider()
-    provider.register(
-        "flaky_read",
-        "Read with a broken resolver.",
-        {"type": "object", "properties": {}},
-        lambda: "data",
-        risk=RiskLevel.READS_FS,
-        resolve_risk=_boom,
+@pytest.mark.parametrize("approval_mode", list(ApprovalMode))
+def test_executor_plan_mode_preserves_custom_policy_denials(approval_mode):
+    run = Run(id="run_deny", history=HistoryStore())
+    policy = build_default_tool_policy()
+    policy.approval_mode = approval_mode
+    policy.rules.insert(
+        0, PolicyRule(decision=PolicyDecision.DENY, tool_names=frozenset({"write_file"}), name="deny_write")
     )
-    run = Run(id="run_flaky", history=HistoryStore())
-    executor = ToolExecutor(
-        CompositeToolProvider([provider, _plan_provider(lambda: run.state.data, run_id=run.id)]),
-        policy=build_default_tool_policy(),
-        plan_state_provider=lambda: run.state,
-    )
+    calls: list[str] = []
+    executor = _plan_executor(run, calls, policy=policy)
     activate_plan_mode(run.state, "task")
 
-    result = executor.evaluate_policy(_invocation("flaky_read"))
-    assert result.decision == PolicyDecision.DENY
+    outcome = asyncio.run(executor.execute(_invocation("write_file", {"path": "experiment.txt"})))
+    assert outcome.result.status == "denied"
+    assert outcome.policy.rule_name == "deny_write"
+    assert calls == []
 
 
-def test_planner_llm_tools_projection(tmp_path):
-    provider = build_first_party_provider(_first_party_plan_config(tmp_path, task_state_provider=dict))
-    names = {schema.name for schema in planner_llm_tools(provider)}
-    assert names >= PLAN_MODE_ONLY_TOOLS
-    assert ENTER_PLAN_MODE_TOOL not in names
-    assert "read_file" in names
-    assert "write_file" not in names
-    assert "bash" not in names and "shell" not in names
-    assert "bash_output" not in names and "shell_output" not in names
-    # Task tracking is an execution concern: none of the task tools (SAFE but
-    # not side-effect free) belong to the plan-mode surface.
-    assert names.isdisjoint(TASK_TOOL_NAMES)
+@pytest.mark.parametrize("approved", [False, True])
+def test_plan_mode_writes_follow_the_ordinary_approval_callback(approved):
+    run = Run(id="run_approve", history=HistoryStore())
+    calls: list[str] = []
+    approvals: list[str] = []
+
+    async def approve(invocation):
+        approvals.append(invocation.tool_name)
+        return ToolApprovalResult(approved=approved)
+
+    executor = _plan_executor(run, calls, approval_callback=approve)
+    activate_plan_mode(run.state, "investigate")
+    outcome = asyncio.run(executor.execute(_invocation("write_file", {"path": "experiment.txt"})))
+    assert approvals == ["write_file"]
+    assert outcome.result.status == ("ok" if approved else "denied")
+    assert calls == (["write:experiment.txt"] if approved else [])
+    assert is_plan_active(run.state)
 
 
-def test_executor_plan_mode_denies_all_task_tools():
+def test_executor_tool_schemas_stay_constant_across_plan_transitions(tmp_path):
+    run = Run(id="run_schemas", history=HistoryStore())
+    provider = build_first_party_provider(
+        _first_party_plan_config(tmp_path, plan_state_provider=lambda: run.state.data, task_state_provider=dict)
+    )
+    executor = ToolExecutor(provider, plan_state_provider=lambda: run.state)
+    original = executor.llm_tools()
+    activate_plan_mode(run.state, "task")
+    assert executor.llm_tools() == original
+    deactivate_plan_mode(run.state)
+    assert executor.llm_tools() == original
+    names = {schema.name for schema in original}
+    assert names >= PLAN_MODE_ONLY_TOOLS | set(TASK_TOOL_NAMES)
+    assert {ENTER_PLAN_MODE_TOOL, "read_file", "write_file", "web_search"} <= names
+    shell = "shell" if os.name == "nt" else "bash"
+    assert {shell, f"{shell}_output", f"{shell}_kill"} <= names
+
+
+def test_executor_plan_mode_allows_task_tracking():
     run = Run(id="run_tasks", history=HistoryStore())
     provider = CompositeToolProvider(
         [
@@ -238,8 +257,7 @@ def test_executor_plan_mode_denies_all_task_tools():
     }
     for name in TASK_TOOL_NAMES:
         result = executor.evaluate_policy(_invocation(name, arguments[name]))
-        assert result.decision == PolicyDecision.DENY
-        assert result.rule_name == "planner_read_only_tools"
+        assert result.decision == PolicyDecision.ALLOW
 
 
 def test_tool_selection_cannot_filter_out_plan_mode_only_tools(tmp_path):
@@ -261,7 +279,6 @@ def test_tool_selection_cannot_filter_out_plan_mode_only_tools(tmp_path):
         filtered = FilteredToolProvider(base, selection, exempt_names=PLAN_MODE_ONLY_TOOLS)
         names = {definition.name for definition in filtered.list()}
         assert names >= PLAN_MODE_ONLY_TOOLS
-        assert {schema.name for schema in planner_llm_tools(filtered)} >= PLAN_MODE_ONLY_TOOLS | {"read_file"}
 
         executor = ToolExecutor(
             filtered,

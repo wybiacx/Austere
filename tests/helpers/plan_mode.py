@@ -9,9 +9,10 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.persistence.plan_file import PLAN_URI_PREFIX, PlanFileStore
+from austere.core.prompts.catalog import PLAN_STATE_HEADER
 from austere.core.runtime.run import Run
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig
-from austere.core.tools.contracts.provider import RiskLevel, ToolPlanning
+from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.policy import (
     PolicySet,
@@ -32,7 +33,15 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.llm_messages import llm_text
 
-PLAN_SYSTEM_MARKER = "You are Austere in plan mode"
+
+def _is_planning(messages) -> bool:
+    prefix = f"<runtime-reminder>\n{PLAN_STATE_HEADER}\n"
+    for message in reversed(messages):
+        text = llm_text(message)
+        if message.role == "user" and prefix in text:
+            latest_state = text.rsplit(prefix, 1)[1]
+            return latest_state.splitlines()[0] == "Mode: planning"
+    return False
 
 
 class _SilentReplUI:
@@ -87,7 +96,6 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
         {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
         lambda task_id: calls.append(f"bash_output:{task_id}") or "output",
         risk=RiskLevel.READS_FS,
-        planning=ToolPlanning(available=False),
     )
     return provider
 
@@ -172,7 +180,7 @@ class PlanFlowLLM:
         system = llm_text(messages[0])
         self.calls.append((system, messages, tools, kwargs))
         transcript = "\n".join(str(llm_text(message) or "") for message in messages)
-        if PLAN_SYSTEM_MARKER in system:
+        if _is_planning(messages):
             chunks = []
             if not any(message.role == "tool" for message in messages):
                 chunks = _tool_call_chunks("read_1", "read_file", {"path": "config.toml"})

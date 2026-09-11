@@ -18,7 +18,6 @@ from austere.core.prompts.catalog import (
     EXPLORER_METHOD_PROMPT,
     EXPLORER_REPORTING_PROMPT,
     EXPLORER_SAFETY_PROMPT,
-    PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
     REACT_DELIVERY_PROMPT,
     REACT_ENGINEERING_WORKFLOW_PROMPT,
@@ -32,14 +31,14 @@ from austere.core.prompts.catalog import (
     TRUTH_AND_CONTEXT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import compact_profile, explorer_profile, planner_profile, react_profile
+from austere.core.prompts.profiles import compact_profile, explorer_profile, react_profile
 from austere.core.tools.assembly import first_party_tool_instruction_sources
 from austere.core.tools.implementations.filesystem import (
     filesystem_read_instruction,
     filesystem_write_instruction,
 )
 from austere.core.tools.implementations.git import git_tools_instruction
-from austere.core.tools.implementations.plan_mode import exit_plan_mode_instruction
+from austere.core.tools.implementations.plan_mode import plan_mode_tool_instruction
 from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.subagent import subagent_tool_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
@@ -51,12 +50,11 @@ from tests.helpers.llm_messages import llm_text
 def test_tool_instruction_sources_keep_stable_names_and_priorities():
     # Priority decides where each tool instruction lands in the assembled
     # prompt, so it is a contract; the guidance wording inside them is not.
-    # exit_plan_mode and shell_execution deliberately share 61 — plan mode and
-    # react never assemble both.
+    # Entry guidance shares the stable tool-guidance priority band.
     sources = [
         filesystem_read_instruction(),
         git_tools_instruction(),
-        exit_plan_mode_instruction(),
+        plan_mode_tool_instruction(),
         shell_execution_instruction(),
         web_tools_instruction(),
         ask_user_question_instruction(),
@@ -67,7 +65,7 @@ def test_tool_instruction_sources_keep_stable_names_and_priorities():
     assert [(source.name, source.priority) for source in sources] == [
         ("filesystem_read", 58),
         ("git_tools", 59),
-        ("exit_plan_mode", 61),
+        ("plan_mode_tool", 61),
         ("shell_execution", 61),
         ("web_tools", 62),
         ("ask_user_question", 63),
@@ -370,25 +368,21 @@ def test_explorer_profile_keeps_split_layer_order_available():
 def test_explorer_profile_reuses_shared_fragments_verbatim():
     # Safety red lines are single shared fragments (concept integrity): the
     # explorer safety body must be exactly the react safety layer's tail, and
-    # the truth block is the same constant the planner prompt embeds.
+    # main agents keep their resident truth and safety rules while planning.
     explorer_safety_body = EXPLORER_SAFETY_PROMPT.split("Safety:\n", 1)[1]
     assert explorer_safety_body in REACT_SAFETY_PROMPT
-    assert TRUTH_AND_CONTEXT_PROMPT in PLAN_SYSTEM_PROMPT
     # The language rule for the answer lives in the reporting layer.
     assert "main language of the TASK text" in EXPLORER_REPORTING_PROMPT
 
 
 def test_context_economy_fragment_is_shared_verbatim_across_surfaces():
-    # Context economy is one shared fragment (concept integrity): the three
-    # tool-using surfaces must carry it verbatim so the wording cannot drift,
-    # and it must stay capability-honest — no shell or pipeline wording on
-    # the planner/explorer surfaces, which have no shell.
+    # Both resident tool-using profiles share context economy. It must also
+    # suit the explorer, whose tool surface has no shell.
     from austere.core.prompts import catalog
 
     fragment = catalog._CONTEXT_ECONOMY
     assert fragment in REACT_TOOL_USE_PROMPT
     assert fragment in EXPLORER_METHOD_PROMPT
-    assert fragment in PLAN_SYSTEM_PROMPT
     # Word-start matching bans the word and its derivatives (pipe, piped,
     # pipeline) without firing on words that merely contain it (detail,
     # curtail).
@@ -441,20 +435,15 @@ def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
     react_without_tool_instructions = counter.count(
         PromptAssembler(react_profile()).render_profile_messages(extra_layers=runtime_only.layers)
     )
-    planner_without_tool_instructions = counter.count(
-        PromptAssembler(planner_profile()).render_profile_messages(extra_layers=runtime_only.layers)
-    )
 
-    assert set(counts) == {"react", "planner", "explorer", "compact"}
+    assert set(counts) == {"react", "plan_reminder", "explorer", "compact"}
     assert all(isinstance(tokens, int) and tokens > 0 for tokens in counts.values())
     assert counts["react"] > counts["compact"]
-    assert counts["planner"] > counts["compact"]
     # The explorer subagent surface is a per-spawn cold-start fixed cost, so
     # it must stay well below the react surface (soft relation, no frozen
     # thresholds).
     assert counts["explorer"] < counts["react"]
     assert counts["react"] > react_without_tool_instructions
-    assert counts["planner"] > planner_without_tool_instructions
 
 
 def test_compact_profile_renders_system_then_task_message():
@@ -464,26 +453,6 @@ def test_compact_profile_renders_system_then_task_message():
         ("system", COMPACT_SYSTEM_PROMPT),
         ("user", COMPACT_TASK_MESSAGE),
     ]
-
-
-def test_planner_profile_does_not_include_react_system_prompt():
-    messages = PromptAssembler(planner_profile()).render_profile_messages()
-    rendered = "\n".join(str(llm_text(message) or "") for message in messages)
-
-    assert [(message.role, llm_text(message)) for message in messages] == [("system", PLAN_SYSTEM_PROMPT)]
-    assert ROLE_PROMPT not in rendered
-
-
-def test_planner_profile_defines_three_phase_workflow():
-    messages = PromptAssembler(planner_profile()).render_profile_messages()
-    rendered = llm_text(messages[0])
-
-    # Ordering is the invariant, not the phrasing: exploration must precede
-    # alignment, which must precede finalization.
-    explore = rendered.index("Phase 1 — Explore:")
-    align = rendered.index("Phase 2 — Align:")
-    finalize = rendered.index("Phase 3 — Finalize:")
-    assert explore < align < finalize
 
 
 def test_shell_execution_instruction_names_the_current_platform_tools():

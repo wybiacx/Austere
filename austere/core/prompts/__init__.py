@@ -3,7 +3,6 @@ from austere.core.prompts.catalog import (
     AUSTERE_IDENTITY_PROMPT,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
-    PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
     REACT_DELIVERY_PROMPT,
     REACT_ENGINEERING_WORKFLOW_PROMPT,
@@ -21,7 +20,6 @@ from austere.core.prompts.profiles import (
     RESERVED_PROFILE_NAMES,
     compact_profile,
     custom_profile,
-    planner_profile,
     react_profile,
 )
 
@@ -29,7 +27,6 @@ __all__ = [
     "AUSTERE_IDENTITY_PROMPT",
     "COMPACT_SYSTEM_PROMPT",
     "COMPACT_TASK_MESSAGE",
-    "PLAN_SYSTEM_PROMPT",
     "PromptAssembler",
     "PromptAssembly",
     "PromptLayer",
@@ -48,6 +45,5 @@ __all__ = [
     "TOOL_DENIAL_CONTRACT_PROMPT",
     "compact_profile",
     "custom_profile",
-    "planner_profile",
     "react_profile",
 ]

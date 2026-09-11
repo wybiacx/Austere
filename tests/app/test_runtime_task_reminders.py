@@ -46,14 +46,16 @@ def test_task_reminder_silent_when_nothing_unfinished_or_state_malformed(tmp_pat
     assert all(not item.metadata.runtime_reminder for item in runtime.history.items())
 
 
-def test_task_reminder_skipped_in_plan_mode(tmp_path):
+def test_task_reminder_visible_in_plan_mode(tmp_path):
     runtime = _runtime(tmp_path)
     _set_tasks(runtime, [_task("1", "pending")])
 
     runtime.begin_plan_turn("plan it")
 
     assert is_plan_active(runtime.run.state)
-    assert all(not item.metadata.runtime_reminder for item in runtime.history.items())
+    assert any(
+        item.metadata.runtime_reminder and "[1] (pending)" in llm_text(item.content) for item in runtime.history.items()
+    )
 
 
 def test_task_reminder_skips_unchanged_snapshot_and_reinjects_after_compaction(tmp_path):
@@ -157,8 +159,8 @@ def test_plan_exit_regenerates_task_snapshot(tmp_path):
     runtime = _runtime(tmp_path)
     _set_tasks(runtime, [_task("1", "pending", "existing work")])
 
-    # No snapshot visible (a plan-mode compaction dropped it): an approved
-    # exit regenerates one alongside the execution nudge.
+    # No snapshot is visible yet: an approved exit supplies the current task
+    # state alongside the execution nudge.
     reminders = runtime.collect_tool_reminders(_observation(data={"approved_file": "plan-1.md"}))
     names = [reminder.name for reminder in reminders]
     assert names == ["plan_approved", "task_list"]

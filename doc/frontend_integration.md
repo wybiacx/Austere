@@ -163,6 +163,11 @@ emit 闭包是 step scope——消费方两种都要认。`explanation` 是 UI-o
 
 批准后的 `exit_plan_mode` 结果还会在 completed event 和 replay payload 的 `display_metadata["plan_document"]` 中携带计划正文。该字段是持久化但不进入 LLM 投影的 UI-only 展示通道：人工审批路径已经在审阅面板展示过正文，前端应避免在结果阶段重复展开；`auto` 审批路径不会出现面板，前端必须从该字段渲染获批计划，确保用户和恢复后的 replay 都能看到实际批准的内容。
 
+`enter_plan_mode` 在已激活状态下重复调用仍成功，但不更换任务或计划文件。
+其 completed event 和 replay payload 带
+`display_metadata["plan_entry"] = "already_active"`，前端应显示“已经处于计划模式，
+继续当前计划”，不要把本次 `arguments.task` 展示为新计划。首次进入的展示保持不变。
+
 Web/GUI 交互桥应当：
 
 - 创建稳定的 interaction id；

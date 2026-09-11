@@ -16,7 +16,6 @@ import pytest
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
     AUSTERE_IDENTITY_PROMPT,
-    PLAN_SYSTEM_PROMPT,
     REACT_PRINCIPLES_PROMPT,
     REACT_TOOL_USE_PROMPT,
     REACT_TURN_ENDING_PROMPT,
@@ -198,14 +197,13 @@ def test_custom_profile_rejects_empty_persona(content):
 
 def test_denial_contract_fragment_is_shared_verbatim_across_surfaces():
     # Concept integrity: the denied-action hard constraint has one definition
-    # point. React and the planner embed it inline; the custom surface carries
+    # point. React embeds it inline; the custom surface carries
     # it as its own layer because the persona replaces the principles layer
     # that is its react home.
     from austere.core.prompts import catalog
 
     fragment = catalog._DENIED_ACTION_HARD_CONSTRAINT
     assert fragment in REACT_PRINCIPLES_PROMPT
-    assert fragment in PLAN_SYSTEM_PROMPT
     assert fragment in TOOL_DENIAL_CONTRACT_PROMPT
 
 

@@ -27,9 +27,6 @@ def test_tools_are_safe_builtins():
     for definition in by_name.values():
         assert definition.risk == RiskLevel.SAFE
         assert definition.category == ToolCategory.BUILTIN
-        # Task tracking is an execution concern (SAFE but not side-effect
-        # free): every task tool stays out of the plan-mode surface.
-        assert definition.planning.available is False
 
 
 def test_first_party_includes_tasks_only_when_state_provider_set(tmp_path):

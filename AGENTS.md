@@ -82,14 +82,11 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   `current_node="human"`) — a waiting state, not graph completion.
 - `NodeResult.message_metadata` attaches metadata to history messages; do not
   create a parallel message abstraction.
-- Plan mode is the persistent `run.state.data["plan"]` flag, enforced at two
-  layers: the context layer (`PlanModeSwitchBuilder`, registered as the SAME
-  instance for `gate` and `llm` so token accounting matches the request the
-  llm actually sends) switches profile/tools, and `ToolExecutor` denies
-  out-of-scope calls. `write_plan`/`update_plan` are the only write
-  path into the session's named plan file, the session `plan["file"]` pointer
-  gates stale-content submission, and plan review IS the `exit_plan_mode` tool
-  approval — never reintroduce a separate review callback.
+- Plan mode is the persistent `run.state.data["plan"]` work-stage flag:
+  one shared `AdaptiveHistoryBuilder` keeps system/tools fixed, and deduplicated
+  `plan_state` runtime reminders append to real history. Tools keep ordinary
+  policy; enter is idempotent. Plan files retain the session pointer gate and
+  exit-tool approval. Full lifecycle contract: `doc/agent_reference.md`.
 - Custom prompt presets (setting.json `prompts` / `--prompt` / SDK
   `system_prompt`, precedence in that reverse order) keep the fixed Austere
   interactive-agent identity, replace the react role+safety layers with one
@@ -103,7 +100,8 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   resolution is fail-closed (unknown
   preset / missing / empty file errors, never a silent react fallback), the
   selection is never persisted (resume follows current config), and
-  planner/compact/explorer surfaces plus subagent runtimes are unaffected.
+  compact/explorer surfaces plus subagent runtimes are unaffected; plan mode
+  retains the selected main profile.
   See `doc/agent_reference.md` § Prompt And Instructions.
 - Tool-result eviction (microcompaction) markers
   (`HistoryItemKind.EVICTION`, explicit `floor_item_id`) are the durable
@@ -149,13 +147,11 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   approval in every mode); reviewer failure degrades to manual approval, never
   auto-approves. The review is a
   friction reducer, not a security boundary — per-command human approval is.
-- Plan mode may only expose safe / read-only / user-input tools; writes, code
-  execution, network, and dangerous tools must be denied while it is active.
 - `tool_selection` narrows the tool surface at the listing layer via
-  `FilteredToolProvider` (removed tools never reach the LLM); it composes
-  with — never loosens — the plan-mode restriction. Filter by removing from
+  `FilteredToolProvider` (removed tools never reach the LLM); plan drafting/exit
+  tools remain exempt and require active plan state. Filter by removing from
   `list()`, not by policy-denying: a listed-but-unapprovable `USER_INPUT` tool
-  stalls headless runs.
+  stalls headless runs. Explorer runtimes structurally omit all plan tools.
 - Keep tool-result channels distinct: `display_diff` (unified diffs) and
   `display_metadata` are persisted UI-only channels dropped by the LLM
   projection; `provider_metadata` is provider protocol data and IS projected.
@@ -180,7 +176,7 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   asyncio tasks in a fresh `contextvars.Context`, answers persist read-only
   under `austere://subagent/`, and completion reuses the bash-notification
   drain discipline (single peek/mark source, same delivery paths and
-  doorbell) — but unlike bash it also delivers during plan mode; user stop
+  doorbell), including delivery during plan mode for both task kinds; user stop
   never kills background subagents, and tasks never survive resume.
   See `doc/agent_reference.md` § Tools / MCP Details.
 - Filesystem path parameters accept absolute paths, workspace-relative paths,

@@ -3,9 +3,7 @@ from __future__ import annotations
 from austere.core.instructions.model import InstructionSource
 
 # Sits in the first-party tool guidance block (58-64) before the safety layer
-# (70) so safety always wins. Injected only when the task tools are registered,
-# and only into ReAct context: all task tools are planner-unavailable, so
-# plan-mode context never carries guidance for tools it cannot call.
+# (70) so safety always wins. Injected only when task tools are listed.
 TASK_TOOLS_PRIORITY = 60
 
 _TASK_TOOLS_GUIDANCE = """\
@@ -38,8 +36,7 @@ def task_tools_instruction(*, priority: int = TASK_TOOLS_PRIORITY) -> Instructio
     """Discovery-layer instruction telling the agent when to use the task tools.
 
     Injected by the runtime only when the task tools are registered, mirroring
-    the skill manifest instruction. ReAct-only: task tracking is an execution
-    concern and every task tool is planner-unavailable."""
+    the skill manifest instruction. The same guidance applies while planning."""
 
     return InstructionSource(
         name="task_tools",

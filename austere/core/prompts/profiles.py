@@ -9,7 +9,6 @@ from austere.core.prompts.catalog import (
     EXPLORER_METHOD_PROMPT,
     EXPLORER_REPORTING_PROMPT,
     EXPLORER_SAFETY_PROMPT,
-    PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
     REACT_DELIVERY_PROMPT,
     REACT_ENGINEERING_WORKFLOW_PROMPT,
@@ -26,7 +25,7 @@ from austere.core.prompts.model import PromptLayer, PromptProfile
 
 # Profile names with built-in semantics: react/explorer select resident
 # factories, "compact" switches AdaptiveHistoryBuilder into flat-transcript
-# mode, and planner is the in-session plan-mode surface. Custom (user-persona)
+# mode; planner remains the reserved planning command name. Custom (user-persona)
 # profiles must not shadow any of them.
 RESERVED_PROFILE_NAMES = frozenset({"react", "planner", "compact", "explorer"})
 
@@ -318,20 +317,3 @@ def contract_layer_violations(profile: PromptProfile) -> tuple[str, ...]:
         if [layer for layer in profile.layers if layer.name == required.name] != [required]:
             violations.append(required.name)
     return tuple(violations)
-
-
-def planner_profile() -> PromptProfile:
-    return PromptProfile(
-        name="planner",
-        layers=(
-            PromptLayer(
-                name="planner.role",
-                role="system",
-                content=PLAN_SYSTEM_PROMPT,
-                priority=0,
-                source="austere.core.prompts.catalog.PLAN_SYSTEM_PROMPT",
-                tags=frozenset({"planner", "identity"}),
-            ),
-        ),
-        tags=frozenset({"planner"}),
-    )

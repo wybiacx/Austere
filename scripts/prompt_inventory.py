@@ -3,14 +3,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from austere.core.context.runtime_reminders import RuntimeReminder, runtime_reminder_message
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
 from austere.core.prompts.assembler import PromptAssembler
+from austere.core.prompts.catalog import PLAN_MODE_BEHAVIOR_PROMPT, PLAN_STATE_HEADER
 from austere.core.prompts.profiles import (
     compact_profile,
     custom_profile,
     explorer_profile,
-    planner_profile,
     react_profile,
 )
 from austere.core.tools.assembly import (
@@ -21,16 +22,13 @@ from austere.core.tools.assembly import (
     WEB_TOOL_NAMES,
     first_party_tool_instruction_sources,
 )
+from austere.core.tools.implementations.plan_mode import plan_mode_tool_instruction
 from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.subagent import subagent_tool_instruction
 
 # Listed tool names per surface, mirroring what each runtime surface
-# actually lists (see first_party_tool_instruction_sources — the read/git
-# guidance renders its enumerations from these names, so full families
-# matter): the react surface carries the full first-party set, the planner
-# only safe/read-only tools, and the explorer subagent surface only
-# read/git (no user input). Kept as explicit sets so the script needs no
-# constructed runtime.
+# actually lists: the main agent retains its tools during planning; the
+# explorer subagent has read/git only. Explicit sets avoid constructing a runtime.
 REACT_TOOL_NAMES = (
     frozenset({"ask_user_question", execution_tool_name()})
     | FILESYSTEM_READ_TOOLS
@@ -39,7 +37,6 @@ REACT_TOOL_NAMES = (
     | WEB_TOOL_NAMES
     | TASK_TOOL_NAMES
 )
-PLANNER_TOOL_NAMES = FILESYSTEM_READ_TOOLS | GIT_TOOL_NAMES | frozenset({"ask_user_question"})
 EXPLORER_TOOL_NAMES = FILESYSTEM_READ_TOOLS | GIT_TOOL_NAMES
 
 
@@ -59,12 +56,6 @@ def build_inventory(
             execution_tools_enabled=execution_tools_enabled,
         )
     ).layers
-    planner_instructions = resolve_instructions(
-        (
-            *runtime_layers,
-            *first_party_tool_instruction_sources(PLANNER_TOOL_NAMES),
-        )
-    )
     react_instructions = resolve_instructions(
         (
             *runtime_layers,
@@ -73,6 +64,7 @@ def build_inventory(
             # is registered), which is the default main-agent surface — added
             # here explicitly so its token cost stays visible.
             subagent_tool_instruction(),
+            plan_mode_tool_instruction(),
         )
     )
     # The explorer row mirrors the spawn surface (app/subagent.py): always
@@ -91,7 +83,23 @@ def build_inventory(
     )
     rows = [
         ("react", _profile_tokens(react_profile(), react_instructions.layers, counter)),
-        ("planner", _profile_tokens(planner_profile(), planner_instructions.layers, counter)),
+        (
+            "plan_reminder",
+            counter.count(
+                [
+                    runtime_reminder_message(
+                        [
+                            RuntimeReminder(
+                                name="plan_state",
+                                content=f"{PLAN_STATE_HEADER}\nMode: planning\nTask: example task\n"
+                                f"Plan file: (not written yet)\n{PLAN_MODE_BEHAVIOR_PROMPT}",
+                                carry=False,
+                            )
+                        ]
+                    )
+                ]
+            ),
+        ),
         ("explorer", _profile_tokens(explorer_profile(), explorer_instructions.layers, counter)),
         ("compact", _profile_tokens(compact_profile(), (), counter)),
     ]
@@ -133,7 +141,7 @@ def main() -> int:
         "--prompt-file",
         type=Path,
         default=None,
-        help="Render a fifth 'custom' row for a custom persona markdown file.",
+        help="Render an additional 'custom' row for a custom persona markdown file.",
     )
     args = parser.parse_args()
 

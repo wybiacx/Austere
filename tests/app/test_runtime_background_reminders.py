@@ -272,26 +272,21 @@ async def test_tool_channel_emits_step_scoped_notified_event(tmp_path, monkeypat
     assert fake.marked == ["abc123"]
 
 
-def test_background_reminder_plan_mode_defers_drain(tmp_path, monkeypatch):
+def test_background_reminder_plan_mode_delivers_and_drains(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     fake = _install_background_exits(monkeypatch, [_task_exit()])
 
     runtime.begin_plan_turn("plan something")
     assert is_plan_active(runtime.run.state)
-    # Plan mode neither notifies nor drains: the companions are
-    # planner-unavailable, so the notice waits for the react surface. No
-    # reminder means no display event either.
-    assert fake.marked == []
-    assert _notified_events(runtime.run) == []
+    assert fake.marked == ["abc123"]
+    assert len(_notified_events(runtime.run)) == 1
     assert runtime.begin_wake_turn() is None
-    assert all(
-        "background" not in llm_text(item.content).lower()
-        for item in runtime.history.items()
-        if item.metadata.runtime_reminder
+    assert any(
+        "task 'abc123'" in llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder
     )
 
     runtime.exit_plan_mode()
     runtime.begin_turn("continue")
 
     assert fake.marked == ["abc123"]
-    assert "task 'abc123'" in llm_text(list(runtime.history.items())[-1].content)
+    assert len(_notified_events(runtime.run)) == 1

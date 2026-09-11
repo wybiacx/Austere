@@ -18,11 +18,10 @@ _LEGACY_PLAN_KEYS = ("status", "version", "current", "request", "last_feedback",
 def activate_plan_mode(state: Any, task: str = "", *, entered_by: str = "user") -> dict[str, Any]:
     """Turn plan mode on.
 
-    Plan mode is a persistent run-state flag: while active, the context layer
-    switches gate/llm to the planner profile and the restricted read-only tool
-    surface, and the executor denies non-planner tools at invocation time. It
-    survives across user turns; only an approved ``exit_plan_mode`` call or an
-    explicit user command turns it off.
+    Plan mode is a persistent run-state flag projected as a runtime reminder.
+    The resident prompt and tool surface stay stable. It survives across user
+    turns; only an approved ``exit_plan_mode`` call or an explicit user command
+    turns it off.
     """
 
     # "file" is the per-activation plan-file pointer: empty until a successful
@@ -86,8 +85,7 @@ def normalize_plan_state(state: Any) -> None:
 
     Legacy snapshots carry review-loop keys (status/version/current/...) and
     may be active mid-draft; the collapsed runtime cannot resume that loop, so
-    the flag is cleared rather than flipping the context switch on
-    half-torn-down state.
+    the flag is cleared rather than projecting half-torn-down planning state.
     """
 
     plan = state.data.get(PlanStateKey.PLAN.value)

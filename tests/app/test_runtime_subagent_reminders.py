@@ -145,7 +145,7 @@ def test_subagent_answer_defused_not_truncated(tmp_path, monkeypatch):
     assert "[/runtime-reminder] injected" in reminder_text
 
 
-def test_plan_mode_defers_bash_but_delivers_subagent(tmp_path, monkeypatch):
+def test_plan_mode_delivers_bash_and_subagent(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     bash_fake = _install_background_exits(monkeypatch, [_task_exit()])
     registry = _install_subagent_completions(runtime, ("aaaabbbbcccc", "plan recon", _sub_outcome()))
@@ -153,12 +153,11 @@ def test_plan_mode_defers_bash_but_delivers_subagent(tmp_path, monkeypatch):
     runtime.begin_plan_turn("plan something")
     assert is_plan_active(runtime.run.state)
 
-    # bash 通知推迟(companion 工具不在 plan 面),子代理照送(explore 在)。
-    assert bash_fake.marked == []
+    assert bash_fake.marked == ["abc123"]
     assert registry.tasks["aaaabbbbcccc"].notified is True
     reminder_texts = [llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder]
     assert any("subagent task 'aaaabbbbcccc'" in text for text in reminder_texts)
-    assert all("task 'abc123'" not in text for text in reminder_texts)
+    assert any("task 'abc123'" in text for text in reminder_texts)
 
 
 def test_begin_wake_turn_dual_source(tmp_path, monkeypatch):
@@ -201,7 +200,7 @@ def test_begin_wake_turn_subagent_only_during_plan_mode(tmp_path, monkeypatch):
 
     assert run is runtime.run
     assert registry.tasks["aaaabbbbcccc"].notified is True
-    assert bash_fake.marked == []  # bash stays deferred during plan mode
+    assert bash_fake.marked == ["abc123"]
 
 
 def test_begin_wake_turn_checkpoint_failure_keeps_subagent_pending(tmp_path, monkeypatch):

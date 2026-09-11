@@ -10,7 +10,7 @@ from austere.core.llm.messages import (
     TextBlock,
 )
 from austere.core.skills import builtin_skills_root
-from austere.core.tools.contracts.provider import RiskLevel, ToolPlanning
+from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.filtered import FilteredToolProvider, ToolSelection
@@ -21,31 +21,28 @@ from tests.helpers.runtime import _make_runtime
 
 def _guidance_probe_provider(*, skip: frozenset[str] = frozenset()) -> LocalToolProvider:
     """A provider listing one representative anchor tool per guidance family,
-    mirroring the real tools' static risks and planner listability."""
+    mirroring the real tools' static risks."""
     provider = LocalToolProvider()
 
     async def _noop(**_kwargs) -> ToolResult:
         return ToolResult(status="ok", text="")
 
     registrations = (
-        ("read_file", RiskLevel.READS_FS, None),
-        ("git_status", RiskLevel.READS_FS, None),
-        ("ask_user_question", RiskLevel.USER_INPUT, None),
-        ("write_file", RiskLevel.WRITES_FS, None),
-        ("bash", RiskLevel.RUNS_CODE, None),
-        ("web_search", RiskLevel.NETWORK, None),
-        # Task tools are SAFE but planner-unlisted, like the real ones.
-        ("task_create", RiskLevel.SAFE, ToolPlanning(available=False)),
+        ("read_file", RiskLevel.READS_FS),
+        ("git_status", RiskLevel.READS_FS),
+        ("ask_user_question", RiskLevel.USER_INPUT),
+        ("write_file", RiskLevel.WRITES_FS),
+        ("bash", RiskLevel.RUNS_CODE),
+        ("web_search", RiskLevel.NETWORK),
+        ("task_create", RiskLevel.SAFE),
         # Flag-gated tools whose guidance must also follow the listing.
-        ("explore", RiskLevel.READS_FS, None),
-        ("enter_plan_mode", RiskLevel.SAFE, None),
+        ("explore", RiskLevel.READS_FS),
+        ("enter_plan_mode", RiskLevel.SAFE),
     )
-    for name, risk, planning in registrations:
+    for name, risk in registrations:
         if name in skip:
             continue
         kwargs = {"risk": risk}
-        if planning is not None:
-            kwargs["planning"] = planning
         provider.register(name, f"{name} probe", {"type": "object", "properties": {}}, _noop, **kwargs)
     return provider
 
@@ -104,7 +101,7 @@ def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
     llm_context, _compact_context = runtime.build_context_builders()
 
     # React lists the full probe set, so every guidance family appears.
-    react_names = {layer.name for layer in llm_context.react.instruction_layers}
+    react_names = {layer.name for layer in llm_context.instruction_layers}
     assert "instructions.filesystem_read" in react_names
     assert "instructions.git_tools" in react_names
     assert "instructions.ask_user_question" in react_names
@@ -113,17 +110,11 @@ def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
     assert "instructions.web_tools" in react_names
     assert "instructions.task_tools" in react_names
 
-    # The planner listing keeps only safe/read-only/user-input tools, so its
-    # guidance shrinks to read/git/ask plus the exit contract.
-    plan_names = {layer.name for layer in llm_context.plan.instruction_layers}
-    assert "instructions.filesystem_read" in plan_names
-    assert "instructions.git_tools" in plan_names
-    assert "instructions.ask_user_question" in plan_names
-    assert "instructions.filesystem_write" not in plan_names
-    assert "instructions.shell_execution" not in plan_names
-    assert "instructions.web_tools" not in plan_names
-    assert "instructions.task_tools" not in plan_names
-    assert "instructions.exit_plan_mode" in plan_names
+    # Planning does not replace this resident instruction band.
+    runtime.begin_plan_turn("inspect the architecture")
+    same_context, _ = runtime.build_context_builders()
+    assert {layer.name for layer in same_context.instruction_layers} == react_names
+    assert same_context.tools == llm_context.tools
 
 
 def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
@@ -144,7 +135,7 @@ def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
     runtime.executor = ToolExecutor(FilteredToolProvider(_guidance_probe_provider(), selection))
     llm_context, _compact_context = runtime.build_context_builders()
 
-    react_names = {layer.name for layer in llm_context.react.instruction_layers}
+    react_names = {layer.name for layer in llm_context.instruction_layers}
     assert "instructions.filesystem_read" in react_names
     assert "instructions.git_tools" in react_names
     assert "instructions.filesystem_write" not in react_names
@@ -178,7 +169,7 @@ def test_runtime_v2_plan_and_subagent_guidance_follow_listing(tmp_path):
             FilteredToolProvider(provider, selection) if selection is not None else provider
         )
         llm_context, _compact_context = runtime.build_context_builders()
-        return {layer.name for layer in llm_context.react.instruction_layers}
+        return {layer.name for layer in llm_context.instruction_layers}
 
     unrestricted = react_layer_names(None)
     assert "instructions.plan_mode_tool" in unrestricted
@@ -340,7 +331,7 @@ async def test_context_builder_replays_historical_image_attachments(tmp_path):
 
 def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_path):
     # A custom PromptProfile object is the main surface's resident identity;
-    # the plan and compact surfaces stay on their built-in profiles.
+    # planning keeps it; only compact uses a separate built-in profile.
     from austere.core.prompts.profiles import custom_profile
 
     custom = custom_profile("You are a careful technical writer.", name="writer")
@@ -359,8 +350,7 @@ def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_pa
     runtime.executor = ToolExecutor(_guidance_probe_provider())
     llm_context, compact_context = runtime.build_context_builders()
 
-    assert llm_context.react.prompt_profile is custom
-    assert llm_context.plan.prompt_profile.name == "planner"
+    assert llm_context.prompt_profile is custom
     assert compact_context.prompt_profile.name == "compact"
 
 
