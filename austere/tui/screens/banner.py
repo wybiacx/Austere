@@ -41,6 +41,7 @@ _COMMAND_ROWS = (
     ("/exit, /quit", "exit"),
     ("/messages", "messages"),
     ("/model", "model"),
+    ("/effort [option]", "effort"),
     ("/attach <path>", "attach"),
     ("/clear", "clear"),
     ("/stats", "stats"),

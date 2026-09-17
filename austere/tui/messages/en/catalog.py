@@ -77,6 +77,29 @@ MESSAGES: dict[str, str] = {
         "it will be retried on shutdown."
     ),
     "adapter.model.result.usage": "Use /model without arguments to select a model and reasoning strength.",
+    "adapter.effort.result.changed": "reasoning for {model}: {reasoning} (this process only)",
+    "adapter.effort.result.unchanged": "reasoning is unchanged for {model}{sep}{reasoning}",
+    "adapter.effort.result.canceled": "reasoning adjustment canceled; nothing changed.",
+    "adapter.effort.result.unavailable": "Reasoning adjustment is not configured for this session.",
+    "adapter.effort.result.busy": "A turn or model change is active; wait for it to finish before adjusting reasoning.",
+    "adapter.effort.result.paused": (
+        "Finish or explicitly resolve the interrupted turn before adjusting reasoning; pending tools were not changed."
+    ),
+    "adapter.effort.result.prepare_error": (
+        "The reasoning adjustment could not be prepared ({error_type}); the previous setting is still active."
+    ),
+    "adapter.effort.result.cleanup_warning": (
+        "Reasoning for {model} is now {reasoning}, but cleanup of a previous client was incomplete; "
+        "it will be retried on shutdown."
+    ),
+    "adapter.effort.result.default_only": (
+        "No adjustable reasoning options are declared for {model}. Current reasoning: {reasoning}; nothing changed."
+    ),
+    "adapter.effort.result.invalid_option": (
+        "That reasoning option is not available for {model}. "
+        "Use /effort or /effort <option>. Available options: {options}"
+    ),
+    "screens.help.effort": "adjust the current model's reasoning strength (this process only)",
     # ── approval：审批面板的选单与安全审查行 ───────────────────────────
     # `("approve", …)` 元组的第一项是选项 id（标识符），只有第二项进目录；
     # label 与 hint 各自成条，因为它们在同一行里各带各的样式。

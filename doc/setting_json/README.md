@@ -4,7 +4,7 @@
 
 - 文件**不存在**时,使用内置 `deepseek` preset,解析器返回 `None`。
 - 文件**存在但格式错误**时,启动报 `SettingsError`,不会静默降级。
-- 文件**只读一次**(启动时)。TUI 可用 `/model` 在已加载的模型之间切换模型与推理强度；仅当前进程生效，不改写文件，也不重新加载文件。
+- 文件**只读一次**(启动时)。TUI 可用 `/model` 在已加载的模型之间切换模型与推理强度，或用 `/effort` 快速调整当前模型的推理强度；仅当前进程生效，不改写文件，也不重新加载文件。
 - 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,包含 deepseek / openrouter preset、本地 Chat Completions、Anthropic Messages 示例。
 
 ```bash
@@ -17,9 +17,24 @@ uv run python -m austere --prompt security
 
 解析逻辑见 `austere/app/settings_file.py`;选择/参数解析见 `austere/app/config.py`。
 
-## 会话内切换：`/model`
+## 会话内切换：`/model` 与 `/effort`
 
 在 TUI 输入 `/model`，依次选择模型、推理强度并确认；任一步取消都保持原设置。列表显示 provider 与 model 别名，同名模型的不同接入方仍是不同选项。再次选择当前模型即可只调整推理强度。
+
+只需调整当前模型的强度时，可用 `/effort` 跳过模型选择和二次确认：
+
+```text
+/effort                 打开当前模型的强度菜单，选择后立即应用
+/effort high            直接应用该模型声明的 high 选项
+/effort default         恢复该模型的配置默认值
+```
+
+- 两种入口使用相同的选项目录与切换机制。`/effort` 不改变当前 provider/model，也不会打开模型选择或确认菜单；`/model` 的确认步骤保持不变。
+- 选项名按配置精确匹配、区分大小写，不将 `off`、`none` 等名称自动互换。自定义名称含空格时直接输入整个名称，例如 `/effort Quick pass`，无需添加引号；命令名本身不区分大小写。
+- 无效名称会列出可用选项，不改变设置。没有可调选项时，单独输入 `/effort` 只显示提示及当前强度，不弹菜单；`/effort default` 仍可显式恢复配置默认值。
+- `default` 不固定代表 `medium`；调整到与当前实际配置相同的设置时不重建客户端。取消菜单保持原设置。
+
+以下作用域与切换限制同时适用于 `/model` 和 `/effort`：
 
 - 候选使用启动时已加载的、已启用的模型配置；无配置文件时列出现有内置 preset 的默认模型。不会联网发现模型，也不会重新读取你刚编辑的配置文件。
 - 保留对话、计划状态、工具、审批策略与后台任务，下一轮请求及上下文压缩使用新模型。仅在完整轮次之间切换，活动轮次、待执行工具或等待恢复的中断轮次会阻止切换。
@@ -30,7 +45,7 @@ uv run python -m austere --prompt security
 
 ### 自定义可选推理档位
 
-常见模型有保守的内置选项表，按接入方式和确切模型名匹配，而非所有模型共享一组档位。未知模型不猜支持范围，仍可切换模型，但只能沿用配置默认值。可在模型条目中声明 `reasoning_options`，为 `/model` 提供命名的原生参数补丁：
+常见模型有保守的内置选项表，按接入方式和确切模型名匹配，而非所有模型共享一组档位。未知模型不猜支持范围，仍可切换模型，但只能沿用配置默认值。可在模型条目中声明 `reasoning_options`，为 `/model` 和 `/effort` 提供命名的原生参数补丁：
 
 ```jsonc
 "models": {

@@ -76,6 +76,8 @@ class ModelSwitchView:
     error_type: str = ""
     vision_unknown: bool = False
     provider: str = ""
+    operation: Literal["model", "effort"] = "model"
+    options: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

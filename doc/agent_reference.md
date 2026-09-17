@@ -313,9 +313,11 @@ only an explicit `True` lets the tool attach image content (see the
 filesystem tools section), so chat-completions endpoints (default `None`)
 need `"capabilities": {"vision": true}` in setting.json to opt in.
 
-### 会话内模型切换（`/model`）
+### 会话内模型与强度切换（`/model`、`/effort`）
 
 `app/model_selection.py` 管理启动配置快照、启用模型目录、当前选择与 CLI 显式 runtime 覆盖；`app/reasoning.py` 提供按模型匹配的原生参数补丁。`ModelEntry.reasoning_options` 可以覆盖内置表，`default` 恢复模型配置默认值。补丁的 `null` 删除语义不影响普通 `params`。
+
+`/effort` 是固定当前 provider/model 的快捷入口：无参数时复用强度菜单，有参数时精确匹配完整选项名（保留大小写与内部空格，不解析 shell 引号），两者均直接调用同一 `AgentSession.set_model`，不二次确认。仅有 `default` 时无参数命令只显示当前强度和提示；显式 `default` 仍走恢复路径。命令通过 `models_view` 的当前行及 `reasoning_options_view` 查询，不读取 runtime 内部配置；`ModelSwitchView.operation` 区分命令文案，`options` 用于非法输入提示。`/model` 保留原有选择和确认流程，`/effort` 不增加供应商参数或新的持久化状态。
 
 `AgentSession.set_model` 是命令边界：活动 turn、pending tools 或可恢复的中断轮次拒绝切换；准备阶段由 `app/runtime/model_switch.py` 构建新 client/router 并预检有效投影中的用户图片。目标明确不支持视觉且仍含用户图片时拒绝，不自动删图或压缩。提交无 await，同时更新 LLM、router、实际配置、预算、重试参数及显示状态。工具 provider/executor、run、history、审批策略、MCP 与任务 registry 不换实例。主模型参数重算保留 CLI 显式覆盖，不能沿用被旧窗口截断后的 budget。
 

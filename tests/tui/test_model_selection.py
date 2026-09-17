@@ -11,6 +11,7 @@ from prompt_toolkit.output import DummyOutput
 
 from austere.app.views import ModelRow, ModelsView, ModelSwitchView, ReasoningOptionsView
 from austere.tui import adapter as adapter_module
+from austere.tui import messages, selection
 from austere.tui.controls import V2CommandCompleter, build_select_app
 from austere.tui.screens import print_help
 from tests.helpers.tui_approval import _frontend, _TtyStdin
@@ -149,3 +150,96 @@ def test_model_command_is_in_help_and_completion(recording_console):
     assert "/model" in recording_console.export_text()
     completions = list(V2CommandCompleter().get_completions(Document("/mo"), CompleteEvent()))
     assert [entry.text for entry in completions] == ["/model"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keys,expected", [("\r", "high"), ("\x1b[A\r", "low"), ("\x1b", None)])
+async def test_standalone_reasoning_menu_hides_display_and_handles_keyboard(
+    recording_console, monkeypatch, keys, expected
+):
+    monkeypatch.setattr(adapter_module.sys, "stdin", _TtyStdin())
+    hidden = []
+    monkeypatch.setattr(selection.get_display(), "hide", lambda: hidden.append(True))
+    with create_pipe_input() as pipe:
+
+        def build(title, choices, default_index=0, **kwargs):
+            assert hidden
+            return build_select_app(title, choices, default_index, input=pipe, output=DummyOutput(), **kwargs)
+
+        monkeypatch.setattr(adapter_module, "build_select_app", build)
+        pipe.send_text(keys)
+        view = ReasoningOptionsView(model=_models().models[0], options=("default", "low", "high"), selected="high")
+        chosen = await asyncio.wait_for(_frontend().select_reasoning(view), timeout=5)
+    assert chosen == expected
+
+
+@pytest.mark.asyncio
+async def test_standalone_reasoning_menu_non_tty_preserves_custom_names(recording_console, monkeypatch):
+    monkeypatch.setattr(adapter_module.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    ui = _frontend()
+    prompts = []
+
+    async def read(label="", **kwargs):
+        prompts.append(label)
+        return "2"
+
+    monkeypatch.setattr(ui, "read_prompt", read)
+    view = ReasoningOptionsView(
+        model=_models().models[0], options=("default", "Quick pass"), default_reasoning="medium"
+    )
+    assert await ui.select_reasoning(view) == "Quick pass"
+    assert "configured default (medium)" in prompts[0] and "Quick pass" in prompts[0]
+
+
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "changed",
+        "unchanged",
+        "canceled",
+        "unavailable",
+        "busy",
+        "paused",
+        "images",
+        "reasoning_unavailable",
+        "config_error",
+        "prepare_error",
+        "cleanup_warning",
+        "default_only",
+        "invalid_option",
+    ],
+)
+def test_effort_results_render_localized_messages(recording_console, monkeypatch, locale, code):
+    monkeypatch.setattr(messages, "resolve_locale", lambda requested=None: locale)
+    _frontend().print_model_result(
+        ModelSwitchView(
+            code=code,
+            operation="effort",
+            model="example",
+            reasoning="high",
+            error_type="ValueError",
+            options=("default", "Quick pass", "high"),
+        )
+    )
+    text = recording_console.export_text()
+    assert text.strip() and "adapter." not in text
+    assert "{" not in text and "}" not in text
+    assert "model selection" not in text.lower() and "已切换到" not in text
+    assert "/model" not in text
+    if code == "invalid_option":
+        assert "/effort" in text and "default" in text and "Quick pass" in text and "high" in text
+    if code in {"changed", "unchanged", "cleanup_warning", "default_only"}:
+        assert "example" in text and "high" in text
+    if code == "changed":
+        assert ("this process only" if locale == "en" else "仅当前进程") in text
+    if code == "cleanup_warning":
+        assert ("is now high" if locale == "en" else "已设为 high") in text
+        assert ("cleanup" if locale == "en" else "清理") in text
+
+
+def test_effort_command_is_in_help_and_completion(recording_console):
+    print_help()
+    assert "/effort [option]" in recording_console.export_text()
+    completions = list(V2CommandCompleter().get_completions(Document("/EF"), CompleteEvent()))
+    assert [entry.text for entry in completions] == ["/effort"]

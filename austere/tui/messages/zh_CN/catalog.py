@@ -48,6 +48,21 @@ MESSAGES: dict[str, str] = {
     ),
     "adapter.model.result.usage": "请直接输入 /model，通过菜单选择模型与推理强度。",
     "screens.help.model": "切换当前进程的模型与推理强度",
+    "adapter.effort.result.changed": "{model} 的推理强度：{reasoning}（仅当前进程）",
+    "adapter.effort.result.unchanged": "{model} 的推理强度未改变{sep}{reasoning}",
+    "adapter.effort.result.canceled": "已取消推理强度调整，设置未改变。",
+    "adapter.effort.result.unavailable": "当前会话未配置推理强度调整功能。",
+    "adapter.effort.result.busy": "对话轮次或模型切换正在进行，请等待完成后再调整推理强度。",
+    "adapter.effort.result.paused": "请先完成或明确处理已中断的轮次，再调整推理强度；待执行工具未改变。",
+    "adapter.effort.result.prepare_error": "无法准备推理强度调整（{error_type}），仍使用原来的设置。",
+    "adapter.effort.result.cleanup_warning": (
+        "{model} 的推理强度已设为 {reasoning}，但旧客户端清理未完成，退出时会再次尝试。"
+    ),
+    "adapter.effort.result.default_only": "{model} 未声明可调节的推理选项。当前推理强度：{reasoning}；设置未改变。",
+    "adapter.effort.result.invalid_option": (
+        "{model} 不支持此推理选项。请使用 /effort 或 /effort <选项名>。可用选项：{options}"
+    ),
+    "screens.help.effort": "调整当前模型的推理强度（仅当前进程）",
     # ── controls / 问答 wizard ─────────────────────────────────────────
     "controls.wizard.confirm_title": "确认提交",
     "controls.wizard.custom_row": "输入你的看法",

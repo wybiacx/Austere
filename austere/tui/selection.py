@@ -50,6 +50,7 @@ async def select_model(ui, view: ModelsView) -> ModelRow | None:
 
 
 async def select_reasoning(ui, view: ReasoningOptionsView) -> str | None:
+    get_display().hide()
     if view.model is None or not view.options:
         return None
     if len(view.options) == 1:
@@ -95,14 +96,30 @@ def print_model_result(ui, view: ModelSwitchView) -> None:
         "cleanup_warning": "adapter.model.result.cleanup_warning",
         "usage": "adapter.model.result.usage",
     }
+    if view.operation == "effort":
+        keys.update(
+            {
+                "changed": "adapter.effort.result.changed",
+                "unchanged": "adapter.effort.result.unchanged",
+                "canceled": "adapter.effort.result.canceled",
+                "unavailable": "adapter.effort.result.unavailable",
+                "busy": "adapter.effort.result.busy",
+                "paused": "adapter.effort.result.paused",
+                "prepare_error": "adapter.effort.result.prepare_error",
+                "cleanup_warning": "adapter.effort.result.cleanup_warning",
+                "default_only": "adapter.effort.result.default_only",
+                "invalid_option": "adapter.effort.result.invalid_option",
+            }
+        )
     text = messages.text(
-        keys.get(view.code, "adapter.model.result.prepare_error"),
+        keys.get(view.code, keys["prepare_error"]),
         model=view.model,
         reasoning=view.reasoning,
         error_type=view.error_type,
         sep=LABEL_SEP,
+        options=LABEL_SEP.join(view.options),
     )
-    if view.code in {"changed", "unchanged", "canceled", "cleanup_warning"}:
+    if view.code in {"changed", "unchanged", "canceled", "cleanup_warning", "default_only"}:
         ui.print_info(text)
     else:
         ui.print_error(text)

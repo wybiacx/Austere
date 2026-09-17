@@ -7,14 +7,16 @@ import pytest
 
 from austere.app.factory import InMemoryRunStore
 from austere.app.model_selection import ModelSelection
+from austere.app.repl import _handle_command
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.runtime.assembly import build_safety_reviewer
 from austere.app.session import AgentSession
 from austere.app.settings_file import ModelEntry, ProviderEntry, SafetyReviewEntry, Settings
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import LLMFactory, SingleModelRouter, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
+from austere.core.llm.messages import ImageBlock, LLMMessage, ReasoningContent, TextBlock
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
@@ -133,6 +135,71 @@ async def test_switch_preserves_runtime_and_new_turn_and_compact_use_new_model(t
     assert (await session.compact(force=True)).status == "ok"
     assert len(created[0].calls) == 2
     await rt.close()
+
+
+@pytest.mark.asyncio
+async def test_effort_command_updates_current_client_and_history_projection_without_changing_model(
+    tmp_path, monkeypatch
+):
+    session, created = _session(tmp_path, monkeypatch)
+    rt = session.runtime
+    old = rt._llm
+    source = rt.model_source()
+    choice = session.model_selection.current
+    preserved = (rt.run, rt.history, rt.executor, rt.provider, rt.policy, rt.subagent_registry)
+    rt.run.state.data["plan"] = {"active": True}
+    rt.history.append_message(LLMMessage(role="user", content=[TextBlock("earlier question")]))
+    reasoning = ReasoningContent(text="private thought")
+    original = LLMMessage(
+        role="assistant",
+        content=[TextBlock("portable answer")],
+        reasoning=reasoning,
+        metadata={"responses_output_items": [{"type": "reasoning", "encrypted_content": "encrypted-block"}]},
+    )
+    rt.history.append_message(original, metadata=HistoryMetadata(model_source=source))
+    results, statuses = [], []
+    ui = SimpleNamespace(
+        print_model_result=results.append,
+        apply_status=statuses.append,
+        print_blank=lambda: None,
+    )
+    try:
+        await _handle_command("/effort high", session, ui)
+        assert results[-1].code == "changed" and results[-1].operation == "effort"
+        assert session.model_selection.current == choice
+        assert session.model_selection.parent_selection() == ("test", "large")
+        assert (rt.run, rt.history, rt.executor, rt.provider, rt.policy, rt.subagent_registry) == preserved
+        assert rt.run.state.data["plan"] == {"active": True}
+        assert len(rt.history) == 2 and not rt.run.events
+        assert rt._llm is created[0] and len(created) == 1 and old.closed == 1
+        assert rt._llm.config["reasoning_effort"] == rt.llm_config["reasoning_effort"] == "high"
+        assert (statuses[-1].model, statuses[-1].reasoning) == ("large", "high")
+        assert rt.model_source() != source
+
+        window = await rt.build_context_builders()[0].build(rt.history, node_id="llm", run_id=rt.run.id)
+        projected = next(message for message in window.llm_messages if message.role == "assistant")
+        assert window.model_source == rt.model_source()
+        assert projected.content == original.content and projected.reasoning is None
+        assert "responses_output_items" not in projected.metadata
+        assert original.reasoning is reasoning and "responses_output_items" in original.metadata
+        assert list(rt.history.items())[-1].metadata.model_source == source
+
+        await _handle_command("/effort high", session, ui)
+        assert results[-1].code == "unchanged" and len(created) == 1
+        assert (await session.submit_message("continue")).status == "ok"
+        assert len(created[0].calls) == 1 and not old.calls
+        sent = next(message for message in created[0].calls[0] if message.role == "assistant")
+        assert sent.reasoning is None and sent.content == original.content
+
+        await _handle_command("/effort default", session, ui)
+        assert results[-1].code == "changed" and len(created) == 2
+        assert created[0].closed == 1
+        assert rt._llm.config["reasoning_effort"] == rt.llm_config["reasoning_effort"] == "medium"
+        assert (statuses[-1].model, statuses[-1].reasoning) == ("large", "medium")
+        assert rt.model_source() == source and session.model_selection.current == choice
+        assert session.model_selection.option == "default"
+    finally:
+        await rt.close()
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ import shlex
 import subprocess
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
@@ -176,6 +177,9 @@ async def _handle_command(
         else:
             await _handle_model_command(session, repl_ui)
         return None
+    if cmd == "/effort":
+        await _handle_effort_command(user_input, session, repl_ui)
+        return None
     if cmd == "/attach":
         _handle_attach_command(user_input, pending_attachments, repl_ui)
         return None
@@ -335,6 +339,46 @@ async def _model_command_result(session: AgentSession, repl_ui: ReplUI) -> Model
     except Exception as exc:
         # This path must not print SDK exception text or resolved credentials.
         return ModelSwitchView(code="prepare_error", error_type=type(exc).__name__)
+
+
+async def _handle_effort_command(user_input: str, session: AgentSession, repl_ui: ReplUI) -> None:
+    parts = user_input.split(maxsplit=1)
+    option = parts[1].strip() if len(parts) > 1 else None
+    view = await _effort_command_result(session, repl_ui, option)
+    repl_ui.print_model_result(replace(view, operation="effort"))
+    _refresh_session_status(session, repl_ui)
+    repl_ui.print_blank()
+
+
+async def _effort_command_result(session: AgentSession, repl_ui: ReplUI, option: str | None) -> ModelSwitchView:
+    view = ModelSwitchView()
+    try:
+        models = session.models_view()
+        view = replace(view, reasoning=models.reasoning)
+        if models.issue:
+            return replace(view, code=models.issue)
+        current = next((row for row in models.models if row.current), None)
+        if current is None:
+            return replace(view, code="config_error")
+        view = replace(view, model=current.model_name, provider=current.provider)
+        options = session.reasoning_options_view(current.provider, current.model)
+        view = replace(view, options=options.options)
+        if options.issue:
+            return replace(view, code=options.issue, error_type=options.error_type)
+        if option is None:
+            if options.options == ("default",):
+                return replace(view, code="default_only")
+            option = await repl_ui.select_reasoning(options)
+            if option is None:
+                return replace(view, code="canceled")
+        if option not in options.options:
+            return replace(view, code="invalid_option")
+        result = await session.set_model(current.provider, current.model, option)
+        return replace(result.view, options=options.options)
+    except (EOFError, KeyboardInterrupt):
+        return replace(view, code="canceled")
+    except Exception as exc:
+        return replace(view, code="prepare_error", error_type=type(exc).__name__)
 
 
 async def _handle_skill_command(

@@ -332,6 +332,7 @@ def test_no_orphan_message_keys():
 _ALLOWED_NON_MESSAGE_TEXT = {
     # /help 左列：命令与键位的写法，是标识符不是句子（同 D13 的工具显示名）。
     "/exit, /quit",
+    "/effort [option]",
     "/attach <path>",
     "@planner <task>, /plan <task>",
     "/skill [list | reload | <name> [task]]",
