@@ -35,6 +35,7 @@ from austere.app.config import (
     resolve_sandbox_writable,
 )
 from austere.app.factory import InMemoryRunStore
+from austere.app.model_selection import ModelSelection
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
@@ -297,14 +298,24 @@ async def _run(
     if resolved_sandbox_writable and tool_mode != "sandbox":
         adapter.print_info("sandbox.writable is ignored in host mode (writes are unrestricted there)")
         resolved_sandbox_writable = []
+    model_selection = ModelSelection(
+        settings=settings,
+        provider=provider,
+        model=model,
+        token_budget=args.token_budget,
+        compact_threshold=args.compact_threshold,
+        max_steps=args.max_steps,
+    )
     subagent_executor = build_subagent_spawn_executor(
         settings=settings,
         parent_provider=provider,
         parent_model=model,
+        parent_selection=model_selection.parent_selection,
         workspaces=workspace,
     )
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
+        model_provider_alias=provider,
         policy=policy,
         safety_review_llm_config=safety_review_llm_config,
         safety_review_timeout=safety_review_timeout,
@@ -357,6 +368,7 @@ async def _run(
         reasoning=reasoning_display,
         mcp_enabled=bool(args.mcp_config),
         background_wake=not args.no_auto_wake,
+        model_selection=model_selection,
     )
     try:
         await runtime.start(

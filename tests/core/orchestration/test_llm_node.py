@@ -174,6 +174,7 @@ async def test_llm_node_user_stop_suppresses_partial_message():
             partial=True,
             reason=InterruptReason.USER_STOP.value,
             canceled_by="user",
+            model_source=ctx.window.model_source,
         )
     }
     assert result.output_text == "partial"
@@ -211,6 +212,7 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
             partial=False,
             reason=InterruptReason.USER_STOP.value,
             canceled_by="user",
+            model_source=ctx.window.model_source,
         )
     }
     assert result.output_text == ""
@@ -294,6 +296,7 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
             partial=True,
             reason="peer closed connection without sending complete message body",
             source="provider_stream",
+            model_source=ctx.window.model_source,
         )
     }
     assert result.output_text == "partial"

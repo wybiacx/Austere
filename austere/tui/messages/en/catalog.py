@@ -37,6 +37,46 @@ MESSAGES: dict[str, str] = {
     "adapter.select.rollback.preview.target": "rollback target",
     "adapter.select.rollback.title": "select rollback scope",
     "adapter.select.run.title": "select run to load/resume",
+    "adapter.model.title": "select model (current reasoning: {reasoning})",
+    "adapter.model.choice": "{provider} / {alias}{sep}{model}{current}",
+    "adapter.model.current": " (current)",
+    "adapter.model.reasoning_title": "reasoning for {model}",
+    "adapter.model.default": "configured default ({reasoning})",
+    "adapter.model.default_only": (
+        "No adjustable reasoning options are declared for this model; its configured parameters will be preserved."
+    ),
+    "adapter.model.confirm": "use {provider} / {model} with reasoning {reasoning} for this process?",
+    "adapter.model.apply": "apply",
+    "adapter.model.vision_unknown": (
+        "This model's vision capability is unspecified; image support has not been verified."
+    ),
+    "adapter.model.result.changed": "model: {model}{sep}reasoning: {reasoning} (this process only)",
+    "adapter.model.result.unchanged": "model selection is unchanged: {model}{sep}{reasoning}",
+    "adapter.model.result.canceled": "model selection canceled; nothing changed.",
+    "adapter.model.result.unavailable": "Model selection is not configured for this session.",
+    "adapter.model.result.busy": "A turn or model change is active; wait for it to finish before switching.",
+    "adapter.model.result.paused": (
+        "Finish or explicitly resolve the interrupted turn before switching models; pending tools were not changed."
+    ),
+    "adapter.model.result.images": (
+        "The current context contains user images, but the selected model does not support vision. "
+        "Nothing changed; use /compact force first if a summary can replace the images, then retry."
+    ),
+    "adapter.model.result.reasoning_unavailable": (
+        "The selected model explicitly disables reasoning controls. Nothing changed."
+    ),
+    "adapter.model.result.config_error": (
+        "The model or reasoning configuration could not be resolved ({error_type}). "
+        "Check its parameters and credential availability; nothing changed."
+    ),
+    "adapter.model.result.prepare_error": (
+        "The new model could not be prepared ({error_type}); the previous selection is still active."
+    ),
+    "adapter.model.result.cleanup_warning": (
+        "Switched to {model}{sep}{reasoning}, but cleanup of a previous client was incomplete; "
+        "it will be retried on shutdown."
+    ),
+    "adapter.model.result.usage": "Use /model without arguments to select a model and reasoning strength.",
     # ── approval：审批面板的选单与安全审查行 ───────────────────────────
     # `("approve", …)` 元组的第一项是选项 id（标识符），只有第二项进目录；
     # label 与 hint 各自成条，因为它们在同一行里各带各的样式。
@@ -163,6 +203,7 @@ MESSAGES: dict[str, str] = {
     "screens.help.delete_run": "delete a saved run snapshot",
     "screens.help.exit": "exit the repl",
     "screens.help.messages": "print history items",
+    "screens.help.model": "switch model and reasoning strength for this process",
     "screens.help.plan": "enter plan mode (persists across turns); bare /plan exits",
     "screens.help.prune_runs": "delete completed run snapshots",
     "screens.help.resume": "load a run; continue if executable",

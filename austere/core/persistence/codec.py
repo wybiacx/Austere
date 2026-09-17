@@ -458,6 +458,7 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
             "llm_tools": None,
             "estimated_tokens": window.estimated_tokens,
             "estimator_version": window.estimator_version,
+            "model_source": window.model_source,
             "calibrated_tokens": window.calibrated_tokens,
             "truncation_report": (
                 _encode_truncation_report(window.truncation_report) if window.truncation_report else None
@@ -470,6 +471,7 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
         ),
         "estimated_tokens": window.estimated_tokens,
         "estimator_version": window.estimator_version,
+        "model_source": window.model_source,
         "calibrated_tokens": window.calibrated_tokens,
         "truncation_report": (
             _encode_truncation_report(window.truncation_report) if window.truncation_report else None
@@ -494,6 +496,7 @@ def _decode_context_window(data: dict[str, Any]) -> ContextWindow:
         estimated_tokens=int(data.get("estimated_tokens", 0)),
         # 旧快照没有这两个键 → 0 / None:旧口径估算永不成锚。
         estimator_version=int(data.get("estimator_version", 0)),
+        model_source=str(data.get("model_source") or ""),
         calibrated_tokens=int(calibrated) if calibrated is not None else None,
         truncation_report=(_decode_truncation_report(report_data) if report_data is not None else None),
     )

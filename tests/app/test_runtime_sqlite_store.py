@@ -70,6 +70,7 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
                     ],
                     estimated_tokens=100 + index,
                     estimator_version=1,
+                    model_source="provider:model",
                     calibrated_tokens=150 + index,
                     truncation_report=TruncationReport(
                         original_tokens=200 + index,
@@ -93,6 +94,7 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
     assert loaded.state.steps[-1].inputs.estimated_tokens == 102
     assert loaded.state.steps[-1].inputs.calibrated_tokens == 152
     assert loaded.state.steps[-1].inputs.estimator_version == 1
+    assert loaded.state.steps[-1].inputs.model_source == "provider:model"
     assert loaded.state.steps[-1].inputs.truncation_report is not None
     assert loaded.state.steps[-1].inputs.truncation_report.original_tokens == 202
     assert loaded.state.steps[-1].inputs.truncation_report.calibration_ratio == 1.5

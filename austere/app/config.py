@@ -514,6 +514,9 @@ def resolve_subagent_selection(
 
 def resolve_reasoning_display(llm_config: dict) -> str:
     """Return a compact, user-facing reasoning/thinking setting summary."""
+    capabilities = llm_config.get("capabilities")
+    if isinstance(capabilities, ModelCapabilities) and capabilities.reasoning is False:
+        return "off"
     extra_body = llm_config.get("extra_body")
     if isinstance(extra_body, dict):
         thinking = extra_body.get("thinking")
@@ -521,6 +524,10 @@ def resolve_reasoning_display(llm_config: dict) -> str:
             thinking_type = thinking.get("type")
             if thinking_type == "disabled":
                 return "none"
+
+    thinking = llm_config.get("thinking")
+    if isinstance(thinking, dict) and thinking.get("type") == "disabled":
+        return "none"
 
     reasoning_effort = llm_config.get("reasoning_effort")
     if reasoning_effort:
@@ -543,6 +550,10 @@ def resolve_reasoning_display(llm_config: dict) -> str:
         thinking_type = thinking.get("type")
         if thinking_type == "disabled":
             return "none"
+        if thinking.get("budget_tokens") is not None:
+            return f"budget:{thinking['budget_tokens']}"
+        if thinking_type:
+            return str(thinking_type)
 
     if not isinstance(extra_body, dict):
         return "default"
@@ -552,6 +563,8 @@ def resolve_reasoning_display(llm_config: dict) -> str:
         effort = reasoning.get("effort")
         if effort:
             return str(effort)
+        if reasoning.get("max_tokens") is not None:
+            return f"budget:{reasoning['max_tokens']}"
         enabled = reasoning.get("enabled")
         if enabled is True:
             return "auto"

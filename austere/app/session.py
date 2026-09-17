@@ -7,12 +7,13 @@ import logging
 import time
 from collections.abc import Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
 from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
+from austere.app.model_selection import ModelSelection
 from austere.app.runners import (
     resume_manual_compact_v2,
     resume_react_v2,
@@ -22,10 +23,16 @@ from austere.app.runners import (
     run_wake_v2,
 )
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2, ManualCompactTier
+from austere.app.runtime.assembly import close_llm_client
+from austere.app.runtime.model_switch import ModelSwitchRejected, commit_model, prepare_model
 from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
     MessagesView,
+    ModelRow,
+    ModelsView,
+    ModelSwitchView,
+    ReasoningOptionsView,
     ReplayView,
     ResumeHintView,
     RollbackDraft,
@@ -78,6 +85,11 @@ class SessionCommandResult:
 
 
 @dataclass(frozen=True)
+class ModelSwitchResult(SessionCommandResult):
+    view: ModelSwitchView = field(default_factory=ModelSwitchView)
+
+
+@dataclass(frozen=True)
 class BackgroundKillResult(SessionCommandResult):
     """A user-initiated kill's outcome, plus whether the frontend can stay quiet.
 
@@ -119,6 +131,7 @@ class AgentSession:
         reasoning: str = "default",
         mcp_enabled: bool = False,
         background_wake: bool = False,
+        model_selection: ModelSelection | None = None,
     ):
         self.runtime = runtime
         self.events = events
@@ -128,6 +141,9 @@ class AgentSession:
         self.reasoning = reasoning
         self.mcp_enabled = mcp_enabled
         self.background_wake = background_wake
+        self.model_selection = model_selection
+        self._model_switching = False
+        self._compact_preparing = False
         self._active_task: asyncio.Task[object] | None = None
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
@@ -139,6 +155,124 @@ class AgentSession:
         self._background_wake_enabled = False
 
     # Commands
+
+    def _model_switch_issue(self) -> str:
+        if self.model_selection is None:
+            return "unavailable"
+        if self._turn_active():
+            return "busy"
+        if self.runtime.run.state.pending_tool_calls or self.runtime.can_resume():
+            return "paused"
+        return ""
+
+    def models_view(self) -> ModelsView:
+        issue = self._model_switch_issue()
+        if issue:
+            return ModelsView(reasoning=self.reasoning, issue=issue)
+        selection = self.model_selection
+        return ModelsView(
+            models=tuple(
+                ModelRow(c.provider, c.model, c.model_name, c == selection.current) for c in selection.candidates()
+            ),
+            reasoning=self.reasoning,
+        )
+
+    def reasoning_options_view(self, provider: str, model: str) -> ReasoningOptionsView:
+        selection = self.model_selection
+        if selection is None:
+            return ReasoningOptionsView(issue="unavailable")
+        choice = next((c for c in selection.candidates() if (c.provider, c.model) == (provider, model)), None)
+        if choice is None:
+            return ReasoningOptionsView(issue="config_error")
+        try:
+            options = selection.options(choice)
+            default = selection.resolve(choice)
+        except Exception as exc:
+            return ReasoningOptionsView(issue="config_error", error_type=type(exc).__name__)
+        return ReasoningOptionsView(
+            model=ModelRow(choice.provider, choice.model, choice.model_name, choice == selection.current),
+            options=("default", *options),
+            selected=selection.option if choice == selection.current else "default",
+            default_reasoning=default.reasoning,
+        )
+
+    def preview_model(self, provider: str, model: str, option: str) -> ModelSwitchView:
+        selection = self.model_selection
+        if selection is None:
+            return ModelSwitchView(code="unavailable")
+        choice = next((c for c in selection.candidates() if (c.provider, c.model) == (provider, model)), None)
+        if choice is None:
+            return ModelSwitchView(code="config_error")
+        try:
+            resolved = selection.resolve(choice, option)
+        except Exception as exc:
+            return ModelSwitchView(code="config_error", error_type=type(exc).__name__)
+        return ModelSwitchView(
+            code="preview", model=choice.model_name, reasoning=resolved.reasoning, provider=choice.provider
+        )
+
+    def _model_result(
+        self, status: CommandStatus, code: str, *, error_type: str = "", vision_unknown: bool = False
+    ) -> ModelSwitchResult:
+        return ModelSwitchResult(
+            status,
+            run=self.runtime.run,
+            view=ModelSwitchView(
+                code=code,
+                model=self.model,
+                reasoning=self.reasoning,
+                error_type=error_type,
+                vision_unknown=vision_unknown,
+                provider=self.model_selection.current.provider if self.model_selection else "",
+            ),
+        )
+
+    async def set_model(self, provider: str, model: str, option: str = "default") -> ModelSwitchResult:
+        issue = self._model_switch_issue()
+        if issue:
+            return self._model_result("blocked", issue)
+        selection = self.model_selection
+        choice = next((c for c in selection.candidates() if (c.provider, c.model) == (provider, model)), None)
+        if choice is None:
+            return self._model_result("error", "config_error")
+        self._model_switching = True
+        try:
+            try:
+                resolved = selection.resolve(choice, option)
+            except Exception as exc:
+                return self._model_result("error", "config_error", error_type=type(exc).__name__)
+            if choice == selection.current and resolved.config == self.runtime.llm_config:
+                selection.commit(resolved)
+                return self._model_result("noop", "unchanged")
+            try:
+                prepared = await prepare_model(self.runtime, resolved)
+            except ModelSwitchRejected as exc:
+                return self._model_result("blocked", exc.code)
+            except Exception as exc:
+                return self._model_result("error", "prepare_error", error_type=type(exc).__name__)
+            old_llm = commit_model(self.runtime, resolved, prepared)
+            selection.commit(resolved)
+            self.model = choice.model_name
+            self.reasoning = resolved.reasoning
+            try:
+                if selection.reviewer_follows_main and self.runtime._safety_reviewer is not None:
+                    await self.runtime._safety_reviewer.close()
+                closed = await close_llm_client(old_llm)
+                if closed and old_llm is not None:
+                    self.runtime._retired_llms.remove(old_llm)
+            except asyncio.CancelledError:
+                # The commit already happened. Do not report it as a canceled
+                # selection or restore a client whose close may have started.
+                return self._model_result("ok", "cleanup_warning", vision_unknown=prepared.vision_unknown)
+            except Exception as exc:
+                return self._model_result(
+                    "ok", "cleanup_warning", error_type=type(exc).__name__, vision_unknown=prepared.vision_unknown
+                )
+            return self._model_result(
+                "ok", "changed" if closed else "cleanup_warning", vision_unknown=prepared.vision_unknown
+            )
+        finally:
+            self._model_switching = False
 
     async def submit_message(
         self,
@@ -285,7 +419,11 @@ class AgentSession:
         # 清理由 begin_manual_compact 执行)。
         tier: ManualCompactTier | None = None
         if not force:
-            tier = await self.runtime.manual_compact_first_tier()
+            self._compact_preparing = True
+            try:
+                tier = await self.runtime.manual_compact_first_tier()
+            finally:
+                self._compact_preparing = False
         if tier is not None and tier.skip_llm:
             return SessionCommandResult("ok", _eviction_only_message(tier), self.runtime.run)
         result = await self._run_turn(
@@ -349,6 +487,8 @@ class AgentSession:
         return f"note: the pending kill notice for {listed} went with it — the agent was never told."
 
     async def load_run(self, run_id: str) -> SessionCommandResult:
+        if self._model_switching:
+            return SessionCommandResult("blocked", "model selection is being changed", self.runtime.run)
         dropped = self._pending_kill_task_ids()
         try:
             snapshot = self.runtime.load_latest_run() if run_id == "latest" else self.runtime.load_run(run_id)
@@ -382,6 +522,8 @@ class AgentSession:
         return SessionCommandResult("ok", f"saved run: {snapshot.run_id}", self.runtime.run)
 
     def clear_conversation(self) -> SessionCommandResult:
+        if self._model_switching:
+            return SessionCommandResult("blocked", "model selection is being changed", self.runtime.run)
         dropped = self._pending_kill_task_ids()
         self.runtime.clear_history()
         message = "conversation cleared."
@@ -487,6 +629,8 @@ class AgentSession:
         restore_workspace: bool,
         force: bool = False,
     ) -> SessionCommandResult:
+        if self._model_switching:
+            return SessionCommandResult("blocked", "model selection is being changed", self.runtime.run)
         dropped = self._pending_kill_task_ids()
         try:
             preview = self.runtime.preview_rollback(checkpoint_id)
@@ -637,7 +781,11 @@ class AgentSession:
     # Internals
 
     def _turn_active(self) -> bool:
-        return self._active_task is not None and not self._active_task.done()
+        return (
+            self._model_switching
+            or self._compact_preparing
+            or (self._active_task is not None and not self._active_task.done())
+        )
 
     async def _run_turn(self, factory, *, graph_name: str = "plannable_react") -> SessionCommandResult:
         if self._turn_active():

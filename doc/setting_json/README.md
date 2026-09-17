@@ -4,7 +4,7 @@
 
 - 文件**不存在**时,使用内置 `deepseek` preset,解析器返回 `None`。
 - 文件**存在但格式错误**时,启动报 `SettingsError`,不会静默降级。
-- 文件**只读一次**(启动时);运行中不支持热切换模型。
+- 文件**只读一次**(启动时)。TUI 可用 `/model` 在已加载的模型之间切换模型与推理强度；仅当前进程生效，不改写文件，也不重新加载文件。
 - 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,包含 deepseek / openrouter preset、本地 Chat Completions、Anthropic Messages 示例。
 
 ```bash
@@ -16,6 +16,51 @@ uv run python -m austere --prompt security
 ```
 
 解析逻辑见 `austere/app/settings_file.py`;选择/参数解析见 `austere/app/config.py`。
+
+## 会话内切换：`/model`
+
+在 TUI 输入 `/model`，依次选择模型、推理强度并确认；任一步取消都保持原设置。列表显示 provider 与 model 别名，同名模型的不同接入方仍是不同选项。再次选择当前模型即可只调整推理强度。
+
+- 候选使用启动时已加载的、已启用的模型配置；无配置文件时列出现有内置 preset 的默认模型。不会联网发现模型，也不会重新读取你刚编辑的配置文件。
+- 保留对话、计划状态、工具、审批策略与后台任务，下一轮请求及上下文压缩使用新模型。仅在完整轮次之间切换，活动轮次、待执行工具或等待恢复的中断轮次会阻止切换。
+- 只对当前进程有效。`/clear`、同进程 `/resume` 和 `/rollback` 不撤销选择；退出重启后恢复启动配置，不将这次选择保存为全局或会话默认。
+- 当前有效上下文含用户图片、目标模型明确 `vision=false` 时拒绝切换。如可接受文字摘要代替图片，可先执行 `/compact force` 再重试；不会自动压缩或删除图片。能力未声明时会提示尚未验证。
+- 未独立配置的后续探索子代理跟随新的 provider/model，但其生成参数仍取该模型的文件配置，不继承主会话临时调整的强度；运行中的子代理不变。独立配置的子代理和安全审查模型不变，默认回退主模型的安全审查则使用新配置。
+- 切换不发付费探测请求。本地参数解析/构造失败保留原模型；远端权限、配额或兼容性错误仍可能在下一次请求出现，不会自动切回。切模型也可能失去供应商的提示缓存。
+
+### 自定义可选推理档位
+
+常见模型有保守的内置选项表，按接入方式和确切模型名匹配，而非所有模型共享一组档位。未知模型不猜支持范围，仍可切换模型，但只能沿用配置默认值。可在模型条目中声明 `reasoning_options`，为 `/model` 提供命名的原生参数补丁：
+
+```jsonc
+"models": {
+  "sonnet": {
+    "model_name": "claude-sonnet-4-6",
+    "params": {
+      "max_tokens": 64000,
+      "thinking": {"type": "adaptive"},
+      "output_config": {"effort": "medium"}
+    },
+    "reasoning_options": {
+      "off": {
+        "thinking": {"type": "disabled", "budget_tokens": null},
+        "output_config": {"effort": null}
+      },
+      "high": {
+        "thinking": {"type": "adaptive", "budget_tokens": null},
+        "output_config": {"effort": "high"}
+      }
+    }
+  }
+}
+```
+
+- 未写 `reasoning_options`：使用内置表（若有）；写 `{}`：关闭内置可调选项；非空对象：整体替代内置表。
+- 菜单保留的 `default` 是**该模型的配置默认值**，不是供应商默认值；不能在配置中重定义。上例的配置默认值仍是 `medium`。
+- 每次从原始模型配置重新应用补丁，不累积上次调整。仅在此补丁里，`null` 表示删除键；普通 `params` 的合并语义不变。字典递归合并，其他路由参数不被清空。
+- 只允许推理参数：`reasoning_effort`、`reasoning`、`thinking`、`output_config.effort` 和 `extra_body` 下的 `reasoning`/`thinking`。不能通过选项更换 endpoint、凭证、模型、能力声明或 runtime 预算。
+- 参数形状必须匹配接入 API。Anthropic 的 manual thinking 可声明离散 `budget_tokens` 选项，至少 1024 且必须小于有效 `max_tokens`；选择 effort 与预算时需显式清除互斥设置。不存在通用的“同名档位就代表同样预算”保证。
+- `capabilities.reasoning=false` 的模型不提供强度调整。
 
 ## 顶层结构
 

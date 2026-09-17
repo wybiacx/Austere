@@ -12,6 +12,7 @@ _V2_COMMANDS = [
     "/exit",
     "/quit",
     "/messages",
+    "/model",
     "/attach",
     "/clear",
     "/stats",

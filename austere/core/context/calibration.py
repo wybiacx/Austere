@@ -40,7 +40,7 @@ class CalibrationAnchor:
         return min(max(raw, CALIBRATION_RATIO_MIN), CALIBRATION_RATIO_MAX)
 
 
-def latest_calibration_anchor(steps: Sequence[Any]) -> CalibrationAnchor | None:
+def latest_calibration_anchor(steps: Sequence[Any], *, model_source: str | None = None) -> CalibrationAnchor | None:
     # 参数按 duck-typing 读 step 的 node_id / usage / inputs 三个属性:
     # core/runtime 依赖 core/context,反向 import Step 会成环。
     # 倒序扫描通常在尾部一两步内命中(react 每轮都产 llm step);provider 从不
@@ -56,6 +56,8 @@ def latest_calibration_anchor(steps: Sequence[Any]) -> CalibrationAnchor | None:
         # 的 step 版本不匹配(旧快照缺键为 0),跳过——宁可无锚也不用被污染的
         # ratio。
         if getattr(inputs, "estimator_version", 0) != TOKEN_ESTIMATOR_VERSION:
+            continue
+        if model_source is not None and (not model_source or getattr(inputs, "model_source", "") != model_source):
             continue
         if usage_tokens > 0 and local_tokens > 0:
             return CalibrationAnchor(usage_tokens=usage_tokens, local_tokens=local_tokens)

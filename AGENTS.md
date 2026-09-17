@@ -40,6 +40,9 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   prompt catalog, `instructions/` turns environment/project guidance into
   prompt layers, `context/` only projects history into context windows,
   `skills/` owns skill discovery and the `skill` tool.
+- `/model` only replaces the main LLM/router between complete turns; never
+  restart tools/MCP/registries or persist the selected default. Calibration and
+  private reasoning replay use request-source provenance; see `doc/agent_reference.md`.
 - Public SDK code belongs under `austere/api/`; keep top-level `austere`
   re-exports stable and never leak CLI/TUI concepts.
 - App code depends on `AgentSession`, `RunEventSink`, and

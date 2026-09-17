@@ -141,6 +141,20 @@ def build_safety_reviewer(rt: AgentRuntimeV2) -> CommandSafetyReviewer:
     )
 
 
+async def close_llm_client(llm: object) -> bool:
+    close_client = getattr(llm, "close", None)
+    if close_client is None:
+        return True
+    try:
+        result = close_client()
+        if inspect.isawaitable(result):
+            await result
+    except Exception:
+        # SDK exception text can contain connection/authentication data.
+        return False
+    return True
+
+
 async def close(rt: AgentRuntimeV2) -> None:
     # Subagent tasks first, while the loop is fully healthy: each cancel
     # propagates into a sub-run whose own close() needs the loop.
@@ -150,6 +164,9 @@ async def close(rt: AgentRuntimeV2) -> None:
     safety_reviewer = getattr(rt, "_safety_reviewer", None)
     if safety_reviewer is not None:
         await safety_reviewer.close()
+    for retired in tuple(getattr(rt, "_retired_llms", ())):
+        if await close_llm_client(retired):
+            rt._retired_llms.remove(retired)
     llm_close = getattr(getattr(rt, "_llm", None), "close", None)
     close_provider = getattr(rt.provider, "close", None)
     if close_provider is None:
@@ -174,8 +191,8 @@ def create_llm(rt: AgentRuntimeV2) -> object:
     return LLMFactory.create_llm(**llm_config_for_create(rt))
 
 
-def llm_config_for_create(rt: AgentRuntimeV2) -> dict:
-    config = dict(rt.llm_config)
+def llm_config_for_create(rt: AgentRuntimeV2, llm_config: dict | None = None) -> dict:
+    config = dict(rt.llm_config if llm_config is None else llm_config)
     if config.get("provider") == "openrouter" and config.get("openrouter_session"):
         config["current_run_id"] = lambda: rt.run.id
     if config.get("provider") == "openai_responses":

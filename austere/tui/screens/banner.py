@@ -40,6 +40,7 @@ _BANNER_TIP_HINTS = ("newline", "clear_input", "paste", "approval")
 _COMMAND_ROWS = (
     ("/exit, /quit", "exit"),
     ("/messages", "messages"),
+    ("/model", "model"),
     ("/attach <path>", "attach"),
     ("/clear", "clear"),
     ("/stats", "stats"),

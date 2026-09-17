@@ -44,6 +44,41 @@ _REPLAY_EVENT_KINDS = {
 
 
 @dataclass(frozen=True)
+class ModelRow:
+    provider: str
+    model: str
+    model_name: str
+    current: bool = False
+
+
+@dataclass(frozen=True)
+class ModelsView:
+    models: tuple[ModelRow, ...] = ()
+    reasoning: str = "default"
+    issue: str = ""
+
+
+@dataclass(frozen=True)
+class ReasoningOptionsView:
+    model: ModelRow | None = None
+    options: tuple[str, ...] = ()
+    selected: str = "default"
+    default_reasoning: str = "default"
+    issue: str = ""
+    error_type: str = ""
+
+
+@dataclass(frozen=True)
+class ModelSwitchView:
+    code: str = ""
+    model: str = ""
+    reasoning: str = "default"
+    error_type: str = ""
+    vision_unknown: bool = False
+    provider: str = ""
+
+
+@dataclass(frozen=True)
 class HistoryItemView:
     index: int
     kind: str

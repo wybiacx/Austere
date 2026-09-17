@@ -128,6 +128,7 @@ def build_subagent_spawn_executor(
     workspaces: Sequence[str],
     read_settings: bool = True,
     settings_file: str | Path | None = None,
+    parent_selection: Callable[[], tuple[str, str | None]] | None = None,
 ) -> SubagentExecutor:
     """Build the spawn executor closure for one parent runtime.
 
@@ -148,8 +149,11 @@ def build_subagent_spawn_executor(
         from austere.app.config import resolve_subagent_selection
         from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 
+        selected_provider, selected_model = (
+            parent_selection() if parent_selection is not None else (parent_provider, parent_model)
+        )
         provider, model = resolve_subagent_selection(
-            settings, parent_provider=parent_provider, parent_model=parent_model
+            settings, parent_provider=selected_provider, parent_model=selected_model
         )
         entry = settings.subagent if settings is not None else None
         timeout_seconds = (

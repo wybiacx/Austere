@@ -54,7 +54,12 @@ _TUI_CONSUMER_PACKAGES = (
 
 
 def _tui_consumer_modules() -> tuple[str, ...]:
-    modules = ["austere/tui/adapter.py", "austere/tui/approval.py", "austere/tui/rollback.py"]
+    modules = [
+        "austere/tui/adapter.py",
+        "austere/tui/approval.py",
+        "austere/tui/rollback.py",
+        "austere/tui/selection.py",
+    ]
     for package in _TUI_CONSUMER_PACKAGES:
         found = sorted((REPO_ROOT / package).rglob("*.py"))
         implementation = [path for path in found if path.name != "__init__.py"]

@@ -100,6 +100,16 @@
             "thinking": { "type": "adaptive" },
             "output_config": { "effort": "medium" }
           },
+          "reasoning_options": {
+            "off": {
+              "thinking": { "type": "disabled", "budget_tokens": null },
+              "output_config": { "effort": null }
+            },
+            "high": {
+              "thinking": { "type": "adaptive", "budget_tokens": null },
+              "output_config": { "effort": "high" }
+            }
+          },
           "token_budget": 200000,
           "compact_threshold": 0.85
         }

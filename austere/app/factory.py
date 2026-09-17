@@ -343,6 +343,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
 
     return AgentRuntimeV2(
         llm_config=llm_config,
+        model_provider_alias=provider,
         policy=policy,
         safety_review_llm_config=safety_review_llm_config,
         safety_review_timeout=safety_review_timeout,

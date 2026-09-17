@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Literal
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
+from austere.app.model_selection import model_source_id
 from austere.app.runtime import assembly as assembly_mod
 from austere.app.runtime import compaction as compaction_mod
 from austere.app.runtime import instructions as instructions_mod
@@ -137,6 +138,8 @@ _DEFAULT_CANCEL_REASON = "interrupted before execution"
 @dataclass
 class AgentRuntimeV2:
     llm_config: dict
+    model_provider_alias: str = field(default="", kw_only=True)
+    discard_unknown_reasoning: bool = field(init=False, default=False)
     tool_mode: str = "host"
     mcp_mode: str | None = None
     mcp_workspace: list[str] | None = None
@@ -238,6 +241,7 @@ class AgentRuntimeV2:
     history: HistoryStore = field(init=False)
     model_router: ModelRouter = field(init=False, default=None)
     _llm: object = field(init=False, default=None)
+    _retired_llms: list[object] = field(init=False, default_factory=list, repr=False)
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
@@ -903,6 +907,11 @@ class AgentRuntimeV2:
             raise ValueError(
                 "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)
             )
+
+    def model_source(self) -> str:
+        config = dict(self.llm_config)
+        config["model_name"] = getattr(self._llm, "model_name", None) or config.get("model_name", "")
+        return model_source_id(config, self.model_provider_alias)
 
     def _model_vision_enabled(self) -> bool:
         # read_file's vision gate: only an explicit resolved vision=True opens

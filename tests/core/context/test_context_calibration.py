@@ -78,6 +78,20 @@ def test_anchor_rejects_steps_from_another_estimator_version():
     assert latest_calibration_anchor([current, stale]) == CalibrationAnchor(usage_tokens=100, local_tokens=80)
 
 
+def test_anchor_filters_model_sources_and_can_reuse_an_earlier_source():
+    first = _step("llm", prompt_tokens=100, estimated_tokens=50)
+    first.inputs.model_source = "A"
+    second = _step("llm", prompt_tokens=300, estimated_tokens=100)
+    second.inputs.model_source = "B"
+    legacy = _step("llm", prompt_tokens=900, estimated_tokens=200)
+    steps = [first, second, legacy]
+    assert latest_calibration_anchor(steps, model_source="A") == CalibrationAnchor(100, 50)
+    assert latest_calibration_anchor(steps, model_source="B") == CalibrationAnchor(300, 100)
+    assert latest_calibration_anchor(steps, model_source="C") is None
+    assert latest_calibration_anchor(steps, model_source="") is None
+    assert latest_calibration_anchor(steps) == CalibrationAnchor(900, 200)
+
+
 def test_anchor_is_none_without_qualifying_step():
     assert latest_calibration_anchor([]) is None
     assert latest_calibration_anchor([_step("gate", prompt_tokens=0, estimated_tokens=50)]) is None

@@ -310,8 +310,10 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
     # usage 锚定校准:闭包在 build() 时读当前 run 的 steps(resume/clear/
     # rollback 整体换 run 后自动跟随)。compact
     # builder 不锚定(flat transcript 口径不同,其估算也无路由消费者)。
+    model_source = rt.model_source()
+
     def anchor_provider() -> CalibrationAnchor | None:
-        return latest_calibration_anchor(rt.run.state.steps)
+        return latest_calibration_anchor(rt.run.state.steps, model_source=model_source)
 
     llm_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,
@@ -324,6 +326,8 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
         ),
         tools=tools,
         anchor_provider=anchor_provider,
+        model_source=model_source,
+        discard_unknown_reasoning=rt.discard_unknown_reasoning,
     )
     compact_context = AdaptiveHistoryBuilder(
         token_budget=rt.token_budget,

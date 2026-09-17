@@ -322,6 +322,9 @@ class ChatCompletionsCompatibleLLM(BaseLLM):
             default_headers=resolve_default_headers(self.llm_user_agent),
         )
 
+    async def close(self) -> None:
+        await self.client.close()
+
     async def generate(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> LLMCallResult:

@@ -256,7 +256,10 @@ Mechanics (`core/context/calibration.py`):
   `inputs.estimator_version` (`TOKEN_ESTIMATOR_VERSION`; bump it whenever
   `TiktokenCounter`'s counting semantics change — a resumed run recorded
   under an older caliber must never supply the ratio's denominator, and old
-  snapshots decode to version 0 so they never anchor). Compact steps never
+  snapshots decode to version 0 so they never anchor). Runtime builders also
+  require a matching `inputs.model_source`: it identifies the provider selection,
+  adapter, model and effective reasoning setting without any credentials. Legacy
+  steps without provenance are not calibration anchors. Compact steps never
   qualify — a summarize retry sums two requests' usage and its window is the
   flat transcript. The ratio is clamped to [0.25, 4.0] against degenerate
   anchors.
@@ -275,9 +278,10 @@ Mechanics (`core/context/calibration.py`):
   count (it is the next ratio's denominator; storing the calibrated value
   would compound the ratio). The calibrated value rides the separate
   `calibrated_tokens`/`calibration_ratio` fields, persisted alongside it.
-- Accepted bounds: the first call of a run (and the first call after resuming
-  a run recorded with a different model) runs uncalibrated or on the stale
-  ratio until one real call re-learns it; adapters owe `prompt_tokens`
+- Accepted bounds: a source with no matching successful llm step runs
+  uncalibrated until one real call establishes its anchor. Switching back to a
+  recorded source may reuse its last qualifying step; unknown legacy sources
+  never supply a stale ratio. Adapters owe `prompt_tokens`
   normalized to the FULL input (anthropic: input + cache_read +
   cache_creation) or the ratio under-reads.
 
@@ -308,6 +312,18 @@ explicitly `false`, the resolved value gates `read_file`'s image branch —
 only an explicit `True` lets the tool attach image content (see the
 filesystem tools section), so chat-completions endpoints (default `None`)
 need `"capabilities": {"vision": true}` in setting.json to opt in.
+
+### 会话内模型切换（`/model`）
+
+`app/model_selection.py` 管理启动配置快照、启用模型目录、当前选择与 CLI 显式 runtime 覆盖；`app/reasoning.py` 提供按模型匹配的原生参数补丁。`ModelEntry.reasoning_options` 可以覆盖内置表，`default` 恢复模型配置默认值。补丁的 `null` 删除语义不影响普通 `params`。
+
+`AgentSession.set_model` 是命令边界：活动 turn、pending tools 或可恢复的中断轮次拒绝切换；准备阶段由 `app/runtime/model_switch.py` 构建新 client/router 并预检有效投影中的用户图片。目标明确不支持视觉且仍含用户图片时拒绝，不自动删图或压缩。提交无 await，同时更新 LLM、router、实际配置、预算、重试参数及显示状态。工具 provider/executor、run、history、审批策略、MCP 与任务 registry 不换实例。主模型参数重算保留 CLI 显式覆盖，不能沿用被旧窗口截断后的 budget。
+
+切换不制造对话轮次、不发探测请求。本地准备失败或取消保持旧设置；提交后的资源清理失败报告“已切换但清理未完成”，旧 client 留在进程内退休列表，关闭 runtime 时再次清理。默认 reviewer 在提交后清空懒缓存，独立 reviewer 不变；探索 executor 通过 getter 在每次 spawn 开始时取得当前 provider/model，已运行或独立配置的子代理不变，临时主会话强度不额外继承。
+
+`ContextWindow.model_source` 和 `HistoryMetadata.model_source` 记录请求来源（provider 选择、adapter、模型与实际推理设置），不含鉴权值。LLM 节点通过 `NodeResult.message_metadata` 写历史来源；投影按当前来源剔除不匹配的私有 reasoning，并移除 Responses raw-item 快捷回放，使目标 adapter 从普通文本/工具调用重建请求。原始历史与审计保留。未标记来源的旧历史在未显式切换时沿用旧兼容行为；显式切换后不把这些无法验证的私有推理内容送给新模型。来源字段也参与校准筛选，在 full/metadata/SQLite step 编码中保持一致；它们不用于恢复模型选择。
+
+选择只在当前进程生效，`/clear`、`/resume`、`/rollback` 不撤销；新进程仍使用启动配置。菜单只消费 app views，文案在 TUI messages 目录；查询不把凭证或完整配置交给 UI。用法与自定义档位示例见 `doc/setting_json/README.md`。
 
 ### Stream Retry / Restart / Pause
 

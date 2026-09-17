@@ -16,6 +16,10 @@ from austere.app.session import AgentSession, SessionCommandResult, SessionStatu
 from austere.app.views import (
     CheckpointsView,
     MessagesView,
+    ModelRow,
+    ModelsView,
+    ModelSwitchView,
+    ReasoningOptionsView,
     ReplayView,
     RollbackDraft,
     RollbackPreviewView,
@@ -41,6 +45,10 @@ class ReplUI(Protocol):
         ...
 
     async def wait_for_stop_signal(self) -> StopSignal: ...
+    async def select_model(self, view: ModelsView) -> ModelRow | None: ...
+    async def select_reasoning(self, view: ReasoningOptionsView) -> str | None: ...
+    async def confirm_model(self, view: ModelSwitchView) -> bool: ...
+    def print_model_result(self, view: ModelSwitchView) -> None: ...
     async def select_run(self, view: RunsView) -> str | None: ...
     async def select_checkpoint(self, view: CheckpointsView) -> str | None: ...
     async def select_rollback_scope(self, view: RollbackPreviewView) -> RollbackScope | None: ...
@@ -161,6 +169,12 @@ async def _handle_command(
         return "exit"
     if cmd == "/help":
         repl_ui.print_help()
+        return None
+    if cmd == "/model":
+        if len(parts) != 1:
+            repl_ui.print_model_result(ModelSwitchView(code="usage"))
+        else:
+            await _handle_model_command(session, repl_ui)
         return None
     if cmd == "/attach":
         _handle_attach_command(user_input, pending_attachments, repl_ui)
@@ -286,6 +300,41 @@ async def _handle_command(
         return None
     repl_ui.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
+
+
+async def _handle_model_command(session: AgentSession, repl_ui: ReplUI) -> None:
+    view = await _model_command_result(session, repl_ui)
+    repl_ui.print_model_result(view)
+    _refresh_session_status(session, repl_ui)
+    repl_ui.print_blank()
+
+
+async def _model_command_result(session: AgentSession, repl_ui: ReplUI) -> ModelSwitchView:
+    try:
+        models = session.models_view()
+        if models.issue:
+            return ModelSwitchView(code=models.issue)
+        selected = await repl_ui.select_model(models)
+        if selected is None:
+            return ModelSwitchView(code="canceled")
+        options = session.reasoning_options_view(selected.provider, selected.model)
+        if options.issue:
+            return ModelSwitchView(code=options.issue, error_type=options.error_type)
+        option = await repl_ui.select_reasoning(options)
+        if option is None:
+            return ModelSwitchView(code="canceled")
+        preview = session.preview_model(selected.provider, selected.model, option)
+        if preview.code != "preview":
+            return preview
+        if not await repl_ui.confirm_model(preview):
+            return ModelSwitchView(code="canceled")
+        result = await session.set_model(selected.provider, selected.model, option)
+        return result.view
+    except (EOFError, KeyboardInterrupt):
+        return ModelSwitchView(code="canceled")
+    except Exception as exc:
+        # This path must not print SDK exception text or resolved credentials.
+        return ModelSwitchView(code="prepare_error", error_type=type(exc).__name__)
 
 
 async def _handle_skill_command(

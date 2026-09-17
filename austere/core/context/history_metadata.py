@@ -9,6 +9,7 @@ class HistoryMetadataKey(StrEnum):
     RUN_ID = "run_id"
     NODE_ID = "node_id"
     STEP_ID = "step_id"
+    MODEL_SOURCE = "model_source"
     PLAN_INTERNAL = "plan_internal"
     REACT_CONTEXT = "react_context"
     SYNTHETIC = "synthetic"
@@ -77,6 +78,7 @@ class HistoryMetadata:
     artifact_id: str = ""
     name: str = ""
     kind: str = ""
+    model_source: str = ""
 
     @classmethod
     def from_dict(cls, metadata: dict[str, Any] | None) -> HistoryMetadata:
@@ -86,6 +88,7 @@ class HistoryMetadata:
             run_id=_string(source.get(HistoryMetadataKey.RUN_ID.value)),
             node_id=_string(source.get(HistoryMetadataKey.NODE_ID.value)),
             step_id=_string(source.get(HistoryMetadataKey.STEP_ID.value)),
+            model_source=_string(source.get(HistoryMetadataKey.MODEL_SOURCE.value)),
             plan_internal=_bool(source.get(HistoryMetadataKey.PLAN_INTERNAL.value)),
             react_context=_bool(source.get(HistoryMetadataKey.REACT_CONTEXT.value)),
             synthetic=_bool(source.get(HistoryMetadataKey.SYNTHETIC.value)),
@@ -139,6 +142,7 @@ class HistoryMetadata:
         self._put_string(metadata, HistoryMetadataKey.RUN_ID, self.run_id)
         self._put_string(metadata, HistoryMetadataKey.NODE_ID, self.node_id)
         self._put_string(metadata, HistoryMetadataKey.STEP_ID, self.step_id)
+        self._put_string(metadata, HistoryMetadataKey.MODEL_SOURCE, self.model_source)
         self._put_bool(metadata, HistoryMetadataKey.PLAN_INTERNAL, self.plan_internal)
         self._put_bool(metadata, HistoryMetadataKey.REACT_CONTEXT, self.react_context)
         self._put_bool(metadata, HistoryMetadataKey.SYNTHETIC, self.synthetic)

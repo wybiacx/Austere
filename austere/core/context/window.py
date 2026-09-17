@@ -36,3 +36,5 @@ class ContextWindow:
     # usage 锚定校准后的估算(provider 口径),None = 无锚点。
     calibrated_tokens: int | None = None
     truncation_report: TruncationReport | None = None
+    # Request provenance, never a persisted selection to restore on resume.
+    model_source: str = ""

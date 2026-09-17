@@ -288,6 +288,7 @@ async def test_context_builder_calibrates_against_recorded_llm_usage():
             inputs=ContextWindow(
                 estimated_tokens=baseline.estimated_tokens,
                 estimator_version=baseline.estimator_version,
+                model_source=baseline.model_source,
             ),
             output=StepOutput(text="ok"),
             usage=Usage(prompt_tokens=baseline.estimated_tokens * 2, total_tokens=baseline.estimated_tokens * 2),
@@ -306,6 +307,46 @@ async def test_context_builder_calibrates_against_recorded_llm_usage():
     fresh = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
 
     assert fresh.calibrated_tokens is None
+
+
+@pytest.mark.asyncio
+async def test_context_calibration_relearns_after_model_change_and_uses_live_instance():
+    from types import SimpleNamespace
+
+    from austere.core.runtime.step import Step, StepOutput, Usage
+
+    runtime = _make_runtime()
+    baseline = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
+    runtime.run.state.steps.append(
+        Step(
+            id="old",
+            node_id="llm",
+            inputs=baseline,
+            output=StepOutput(),
+            usage=Usage(prompt_tokens=baseline.estimated_tokens * 2),
+        )
+    )
+    calibrated = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
+    assert calibrated.truncation_report.calibration_ratio == 2.0
+    runtime._llm = SimpleNamespace(model_name="new-model")
+    fresh = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
+    assert fresh.model_source != baseline.model_source
+    assert fresh.calibrated_tokens is None
+    runtime.run.state.steps.append(
+        Step(
+            id="new",
+            node_id="llm",
+            inputs=fresh,
+            output=StepOutput(),
+            usage=Usage(prompt_tokens=fresh.estimated_tokens * 3),
+        )
+    )
+    relearned = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
+    assert relearned.truncation_report.calibration_ratio == 3.0
+    assert relearned.estimated_tokens == fresh.estimated_tokens
+    runtime._llm = None
+    back = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
+    assert back.truncation_report.calibration_ratio == 2.0
 
 
 @pytest.mark.asyncio

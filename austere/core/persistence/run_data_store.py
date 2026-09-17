@@ -1339,6 +1339,7 @@ def _sqlite_context_window_dict(inputs: Any) -> dict[str, Any]:
         "llm_tools": None,
         "estimated_tokens": int(data.get("estimated_tokens") or 0),
         "estimator_version": int(data.get("estimator_version") or 0),
+        "model_source": str(data.get("model_source") or ""),
         "calibrated_tokens": int(calibrated) if calibrated is not None else None,
         "truncation_report": _encode_value(data.get("truncation_report"))
         if data.get("truncation_report") is not None

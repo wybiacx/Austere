@@ -20,6 +20,34 @@
 from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
+    "adapter.model.title": "选择模型（当前推理强度：{reasoning}）",
+    "adapter.model.choice": "{provider} / {alias}{sep}{model}{current}",
+    "adapter.model.current": "（当前）",
+    "adapter.model.reasoning_title": "选择 {model} 的推理强度",
+    "adapter.model.default": "配置默认值（{reasoning}）",
+    "adapter.model.default_only": "此模型未声明可调节的推理选项，将保留它的配置参数。",
+    "adapter.model.confirm": "在当前进程使用 {provider} / {model}，推理强度设为 {reasoning}？",
+    "adapter.model.apply": "应用",
+    "adapter.model.vision_unknown": "此模型未明确声明视觉能力，图片支持尚未验证。",
+    "adapter.model.result.changed": "模型：{model}{sep}推理强度：{reasoning}（仅当前进程）",
+    "adapter.model.result.unchanged": "模型选择未改变：{model}{sep}{reasoning}",
+    "adapter.model.result.canceled": "已取消模型选择，设置未改变。",
+    "adapter.model.result.unavailable": "当前会话未配置模型切换功能。",
+    "adapter.model.result.busy": "对话轮次或模型切换正在进行，请等待完成后再切换。",
+    "adapter.model.result.paused": "请先完成或明确处理已中断的轮次，再切换模型；待执行工具未改变。",
+    "adapter.model.result.images": (
+        "当前上下文含用户图片，但所选模型不支持视觉。设置未改变；如可接受摘要代替图片，可先 /compact force 再重试。"
+    ),
+    "adapter.model.result.reasoning_unavailable": "所选模型明确禁用推理控制，设置未改变。",
+    "adapter.model.result.config_error": (
+        "无法解析模型或推理配置（{error_type}）。请检查参数及凭证是否可用；设置未改变。"
+    ),
+    "adapter.model.result.prepare_error": "无法准备新模型（{error_type}），仍使用原来的选择。",
+    "adapter.model.result.cleanup_warning": (
+        "已切换到 {model}{sep}{reasoning}，但旧客户端清理未完成，退出时会再次尝试。"
+    ),
+    "adapter.model.result.usage": "请直接输入 /model，通过菜单选择模型与推理强度。",
+    "screens.help.model": "切换当前进程的模型与推理强度",
     # ── controls / 问答 wizard ─────────────────────────────────────────
     "controls.wizard.confirm_title": "确认提交",
     "controls.wizard.custom_row": "输入你的看法",

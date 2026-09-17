@@ -19,6 +19,7 @@ from austere.core.context.history_store import HistoryItem, HistoryItemKind, His
 from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION, TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+from austere.core.llm.history_compatibility import compatible_history_message
 from austere.core.llm.messages import (
     ContentBlock,
     ImageBlock,
@@ -51,7 +52,7 @@ __all__ = [
 HISTORICAL_IMAGE_BYTE_BUDGET = 12 * 1024 * 1024
 
 
-def _project_items(items) -> list[LLMMessage]:
+def _project_items(items, *, model_source: str = "", discard_unknown_reasoning: bool = False) -> list[LLMMessage]:
     # Historical image blocks are intentionally kept: rewriting a past user
     # message would mutate the prompt prefix and break provider prompt caching.
     # Images leave context when compaction flattens them to artifact refs, or
@@ -60,7 +61,12 @@ def _project_items(items) -> list[LLMMessage]:
     real_user_flags: list[bool] = []
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE:
-            message = item.content
+            message = compatible_history_message(
+                item.content,
+                recorded_source=item.metadata.model_source,
+                current_source=model_source,
+                discard_unknown=discard_unknown_reasoning,
+            )
             # Reminders are user-role but never start a turn: treating one as
             # a real user message would expire the current-turn exemption for
             # images the LLM has not seen yet.
@@ -250,6 +256,8 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         # usage 锚定校准的锚点来源,在 build() 时刻调用(与 runtime state
         # 的谓词同源:闭包持运行时、调用时取 run 执行态,resume/clear 换 run 后
         # 语义不变)。None = 无校准,纯本地估算。
+        model_source: str = "",
+        discard_unknown_reasoning: bool = False,
     ):
         self.token_budget = token_budget
         self.system_prompt = system_prompt
@@ -261,6 +269,8 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         self.prompt_profile = prompt_profile
         self.instruction_layers = instruction_layers
         self.anchor_provider = anchor_provider
+        self.model_source = model_source
+        self.discard_unknown_reasoning = discard_unknown_reasoning
 
     async def build(
         self,
@@ -288,7 +298,11 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             if text:
                 messages.append(LLMMessage(role="user", content=[TextBlock(_fence_transcript(text))]))
         else:
-            messages.extend(_project_items(items))
+            messages.extend(
+                _project_items(
+                    items, model_source=self.model_source, discard_unknown_reasoning=self.discard_unknown_reasoning
+                )
+            )
 
         tokens = self._count(messages, self.llm_tools)
         ratio = self._calibration_ratio()
@@ -317,6 +331,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             # 分母,写校准值会自反馈复利。
             estimated_tokens=tokens,
             estimator_version=getattr(self.token_counter, "estimator_version", 0),
+            model_source=self.model_source,
             calibrated_tokens=round(tokens * ratio) if ratio is not None else None,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
@@ -374,7 +389,13 @@ class AdaptiveHistoryBuilder(ContextBuilder):
 
     def _item_projected_size(self, item: HistoryItem) -> int:
         if item.kind == HistoryItemKind.MESSAGE:
-            return self._count([item.content])
+            message = compatible_history_message(
+                item.content,
+                recorded_source=item.metadata.model_source,
+                current_source=self.model_source,
+                discard_unknown=self.discard_unknown_reasoning,
+            )
+            return self._count([message])
         if item.kind == HistoryItemKind.TOOL_RESULT:
             return self._count([tool_observation_to_llm_message(item.content)])
         return 0

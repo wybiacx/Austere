@@ -19,7 +19,6 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime
 from typing import Any
 
 from prompt_toolkit import PromptSession
@@ -34,10 +33,13 @@ from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
     MessagesView,
+    ModelRow,
+    ModelsView,
+    ModelSwitchView,
+    ReasoningOptionsView,
     ReplayView,
     RollbackPreviewView,
     RollbackScope,
-    RunRow,
     RunsView,
     ShellTaskRow,
     StatsView,
@@ -56,7 +58,7 @@ from austere.core.tools.implementations.user_question import (
     build_question_answer,
     normalize_ask_user_question_arguments,
 )
-from austere.tui import messages
+from austere.tui import messages, selection
 from austere.tui import screens as static_renderer
 from austere.tui.approval import request_tool_approval
 from austere.tui.controls import (
@@ -71,9 +73,6 @@ from austere.tui.controls import (
     run_question_wizard_fallback,
 )
 from austere.tui.display import get_display
-from austere.tui.layout import (
-    LABEL_SEP,
-)
 from austere.tui.live import (
     LiveRegionView,
     StatusRowView,
@@ -325,36 +324,23 @@ class TerminalAdapter:
     def end_wake_turn_display(self) -> None:
         self._end_turn()
 
+    async def select_model(self, view: ModelsView) -> ModelRow | None:
+        return await selection.select_model(self, view)
+
+    async def select_reasoning(self, view: ReasoningOptionsView) -> str | None:
+        return await selection.select_reasoning(self, view)
+
+    async def confirm_model(self, view: ModelSwitchView) -> bool:
+        return await selection.confirm_model(self, view)
+
+    def print_model_result(self, view: ModelSwitchView) -> None:
+        selection.print_model_result(self, view)
+
     async def select_run(self, view: RunsView) -> str | None:
-        get_display().hide()
-        choices = [(run.run_id, _run_selection_label(run)) for run in view.runs]
-        if not choices:
-            return None
-        return await self._select_prompt(
-            messages.text("adapter.select.run.title"),
-            choices,
-            default_index=0,
-            allow_approval_mode_cycle=False,
-            page_size=5,
-        )
+        return await selection.select_run(self, view)
 
     async def select_checkpoint(self, view: CheckpointsView) -> str | None:
-        get_display().hide()
-        choices = [(str(index), checkpoint.label) for index, checkpoint in enumerate(view.checkpoints, start=1)]
-        if not choices:
-            return None
-        selected = await self._select_prompt(
-            messages.text("adapter.select.checkpoint.title"),
-            choices,
-            default_index=0,
-            allow_approval_mode_cycle=False,
-        )
-        if selected is None:
-            return None
-        try:
-            return view.checkpoints[int(selected) - 1].checkpoint_id
-        except (ValueError, IndexError):
-            return None
+        return await selection.select_checkpoint(self, view)
 
     async def select_rollback_scope(self, view: RollbackPreviewView) -> RollbackScope | None:
         return await request_rollback_scope(self, view)
@@ -958,7 +944,7 @@ class TerminalAdapter:
             return await app.run_async()
 
     async def _select_fallback(self, title: str, choices: list[tuple[str, str]]) -> str | None:
-        labels = " ".join(f"[{value[0]}]{label}" for value, label in choices)
+        labels = " ".join(f"[{value if value.isdecimal() else value[0]}]{label}" for value, label in choices)
         valid = {value for value, _ in choices}
         shortcuts = {value[0]: value for value, _ in choices if value}
 
@@ -973,14 +959,3 @@ class TerminalAdapter:
                 return answer
             if answer in shortcuts:
                 return shortcuts[answer]
-
-
-def _run_selection_label(run: RunRow) -> str:
-    summary = f"{LABEL_SEP}{run.summary[:70]}" if run.summary else ""
-    return f"{run.run_id[:8]}{LABEL_SEP}{run.status}{LABEL_SEP}{_format_time(run.updated_at)}{summary}"
-
-
-def _format_time(ts: float) -> str:
-    if ts <= 0:
-        return "-"
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")

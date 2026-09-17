@@ -64,6 +64,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
+from austere.app.reasoning import parse_reasoning_options
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
 
 __all__ = [
@@ -97,6 +98,7 @@ class ModelEntry:
     enabled: bool = True
     params: dict = field(default_factory=dict)
     capabilities: dict = field(default_factory=dict)
+    reasoning_options: dict[str, dict] | None = field(default=None, kw_only=True)
     token_budget: int | None = None
     compact_threshold: float | None = None
     max_steps: int | None = None
@@ -303,12 +305,19 @@ def _parse_models(raw: object, provider_alias: str, settings_path: Path) -> dict
         if not isinstance(model_name, str) or not model_name:
             raise SettingsError(f"Model '{provider_alias}.{alias}' is missing a non-empty 'model_name'")
         where = f"models.{provider_alias}.{alias}"
+        reasoning_options = None
+        if "reasoning_options" in value:
+            try:
+                reasoning_options = parse_reasoning_options(value["reasoning_options"])
+            except ValueError as exc:
+                raise SettingsError(f"Invalid reasoning_options for '{provider_alias}.{alias}': {exc}") from None
         models[alias] = ModelEntry(
             alias=alias,
             model_name=model_name,
             enabled=_as_bool(value.get("enabled", True), f"{where}.enabled", settings_path),
             params=_as_dict(value.get("params", {}), f"{where}.params", settings_path),
             capabilities=_as_capabilities(value.get("capabilities", {}), f"{where}.capabilities", settings_path),
+            reasoning_options=reasoning_options,
             token_budget=_opt_int(value.get("token_budget"), f"{where}.token_budget", settings_path),
             compact_threshold=_opt_threshold(
                 value.get("compact_threshold"), f"{where}.compact_threshold", settings_path

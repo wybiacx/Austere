@@ -107,7 +107,11 @@ class LLMStructNode:
                 message = _interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
                 return NodeResult(
                     llm_messages=[message],
-                    message_metadata={0: _interrupted_metadata(content, reason)},
+                    message_metadata={
+                        0: _interrupted_metadata(content, reason).merge(
+                            HistoryMetadata(model_source=ctx.window.model_source)
+                        )
+                    },
                     usage=Usage.from_dict(usage or {}),
                     output_text=content,
                     reasoning=reasoning,
@@ -121,7 +125,11 @@ class LLMStructNode:
             message = _stream_interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
             return NodeResult(
                 llm_messages=[message],
-                message_metadata={0: _stream_interrupted_metadata(content, reason)},
+                message_metadata={
+                    0: _stream_interrupted_metadata(content, reason).merge(
+                        HistoryMetadata(model_source=ctx.window.model_source)
+                    )
+                },
                 usage=Usage.from_dict(usage or {}),
                 output_text=content,
                 reasoning=reasoning,
@@ -146,6 +154,9 @@ class LLMStructNode:
         outcome = self.outcome_extractor(output_text) if self.outcome_extractor else ""
         return NodeResult(
             llm_messages=[message] if _is_legal_llm_message(message) else [],
+            message_metadata={0: HistoryMetadata(model_source=ctx.window.model_source)}
+            if ctx.window.model_source
+            else {},
             usage=Usage.from_dict(usage or {}),
             output_text=output_text,
             reasoning=reasoning,
