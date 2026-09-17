@@ -18,6 +18,7 @@ from rich.text import Text
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP
 from austere.tui.stream.commit import print_tool_renderable
+from austere.tui.stream.read_batch import _is_read_only_batch_tool
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.tools import ToolRenderContext, get_renderer
 
@@ -54,6 +55,13 @@ def hold_deferred_call_note(note: Text) -> bool:
         return False
     state.deferred_call_note = note
     return True
+
+
+def hold_read_only_call(note: Text) -> bool:
+    ctx = get_event_stream_state().deferred_call_block
+    if ctx is None or not _is_read_only_batch_tool(ctx.name):
+        return False
+    return hold_deferred_call_note(note)
 
 
 def _pop_deferred_call() -> tuple[ToolRenderContext | None, Text | None]:

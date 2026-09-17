@@ -98,9 +98,9 @@ class TestOutOfScopeRiskResolver:
         outside.mkdir()
         toolset = self._toolset(workspace)
 
-        assert toolset.resolve_out_of_scope_risk({"repo_path": str(outside)}) == RiskLevel.DANGEROUS
-        assert toolset.resolve_out_of_scope_risk({"repo_path": "../outside"}) == RiskLevel.DANGEROUS
-        assert toolset.resolve_out_of_scope_risk({"repo_path": "/"}) == RiskLevel.DANGEROUS
+        assert toolset.resolve_out_of_scope_risk({"repo_path": str(outside)}).risk == RiskLevel.DANGEROUS
+        assert toolset.resolve_out_of_scope_risk({"repo_path": "../outside"}).risk == RiskLevel.DANGEROUS
+        assert toolset.resolve_out_of_scope_risk({"repo_path": "/"}).risk == RiskLevel.DANGEROUS
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
     def test_symlink_escape_escalates(self, tmp_path: Path):
@@ -113,7 +113,7 @@ class TestOutOfScopeRiskResolver:
         (workspace / "sneaky").symlink_to(outside)
         toolset = self._toolset(workspace)
 
-        assert toolset.resolve_out_of_scope_risk({"repo_path": "sneaky"}) == RiskLevel.DANGEROUS
+        assert toolset.resolve_out_of_scope_risk({"repo_path": "sneaky"}).risk == RiskLevel.DANGEROUS
 
     def test_multi_root_workspace_uses_any_root(self, tmp_path: Path):
         from austere.core.tools.implementations.git.provider import GitToolset
@@ -149,9 +149,9 @@ class TestConfinedRiskResolver:
         relaxed = GitToolset(workspace=[str(workspace)])
 
         # No repo_path: the default repo IS the outer repository.
-        assert confined.resolve_out_of_scope_risk({}) == RiskLevel.DANGEROUS
+        assert confined.resolve_out_of_scope_risk({}).risk == RiskLevel.DANGEROUS
         # In-scope repo_path whose root still lies outside escalates too.
-        assert confined.resolve_out_of_scope_risk({"repo_path": str(workspace)}) == RiskLevel.DANGEROUS
+        assert confined.resolve_out_of_scope_risk({"repo_path": str(workspace)}).risk == RiskLevel.DANGEROUS
         # The interactive default keeps the walk-up unescalated.
         assert relaxed.resolve_out_of_scope_risk({}) is None
 

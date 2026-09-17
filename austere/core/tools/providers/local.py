@@ -9,6 +9,7 @@ from austere.core.artifacts import Artifact
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
 from austere.core.tools.contracts.provider import (
     RiskLevel,
+    RiskResolution,
     ToolCategory,
     ToolDefinition,
     ToolLLMOptions,
@@ -37,7 +38,7 @@ class LocalToolProvider(ToolProvider):
         risk: RiskLevel = RiskLevel.SAFE,
         preview: Callable[..., ToolPreview] | None = None,
         preflight: Callable[..., ToolPreflight] | None = None,
-        resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None,
+        resolve_risk: Callable[[dict[str, Any]], RiskLevel | RiskResolution | None] | None = None,
         resolver_only_args: frozenset[str] | None = None,
         category: ToolCategory | None = None,
         output_handling: ToolOutputHandling | None = None,

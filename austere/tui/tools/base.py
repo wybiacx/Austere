@@ -15,6 +15,7 @@ from typing import Any
 from rich.console import RenderableType
 from rich.text import Text
 
+from austere.core.tools.contracts.provider import RiskResolution
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, key_value_lines
@@ -34,6 +35,7 @@ class ToolRenderContext:
     # 审批阶段的只读预览（带真实行号 diff），由 ToolInvocation.preview 透传；
     # 仅审批渲染用（render_approval_detail），结果/replay 渲染不用它。可能为 None。
     preview: Any = None
+    risk_resolution: RiskResolution | None = None
     # 审批阶段 first-party bash/shell 的实际 OS sandbox 状态；其他工具为 None。
     execution_sandboxed: bool | None = None
     # 结果阶段展示 diff：来自 completed 事件 payload 的 display_diff（源自
@@ -218,6 +220,21 @@ class ToolRenderer:
             return Text(messages.text("tools.approval.no_arguments"), style="muted")
         pairs = [(key, preview_value(arguments[key])) for key in arguments]
         return key_value_lines(pairs)
+
+
+class PathToolRenderer(ToolRenderer):
+    """Read-only path tools share a target title and non-target argument body."""
+
+    path_argument = "file_path"
+
+    def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
+        return str(ctx.arguments_for_display.get(self.path_argument, ".") or ".")
+
+    def render_approval_detail(self, ctx: ToolRenderContext) -> RenderableType:
+        pairs = [
+            (key, preview_value(value)) for key, value in ctx.arguments_for_display.items() if key != self.path_argument
+        ]
+        return key_value_lines(pairs, key_style="approval.key", val_style="approval.value") if pairs else Text()
 
 
 def tool_head(name: str, extra: str = "") -> Text:

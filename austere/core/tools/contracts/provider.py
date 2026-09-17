@@ -24,6 +24,18 @@ class RiskLevel(StrEnum):
     DANGEROUS = "dangerous"
 
 
+class RiskReason(StrEnum):
+    OUTSIDE_WORKSPACE = "outside_workspace"
+    GIT_METADATA = "git_metadata"
+
+
+@dataclass(frozen=True)
+class RiskResolution:
+    risk: RiskLevel
+    reason: RiskReason | None = None
+    target: str = ""
+
+
 class ToolCategory(StrEnum):
     USER_QUESTION = "user_question"
     WEB = "web"
@@ -70,7 +82,7 @@ class ToolDefinition:
     llm_options: ToolLLMOptions = field(default_factory=ToolLLMOptions)
     provider_info: ToolProviderInfo = field(default_factory=ToolProviderInfo)
     provider_metadata: dict[str, Any] = field(default_factory=dict)
-    resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None
+    resolve_risk: Callable[[dict[str, Any]], RiskLevel | RiskResolution | None] | None = None
     resolver_only_args: frozenset[str] = frozenset()
 
 

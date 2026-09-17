@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from rich.text import Text
 
 from austere.core.runtime.event import Event
+from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.tui import messages
 from austere.tui.blocks import labeled_block
 from austere.tui.console import get_console
@@ -110,6 +111,21 @@ def _on_tool_call_started(event: Event) -> None:
     _defer_call_block(ctx)
 
 
+def _on_approval_required(event: Event) -> None:
+    ctx = ToolRenderContext.from_payload(event.payload)
+    if not _is_read_only_batch_tool(ctx.name):
+        return
+    index = _find_read_only_batch_call(ctx)
+    if index is None:
+        return
+    entry = get_event_stream_state().read_only_batch.pop(index)
+    _flush_read_only_batch()
+    flush_deferred_tool_call()
+    _defer_call_block(
+        ToolRenderContext(name=entry.name, arguments=entry.arguments, display_arguments=entry.display_arguments)
+    )
+
+
 def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
@@ -125,6 +141,15 @@ def _on_tool_call_completed(event: Event) -> None:
 
     if _is_read_only_batch_tool(ctx.name):
         ok = ctx.status == "ok" or ctx.status == ""
+        held = get_event_stream_state().deferred_call_block
+        if held is not None and held.name == ctx.name and held.arguments == ctx.arguments:
+            _flush_read_only_batch()
+            if ok and isinstance(ctx.display_metadata.get("image"), dict):
+                _pop_deferred_call()
+            else:
+                flush_deferred_tool_call()
+            _print_tool_result(ctx)
+            return
         index = _find_read_only_batch_call(ctx)
         batch = get_event_stream_state().read_only_batch
         if ok:
@@ -300,12 +325,28 @@ def _on_tool_denied(event: Event) -> None:
         get_display().clear_web_activity()
     _remove_read_only_batch_call(name, payload.get("arguments", {}))
     _flush_read_only_batch()
-    # Denials that never went through an approval decision (policy deny,
-    # headless deny port) still owe the transcript the call block.
-    flush_deferred_tool_call()
     if _consume_suppressed_denied_trace(name, payload.get("arguments", {})):
         # A canceled approval already printed "… · canceled" on the call head.
         return
+    text = " ".join(str(payload.get("text", "") or "").split())
+    _, _, reason = text.rpartition("Reason: ")
+    held = get_event_stream_state().deferred_call_block
+    if (
+        _is_read_only_batch_tool(name)
+        and held is not None
+        and held.name == name
+        and held.arguments == payload.get("arguments", {})
+    ):
+        # Replay has the request and denial, but not the transient UI callback.
+        canceled = reason == BASH_APPROVAL_CANCEL_REASON
+        key = "approval.note.canceled" if canceled else "stream.tool.denied"
+        note = Text(messages.text(key), style="warning")
+        if not canceled:
+            note.append(LABEL_SEP + (reason or text or messages.text("stream.tool.no_reason")), style="muted")
+        flush_deferred_tool_call(note, bullet_style="danger")
+        return
+    # Denials without an approval request still owe their ordinary call block.
+    flush_deferred_tool_call()
     # A renderer may claim the denial with its own block (ask_user_question
     # renders a red ● head + the reason under a ⎿ branch).
     renderer = get_renderer(name)
@@ -316,8 +357,6 @@ def _on_tool_denied(event: Event) -> None:
     # One compact line; the boilerplate "User denied execution of tool …"
     # framing collapses to its Reason tail — the call block above already
     # carries what was denied.
-    text = " ".join(str(payload.get("text", "") or "").split())
-    _, _, reason = text.rpartition("Reason: ")
     fallback = messages.text("stream.tool.no_reason")
     print_tool_renderable(status_line("denied", name, extra=reason or text or fallback))
 
@@ -382,9 +421,12 @@ def _on_policy_decided(event: Event) -> None:
         flush_deferred_tool_call()
         return
     get_display().hide()
-    _flush_read_only_batch()
-
     name = str(event.payload.get("name", "tool"))
+    # Keep the pending read off scrollback until APPROVAL_REQUIRED can move
+    # it to the held-call slot. Auto-approved reads stay in the quiet batch.
+    if decision != "require_approval" or not _is_read_only_batch_tool(name):
+        _flush_read_only_batch()
+
     if decision == "require_approval" and event.payload.get("auto_approved"):
         # Auto-approval is success under a mode the user set globally — no
         # per-call ceremony. Merged-execution tools keep their block held for

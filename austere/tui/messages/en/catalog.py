@@ -63,6 +63,9 @@ MESSAGES: dict[str, str] = {
     "approval.menu.remember.label": "remember",
     "approval.menu.title": "select an action",
     "approval.note.canceled": "canceled",
+    "approval.scope.outside_workspace": "The target is outside the workspace and requires approval.",
+    "approval.scope.git_metadata": "The target is Git metadata and requires approval to modify.",
+    "approval.scope.resolved_target": "Resolved target: {target}",
     "approval.remembered_prefix": "remembered bash approval prefix: {prefix}",
     "approval.safety.categories_label": "categories",
     "approval.safety.evidence_label": "evidence",
@@ -267,6 +270,7 @@ MESSAGES: dict[str, str] = {
     "stream.tool_output.label": "output",
     "stream.tool_output.latest": "latest {lines}",
     # ── stream / 工具生命周期 ──────────────────────────────────────────
+    "stream.tool.denied": "denied",
     "stream.tool.no_reason": "(no reason)",
     "stream.tool.no_retry": "{reason}. This call will not be retried automatically.",
     "stream.tool.policy_denied": "policy denied",

@@ -9,6 +9,8 @@ from typing import Any
 from austere.core.tools.contracts.provider import (
     OutputPersistenceKind,
     RiskLevel,
+    RiskReason,
+    RiskResolution,
     ToolCategory,
     ToolOutputHandling,
 )
@@ -136,7 +138,7 @@ class GitToolset:
             raise GitError(f"repo_path '{repo_path}' is not a valid directory.")
         return resolved
 
-    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskResolution | None:
         """Escalate a repo_path outside every workspace root to DANGEROUS so it
         needs manual approval; in-scope or absent repo_path falls back to the
         tool's static risk (None). Same rationale as the filesystem resolver:
@@ -162,11 +164,12 @@ class GitToolset:
                 expanded = os.path.expanduser(target)
                 if not os.path.isabs(expanded):
                     expanded = os.path.join(start, expanded)
-                if not is_path_inside_any(expanded, [str(root) for root in self.workspace]):
-                    return RiskLevel.DANGEROUS
+                effective = os.path.realpath(expanded)
+                if not is_path_inside_any(effective, [str(root) for root in self.workspace]):
+                    return RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, effective)
                 start = expanded
             except Exception:
-                return RiskLevel.DANGEROUS
+                return RiskResolution(RiskLevel.DANGEROUS, target=target)
         if not self.confine_to_workspace:
             return None
         try:
@@ -174,13 +177,13 @@ class GitToolset:
         except GitError:
             return None  # not a repository: the tool body reports that itself
         except Exception:
-            return RiskLevel.DANGEROUS
+            return RiskResolution(RiskLevel.DANGEROUS, target=start)
         try:
             if is_path_inside_any(root, [str(ws) for ws in self.workspace]):
                 return None
+            return RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, str(root))
         except Exception:
-            pass
-        return RiskLevel.DANGEROUS
+            return RiskResolution(RiskLevel.DANGEROUS, target=str(root))
 
 
 def build_git_provider(*, workspace: list[str] | None = None, confine_to_workspace: bool = False) -> LocalToolProvider:

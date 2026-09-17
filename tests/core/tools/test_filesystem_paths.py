@@ -116,10 +116,10 @@ def test_resolve_out_of_scope_risk_gates_reads_and_writes(tmp_path):
 
     # write arg (file_path) and read arg (path) both gated; in-scope → static.
     assert toolset.resolve_out_of_scope_risk({"file_path": str(ws / "a.txt")}) is None
-    assert toolset.resolve_out_of_scope_risk({"file_path": str(tmp_path / "out.txt")}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_out_of_scope_risk({"file_path": str(tmp_path / "out.txt")}).risk == RiskLevel.DANGEROUS
     assert toolset.resolve_out_of_scope_risk({"path": str(ws / "sub")}) is None
-    assert toolset.resolve_out_of_scope_risk({"path": str(tmp_path / "elsewhere")}) == RiskLevel.DANGEROUS
-    assert toolset.resolve_out_of_scope_risk({"file_path": "../out.txt"}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_out_of_scope_risk({"path": str(tmp_path / "elsewhere")}).risk == RiskLevel.DANGEROUS
+    assert toolset.resolve_out_of_scope_risk({"file_path": "../out.txt"}).risk == RiskLevel.DANGEROUS
     assert toolset.resolve_out_of_scope_risk({}) is None  # no path → static risk
 
 
@@ -209,14 +209,14 @@ def test_resolve_write_risk_escalates_git_metadata_targets(tmp_path):
     (ws / ".git").mkdir(parents=True)
     toolset = FilesystemToolset(mode="host", workspace=[str(ws)])
 
-    assert toolset.resolve_write_risk({"file_path": str(ws / ".git" / "config")}) == RiskLevel.DANGEROUS
-    assert toolset.resolve_write_risk({"file_path": str(ws / ".git")}) == RiskLevel.DANGEROUS
-    assert toolset.resolve_write_risk({"file_path": ".git/hooks/pre-commit"}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({"file_path": str(ws / ".git" / "config")}).risk == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({"file_path": str(ws / ".git")}).risk == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({"file_path": ".git/hooks/pre-commit"}).risk == RiskLevel.DANGEROUS
     # Ordinary working-tree writes keep the static WRITES_FS risk.
     assert toolset.resolve_write_risk({"file_path": str(ws / "a.txt")}) is None
     assert toolset.resolve_write_risk({"file_path": str(ws / ".gitignore")}) is None
     # Out-of-scope escalation is preserved (delegated, not replaced).
-    assert toolset.resolve_write_risk({"file_path": str(tmp_path / "out.txt")}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({"file_path": str(tmp_path / "out.txt")}).risk == RiskLevel.DANGEROUS
     assert toolset.resolve_write_risk({}) is None
     # The read resolver stays git-agnostic: reads of .git content are routine.
     assert toolset.resolve_out_of_scope_risk({"file_path": str(ws / ".git" / "config")}) is None
@@ -265,5 +265,6 @@ def test_is_git_metadata_path_separate_git_dir(tmp_path):
     assert is_git_metadata_path(str(ws / "other.txt"), toolset._state) is False
     # End-to-end through the write resolver: this is the exact P1 bypass.
     assert (
-        toolset.resolve_write_risk({"file_path": str(ws / "gitrepo" / "hooks" / "pre-commit")}) == RiskLevel.DANGEROUS
+        toolset.resolve_write_risk({"file_path": str(ws / "gitrepo" / "hooks" / "pre-commit")}).risk
+        == RiskLevel.DANGEROUS
     )

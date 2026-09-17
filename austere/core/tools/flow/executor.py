@@ -10,6 +10,7 @@ from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import (
     RiskLevel,
+    RiskResolution,
     ToolCategory,
     ToolDefinition,
     ToolProvider,
@@ -154,16 +155,20 @@ class ToolExecutor:
         if not definition:
             return invocation
         risk = definition.risk
+        resolution: RiskResolution | None = None
         if definition.resolve_risk is not None:
             try:
                 resolved = definition.resolve_risk(invocation.arguments)
-                if resolved is not None:
+                if isinstance(resolved, RiskResolution):
+                    risk, resolution = resolved.risk, resolved
+                elif resolved is not None:
                     risk = resolved
             except Exception:
                 logger.debug("Tool risk resolver failed; falling back to static risk", exc_info=True)
         return replace(
             invocation,
             risk=risk,
+            risk_resolution=resolution,
             provider=definition.provider,
             category=definition.category,
             output_handling=definition.output_handling,

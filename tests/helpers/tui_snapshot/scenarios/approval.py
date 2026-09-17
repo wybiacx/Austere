@@ -11,27 +11,36 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any
+from unittest.mock import patch
+
+from prompt_toolkit.formatted_text import to_formatted_text
 
 from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.preview import ToolPreview
+from austere.core.tools.contracts.provider import RiskLevel, RiskReason, RiskResolution
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
-from austere.tui.stream import on_event_v2
+from austere.tui.stream import flush_event_stream_v2, on_event_v2
+from tests.helpers.tui_approval import _TtyStdin
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_snapshot.registry import scenario
 from tests.helpers.tui_snapshot.scenarios._common import PLAN_DOCUMENT, SHA256_HELLO
 
 
-def _drive_approval(invocation: ToolInvocation, choice: str) -> None:
+def _drive_approval(invocation: ToolInvocation, choice: str):
     frontend = TerminalAdapter(PolicySet())
+    header = []
 
     async def fake_select(title: str, choices: list[tuple[str, str]], default_index: int = 0, **kwargs: Any) -> str:
+        if kwargs.get("header") is not None:
+            header.extend(to_formatted_text(kwargs["header"]))
         return choice
 
     frontend._select_prompt = fake_select  # type: ignore[method-assign]
     asyncio.run(frontend.request_tool_approval(invocation))
+    return header
 
 
 def _invocation(tool_name: str, arguments: dict[str, Any], **fields: Any) -> ToolInvocation:
@@ -235,3 +244,75 @@ def _generic_hash_approve():
             text=json.dumps({"algorithm": "sha256", "bytes": 5, "hex": SHA256_HELLO}),
         )
     )
+
+
+def _outside_approval(name, arguments, *, choice="approve", image=False, tty=True):
+    for kind, payload in (
+        (EventKind.TOOL_CALL_STARTED, {}),
+        (EventKind.POLICY_DECIDED, {"decision": "require_approval", "auto_approved": False}),
+        (EventKind.APPROVAL_REQUIRED, {}),
+    ):
+        on_event_v2(_event(kind, node_id="tools", name=name, arguments=arguments, **payload))
+    invocation = _invocation(
+        name,
+        arguments,
+        risk=RiskLevel.DANGEROUS,
+        risk_resolution=RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, "/outside/target"),
+    )
+    if tty:
+        with patch("sys.stdin", _TtyStdin()):
+            header = _drive_approval(invocation, choice)
+    else:
+        header = _drive_approval(invocation, choice)
+    metadata = (
+        {"image": {"mime_type": "image/png", "width": 2557, "height": 1437, "size_bytes": 2097152}} if image else {}
+    )
+    kind = EventKind.TOOL_CALL_COMPLETED if choice == "approve" else EventKind.TOOL_DENIED
+    on_event_v2(
+        _event(
+            kind,
+            node_id="tools",
+            name=name,
+            arguments=arguments,
+            status="ok" if choice == "approve" else "denied",
+            text="ok" if choice == "approve" else "User denied execution. Reason: user canceled tool approval",
+            display_metadata=metadata,
+        )
+    )
+    flush_event_stream_v2()
+    return header
+
+
+@scenario("outside-read-approve", "approval", covers=("kind:APPROVAL_REQUIRED",))
+def _outside_read_approve():
+    _outside_approval("read_file", {"file_path": "/outside/target"})
+
+
+@scenario("outside-image-approve", "approval")
+def _outside_image_approve():
+    _outside_approval("read_file", {"file_path": "/outside/shot.png"}, image=True)
+
+
+@scenario("outside-read-cancel", "approval")
+def _outside_read_cancel():
+    _outside_approval("read_file", {"file_path": "/outside/target"}, choice="cancel_to_human")
+
+
+@scenario("outside-git-approve", "approval")
+def _outside_git_approve():
+    _outside_approval("git_log", {"repo_path": "/outside/repo", "ref": "main"})
+
+
+@scenario("outside-write-approve", "approval")
+def _outside_write_approve():
+    _outside_approval("write_file", {"file_path": "/outside/target", "content": "print('reviewed')"})
+
+
+@scenario("outside-read-panel", "approval", kind="fragments", width=80)
+def _outside_read_panel():
+    return _outside_approval("read_file", {"file_path": "../target", "offset": 3, "limit": 20})
+
+
+@scenario("outside-read-fallback", "approval")
+def _outside_read_fallback():
+    _outside_approval("read_file", {"file_path": "/outside/target"}, tty=False)

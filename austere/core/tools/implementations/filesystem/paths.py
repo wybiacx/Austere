@@ -170,6 +170,10 @@ def _resolve(
 
 
 def is_path_in_scope(path: str, state: _FilesystemState) -> bool:
+    return inspect_path_scope(path, state)[0]
+
+
+def inspect_path_scope(path: str, state: _FilesystemState) -> tuple[bool, str]:
     """Pure scope check for tool risk resolution — never raises.
 
     Runs in `ToolExecutor._enrich_invocation` (outside the toolset's contextvar
@@ -184,17 +188,19 @@ def is_path_in_scope(path: str, state: _FilesystemState) -> bool:
     """
     try:
         if _is_resource_uri(path):
-            return True
+            return True, path
         _validate_user_path(path)
         if not state.workspace:
-            return True
+            return True, path
         expanded = _PATH.expanduser(path)
         if not _PATH.isabs(expanded):
             expanded = _PATH.join(state.workspace[0], expanded)
         real = _PATH.realpath(expanded)
-        return any(_is_inside(real, ws) for ws in state.workspace)
+        return any(_is_inside(real, ws) for ws in state.workspace), real
     except Exception:
-        return False
+        # Empty target distinguishes a conservative escalation from a known
+        # out-of-workspace target without weakening the boolean scope guard.
+        return False, ""
 
 
 def _has_git_segment(path: str) -> bool:
@@ -207,6 +213,10 @@ def _has_git_segment(path: str) -> bool:
 
 
 def is_git_metadata_path(path: str, state: _FilesystemState) -> bool:
+    return inspect_git_metadata_path(path, state)[0]
+
+
+def inspect_git_metadata_path(path: str, state: _FilesystemState) -> tuple[bool, str]:
     """Whether a write target is (or lands inside) git metadata — never raises.
 
     Companion to `is_path_in_scope` for tool risk resolution: same explicit
@@ -231,19 +241,19 @@ def is_git_metadata_path(path: str, state: _FilesystemState) -> bool:
     """
     try:
         if _is_resource_uri(path):
-            return False
+            return False, path
         _validate_user_path(path)
         expanded = _PATH.expanduser(path)
         if not _PATH.isabs(expanded) and state.workspace:
             expanded = _PATH.join(state.workspace[0], expanded)
         if _has_git_segment(_PATH.normpath(expanded)):
-            return True
+            return True, _PATH.realpath(expanded)
         real = _PATH.realpath(expanded)
         if _has_git_segment(real):
-            return True
+            return True, real
         for meta in discover_git_metadata_paths(state.workspace):
             if _is_inside(real, meta):
-                return True
-        return False
+                return True, real
+        return False, real
     except Exception:
-        return True
+        return True, ""

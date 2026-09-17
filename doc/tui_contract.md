@@ -235,7 +235,7 @@ uv run python -m tests.helpers.tui_snapshot --out /tmp/b
 diff -r /tmp/a /tmp/b
 ```
 
-168 个场景 / 331 份产物，覆盖 transcript 块、slash 屏、审批面板、live region、
+176 个场景 / 346 份产物，覆盖 transcript 块、slash 屏、审批面板、live region、
 markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守恒：新增一个
 事件 handler 或一个 tool renderer 而没有对应场景，会当场报红。
 
@@ -288,6 +288,8 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 
 | D33 | 启动横幅 = **固定两条 + 轮换一条 + 自带开屏空行**（2026-08-15），修订 D23 的「精选一行」的**内容**而非行数。固定的是每次会话都真的会用到的 `/help` 与 `/exit`；其余按「不说就发现不了」进轮换池（`newline` / `clear_input` / `paste` / `approval`），每次启动露一条，走 `rotate_word`（与流式状态词同一原语，快照 harness 对 `layout.text.random` 的桩因此同样把它钉死）。判据是**一堵墙会被整体略过，一条会被读完**：九条并排时用户一条都没读，轮换几次会话就走遍全池。Esc 家族三条**退出横幅**——`stop` 由 spinner 的 `live.exec.stop_hint` 在真正用得上的那一刻原样说一遍，横幅里是纯重复；`retract` / `rollback` 随它退到 `/help` 的键位节（全表本就在那儿），三条目录条目一并删除。装箱规则落 `layout/text.pack_label_rows`（按**条目**而非按词——Rich 的自动换行会把 `ctrl+j newline` 劈成两半、`·` 孤零零留在行尾）。提示行与竖条块一样**顶格**（`margin=False`），不吃 transcript 的 2 列边距——缩进过一版，读起来像竖条块漏掉了自己那根竖条；赤陶竖条只圈身份那两行，accent 仍只干一件事。分隔符同时从 `muted` 退到 `subtle`（结构字形那一档）。开屏空行是 D21 惰性协议的补充而非例外：横幅通常是会话第一次打印，上面紧挨着用户的 shell 提示行，此时无账可还，于是**只在没有欠账时**自己打一行；前面有通知行时照旧由 `begin_screen` 还，不叠加 |
 | D34 | 键位名排版**改判全小写**（2026-08-15），推翻 D22 的 Title case：`esc` / `enter` / `ctrl+j` / `shift+tab` / `alt+v`。D22 的其余两半（`+` 连接修饰键、裸箭头对、键位名只住 `keys.py`）不变，改的只是大小写。理由是同一行里的大小写分歧：`ctrl+j newline`、`/help for commands` 中键位写法与它周围的提示正文、命令写法本是同一档信息，Title case 让键位在每行里跳出来一次，而它并不比它解释的动作更重要。小写与键帽上实际印的字无关——那从来不是取值依据（`kill` 一直写 `x`）。**代价**已登记：`test_no_raw_key_spellings_in_the_catalog` 对 `enter` / `space` / `tab` 三个词的棘轮松了一档（手写的 `enter` 现在与真键位名同形，扫不出来）。没有改成大小写不敏感是因为那会把 "enter plan mode"、"space between" 这类正当条目全判成违规，而一条误报的守卫会被加白名单加到失效；修饰键前缀与 `esc` 仍是全覆盖的，它们才是高频项 |
+
+| D35 | 只读工具的授权与普通调用共用暂存块（2026-09-17）。需要人工授权时，当前 pending 只读项由 `APPROVAL_REQUIRED` 从批次移交暂存块，已完成的前序批次正常提交；同意保持暂存至完成，图片结果替代路径头，取消只留带目标的 `canceled` 记录。自动批准仍聚合，不新增 `approval · Tool` 仪式行。文件系统/Git 授权头统一带目标，显式 `repo_path` 也进调用摘要；原因由 core 的瞬态 `risk_resolution` 提供，不由 TUI 重算路径或从 `DANGEROUS` 猜测。**区外原因仅属于审核面板**，不附加到最终记录，获批写入提交的审核内容块也不带它。非 TTY/超高面板仍按既有规则留在 scrollback 供完整审阅，不为去重截断预览。完整事件回放使用同一授权事件处理器；只有语义历史时保留聚合降级，不猜测人工/自动批准，也不扩展持久化格式。由 `test_approval_read_only.py`、`test_approval_scope_context.py` 和 `approval/outside-*` 快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

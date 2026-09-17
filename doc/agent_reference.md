@@ -1246,6 +1246,19 @@ count reaches the LLM via a `status=="invalid"` tool result), while the human
 still sees the full line-numbered diff in the approval-only `ToolPreview`
 channel.
 
+Dynamic risk resolvers may return `RiskResolution(risk, reason, target)` as
+well as the existing `RiskLevel | None`. `ToolExecutor._enrich_invocation`
+normalizes the risk for policy and attaches the structured result to transient
+`ToolInvocation.risk_resolution`. Filesystem scope/metadata inspections share
+the classification and effective target while preserving the boolean
+`is_path_in_scope` / `is_git_metadata_path` interfaces and conservative error
+behavior. Reasons distinguish `outside_workspace` from `git_metadata`; an
+unclassifiable target still escalates but has no asserted reason. This context
+is approval-only: it never enters tool-result text, provider metadata, audit
+payloads, journal records, or checkpoints. The TUI shows it only in the review
+panel, not in the resulting transcript record; out-of-workspace scope takes
+precedence over Git metadata, matching the risk checks' existing order.
+
 Mutating tools may expose a read-only `preview(name, args)` hook returning a
 `ToolPreview`. `ToolExecutor` attaches it before the approval prompt on a
 best-effort basis. The filesystem provider implements previews for
@@ -1691,7 +1704,12 @@ With `confine_to_workspace` (set by subagent runtimes via
 default call from a workspace nested inside a larger repository escalates
 instead of walking up, so the sub-run's read boundary stays the workspace
 rather than "the repository containing it"; interactive runtimes keep the
-walk-up (it is the normal monorepo-subdirectory workflow).
+walk-up (it is the normal monorepo-subdirectory workflow). The resolver also
+returns approval-only `RiskResolution` context, as for filesystem tools: a
+known scope escalation carries `outside_workspace` and the effective argument
+or discovered-root target, while classification failures retain `DANGEROUS`
+without inventing a reason. Explicit `repo_path` is included in TUI approval
+and call titles; the scope explanation is not committed to the transcript.
 
 | Tool | Description |
 | --- | --- |

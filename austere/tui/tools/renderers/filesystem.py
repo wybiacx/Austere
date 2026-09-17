@@ -7,7 +7,7 @@ from rich.text import Text
 from austere.tui import messages
 from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
 from austere.tui.layout import count_phrase, format_byte_size, info_line, key_value_lines
-from austere.tui.tools.base import ToolRenderer, preview_value, tool_head
+from austere.tui.tools.base import PathToolRenderer, ToolRenderer, preview_value, tool_head
 from austere.tui.tools.registry import register
 
 # write_file result-block transcript caps. A write_file result is whole-file
@@ -22,7 +22,7 @@ _WRITE_RESULT_DIFF_LINES = 20
 _WRITE_RESULT_CONTENT_LINES = 10
 
 
-class ReadFileRenderer(ToolRenderer):
+class ReadFileRenderer(PathToolRenderer):
     name = "read_file"
     quiet_result_on_ok = True
 
@@ -52,8 +52,9 @@ class ReadFileRenderer(ToolRenderer):
         return super().render_result(ctx)
 
 
-class FindFilesRenderer(ToolRenderer):
+class FindFilesRenderer(PathToolRenderer):
     name = "find_files"
+    path_argument = "path"
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
@@ -65,8 +66,9 @@ class FindFilesRenderer(ToolRenderer):
         return tool_head(self.name, path)
 
 
-class ListDirectoryRenderer(ToolRenderer):
+class ListDirectoryRenderer(PathToolRenderer):
     name = "list_directory"
+    path_argument = "path"
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
@@ -78,8 +80,9 @@ class ListDirectoryRenderer(ToolRenderer):
         return tool_head(self.name, path)
 
 
-class GrepRenderer(ToolRenderer):
+class GrepRenderer(PathToolRenderer):
     name = "grep"
+    path_argument = "path"
     quiet_result_on_ok = True
     # rg/grep 是装配期二选一的同用途工具,统一显示成 "Search"(见 _TOOL_DISPLAY_NAMES),
     # transcript 不再随机器上有没有 ripgrep 而变。
@@ -96,7 +99,7 @@ class RgRenderer(GrepRenderer):
     name = "rg"
 
 
-class FileInfoRenderer(ToolRenderer):
+class FileInfoRenderer(PathToolRenderer):
     name = "file_info"
     quiet_result_on_ok = True
 

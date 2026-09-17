@@ -24,6 +24,7 @@ from austere.tui.stream.call_blocks import (
     flush_deferred_tool_call,
     hold_deferred_call_note,
     hold_execution_call,
+    hold_read_only_call,
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "get_event_stream_state",
     "hold_deferred_call_note",
     "hold_execution_call",
+    "hold_read_only_call",
     "on_event_v2",
     "print_run_replay",
     "print_tool_renderable",

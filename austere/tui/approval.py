@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import inspect
+from typing import Any
 
 from prompt_toolkit.formatted_text import AnyFormattedText
 from rich.console import Group, RenderableType
@@ -25,6 +26,7 @@ from rich.text import Text
 
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.provider import RiskReason, RiskResolution
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
@@ -42,6 +44,7 @@ from austere.tui.stream import (
     flush_deferred_tool_call,
     hold_deferred_call_note,
     hold_execution_call,
+    hold_read_only_call,
     print_tool_renderable,
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
@@ -60,6 +63,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         arguments=invocation.arguments,
         display_arguments=ui._display_arguments(invocation.arguments),
         preview=invocation.preview,
+        risk_resolution=invocation.risk_resolution,
         execution_sandboxed=invocation.execution_sandboxed,
     )
     renderer = get_renderer(invocation.tool_name)
@@ -67,6 +71,10 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     safety_line = _safety_review_line(invocation.safety_review)
     if safety_line is not None:
         detail = Group(detail, Text(), safety_line)
+    record_detail = detail
+    scope_detail = _risk_resolution_detail(ctx.risk_resolution, invocation.arguments)
+    if scope_detail is not None:
+        detail = scope_detail if isinstance(detail, Text) and not detail.plain else Group(scope_detail, Text(), detail)
 
     # Same separator density as the tool-line grammar; the decision record
     # left in scrollback ("bash · … · accepted") is its sibling.
@@ -103,6 +111,15 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         # 是封满整行的。边界线两种写法并存本身就是要消灭的分歧。
         top_rule = Rule(style=rule_style, characters=GLYPHS["section_rule"])
         panel = block(title, detail, form="bare")
+    # Approval context is transient; only the reviewed content is committed
+    # after an accepted write, without the workspace-boundary explanation.
+    record_panel = (
+        panel
+        if scope_detail is None
+        else block(
+            title, record_detail, form="rule" if renderer.approval_detail_ruled else "bare", rule_style=rule_style
+        )
+    )
     # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
     # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
     panel_bullet_style = renderer.approval_title_bullet_style(ctx)
@@ -151,7 +168,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
 
     _print_approval_decision(
         invocation,
-        panel,
+        record_panel,
         panel_bullet_style=panel_bullet_style,
         approved=choice == "approve",
         revising=choice == "feedback",
@@ -374,6 +391,10 @@ def _print_approval_decision(
         if not panel_in_scrollback:
             print_tool_renderable(panel, bullet_style=panel_bullet_style)
         return
+    if approved and hold_read_only_call(note):
+        # An image's metadata only exists after execution; keep the call held
+        # so its result can replace the path-only head instead of repeating it.
+        return
     if approved and hold_execution_call(note):
         # Merged-execution tools (bash/shell): the approval panel is already
         # the reviewed record; the command stays in the live toolbar while it
@@ -438,6 +459,23 @@ def _menu_row(name: str) -> str:
     # `keys.py` 一个来源（D22）。其余条目没有键位占位符，注入对它们是空操作。
     hint = messages.hint(f"approval.menu.{name}.hint")
     return f"{label}{LABEL_SEP}{hint}"
+
+
+def _risk_resolution_detail(resolution: RiskResolution | None, arguments: dict[str, Any]) -> Text | None:
+    if resolution is None or resolution.reason is None:
+        return None
+    if resolution.reason == RiskReason.OUTSIDE_WORKSPACE:
+        message = messages.text("approval.scope.outside_workspace")
+    elif resolution.reason == RiskReason.GIT_METADATA:
+        message = messages.text("approval.scope.git_metadata")
+    else:
+        return None
+    line = Text(message, style="warning")
+    requested = arguments.get("file_path") or arguments.get("repo_path") or arguments.get("path")
+    if resolution.target and resolution.target != requested:
+        line.append("\n")
+        line.append(messages.text("approval.scope.resolved_target", target=resolution.target), style="muted")
+    return line
 
 
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:

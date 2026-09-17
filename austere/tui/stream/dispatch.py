@@ -32,6 +32,7 @@ from austere.tui.stream.read_batch import _flush_read_only_batch
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.stream.tool_events import (
     _flush_explore_spawn_batch,
+    _on_approval_required,
     _on_policy_decided,
     _on_safety_reviewed,
     _on_tool_call_completed,
@@ -244,6 +245,7 @@ _HANDLERS = {
     EventKind.TOOL_OUTPUT_DELTA: _on_tool_output_delta,
     EventKind.TOOL_DENIED: _on_tool_denied,
     EventKind.TOOL_INVOCATION_UNKNOWN: _on_tool_invocation_unknown,
+    EventKind.APPROVAL_REQUIRED: _on_approval_required,
     EventKind.POLICY_DECIDED: _on_policy_decided,
     EventKind.SAFETY_REVIEWED: _on_safety_reviewed,
     EventKind.NODE_STARTED: _on_node_started,

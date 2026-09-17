@@ -13,9 +13,9 @@ from typing import Any, TypeVar
 
 from austere.core.resources import AustereResourceResolver
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
-from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel, RiskReason, RiskResolution
 from austere.core.tools.contracts.result import ToolResult
-from austere.core.tools.implementations.filesystem.paths import is_git_metadata_path, is_path_in_scope
+from austere.core.tools.implementations.filesystem.paths import inspect_git_metadata_path, inspect_path_scope
 from austere.core.tools.implementations.filesystem.reads import file_info, list_directory, read_file
 from austere.core.tools.implementations.filesystem.search import find_files, grep, ripgrep
 from austere.core.tools.implementations.filesystem.state import (
@@ -69,7 +69,7 @@ class FilesystemToolset:
         finally:
             _state_var.reset(token)
 
-    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskResolution | None:
         """Escalate an out-of-scope (outside every workspace root) read or write
         to DANGEROUS so it needs manual approval; in-scope access falls back to
         the tool's static risk (None). Both reads and writes are gated: an
@@ -89,11 +89,13 @@ class FilesystemToolset:
         target = self._risk_target(arguments)
         if target is None:
             return None
-        if is_path_in_scope(target, self._state):
+        in_scope, effective = inspect_path_scope(target, self._state)
+        if in_scope:
             return None
-        return RiskLevel.DANGEROUS
+        reason = RiskReason.OUTSIDE_WORKSPACE if effective else None
+        return RiskResolution(RiskLevel.DANGEROUS, reason, effective or target)
 
-    def resolve_write_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+    def resolve_write_risk(self, arguments: dict[str, Any]) -> RiskResolution | None:
         """Risk resolver for write_file/update_file: out-of-scope escalation
         plus DANGEROUS for targets inside git metadata (`.git` path segment).
 
@@ -109,8 +111,11 @@ class FilesystemToolset:
         if risk is not None:
             return risk
         target = self._risk_target(arguments)
-        if target is not None and is_git_metadata_path(target, self._state):
-            return RiskLevel.DANGEROUS
+        if target is not None:
+            metadata, effective = inspect_git_metadata_path(target, self._state)
+            if metadata:
+                reason = RiskReason.GIT_METADATA if effective else None
+                return RiskResolution(RiskLevel.DANGEROUS, reason, effective or target)
         return None
 
     @staticmethod

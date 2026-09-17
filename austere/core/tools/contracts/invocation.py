@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolOutputHandling
+from austere.core.tools.contracts.provider import RiskLevel, RiskResolution, ToolCategory, ToolOutputHandling
 from austere.core.tools.contracts.safety import SafetyReviewResult
 
 
@@ -31,3 +31,5 @@ class ToolInvocation:
     # commands in the manual/auto_edits modes. Attached by ToolExecutor before
     # the approval prompt; never persisted.
     safety_review: SafetyReviewResult | None = None
+    # Transient, approval-only: never journaled or projected to the model.
+    risk_resolution: RiskResolution | None = None
