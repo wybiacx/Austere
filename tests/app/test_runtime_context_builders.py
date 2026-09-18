@@ -370,12 +370,18 @@ async def test_context_builder_replays_historical_image_attachments(tmp_path):
     assert not any(isinstance(block, ImageBlock) for block in current.content)
 
 
-def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_path):
+@pytest.mark.parametrize("preset", ["writer", "intelligence"])
+def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_path, preset):
     # A custom PromptProfile object is the main surface's resident identity;
     # planning keeps it; only compact uses a separate built-in profile.
+    from austere.app.config import resolve_prompt_profile
     from austere.core.prompts.profiles import custom_profile
 
-    custom = custom_profile("You are a careful technical writer.", name="writer")
+    custom = (
+        custom_profile("You are a careful technical writer.", name="writer")
+        if preset == "writer"
+        else resolve_prompt_profile(preset, None)
+    )
     runtime = AgentRuntimeV2(
         llm_config={
             "provider": "chat_completions",
@@ -393,6 +399,8 @@ def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_pa
 
     assert llm_context.prompt_profile is custom
     assert compact_context.prompt_profile.name == "compact"
+    runtime.begin_plan_turn("Investigate the task")
+    assert runtime.build_context_builders()[0].prompt_profile is custom
 
 
 @pytest.mark.parametrize("reserved", ["react", "planner", "compact", "explorer"])

@@ -65,6 +65,7 @@ from pathlib import Path
 
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
 from austere.app.reasoning import parse_reasoning_options
+from austere.core.prompts.presets import BUILTIN_PROMPT_PRESETS
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
 
 __all__ = [
@@ -177,7 +178,8 @@ class PromptsSettings:
     """Named custom system-prompt presets for the main surface.
 
     ``presets`` maps preset names to markdown file paths (stored verbatim, no
-    expansion); ``active`` selects the default preset. Only the shape is
+    expansion), overriding same-named shipped presets; ``active`` selects a
+    configured or shipped preset. Only the shape is
     validated here; file existence and non-empty content are enforced
     fail-closed when the preset is resolved into a profile.
     """
@@ -471,8 +473,10 @@ def _parse_prompts(raw: object, settings_path: Path) -> PromptsSettings | None:
         presets[name] = path
 
     active = _opt_str(raw.get("active"), "prompts.active", settings_path)
-    if active is not None and active not in presets:
-        raise SettingsError(f"prompts.active '{active}' is not defined under 'prompts.presets' in {settings_path}")
+    if active is not None and active not in presets and active not in BUILTIN_PROMPT_PRESETS:
+        raise SettingsError(
+            f"prompts.active '{active}' is not a built-in preset or defined under 'prompts.presets' in {settings_path}"
+        )
     return PromptsSettings(presets=presets, active=active)
 
 

@@ -14,6 +14,7 @@ from austere.app.settings_file import ProviderEntry, Settings, resolve_api_key
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.prompts.catalog import ROLE_PROMPT
 from austere.core.prompts.model import PromptProfile
+from austere.core.prompts.presets import BUILTIN_PROMPT_PRESETS
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, custom_profile
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "DEFAULT_TOKEN_BUDGETS",
     "SUPPORTED_PROVIDERS",
     "ROLE_PROMPT",
+    "list_prompt_presets",
     "resolve_config",
     "resolve_model_name",
     "resolve_prompt_profile",
@@ -328,6 +330,38 @@ def resolve_sandbox_writable(
     return []
 
 
+@dataclass(frozen=True)
+class PromptPresetChoice:
+    name: str
+    description: str
+    source: str
+    path: Path | None = None
+    is_default: bool = False
+    overrides_builtin: bool = False
+
+
+def list_prompt_presets(settings: Settings | None) -> tuple[PromptPresetChoice, ...]:
+    """Effective main-surface choices without reading any persona files."""
+    prompts = settings.prompts if settings is not None else None
+    active = prompts.active if prompts is not None and prompts.active is not None else "react"
+    choices = {
+        "react": PromptPresetChoice("react", "Built-in engineering assistant.", "builtin", is_default=active == "react")
+    }
+    for name, preset in BUILTIN_PROMPT_PRESETS.items():
+        choices[name] = PromptPresetChoice(name, preset.description, "builtin", preset.path, active == name)
+    if prompts is not None:
+        for name, path in prompts.presets.items():
+            choices[name] = PromptPresetChoice(
+                name,
+                "User-configured persona.",
+                "user",
+                Path(path),
+                active == name,
+                name in BUILTIN_PROMPT_PRESETS,
+            )
+    return tuple(choices[name] for name in sorted(choices))
+
+
 def resolve_prompt_profile(
     cli_prompt: str | None,
     settings: Settings | None,
@@ -345,27 +379,24 @@ def resolve_prompt_profile(
     if cli_prompt in RESERVED_PROFILE_NAMES:
         raise ValueError(
             f"--prompt {cli_prompt!r} is not a main-surface persona; "
-            "only 'react' (built-in) or a name from setting.json prompts.presets is accepted"
+            "only 'react', a built-in preset, or a name from setting.json prompts.presets is accepted"
         )
     prompts = settings.prompts if settings is not None else None
-    if cli_prompt is not None:
-        if prompts is None or cli_prompt not in prompts.presets:
-            available = sorted(prompts.presets) if prompts is not None else []
-            raise ValueError(
-                f"prompt preset {cli_prompt!r} is not defined under prompts.presets in setting.json; "
-                f"available presets: {available or 'none'}"
-            )
-        preset_name = cli_prompt
-    else:
-        if prompts is None or prompts.active is None:
-            return None
-        preset_name = prompts.active
-    path = Path(prompts.presets[preset_name]).expanduser()
+    preset_name = cli_prompt if cli_prompt is not None else (prompts.active if prompts is not None else None)
+    if preset_name is None:
+        return None
+    choice = next((item for item in list_prompt_presets(settings) if item.name == preset_name), None)
+    if choice is None or choice.path is None:
+        available = [item.name for item in list_prompt_presets(settings)]
+        raise ValueError(f"prompt preset {preset_name!r} is not defined; available presets: {available}")
+    # Resolve only the selected path: even an unexpandable unused user path
+    # must not block listing or selecting a different (possibly shipped) preset.
+    path = choice.path.expanduser()
     if not path.is_file():
         raise ValueError(f"prompt preset {preset_name!r} file does not exist or is not a file: {path}")
     try:
         content = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise ValueError(f"prompt preset {preset_name!r} file {path} could not be read: {exc}") from exc
     if not content.strip():
         raise ValueError(f"prompt preset {preset_name!r} file {path} is empty")

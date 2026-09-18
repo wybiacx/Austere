@@ -65,8 +65,8 @@ profile of exploration subagent runtimes, selected once by `prompt_profile` and
 never switched within a session (see "Tools / MCP Details") — each composed of
 ordered `PromptLayer`s.
 
-A fourth kind is user-defined: `custom_profile(content, name=..., source=...)`
-builds a custom resident main-surface profile from user persona text. The fixed
+A fourth kind is a persona preset: `custom_profile(content, name=..., source=...)`
+builds a custom resident main-surface profile from shipped or user persona text. The fixed
 framework identity (priority 0, `AUSTERE_IDENTITY_PROMPT`) always establishes
 that Austere is an interactive AI agent. The persona layer (priority 1)
 replaces the react role, principles, communication, delivery, engineering
@@ -107,6 +107,34 @@ surfaces are unaffected, so `/compact` summaries keep the built-in voice, and
 subagent runtimes are
 structurally immune to `prompts.active` (it applies only when
 `prompt_profile == "react"`).
+
+Shipped persona presets `security` and `intelligence` live in
+`core/prompts/builtin/` as Markdown package-data, cataloged by
+`core/prompts/presets.py`. Like built-in skills, paths are anchored on the
+module, so source checkouts and installed compiled wheels resolve the same
+resources. Installation never copies them into the user's home or changes
+settings. CLI `--prompt` and `prompts.active` accept their names without a file
+mapping; `prompts.presets` overrides a same-named shipped preset. An invalid
+override errors instead of falling back. Unknown names report available
+choices. `security_ultra` remains a user-configured file, not a shipped preset.
+The default remains react; remove `active` or use `--prompt react` to select it.
+
+`--list-prompts` lists effective main-surface choices (including react), sources,
+paths, configured default, and override relationships. It reads settings and
+the catalog only, before dotenv/model/TUI/session/MCP initialization; it needs
+no API key and does not read persona bodies or validate their existence.
+Malformed settings still fail. SDK callers keep using `system_prompt` or a
+settings file with `prompts.active`; no additional SDK parameter is needed.
+
+The intelligence persona asks for research depth/acceptance criteria through
+`ask_user_question` only if not already specified. Without an available tool
+or an answer it ends the reply requesting those requirements, rather than
+investigating under a guessed default. Noninteractive callers should specify
+the depth in their task. Its source inventory, decomposition, verification,
+evidence chains and bounded report use only exposed tools; it adds no sources
+or background-research mechanism. Reports remain in the conversation unless
+the user requests a file. Shipped personas are governed project prompts;
+user-authored persona text remains unrestricted by wording governance.
 
 `austere.core.instructions` normalizes runtime environment and project context
 into `PromptLayer`s via `InstructionSource` / `InstructionBundle`. Default

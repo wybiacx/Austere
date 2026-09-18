@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import importlib
+import io
+import json
 import sys
+from contextlib import redirect_stdout
 from importlib.machinery import EXTENSION_SUFFIXES
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType
+from unittest.mock import patch
 
 
 def main() -> int:
@@ -12,10 +18,12 @@ def main() -> int:
         tool_output = _compiled_module("austere.tui.stream.tool_output")
         _check_model_selection(model_selection)
         _check_tool_output(tool_output)
+        _compiled_module("austere.core.prompts.presets")
+        _check_prompt_presets(_compiled_module("austere.app.config"))
     except Exception as exc:
         print(f"wheel runtime check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    print("wheel runtime checks passed (model selection and tool output)")
+    print("wheel runtime checks passed (model selection, tool output, and prompt presets)")
     return 0
 
 
@@ -84,6 +92,38 @@ def _check_tool_output(module: ModuleType) -> None:
             _require(("latest 4 lines" in text) == latest, "tool output header lost its latest-lines label")
             _require(("error" in text) == (not ok), "tool output header lost its failure status")
             _require("runtime-check" in text, "tool output header lost its extra information")
+
+
+def _check_prompt_presets(module: ModuleType) -> None:
+    from austere.app import cli
+    from austere.app.settings_file import load_settings
+    from austere.core.prompts.profiles import contract_layer_violations
+
+    for name in ("security", "intelligence"):
+        profile = module.resolve_prompt_profile(name, None)
+        _require(profile.name == name, f"shipped preset {name} was not selected")
+        _require(bool(profile.layers[1].content.strip()), f"shipped preset {name} is empty")
+        _require(not contract_layer_violations(profile), f"shipped preset {name} lost its framework contracts")
+        _require(Path(profile.layers[1].source).is_file(), f"shipped preset {name} resource is missing")
+
+    with TemporaryDirectory(prefix="austere-prompts-") as directory:
+        path = Path(directory) / "setting.json"
+        path.write_text(json.dumps({"prompts": {"active": "intelligence"}}), encoding="utf-8")
+        settings = load_settings(path)
+        _require(module.resolve_prompt_profile(None, settings).name == "intelligence", "built-in active failed")
+        _require(module.resolve_prompt_profile("react", settings) is None, "react escape hatch failed")
+        output = io.StringIO()
+        with (
+            patch.object(cli, "load_settings", return_value=settings),
+            patch.object(cli, "_load_env_file", side_effect=AssertionError("listing loaded environment")),
+            patch.object(cli, "_run", side_effect=AssertionError("listing started runtime")),
+            patch.object(sys, "argv", ["austere", "--list-prompts"]),
+            redirect_stdout(output),
+        ):
+            cli.main()
+        text = output.getvalue()
+        _require("intelligence\tbuiltin\t*" in text, "listing lost the active shipped preset")
+        _require("security\tbuiltin" in text and "react\tbuiltin" in text, "listing lost main-surface choices")
 
 
 def _require(condition: bool, message: str) -> None:

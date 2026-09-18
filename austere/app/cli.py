@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 
 from austere.app.config import (
     SUPPORTED_PROVIDERS,
+    list_prompt_presets,
     resolve_config,
     resolve_prompt_profile,
     resolve_provider_model_selection,
@@ -39,7 +40,7 @@ from austere.app.model_selection import ModelSelection
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
-from austere.app.settings_file import load_settings
+from austere.app.settings_file import Settings, load_settings
 from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
 from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
 from austere.core.persistence import RunStore, SQLiteRunStore
@@ -83,10 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME",
         help=(
-            "Custom system prompt preset named in setting.json prompts.presets; "
+            "Built-in or user-configured system prompt preset (see --list-prompts); "
             "'react' explicitly selects the built-in persona (overriding prompts.active). "
             "Default: setting.json prompts.active, else the built-in persona"
         ),
+    )
+    parser.add_argument(
+        "--list-prompts",
+        action="store_true",
+        help="List effective prompt presets and their sources without starting a session",
     )
     parser.add_argument(
         "--tool-mode",
@@ -214,8 +220,17 @@ def _load_env_file() -> None:
 
 def main():
     setup_logging(level=logging.WARNING)
-    _load_env_file()
     args = build_parser().parse_args()
+
+    if args.list_prompts:
+        try:
+            _print_prompt_presets(load_settings())
+        except ValueError as exc:
+            print(f"[FATAL] {exc}", file=sys.stderr)
+            raise SystemExit(1) from exc
+        return
+
+    _load_env_file()
 
     if args.workspace:
         workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
@@ -244,6 +259,17 @@ def main():
     except (RuntimeError, ValueError) as exc:
         print(f"[FATAL] {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
+
+
+def _print_prompt_presets(settings: Settings | None) -> None:
+    # CLI discovery output: no TUI, runtime, model credentials, or file-body reads.
+    print("NAME\tSOURCE\tDEFAULT\tOVERRIDES\tLOCATION\tDESCRIPTION")
+    for choice in list_prompt_presets(settings):
+        location = str(choice.path) if choice.path is not None else "<built-in profile>"
+        print(
+            f"{choice.name}\t{choice.source}\t{'*' if choice.is_default else '-'}\t"
+            f"{'builtin' if choice.overrides_builtin else '-'}\t{location}\t{choice.description}"
+        )
 
 
 async def _run(

@@ -235,6 +235,13 @@ def test_prompts_allows_presets_without_active(tmp_path):
     assert settings.prompts.active is None
 
 
+@pytest.mark.parametrize("name", ["security", "intelligence"])
+def test_prompts_active_accepts_shipped_name_without_file_mapping(tmp_path, name):
+    settings = load_settings(_write(tmp_path, {"prompts": {"active": name}}))
+    assert settings.prompts.active == name
+    assert settings.prompts.presets == {}
+
+
 @pytest.mark.parametrize(
     "section",
     [
@@ -250,6 +257,10 @@ def test_prompts_allows_presets_without_active(tmp_path):
         {"presets": {"explorer": "/w.md"}},
         {"active": 123},
         {"active": "missing"},
+        {"active": "react"},
+        {"active": "explorer"},
+        {"active": "compact"},
+        {"active": "planner"},
         {"presets": {"writer": "/w.md"}, "active": "other"},
     ],
 )

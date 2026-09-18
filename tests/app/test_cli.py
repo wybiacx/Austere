@@ -477,6 +477,14 @@ async def test_run_assembles_custom_prompt_profile_from_cli_and_active(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_run_assembles_shipped_presets_without_file_mappings(monkeypatch, tmp_path):
+    _patch_run_assembly(monkeypatch, tmp_path, {"prompts": {"active": "intelligence"}})
+    assert (await _captured_prompt_profile([], tmp_path)).name == "intelligence"
+    assert (await _captured_prompt_profile(["--prompt", "security"], tmp_path)).name == "security"
+    assert await _captured_prompt_profile(["--prompt", "react"], tmp_path) == "react"
+
+
+@pytest.mark.asyncio
 async def test_run_fails_closed_before_runtime_on_bad_preset(monkeypatch, tmp_path):
     # The ValueError escapes _run before the runtime is constructed; main()
     # turns exactly this into the [FATAL] stderr line + SystemExit(1).

@@ -963,7 +963,8 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert background_source.content.count("Completed answers persist") == 1
 
 
-def test_explorer_runtime_is_immune_to_prompts_active(tmp_path):
+@pytest.mark.parametrize("preset", ["writer", "intelligence"])
+def test_explorer_runtime_is_immune_to_prompts_active(tmp_path, preset):
     """决策回归锁:setting.json 的 prompts.active 只作用于 react 主表面。
     子 agent 运行时(prompt_profile="explorer")读同一份 settings,persona
     不得被替换 — 否则探索子 agent 会顶着自定义人格跑只读面。"""
@@ -975,7 +976,7 @@ def test_explorer_runtime_is_immune_to_prompts_active(tmp_path):
     prompt_file.write_text("Persona from settings file.", encoding="utf-8")
     settings_path = tmp_path / "setting.json"
     settings_path.write_text(
-        json.dumps({"prompts": {"active": "writer", "presets": {"writer": str(prompt_file)}}}),
+        json.dumps({"prompts": {"active": preset, "presets": {"writer": str(prompt_file)}}}),
         encoding="utf-8",
     )
 

@@ -14,8 +14,7 @@
   },
   "prompts": {
     "presets": {
-      "writer": "~/.austere/prompts/writer.md",
-      "security": "~/.austere/prompts/security.md"
+      "writer": "~/.austere/prompts/writer.md"
     }
   },
   "providers": {

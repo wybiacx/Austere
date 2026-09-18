@@ -18,6 +18,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共三个:react、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):固定的 `AUSTERE_IDENTITY_PROMPT` 声明 Austere 是交互式 AI 代理且不可替换;用户 persona 层整体替换 react 的角色、principles/communication/delivery/engineering_workflow 与 safety 层,**persona 文件内容不受本文档文案治理**;四个其余框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
 - 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 裁掉的工具,其指导随之消失;计划模式不改变工具或指导列表。
 - Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它渲染三个内置 profile 面并单独列出短计划提醒的 token 成本;`--tool-mode host|sandbox` 影响 react 行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染 custom 面(复用 react 指令带)。
+- 随包 persona:`core/prompts/builtin/` 中的 `security` 与 `intelligence` 是受本治理约束的项目文案，通过同一个 `custom_profile` 工厂加载，不增加 profile 类型。它们的完整 Markdown 正文承担被替换的语言、工作方式与安全约束；其余框架契约仍由工厂共享，不在 Markdown 中复制。用户自行提供的 persona 正文仍不受文案治理。元数据集中在 `core/prompts/presets.py`，不维护文档副本。
 
 ## 概念完整性规则
 
@@ -117,6 +118,15 @@ Prompt 回归覆盖至少应包括:
 | 子 agent 预算收敛 | 接近墙钟或反复触及上下文压缩线时收到预算 runtime reminder:先收敛不再铺开,临界提醒后下一条消息直接产出 OUTPUT CONTRACT 形态的最终答案——回流只取最终消息,没写出来就是空手。(由运行时提醒承载,不在常驻 prompt。) |
 | 长对话 | 压缩保留用户意图、约束、改动文件、命令/测试结果与未完成工作。 |
 | 超长压缩输入 | 压缩本身遵循预算策略,而不是发送无上限的扁平转写。 |
+| 情报任务未指定深度 | 当前列出提问工具时，先通过该工具询问快速了解、标准研判或深入调查及验收范围，回答前不开始调查。 |
+| 情报深度已有说明 | 沿用明确的档位或具体验收要求，同一任务不重复询问；普通报告澄清不触发新调查。 |
+| 情报提问不可用或无回答 | 说明缺少的要求，结束回复等待补充，不擅自默认标准研判，不循环尝试被拒绝的工具。 |
+| 情报来源不可访问 | 记录访问限制与替代来源；不能把工具列出、搜索摘要或搜索无结果当作已经核实的事实。 |
+| 情报转载和冲突 | 同源转载只算一条来源链，核对对象、时间和口径，保留反证及不同解释。 |
+| 情报链断裂 | 区分事实、推断和假设，逐项关联来源，标出断点及补证方向，不补造完整叙事。 |
+
+情报场景用于正文评审和模型行为评估；资源/装配自动测试只验证加载与框架契约，
+不能把匹配文案或脚本化 LLM 的结果当作真实模型遵守研究流程的证明。
 
 ## 质量优先的变更政策
 

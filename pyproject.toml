@@ -38,6 +38,7 @@ include = ["austere", "austere.*"]
 [tool.setuptools.package-data]
 # Built-in skills ship as Markdown data alongside the compiled package.
 "austere.core.skills" = ["builtin/**/*.md"]
+"austere.core.prompts" = ["builtin/*.md"]
 
 [tool.uv]
 package = true

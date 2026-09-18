@@ -106,6 +106,9 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   compact/explorer surfaces plus subagent runtimes are unaffected; plan mode
   retains the selected main profile.
   See `doc/agent_reference.md` § Prompt And Instructions.
+- Shipped persona presets are Markdown package-data under `core/prompts/builtin/`;
+  user `prompts.presets` mappings override them fail-closed. `--list-prompts`
+  must stay independent of model/TUI/session startup; see the same reference.
 - Tool-result eviction (microcompaction) markers
   (`HistoryItemKind.EVICTION`, explicit `floor_item_id`) are the durable
   record. Two writers append them — the gate/engine node boundary and

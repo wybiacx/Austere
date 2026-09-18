@@ -8,11 +8,10 @@
 - 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,包含 deepseek / openrouter preset、本地 Chat Completions、Anthropic Messages 示例。
 
 ```bash
-mkdir -p ~/.austere/prompts
-cp doc/setting_json/security.md ~/.austere/prompts/security.md
-cp doc/setting_json/setting.example.json ~/.austere/setting.json
-# 按需修改后；例如使用安全人格启动:
+# 安装后即可使用内置角色，无需复制 Markdown 或登记路径:
+uv run python -m austere --list-prompts
 uv run python -m austere --prompt security
+uv run python -m austere --prompt intelligence
 ```
 
 解析逻辑见 `austere/app/settings_file.py`;选择/参数解析见 `austere/app/config.py`。
@@ -435,11 +434,30 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
 - **SDK**:`HeadlessRuntimeConfig` / `ask` / `Client` 的 `sandbox_writable`(`None` 跟随本文件,
   显式序列整体覆盖;非 sandbox 模式下丢弃,与 CLI 一致)。
 
-## `prompts` —— 自定义主表面 system prompt preset
+## `prompts` —— 内置与自定义主表面 system prompt preset
 
 主会话的常驻 system prompt 默认是内置 react(工程助手)。本节允许定义若干命名
 preset(名 → markdown 文件路径),把主表面换成用户自己的 persona,用于非编码类
 工作(写作、研究等)。启动时选定,会话内不切换。
+
+安装包自带 [`security`](../../austere/core/prompts/builtin/security.md)（安全工程）和
+[`intelligence`](../../austere/core/prompts/builtin/intelligence.md)（通用情报搜集与研判）。
+它们与内置 skill 一样作为 Markdown package-data 随包发布，运行时直接从包内读取，
+升级随包更新；安装和启动均不复制文件到用户目录、不改写用户设置。
+`security_ultra` 不在内置目录中，仍可通过自定义文件配置使用。
+
+`austere --list-prompts` 列出 `react`、内置角色和用户配置角色的实际来源、文件位置、
+默认选择（`DEFAULT` 列的 `*`）和同名覆盖关系。该命令无需模型密钥，不启动会话，
+不读取 persona 正文；未选中的用户文件缺失不妨碍列出配置，配置格式错误仍报错。
+`react` 使用代码中的 profile，没有单独的 Markdown 文件。
+
+直接启动用 `austere --prompt intelligence`；希望默认使用它，只需以下设置：
+
+```json
+"prompts": { "active": "intelligence" }
+```
+
+未设置 `active` 时仍默认使用 `react`。添加自己的角色或覆盖内置角色可沿用文件映射：
 
 ```jsonc
 "prompts": {
@@ -463,8 +481,13 @@ communication、delivery、engineering workflow **以及 safety 层**;同时保�
 - **选择通道与优先级**:SDK `system_prompt`(直接传 persona 文本)> CLI
   `--prompt <名>` > 本节 `active` > 内置 react。`--prompt react` 显式回到内置
   persona(可覆盖 `active`)。
+- **同名覆盖**:名称先查询 `prompts.presets`，再查询包内角色目录。用户配置
+  `"security": "~/.austere/prompts/security.md"` 时读取该文件；删除这个映射才恢复包内版本。
+  文件路径支持 `~`；相对路径基于启动进程的当前工作目录，建议使用 `~` 或绝对路径。
+  不自动扫描用户目录。`active` 可引用用户映射或内置名称，但 `react` 仍通过省略 `active`
+  或 CLI `--prompt react` 选择，不能作为自定义 preset 名。
 - **fail-closed**:`--prompt` 指向未定义的名、preset 文件缺失/不可读/为空,
-  一律启动报错,绝不静默退回内置 persona。本文件解析层只校验形状(名与路径
+  一律启动报错；用户同名覆盖损坏时也不回退到包内版本。本文件解析层校验名称及形状(名与路径
   为非空字符串);文件存在性与内容在启动解析 preset 时检查。
 - **保留名拒绝**:preset 名不得用 `react`/`planner`/`compact`/`explorer`
   (`planner` 继续保留,其独立 profile 已移除)。
@@ -477,6 +500,18 @@ communication、delivery、engineering workflow **以及 safety 层**;同时保�
   换 persona / 报错)。
 - **token 成本**:`uv run python scripts/prompt_inventory.py --prompt-file <md>`
   渲染 custom 面的近似 token 数。
+
+### 情报角色的研究方式
+
+`intelligence` 使用当前可用的工具与已接入资料，先确认研究要求，再盘点来源、拆解
+子问题、搜集核验、补证和组装情报链。用户未说明深度或验收要求时，通过现有
+`ask_user_question` 选择“快速了解 / 标准研判 / 深入调查”，也支持用户自定义要求；
+同一任务已有明确要求时不重复询问。提问工具不可用、被拒绝或无回答时，说明缺口并
+结束当前回复等待补充，不默认展开调查。非交互 SDK 调用应在任务中明确研究要求。
+
+报告区分事实、推断和假设，关键判断关联出处，保留冲突、替代解释与情报链断点。
+默认在对话中交付，用户要求时再保存文件。角色不会新增搜索服务、浏览器、联网子代理
+或后台监控能力；实际来源覆盖由当前工具和接入配置决定。
 
 ## 优先级
 

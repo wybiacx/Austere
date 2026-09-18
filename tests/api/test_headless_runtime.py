@@ -454,7 +454,8 @@ def test_headless_runtime_rejects_empty_system_prompt(tmp_path):
         )
 
 
-def test_headless_runtime_prompts_active_applies_and_system_prompt_wins(monkeypatch, tmp_path):
+@pytest.mark.parametrize("preset", ["writer", "intelligence"])
+def test_headless_runtime_prompts_active_applies_and_system_prompt_wins(monkeypatch, tmp_path, preset):
     from austere.core.prompts.model import PromptProfile
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
@@ -462,7 +463,7 @@ def test_headless_runtime_prompts_active_applies_and_system_prompt_wins(monkeypa
     prompt_file.write_text("Persona from settings file.", encoding="utf-8")
     settings_path = _write_settings(
         tmp_path,
-        {"prompts": {"active": "writer", "presets": {"writer": str(prompt_file)}}},
+        {"prompts": {"active": preset, "presets": {"writer": str(prompt_file)}}},
     )
 
     from_file = build_headless_runtime(
@@ -482,7 +483,8 @@ def test_headless_runtime_prompts_active_applies_and_system_prompt_wins(monkeypa
     )
 
     assert isinstance(from_file.prompt_profile, PromptProfile)
-    assert from_file.prompt_profile.name == "writer"
-    assert from_file.prompt_profile.layers[1].content == "Persona from settings file."
+    assert from_file.prompt_profile.name == preset
+    if preset == "writer":
+        assert from_file.prompt_profile.layers[1].content == "Persona from settings file."
     assert explicit.prompt_profile.layers[1].content == "Explicit persona wins."
     assert ignored.prompt_profile == "react"
