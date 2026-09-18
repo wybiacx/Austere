@@ -38,6 +38,12 @@ def _normalized(path: Path) -> str:
 
 
 def should_compile(path: Path) -> bool:
+    # Skill helpers are portable executable resources, not compiled runtime modules.
+    if (
+        path.is_relative_to("austere/core/skills/builtin")
+        and "scripts" in path.relative_to("austere/core/skills/builtin").parts[1:2]
+    ):
+        return False
     # 所有 __init__.py 保留为纯 Python，确保 mypy / IDE / 调试工具
     # 能正确识别包结构，也便于线上 emergency-patch。
     if path.name == "__init__.py":

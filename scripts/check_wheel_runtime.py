@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import io
 import json
@@ -20,10 +21,11 @@ def main() -> int:
         _check_tool_output(tool_output)
         _compiled_module("austere.core.prompts.presets")
         _check_prompt_presets(_compiled_module("austere.app.config"))
+        asyncio.run(_check_research())
     except Exception as exc:
         print(f"wheel runtime check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    print("wheel runtime checks passed (model selection, tool output, and prompt presets)")
+    print("wheel runtime checks passed (model selection, tool output, prompt presets, and research graphs)")
     return 0
 
 
@@ -124,6 +126,107 @@ def _check_prompt_presets(module: ModuleType) -> None:
         text = output.getvalue()
         _require("intelligence\tbuiltin\t*" in text, "listing lost the active shipped preset")
         _require("security\tbuiltin" in text and "react\tbuiltin" in text, "listing lost main-surface choices")
+
+
+async def _check_research() -> None:
+    import shutil
+    import subprocess
+
+    from austere.core.resources import AustereResourceResolver
+    from austere.core.skills import SkillRegistry, builtin_skills_root
+    from austere.core.skills.tool import build_skill_provider
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.flow.executor import ToolExecutor
+    from austere.core.tools.flow.policy.set import build_default_tool_policy
+    from austere.core.tools.implementations.filesystem import build_filesystem_provider
+
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    skill = registry.get("research-graph")
+    _require(skill is not None, "research skill missing")
+    with TemporaryDirectory(prefix="austere-skill-wheel-") as directory:
+        workspace = Path(directory)
+        resolver = AustereResourceResolver.for_runtime(
+            tool_output_store=None, current_run_id=lambda: "wheel", skill_registry=registry
+        )
+        provider = build_filesystem_provider(mode="host", workspace=[str(workspace)], resource_resolver=resolver)
+
+        def no_approval(invocation):
+            raise AssertionError("skill URI read requested approval")
+
+        executor = ToolExecutor(provider, policy=build_default_tool_policy(), approval_callback=no_approval)
+        loaded = (
+            await ToolExecutor(build_skill_provider(registry)).execute(
+                ToolInvocation(tool_name="skill", arguments={"name": "research-graph"}, run_id="wheel", node_id="tools")
+            )
+        ).result
+        _require("austere://skills/research-graph/references/model.md" in loaded.text, "skill URI listing missing")
+        for name in ("SKILL.md", "references/model.md", "scripts/research.py"):
+            result = (
+                await executor.execute(
+                    ToolInvocation(
+                        tool_name="read_file",
+                        arguments={"file_path": "austere://skills/research-graph/" + name, "limit": 3},
+                        run_id="wheel",
+                        node_id="tools",
+                    )
+                )
+            ).result
+            _require(result.status == "ok" and not result.text.startswith("Error"), result.text)
+        copied = workspace / "portable"
+        shutil.copytree(skill.root_path, copied, ignore=shutil.ignore_patterns("__pycache__"))
+        script = copied / "scripts/research.py"
+        root = workspace / "graphs"
+
+        def run(*args, data=None):
+            process = subprocess.run(
+                [sys.executable, "-I", "-S", str(script), "--root", str(root), *args],
+                input=json.dumps(data) if data is not None else None,
+                text=True,
+                capture_output=True,
+                cwd=workspace,
+            )
+            _require(process.returncode == 0, process.stderr)
+            return json.loads(process.stdout)
+
+        created = run(
+            "graph",
+            "create",
+            "--input",
+            "-",
+            data={"title": "研究样例", "question": "发生了什么？", "scope": "离线样例", "depth": "标准研判"},
+        )
+        key = created["graph_id"]
+        changed = run(
+            "batch",
+            key,
+            "--expected-revision",
+            created["revision"],
+            "--reason",
+            "add event",
+            "--input",
+            "-",
+            data=[{"op": "add", "collection": "nodes", "record": {"id": "N1", "kind": "event", "label": "示例事件"}}],
+        )
+        run(
+            "node",
+            "patch",
+            key,
+            "N1",
+            "--expected-revision",
+            changed["revision"],
+            "--reason",
+            "clarify",
+            "--input",
+            "-",
+            data={"set": {"detail": "offline check"}},
+        )
+        _require(run("node", "get", key, "N1")["record"]["label"] == "示例事件", "patch erased fields")
+        run("validate", "--graph-id", key)
+        for format in ("json", "markdown", "mermaid", "html"):
+            target = workspace / ("report." + format)
+            run("render", key, "--format", format, "--output", str(target))
+            _require(target.is_file(), "report missing")
+        run("graph", "list")
 
 
 def _require(condition: bool, message: str) -> None:

@@ -58,8 +58,10 @@ load the skill. Make it earn its place:
 - Give concrete, ordered steps — the body is the operating manual the agent
   follows after loading.
 - Reference bundled files by **relative path** (e.g. "read `reference.md`").
-  When the skill is loaded, the `skill` tool lists each bundled file with its
-  absolute path, which the agent uses with `read_file` / `bash`.
+  When loaded, the `skill` tool lists read-only `austere://skills/<name>/...`
+  resource URIs for `read_file`. Scripts also show real execution paths and
+  the Python interpreter; use the available shell tool with its ordinary
+  approval policy. URIs are not executable paths.
 - Keep it focused on one capability. Split unrelated tasks into separate skills.
 - Don't restate global safety/approval rules — those always apply.
 

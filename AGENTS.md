@@ -109,6 +109,9 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - Shipped persona presets are Markdown package-data under `core/prompts/builtin/`;
   user `prompts.presets` mappings override them fail-closed. `--list-prompts`
   must stay independent of model/TUI/session startup; see the same reference.
+- Research graphs are a portable skill backed by workspace files, not RunState.
+  Skill URIs resolve through the live registry and are read-only; scripts follow
+  ordinary shell policy. See `doc/research_graph.md` for lifecycle and commands.
 - Tool-result eviction (microcompaction) markers
   (`HistoryItemKind.EVICTION`, explicit `floor_item_id`) are the durable
   record. Two writers append them — the gate/engine node boundary and

@@ -36,6 +36,30 @@ REQUIRED_DATA_FILES = (
     "austere/core/skills/builtin/skill-installer/SKILL.md",
     "austere/core/prompts/builtin/security.md",
     "austere/core/prompts/builtin/intelligence.md",
+    "austere/core/skills/builtin/research-graph/SKILL.md",
+    "austere/core/skills/builtin/research-graph/references/model.md",
+    "austere/core/skills/builtin/research-graph/references/examples.md",
+    "austere/core/skills/builtin/research-graph/references/reading.md",
+    "austere/core/skills/builtin/research-graph/scripts/research.py",
+    *(
+        f"austere/core/skills/builtin/research-graph/scripts/research_graph/{name}.py"
+        for name in (
+            "__init__",
+            "errors",
+            "help",
+            "model",
+            "operations",
+            "projection",
+            "query",
+            "render",
+            "schema",
+            "store",
+        )
+    ),
+    *(
+        f"austere/core/skills/builtin/research-graph/scripts/research_graph/viewer/{name}"
+        for name in ("index.html", "style.css", "app.js")
+    ),
 )
 
 
@@ -88,6 +112,7 @@ def _validate_wheel(wheel: Path) -> list[str]:
         if name.endswith(".py")
         and name not in KEPT_ENTRY_FILES
         and not _is_init_py(name)
+        and not _is_skill_script(name)
         and (_is_compiled_source_path(name) or name in COMPILED_EXACT)
     )
     if leaked_sources:
@@ -128,6 +153,11 @@ def _validate_wheel(wheel: Path) -> list[str]:
 
 def _is_compiled_source_path(path: str) -> bool:
     return path.startswith(COMPILED_PREFIXES)
+
+
+def _is_skill_script(path: str) -> bool:
+    parts = Path(path).parts
+    return len(parts) > 6 and parts[:4] == ("austere", "core", "skills", "builtin") and parts[5] == "scripts"
 
 
 def _is_init_py(path: str) -> bool:

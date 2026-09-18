@@ -85,6 +85,8 @@ class SkillRegistry:
             try:
                 if not entry.is_dir() or not skill_md.is_file():
                     continue
+                if not skill_md.resolve().is_relative_to(entry.resolve()):
+                    continue
                 text = skill_md.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue

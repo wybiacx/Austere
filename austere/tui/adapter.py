@@ -32,7 +32,6 @@ from austere.app.session import AgentSession, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
-    MessagesView,
     ModelRow,
     ModelsView,
     ModelSwitchView,
@@ -42,11 +41,8 @@ from austere.app.views import (
     RollbackScope,
     RunsView,
     ShellTaskRow,
-    StatsView,
     SubagentPanelRow,
-    SummaryView,
     TaskPanelRow,
-    ToolsView,
 )
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.contracts.approval import ToolApprovalResult
@@ -82,6 +78,7 @@ from austere.tui.live import (
     status_row,
 )
 from austere.tui.rollback import request_rollback_scope
+from austere.tui.screens.adapter import TerminalScreens
 from austere.tui.stream import (
     flush_event_stream_v2,
     on_event_v2,
@@ -118,7 +115,7 @@ def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str
 DisplayPathMapper = Callable[[str], str | None]
 
 
-class TerminalAdapter:
+class TerminalAdapter(TerminalScreens):
     """Concrete terminal adapter for the local REPL."""
 
     def __init__(
@@ -400,38 +397,8 @@ class TerminalAdapter:
 
     # ── Screens ────────────────────────────────────────────────────────────
 
-    def print_banner(self, provider: str, model: str, *, mcp: bool = False, reasoning: str = "default") -> None:
-        static_renderer.print_banner(provider, model, mcp=mcp, reasoning=reasoning)
-
-    def print_help(self) -> None:
-        static_renderer.print_help()
-
-    def print_messages(self, view: MessagesView) -> None:
-        static_renderer.print_messages(view)
-
-    def print_stats(self, view: StatsView) -> None:
-        static_renderer.print_stats(view)
-
-    def print_tools(self, view: ToolsView) -> None:
-        static_renderer.print_tools(view)
-
-    def print_runs(self, view: RunsView) -> None:
-        static_renderer.print_runs(view)
-
-    def print_summary(self, view: SummaryView) -> None:
-        static_renderer.print_summary(view)
-
     def print_run_replay(self, view: ReplayView) -> None:
         print_run_replay(view)
-
-    def print_info(self, message: str) -> None:
-        static_renderer.print_info(message)
-
-    def print_error(self, message: str) -> None:
-        static_renderer.print_error(message)
-
-    def print_blank(self) -> None:
-        static_renderer.print_blank()
 
     def _notify_paste(self, message: str, error: bool) -> None:
         # Paste feedback from the input controller: lands in the scrollback

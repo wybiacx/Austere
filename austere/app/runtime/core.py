@@ -340,6 +340,7 @@ class AgentRuntimeV2:
             current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
             plan_file_store=self.plan_file_store,
             subagent_output_store=self.subagent_output_store,
+            skill_registry=self.skill_registry if self.skills_enabled else None,
         )
         register_builtin_reminder_providers(self)
 

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>研究图 · 只读快照</title><style>/*STYLE*/</style></head>
+<body><header><p class="eyebrow">AUSTERE / RESEARCH</p><h1 id="title"></h1><p id="question"></p><p id="meta" class="muted"></p>
+<div id="claims"></div></header>
+<main><section class="canvas-panel"><nav aria-label="研究图控制">
+<label>视图 <select id="view"><option value="reasoning">推理链</option><option value="timeline">事件链</option><option value="causal">因果链</option></select></label>
+<label>状态 <select id="status"><option value="">全部状态</option><option value="unverified">待验证</option><option value="supported">有证据支持</option><option value="disputed">存在争议</option><option value="refuted">已被反驳</option><option value="review">需要复核</option></select></label>
+<label>关系 <select id="relation"><option value="">全部关系</option></select></label>
+<label>搜索 <input id="search" type="search" placeholder="节点、ID 或内容"></label>
+<button id="expand">展开一层邻域</button><button id="all">显示当前视图全部节点</button><button id="fit">适应画布</button>
+<label>缩放 <input id="zoom" type="range" min="40" max="180" value="100"></label>
+</nav><p id="counts" role="status"></p><div id="matches"></div>
+<div id="viewport"><svg id="graph" xmlns="http://www.w3.org/2000/svg" aria-label="研究关系图" role="img"></svg></div>
+<p class="legend">箭头文字表示关系，不代表自动证实。虚线：待验证或需复核；菱形：需要全部前提成立。显示的联合推断始终保留全部前提、结论与连接（含筛选外的必要上下文）。原文与状态可在右侧检查。</p>
+</section><aside><h2>对象与证据</h2><div id="details">选择节点或关系查看依据。</div>
+<h2>反证、争议与缺口</h2><div id="issues"></div><h2>修订记录</h2><div id="history"></div></aside></main>
+<footer>本文件是离线只读快照。修改研究请返回对话，重新生成后查看新版本；本页不会获取原文或自动更新。</footer>
+<script type="application/json" id="data">/*DATA*/</script><script>/*SCRIPT*/</script></body></html>

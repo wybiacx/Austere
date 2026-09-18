@@ -513,6 +513,11 @@ communication、delivery、engineering workflow **以及 safety 层**;同时保�
 默认在对话中交付，用户要求时再保存文件。角色不会新增搜索服务、浏览器、联网子代理
 或后台监控能力；实际来源覆盖由当前工具和接入配置决定。
 
+复杂调查通过内置 `research-graph` skill 的独立 Python 脚本维护工作区研究文件。
+默认保存到 `.austere/research/`，不随会话回滚；查询、修改和离线报告均使用技能脚本。
+参考资料通过 `austere://skills/research-graph/` 读取，脚本执行遵循普通审批与沙箱规则。
+完整约定见 [研究图说明](../research_graph.md)。
+
 ## 优先级
 
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。

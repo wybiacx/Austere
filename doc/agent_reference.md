@@ -1808,6 +1808,12 @@ as git options.
 
 ## Skills
 
+Research graphs belong to the portable `research-graph` skill and workspace
+files, not RunState. Its Python 3.12+ standard-library scripts provide precise
+record operations, focused queries, and offline reports; there are no dedicated
+research tools or /research commands. Script writes follow shell policy and do
+not participate in conversation rollback. See `doc/research_graph.md`.
+
 Skills are on-demand instruction manuals for specific kinds of tasks. Each skill
 is a directory containing a `SKILL.md` file (YAML-style frontmatter declaring
 `name` and `description`; the body is the full instruction text) and optional
@@ -1840,7 +1846,13 @@ adding/removing skills or editing frontmatter needs a reload.
 
 The `skill` tool (`austere.core.skills.tool`, `RiskLevel.SAFE`) is a first-party
 always-on tool. It takes a skill `name` and returns the `SKILL.md` body plus a
-listing of bundled files (relative and absolute paths, for `read_file` / `bash`).
+listing of bundled files (`austere://skills/<name>/<relative-path>` for read_file).
+Scripts also expose real execution paths and the current Python interpreter;
+execution uses the existing shell tool, with its normal policy. Reading a script
+does not execute it. The URI namespace resolves the same live registry as skill
+loading, never mixing fallback resources from a shadowed skill. File reads,
+metadata and listings of a named skill directory are supported; writes, traversal
+and escaping symlinks are rejected. Root-level skill discovery remains /skill.
 If a cached `SKILL.md` was deleted, moved, or replaced with non-UTF-8 bytes, the
 tool returns an error with `Try /skill reload.` instead of letting provider-level
 exception wrapping hide the recovery path. This matches the manual `/skill`
@@ -1859,7 +1871,8 @@ command behavior.
 
 ### Built-in skills
 
-The package ships `code-review` (review code changes and produce a
+The package ships `research-graph` (evidence-backed event/causal/inference chains),
+`code-review` (review code changes and produce a
 severity-ordered, report-only findings report), `skill-creator` (author a new
 Austere skill), and `skill-installer` (install an external skill from a local
 path, git repository, or remote URL) as built-in skills via package-data, with
@@ -1869,9 +1882,10 @@ a wheel-content guard against regressions.
 
 Built-in and global skill roots sit outside the workspace, so
 `AgentRuntimeV2._filesystem_readonly_roots()` exposes them as read-only
-filesystem roots, letting `read_file` load a skill's bundled files. Project
-skills already live inside the workspace and are not added (that would make them
-unwritable).
+filesystem roots. Ordinary real-path accesses still follow workspace approval;
+use skill URIs for scoped resource reads without out-of-workspace escalation.
+Project skills already live inside the workspace and are not added (that would
+make them unwritable). URI access is read-only even for project skills.
 
 ## Memory
 

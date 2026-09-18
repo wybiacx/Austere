@@ -68,6 +68,9 @@ verify:test:
   extends: .uv-env
   stage: verify
   script:
+    # Execute the exported HTML reader's JavaScript regression tests; no npm dependencies.
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends nodejs
     # 不需要任何 API key：没有测试依赖真实 provider，git 测试自带 repo-local user 配置。
     - uv run pytest -q
 

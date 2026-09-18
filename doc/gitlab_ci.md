@@ -75,6 +75,9 @@ tag pipeline 会先校验版本号，再编译、上传、建 Release。版本�
 
 CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关测试自带 repo-local 的 `user.email` / `user.name`（见 `tests/helpers/git_tools.py`），镜像里有 `git` 二进制即可。
 
+`verify:test` 安装 Node.js，执行导出 HTML 阅读器的 JavaScript 交互回归（最小 DOM 测试环境，无 npm 依赖）。
+本地未安装 Node.js 时，这组测试会明确跳过；Node.js 只用于测试，研究技能本身仍只依赖 Python 标准库。
+
 ## build job 里三条不能改的约束
 
 **一、必须锁死镜像自带的解释器。** job 里设了 `UV_PYTHON=/opt/python/cp312-cp312/bin/python` 并传 `--no-python-downloads`。不这么做的话 uv 会下载自己托管的可移植 Python，编译出的扩展将失去 manylinux 兼容性，装到 Ubuntu 22.04 上会因 glibc 不匹配而失败。manylinux_2_28 镜像的 glibc 是 2.28，Ubuntu 22.04 是 2.35，向下兼容成立。
@@ -104,6 +107,10 @@ Windows 使用临时环境中的 `Scripts/python.exe` 和脚本绝对路径执�
 `-I` 排除当前目录、`PYTHONPATH` 和用户 site-packages 的干扰；脚本还会验证目标模块实际来自 `.so`/`.pyd`，误用源码时明确失败。检查使用内存配置及临时 settings 文件，不需要 API key，不读取用户 `setting.json`，不调用模型服务，也不启动交互 REPL。它覆盖非空/空 provider 配置、候选过滤与初始选择保留，以及工具输出的最新行数文案、失败状态和附加说明。
 
 角色检查还会从安装包读取 `security`、`intelligence` 正文并验证 framework contract，解析只含内置 `prompts.active` 的临时配置，以及调用编译后的 CLI `--list-prompts`。CLI 检查注入临时配置，不读取真实用户配置或 `.env`，不初始化模型或会话。
+
+研究图检查通过 ToolExecutor 验证技能 URI 读取，再复制技能到临时目录，以隔离且不加载 site-packages
+的 Python 执行独立脚本，覆盖建图、字段修改、校验和 JSON/Markdown/Mermaid/HTML 渲染。
+内容检查要求参考文档、脚本及阅读器资源完整；仅技能 scripts 目录的 Python 源码豁免编译和泄漏检查。
 
 ## 排错
 
