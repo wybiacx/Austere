@@ -153,8 +153,8 @@ def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str =
     if latest:
         head.append(sep, style="muted")
         shown = _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES
-        latest = messages.text("stream.tool_output.latest", lines=count_phrase(shown, "line"))
-        head.append(latest, style="muted")
+        latest_label = messages.text("stream.tool_output.latest", lines=count_phrase(shown, "line"))
+        head.append(latest_label, style="muted")
     if not ok:
         # Failure stays loud even folded into the output head.
         head.append(sep, style="muted")

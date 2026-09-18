@@ -93,11 +93,11 @@ class ModelSelection:
 
         choices = []
         if self._settings and self._settings.providers:
-            for provider in self._settings.providers.values():
-                if provider.enabled:
+            for provider_entry in self._settings.providers.values():
+                if provider_entry.enabled:
                     choices.extend(
-                        ModelChoice(provider.alias, entry.alias, entry.model_name)
-                        for entry in provider.models.values()
+                        ModelChoice(provider_entry.alias, entry.alias, entry.model_name)
+                        for entry in provider_entry.models.values()
                         if entry.enabled
                     )
         else:

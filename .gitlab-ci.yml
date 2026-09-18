@@ -8,7 +8,8 @@
 #
 # 为什么 build 阶段必须存在：测试跑的是源码树，而发布物是编译 wheel。setup.py 的
 # COMPILED_PATTERNS、__init__.py 保留规则、package-data 里的内置 skill Markdown 任何一条
-# 坏掉，测试都会全绿而 wheel 已损坏。scripts/check_platform_wheel.py 是唯一能抓到这类回归的门禁。
+# 坏掉，测试都会全绿而 wheel 已损坏。check_platform_wheel.py 检查产物结构，
+# check_wheel_runtime.py 在干净环境中执行编译模块，检查源码测试捕获不到的运行时差异。
 # 它不再每个 MR 自动跑，所以改打包相关文件（setup.py / pyproject.toml 的 package-data /
 # 新增内置 skill 数据）的 MR，请手动点一次 build:wheel，否则回归要到发 tag 时才暴露。
 #
@@ -114,11 +115,12 @@ build:wheel:
     # repair 把它重写成 manylinux_2_28_x86_64。
     - auditwheel repair build/wheel-raw/*.whl --wheel-dir dist
     - python scripts/check_platform_wheel.py dist
-    # 干净环境冒烟：wheel 装得上、编译模块导入得了、CLI 入口可用。
+    # 干净环境冒烟：安装、导入、CLI 入口以及编译模块的关键运行路径。
     - python -m venv /tmp/smoke
     - /tmp/smoke/bin/pip install --quiet dist/*.whl
     - /tmp/smoke/bin/python -c "import austere; import austere.app.factory"
     - /tmp/smoke/bin/austere --help > /dev/null
+    - /tmp/smoke/bin/python -I "$CI_PROJECT_DIR/scripts/check_wheel_runtime.py"
   artifacts:
     name: "austere-wheel-$CI_COMMIT_SHORT_SHA"
     paths:
