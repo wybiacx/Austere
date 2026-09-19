@@ -26,7 +26,7 @@ def test_atomic_creation_and_stable_ids():
     assert "confidence" not in graph["nodes"]["C1"]
 
 
-@pytest.mark.parametrize("problem", ["reference", "duplicate", "cycle", "joint_cycle", "causal_cycle", "ungrounded"])
+@pytest.mark.parametrize("problem", ["reference", "duplicate", "cycle", "joint_cycle", "ungrounded"])
 def test_invalid_batches_do_not_mutate_state(problem):
     data = study_changes()
     if problem == "reference":
@@ -37,14 +37,22 @@ def test_invalid_batches_do_not_mutate_state(problem):
         data["relations"].append({"id": "R5", "kind": "precedes", "from_id": "N3", "to_id": "N1", "basis": "bad"})
     elif problem == "joint_cycle":
         data["inferences"][0]["premise_ids"] = ["C2", "N1"]
-    elif problem == "causal_cycle":
-        data["relations"].append({"id": "R5", "kind": "causes", "from_id": "N3", "to_id": "N1", "basis": "bad"})
     else:
         data["inferences"] = []
     state = {}
     with pytest.raises(ValueError):
         prepare_update(state, changes=data, reason="bad")
     assert state == {}
+
+
+def test_candidate_causal_feedback_is_preserved_without_becoming_executable():
+    data = study_changes()
+    data["relations"].append(
+        {"id": "R5", "kind": "causes", "from_id": "N3", "to_id": "N1", "basis": "Candidate feedback"}
+    )
+    graph = prepare_update({}, changes=data, reason="Preserve candidate feedback")["after"]
+    assert graph["relations"]["R5"]["from_id"] == "N3"
+    assert not graph["computations"]
 
 
 def test_revision_conflict_and_replay_are_idempotent():

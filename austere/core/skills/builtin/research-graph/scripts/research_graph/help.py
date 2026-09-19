@@ -1,6 +1,6 @@
 """Field semantics printed only for the requested add/patch command."""
 
-from research_graph.schema import RECORDS
+from research_graph.schema import MANAGED, RECORDS
 
 FIELD_HELP = {
     "id": "Stable graph-wide ID; start with a letter/digit, then letters/digits/_.-; at most 64 characters.",
@@ -36,11 +36,16 @@ def field_help(collection):
     schema = RECORDS[collection]
     lines = ["Fields (omitted optional values remain absent):"]
     for key, definition in schema["properties"].items():
-        if key in {"retired", "superseded_by", "needs_review"}:
+        if key in MANAGED:
             continue
         required = "required" if key in schema["required"] else "optional"
         choices = "; choices=" + "/".join(definition["enum"]) if "enum" in definition else ""
-        lines.append(f"  {key} ({required}, {definition['type']}{choices}): {FIELD_HELP[key]}")
+        description = FIELD_HELP.get(key, "See references/model.md and references/causal.md for the typed contract.")
+        if collection == "mechanisms" and key == "premise_ids":
+            description = "One or more antecedent node IDs, jointly considered under the stated conditions."
+        if collection == "mechanisms" and key == "conclusion_id":
+            description = "Event or state-claim node explained by this candidate mechanism."
+        lines.append(f"  {key} ({required}, {definition.get('type', 'value')}{choices}): {description}")
     if collection == "relations":
         lines.append(
             "Directions: precedes/causes/contributes_to: event -> event; supports/refutes: event/claim -> claim; "

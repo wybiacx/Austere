@@ -7,7 +7,13 @@ from typing import Any
 
 from research_graph.model import COLLECTIONS, ResearchGraph, graph_catalog
 
-STATUS_LABELS = {"unverified": "待验证", "supported": "有证据支持", "disputed": "存在争议", "refuted": "已被反驳"}
+STATUS_LABELS = {
+    "unverified": "待验证",
+    "supported": "有证据支持",
+    "disputed": "存在争议",
+    "refuted": "已被反驳",
+    "computed": "模型条件下的计算",
+}
 RELATION_LABELS = {
     "precedes": "先于",
     "causes": "导致",
@@ -48,10 +54,12 @@ def graph_snapshot(state: dict, graph_id: str) -> dict:
     return copy.deepcopy(graph)
 
 
-def semantic_view(graph: dict, view: str = "summary", focus_id: str | None = None) -> dict[str, Any]:
+def semantic_view(
+    graph: dict, view: str = "summary", focus_id: str | None = None, branch_id: str | None = None
+) -> dict[str, Any]:
     if view not in VIEWS:
         raise ValueError(f"unknown research view; choose {VIEWS}")
-    nodes = dict(graph["nodes"])
+    nodes = {key: node for key, node in graph["nodes"].items() if node.get("branch_id") in (None, branch_id)}
     links = []
     allowed = {
         "timeline": {"precedes", "involves"},
@@ -59,11 +67,22 @@ def semantic_view(graph: dict, view: str = "summary", focus_id: str | None = Non
         "reasoning": {"supports", "refutes"},
     }
     for relation in graph["relations"].values():
+        if relation.get("branch_id") not in (None, branch_id):
+            continue
         if relation.get("retired") or (view in allowed and relation["kind"] not in allowed[view]):
             continue
         links.append({**relation, "label": RELATION_LABELS[relation["kind"]]})
-    if view in ("summary", "reasoning"):
-        for inference in graph["inferences"].values():
+    arguments = [*graph["inferences"].values()] if view in ("summary", "reasoning") else []
+    if view in ("summary", "causal"):
+        arguments.extend(
+            {**item, "basis": item["mechanism"] + "; " + item["conditions"]} for item in graph["mechanisms"].values()
+        )
+    if arguments:
+        for inference in arguments:
+            if inference.get("branch_id") not in (None, branch_id):
+                continue
+            for key in (*inference["premise_ids"], inference["conclusion_id"]):
+                nodes[key] = graph["nodes"][key]
             if inference.get("retired"):
                 continue
             withdrawn_premise = any(graph["nodes"][key].get("retired") for key in inference["premise_ids"])
@@ -99,7 +118,7 @@ def semantic_view(graph: dict, view: str = "summary", focus_id: str | None = Non
     if view == "timeline":
         selected = {key for key, node in nodes.items() if node["kind"] == "event"}
     elif view == "causal":
-        selected = {key for key, node in nodes.items() if node["kind"] in ("event", "entity")}
+        selected = {key for key, node in nodes.items() if node["kind"] in ("event", "entity", "inference")}
     elif view == "reasoning":
         selected = {key for key, node in nodes.items() if node["kind"] != "entity"}
     if focus_id:
@@ -116,7 +135,7 @@ def semantic_view(graph: dict, view: str = "summary", focus_id: str | None = Non
     # Keep every endpoint of a displayed joint argument, including withdrawn premises.
     # Hiding one would incorrectly suggest the remaining premises are sufficient.
     required_inference_nodes = set()
-    for inference in graph["inferences"].values():
+    for inference in arguments:
         if inference["id"] in nodes and inference["id"] in selected:
             required_inference_nodes.update((*inference["premise_ids"], inference["conclusion_id"]))
     selected.update(required_inference_nodes)

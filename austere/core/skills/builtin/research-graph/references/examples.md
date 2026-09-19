@@ -1,31 +1,34 @@
-# Decision examples
+# Investigation decisions
 
-## Event order does not establish causality
+## Factory: observations do not select a mechanism
 
-Supplier shutdown and delayed delivery may both have records. Add an event-order relationship if dates support it. Keep the proposed causal connection unverified until procurement dependency, inventory and alternative suppliers have been checked. Record that missing evidence as a question affecting the causal relationship and downstream conclusion.
+This is a constructed example. Define Boolean R (rain), D (insufficient drainage), F (flood), P (power interruption), S (shutdown), and background U_R, U_D, U_P. Candidate equations:
 
-## Joint premises
-
-“The supplier stopped production” and “the buyer lacked inventory” together can support a supply disruption hypothesis. An `inferences` record with both node IDs and one conclusion records this dependency. Do not add two separate supported edges that imply either premise alone establishes the hypothesis.
-
-```json
-{
-  "id": "I1",
-  "premise_ids": ["N1", "N2"],
-  "conclusion_id": "C1",
-  "basis": "Both a supply interruption and insufficient inventory are required for this explanation.",
-  "status": "unverified"
-}
+```text
+R = U_R
+D = U_D
+F = R AND D
+S = F OR P
+P = U_P           [candidate eP0]
+P = R AND U_P     [candidate eP1]
 ```
 
-## Competing explanations
+Attach explicit mechanism assumptions to every equation; four observed values do not prove the functional forms. Accept R=D=F=S=true from material. For intervention R=false, the two models have four compatible backgrounds in total and outcomes {false,true}.
 
-Logistics delay and manufacturing delay can remain separate claims. Attach supporting and opposing evidence to each, and keep a question describing the record that would discriminate them. More search hits for one story do not eliminate the other; identify syndicated copies with `origin_group`.
+Create a background/mechanism gap and a critical task to check power. Record the actual probe. Accepting P=true leaves two witnesses with opposite counterfactuals. query discriminators now calls for mechanism evidence: confirming P=true again cannot distinguish independent interruption from rain-triggered interruption.
 
-## Retraction or correction
+If maintenance material justifies an explicit assumption that power would remain interrupted without rain, add an acceptance constraint {"kind":"equation","variable":"P","allowed":["eP0"]} and select it in the branch. Under this assumption, removing rain alone or power alone leaves shutdown true; jointly removing both makes it false. This does not mean either path has no causal role.
 
-If an original report is withdrawn, retire its evidence. Read the graph again and examine the marked dependents. A conclusion with another valid evidence path may remain supported after review; a conclusion dependent only on the withdrawn material must change status. Record why, then clear review flags for the records actually reassessed.
+## Correction
 
-## Context loss and unavailable sources
+If the maintenance source later proves unrelated to this outage, retire/revise that acceptance or assumption. Read stale_ids, query results and graph status. Dependent branch/compute/report records are invalid. Preserve the original outage observation. Remove the invalid constraint from the branch, reassess affected inputs, and solve again. Do not clear a computation flag with review; it cannot restore validity.
 
-After compaction, list saved graphs, read the matching graph, and reload the relevant skill references if absent. An unavailable webpage does not erase an earlier captured excerpt; disclose when it was captured and that the original cannot currently be checked. A search with no results is a gap, not proof of nonexistence.
+Use the existing graph, not a duplicate. Historical get/render --revision REV explains the old conditional answer without presenting it as today's conclusion.
+
+## Future delivery
+
+Introduce future persistence, inventory and replacement-capacity variables with explicit meanings and assumptions, for example S_future=S AND U_persist and L=S_future AND C AND NOT H. A scenario that assumes persistence, inventory shortage and no alternative capacity constrains the baseline world. Intervening H=true recomputes L; the baseline H=false condition must not be reapplied to the intervention. Verification indicators include inventory coverage days and the arrival time of replacement capacity.
+
+## Unavailable source
+
+A failed maintenance lookup creates a probe with unavailable/timeout and the actual coverage limit. It does not establish P=false or refute either mechanism. If the key task is blocked and nothing else is actionable, deliver limited. A scoped archive searched without a match may justify task status exhausted with coverage, while the mechanism gap remains open. State those limits in the answer.

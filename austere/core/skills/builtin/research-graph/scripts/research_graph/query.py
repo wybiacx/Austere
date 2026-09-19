@@ -108,11 +108,12 @@ def chain(graph, view, focus=None, offset=0, limit=20):
 
 def gaps(graph, offset=0, limit=20):
     items = []
-    for name in ("nodes", "relations", "inferences", "questions"):
+    for name in ("nodes", "relations", "inferences", "questions", "gaps", "mechanisms"):
         for _key, item in sorted(graph[name].items()):
             if (
-                (name == "questions" and item.get("status", "open") == "open" and not item.get("retired"))
+                (name in {"questions", "gaps"} and item.get("status", "open") == "open" and not item.get("retired"))
                 or item.get("needs_review")
+                or item.get("stale")
                 or item.get("status") in {"disputed", "refuted"}
             ):
                 items.append({"collection": name, "record": item})

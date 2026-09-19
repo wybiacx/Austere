@@ -22,7 +22,8 @@ def build_web_provider() -> LocalToolProvider:
     provider.register(
         name="web_fetch",
         description=(
-            "Fetch webpage content from an HTTP(S) URL with URL-level safeguards and return Markdown plus diagnostic metadata. "
+            "Fetch webpage content from an HTTP(S) URL with URL-level safeguards "
+            "and return Markdown plus diagnostic metadata. "
             "Only webpage content retrieval is supported; direct downloads of PDF files or images are not supported. "
             "This is not a strict SSRF boundary."
         ),

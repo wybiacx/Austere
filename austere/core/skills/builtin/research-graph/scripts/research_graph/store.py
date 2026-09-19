@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -119,7 +120,7 @@ class GraphStore:
             raise ResearchError("too_large", "graph file exceeds 8 MiB")
         atomic_write(self.path(graph["id"]), content, overwrite=overwrite)
 
-    def update(self, graph_id, expected_revision, operations, reason):
+    def update(self, graph_id, expected_revision, operations, reason, *, internal=False):
         with self.locked():
             before = self.load(graph_id)
             if before["revision"] != expected_revision:
@@ -129,7 +130,75 @@ class GraphStore:
                     graph_id=graph_id,
                     current_revision=before["revision"],
                 )
-            after = revise(before, operations, reason)
+            after = revise(before, operations, reason, internal=internal)
             if after["revision"] != before["revision"]:
                 self.save(after, overwrite=True)
             return change_summary(after, before)
+
+    def solve(
+        self,
+        graph_id,
+        expected_revision,
+        reason,
+        *,
+        branch_id,
+        intervention_id,
+        outcome,
+        scenario_id=None,
+        max_checks=10000,
+        timeout=10.0,
+    ):
+        from research_graph.solver import compute
+
+        graph = self.load(graph_id)
+        if graph["revision"] != expected_revision:
+            raise ResearchError(
+                "revision_conflict", "read the graph before solving", current_revision=graph["revision"]
+            )
+        result = compute(
+            graph, branch_id, intervention_id, outcome, scenario_id, max_checks=max_checks, timeout=timeout
+        )
+        record = {
+            "id": "calc-" + uuid.uuid4().hex[:16],
+            "input_revision": expected_revision,
+            "investigation_id": graph["investigation_id"],
+            "branch_id": branch_id,
+            "intervention_id": intervention_id,
+            "outcome": outcome,
+            "result": result,
+        }
+        if scenario_id:
+            record["scenario_id"] = scenario_id
+        changed = self.update(
+            graph_id,
+            expected_revision,
+            [{"op": "add", "collection": "computations", "record": record}],
+            reason,
+            internal=True,
+        )
+        return {**changed, "computation_id": record["id"], "result": result}
+
+    def report(self, graph_id, expected_revision, reason, requested_stop):
+        from research_graph.answers import build_answer
+        from research_graph.schema import COLLECTIONS
+
+        graph = self.load(graph_id)
+        if graph["revision"] != expected_revision:
+            raise ResearchError("revision_conflict", "read the graph before reporting")
+        answer = build_answer(graph, requested_stop)
+        record = {
+            "id": "report-" + uuid.uuid4().hex[:16],
+            "input_revision": expected_revision,
+            "stop_reason": answer["stop_reason"],
+            "answer": answer,
+            "depends_on": [key for collection in COLLECTIONS if collection != "reports" for key in graph[collection]],
+        }
+        # A report binds the complete snapshot, including open/retired inputs.
+        changed = self.update(
+            graph_id,
+            expected_revision,
+            [{"op": "add", "collection": "reports", "record": record}],
+            reason,
+            internal=True,
+        )
+        return {**changed, "report_id": record["id"], "answer": answer}

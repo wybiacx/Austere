@@ -130,8 +130,8 @@ The intelligence persona asks for research depth/acceptance criteria through
 `ask_user_question` only if not already specified. Without an available tool
 or an answer it ends the reply requesting those requirements, rather than
 investigating under a guessed default. Noninteractive callers should specify
-the depth in their task. Its source inventory, decomposition, verification,
-evidence chains and bounded report use only exposed tools; it adds no sources
+the depth in their task. Its question normalization, evidence acceptance, competing mechanisms,
+discriminator-driven checks and bounded reports use only exposed tools; it adds no sources
 or background-research mechanism. Reports remain in the conversation unless
 the user requests a file. Shipped personas are governed project prompts;
 user-authored persona text remains unrestricted by wording governance.
@@ -1812,7 +1812,9 @@ Research graphs belong to the portable `research-graph` skill and workspace
 files, not RunState. Its Python 3.12+ standard-library scripts provide precise
 record operations, focused queries, and offline reports; there are no dedicated
 research tools or /research commands. Script writes follow shell policy and do
-not participate in conversation rollback. See `doc/research_graph.md`.
+not participate in conversation rollback. The portable schema-v2 scripts preserve immutable record versions,
+propagate invalidation and optionally enumerate finite equation/background classes;
+computed certainty is conditional on their explicit inputs. See `doc/research_graph.md`.
 
 Skills are on-demand instruction manuals for specific kinds of tasks. Each skill
 is a directory containing a `SKILL.md` file (YAML-style frontmatter declaring

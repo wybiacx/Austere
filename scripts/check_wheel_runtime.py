@@ -226,6 +226,84 @@ async def _check_research() -> None:
             target = workspace / ("report." + format)
             run("render", key, "--format", format, "--output", str(target))
             _require(target.is_file(), "report missing")
+        revision = run("graph", "summary", key)["revision"]
+        variables = [
+            {"id": name, "role": role, "domain": [False, True], "meaning": name, "entity": "fixture", "time": "today"}
+            for name, role in (("U", "background"), ("X", "endogenous"))
+        ]
+        case = [
+            (
+                "assumptions",
+                {"id": "A", "label": "Explicit mechanism", "rationale": "Wheel fixture", "scope": "One case"},
+            ),
+            (
+                "specifications",
+                {
+                    "id": "S",
+                    "label": "Finite model",
+                    "scope": "One case",
+                    "variables": variables,
+                    "equations": [
+                        {"id": "E", "target": "X", "expression": {"op": "var", "name": "U"}, "assumption_ids": ["A"]}
+                    ],
+                },
+            ),
+            ("branches", {"id": "B", "label": "Case", "specification_id": "S", "acceptance_ids": []}),
+            (
+                "interventions",
+                {"id": "I", "label": "Set X false", "specification_id": "S", "assignments": {"X": False}},
+            ),
+            (
+                "investigations",
+                {
+                    "id": "Q",
+                    "original_question": "What if X is false?",
+                    "scope": "Fixture",
+                    "horizon": "today",
+                    "status": "ready",
+                    "acceptance_criteria": ["Compute the declared class"],
+                    "targets": [
+                        {"id": "T", "kind": "counterfactual", "branch_id": "B", "intervention_id": "I", "outcome": "X"}
+                    ],
+                },
+            ),
+        ]
+        created_case = run(
+            "batch",
+            key,
+            "--expected-revision",
+            revision,
+            "--reason",
+            "Finite case",
+            "--input",
+            "-",
+            data=[{"op": "add", "collection": name, "record": record} for name, record in case]
+            + [{"op": "patch", "collection": "metadata", "set": {"investigation_id": "Q"}}],
+        )
+        solved = run(
+            "solve",
+            key,
+            "--branch",
+            "B",
+            "--intervention",
+            "I",
+            "--outcome",
+            "X",
+            "--expected-revision",
+            created_case["revision"],
+            "--reason",
+            "Compute",
+        )
+        _require(
+            solved["result"]["values"] == [False] and solved["result"]["result_status"] == "exact",
+            "causal solve failed",
+        )
+        _require(run("graph", "status", key)["ready_to_report"], "finite case is not ready")
+        _require(
+            not run("graph", "status", key, "--revision", revision)["ready_to_report"],
+            "historical snapshot was overwritten",
+        )
+        run("render", key, "--format", "html", "--output", str(workspace / "counterfactual.html"))
         run("graph", "list")
 
 

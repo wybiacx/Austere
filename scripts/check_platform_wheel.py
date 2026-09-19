@@ -38,6 +38,7 @@ REQUIRED_DATA_FILES = (
     "austere/core/prompts/builtin/intelligence.md",
     "austere/core/skills/builtin/research-graph/SKILL.md",
     "austere/core/skills/builtin/research-graph/references/model.md",
+    "austere/core/skills/builtin/research-graph/references/causal.md",
     "austere/core/skills/builtin/research-graph/references/examples.md",
     "austere/core/skills/builtin/research-graph/references/reading.md",
     "austere/core/skills/builtin/research-graph/scripts/research.py",
@@ -54,6 +55,11 @@ REQUIRED_DATA_FILES = (
             "render",
             "schema",
             "store",
+            "versions",
+            "investigation",
+            "expressions",
+            "solver",
+            "answers",
         )
     ),
     *(

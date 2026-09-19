@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from research_graph.schema import CHANGES, RECORDS, RELATIONS, STATUSES, validate_shape
+from research_graph.schema import CHANGES, COLLECTIONS, DERIVED, METADATA, RECORDS, RELATIONS, STATUSES, validate_shape
+from research_graph.versions import append_versions, dependencies, live, validate_versions
 
-SCHEMA_VERSION = 1
-COLLECTIONS = ("nodes", "sources", "evidence", "relations", "inferences", "questions")
+SCHEMA_VERSION = 2
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 MAX_GRAPH_BYTES = 8 * 1024 * 1024
 
@@ -112,6 +112,8 @@ class ResearchGraph:
                 _require(confidence in ("low", "medium", "high"), "confidence must be low, medium, or high")
                 _text(record.get("confidence_reason"), "confidence_reason")
             refs(record, "evidence_ids", evidence)
+            refs(record, "opposing_evidence_ids", evidence)
+            refs(record, "assumption_ids", graph["assumptions"])
 
         for record in all_records.values():
             successor = record.get("superseded_by")
@@ -140,7 +142,7 @@ class ResearchGraph:
                         datetime.fromisoformat(node[field].replace("Z", "+00:00"))
                     except ValueError as exc:
                         raise ValueError(f"{field} must be an ISO date/datetime, or omitted when unknown") from exc
-        chronology, reasoning, causality = [], [], []
+        chronology, reasoning = [], []
         for relation in graph["relations"].values():
             source, target = relation.get("from_id"), relation.get("to_id")
             kind = relation.get("kind")
@@ -165,8 +167,6 @@ class ResearchGraph:
                     chronology.append((source, target))
                 if kind == "supports":
                     reasoning.append((source, target))
-                if kind in ("causes", "contributes_to"):
-                    causality.append((source, target))
         for inference in graph["inferences"].values():
             premises = refs(inference, "premise_ids", nodes, required=True)
             _require(len(premises) >= 2, "joint inference requires at least two premises")
@@ -176,7 +176,7 @@ class ResearchGraph:
             assessment(inference)
             if _active(inference):
                 reasoning.extend((premise, target) for premise in premises)
-        for label, edges in (("chronology", chronology), ("support dependencies", reasoning), ("causality", causality)):
+        for label, edges in (("chronology", chronology), ("support dependencies", reasoning)):
             _acyclic(edges, label)
         for question in graph["questions"].values():
             _text(question.get("question"), "open question")
@@ -199,17 +199,24 @@ class ResearchGraph:
             revisions.add(entry["revision"])
             previous_revision = entry["revision"]
         _require(previous_revision == graph["revision"], "current revision does not match history")
+        from research_graph.investigation import validate_investigation
+
+        validate_investigation(graph)
+        validate_versions(graph)
 
         # Structural grounding only, never an automated truth/confidence score.
         def eligible(key: str) -> bool:
             node = nodes[key]
-            return _active(node) and node.get("status") == "supported" and not node.get("needs_review")
+            return live(node) and node.get("status") == "supported"
 
         grounded: set[str] = set()
         for node in nodes.values():
-            if eligible(node["id"]) and any(
-                _active(evidence[k]) and _active(sources[evidence[k]["source_id"]])
-                for k in node.get("evidence_ids", [])
+            if eligible(node["id"]) and (
+                any(live(evidence[k]) and live(sources[evidence[k]["source_id"]]) for k in node.get("evidence_ids", []))
+                or any(
+                    live(graph["assumptions"][k]) and graph["assumptions"][k].get("status", "active") == "active"
+                    for k in node.get("assumption_ids", [])
+                )
             ):
                 grounded.add(node["id"])
         for _ in range(len(nodes) + 1):
@@ -237,13 +244,16 @@ class ResearchGraph:
                 break
         for name in ("nodes", "relations", "inferences"):
             for record in graph[name].values():
-                if not _active(record) or record.get("status") != "supported" or record.get("needs_review"):
+                if not live(record) or record.get("status") != "supported":
                     continue
                 if name == "nodes" and record["kind"] != "claim":
                     continue
                 direct = any(
-                    _active(evidence[k]) and _active(sources[evidence[k]["source_id"]])
+                    live(evidence[k]) and live(sources[evidence[k]["source_id"]])
                     for k in record.get("evidence_ids", [])
+                ) or any(
+                    live(graph["assumptions"][k]) and graph["assumptions"][k].get("status", "active") == "active"
+                    for k in record.get("assumption_ids", [])
                 )
                 inferred = (
                     record["id"] in grounded
@@ -254,12 +264,12 @@ class ResearchGraph:
                 )
                 _require(direct or inferred, f"supported record {record['id']} lacks evidence or grounded premises")
         _require(
-            len(json.dumps(graph, ensure_ascii=False).encode("utf-8")) <= MAX_GRAPH_BYTES,
+            len(json.dumps(graph, ensure_ascii=False, allow_nan=False).encode("utf-8")) <= MAX_GRAPH_BYTES,
             "research graph exceeds 8 MiB; narrow the study or split graphs",
         )
 
 
-def _mark_dependents(graph: dict, changed: set[str], before: dict | None = None) -> None:
+def _mark_dependents(graph: dict, changed: set[str], before: dict | None = None, *, disposed=()) -> None:
     affected = set(changed)
     dependents: set[str] = set()
     records = {key: value for name in COLLECTIONS for key, value in graph[name].items()}
@@ -276,12 +286,8 @@ def _mark_dependents(graph: dict, changed: set[str], before: dict | None = None)
         previous = len(affected)
         for record in dependency_records:
             key = record["id"]
-            dependencies = set(record.get("evidence_ids", [])) | set(record.get("premise_ids", []))
-            if "source_id" in record:
-                dependencies.add(record["source_id"])
-            if "from_id" in record:
-                dependencies.add(record["from_id"])
-            if dependencies & affected:
+            inputs = dependencies(record)
+            if inputs & affected:
                 affected.add(key)
                 dependents.add(key)
             if key in affected:
@@ -296,12 +302,33 @@ def _mark_dependents(graph: dict, changed: set[str], before: dict | None = None)
     # Replacing a dependent record does not itself count as reassessment;
     # only reviewed_ids may explicitly clear its invalidation flag.
     for key in dependents:
-        if key in records and (key in graph["nodes"] or key in graph["relations"] or key in graph["inferences"]):
-            records[key]["needs_review"] = True
+        if key in records:
+            records[key]["stale"] = True
+            if key in graph["nodes"] or key in graph["relations"] or key in graph["inferences"]:
+                records[key]["needs_review"] = True
+    for gap in graph["gaps"].values():
+        if gap["id"] not in disposed and not gap.get("retired") and set(gap.get("affected_ids", [])) & affected:
+            gap["status"] = "open"
+            gap["reason"] = "Affected input versions changed."
+    for task in graph["tasks"].values():
+        gap = graph["gaps"].get(task.get("gap_id"), {})
+        if dependencies(task) & affected or set(gap.get("affected_ids", [])) & affected:
+            if not task.get("retired") and task["status"] != "out_of_scope":
+                if task["id"] not in disposed:
+                    task["status"] = "pending"
+                    task["reason"] = "Input versions changed; reassessment required."
+                    task.pop("coverage", None)
+                task["stale"] = False
 
 
 def prepare_update(
-    state: dict, *, changes: dict, reason: str, graph_id: str | None = None, expected_revision: str | None = None
+    state: dict,
+    *,
+    changes: dict,
+    reason: str,
+    graph_id: str | None = None,
+    expected_revision: str | None = None,
+    internal: bool = False,
 ) -> dict:
     _text(reason, "change reason")
     validate_shape(changes, CHANGES)
@@ -328,15 +355,16 @@ def prepare_update(
             "scope": "",
             "depth": "",
             "as_of": "",
+            "investigation_id": "",
             "main_claim_ids": [],
             "history": [],
+            "versions": {},
             **{name: {} for name in COLLECTIONS},
         }
     )
     metadata = changes.get("metadata", {})
     _require(
-        isinstance(metadata, dict)
-        and set(metadata) <= {"title", "question", "scope", "depth", "as_of", "main_claim_ids"},
+        isinstance(metadata, dict) and set(metadata) <= set(METADATA),
         "invalid graph metadata fields",
     )
     graph.update(copy.deepcopy(metadata))
@@ -345,6 +373,9 @@ def prepare_update(
     for name in COLLECTIONS:
         values = changes.get(name, [])
         _require(isinstance(values, list), f"{name} updates must be an array of complete records")
+        _require(
+            internal or name not in DERIVED or not values, "computed records can only be generated by solve/report"
+        )
         batch_ids: set[str] = set()
         for record in values:
             _require(isinstance(record, dict) and isinstance(record.get("id"), str), f"{name} record needs an id")
@@ -352,6 +383,7 @@ def prepare_update(
             _require(key not in batch_ids, f"duplicate update: {key}")
             batch_ids.add(key)
             previous = graph[name].get(key)
+            _require(name not in DERIVED or previous is None, "computed records are immutable; generate a new result")
             if record.get("needs_review") and not (previous and previous.get("needs_review")):
                 raise ValueError("needs_review is managed by dependency invalidation, not supplied for new records")
             if previous == record:
@@ -363,6 +395,8 @@ def prepare_update(
             graph[name][key] = copy.deepcopy(record)
             if previous is not None and previous.get("needs_review"):
                 graph[name][key]["needs_review"] = True
+            if previous is not None and previous.get("stale"):
+                graph[name][key]["stale"] = True
             changed.add(key)
     records = {key: value for name in COLLECTIONS for key, value in graph[name].items()}
     for key in _ids(changes.get("retire_ids", []), "retire_ids"):
@@ -370,21 +404,49 @@ def prepare_update(
         records[key]["retired"] = True
         changed.add(key)
         modified_existing.add(key)
-    _mark_dependents(graph, modified_existing, before)
+    if before:
+        for key, item in records.items():
+            old = next((before[name][key] for name in COLLECTIONS if key in before[name]), None)
+            if old is not None and dependencies(item, graph) != dependencies(old, before):
+                modified_existing.add(key)
+    disposed = {
+        item["id"]
+        for collection in ("tasks", "gaps")
+        for item in changes.get(collection, [])
+        if before
+        and item["id"] in before[collection]
+        and any(item.get(field) != before[collection][item["id"]].get(field) for field in ("status", "reason"))
+    }
+    _mark_dependents(graph, modified_existing, before, disposed=disposed)
+    if before:
+        for item in graph["reports"].values():
+            if item["id"] in before["reports"]:
+                item["stale"] = True
+        if before.get("investigation_id") != graph.get("investigation_id"):
+            for item in graph["computations"].values():
+                item["stale"] = True
     for key in _ids(changes.get("reviewed_ids", []), "reviewed_ids"):
         _require(key in records, f"unknown reviewed ID: {key}")
+        _require(all(key not in graph[name] for name in DERIVED), "computed results require recomputation, not review")
+        _require(not records[key].get("retired"), "retired records cannot be reviewed")
         records[key]["needs_review"] = False
+        records[key]["stale"] = False
         changed.add(key)
+    # A new investigation definition invalidates previous result snapshots, not vice versa.
     graph["revision"] = uuid.uuid4().hex
     graph["updated_at"] = now
+    rebound = set(changed) - {key for key in records if records[key].get("stale")}
+    version_changes = append_versions(graph, before, rebound)
     graph["history"].append(
         {
             "revision": graph["revision"],
             "base_revision": before["revision"] if before else None,
             "at": now,
             "reason": reason,
-            "changed_ids": sorted(changed),
+            "changed_ids": sorted(version_changes),
             "metadata_fields": sorted(metadata),
+            "metadata": {key: copy.deepcopy(graph[key]) for key in METADATA},
+            "record_versions": version_changes,
         }
     )
     ResearchGraph(graph).validate()

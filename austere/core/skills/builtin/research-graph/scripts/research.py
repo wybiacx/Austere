@@ -14,8 +14,9 @@ from research_graph.errors import ResearchError  # noqa: E402
 from research_graph.help import field_help  # noqa: E402
 from research_graph.model import MAX_GRAPH_BYTES, ResearchGraph  # noqa: E402
 from research_graph.render import render_graph  # noqa: E402
-from research_graph.schema import RECORDS  # noqa: E402
+from research_graph.schema import DERIVED, MANAGED, RECORDS  # noqa: E402
 from research_graph.store import GraphStore, atomic_write, read_json  # noqa: E402
+from research_graph.versions import at_revision  # noqa: E402
 
 COLLECTIONS = {
     "node": "nodes",
@@ -24,6 +25,19 @@ COLLECTIONS = {
     "relation": "relations",
     "inference": "inferences",
     "question": "questions",
+    "assumption": "assumptions",
+    "acceptance": "acceptances",
+    "mechanism": "mechanisms",
+    "investigation": "investigations",
+    "gap": "gaps",
+    "task": "tasks",
+    "probe": "probes",
+    "specification": "specifications",
+    "branch": "branches",
+    "intervention": "interventions",
+    "scenario": "scenarios",
+    "computation": "computations",
+    "report-record": "reports",
 }
 VIEWS = ("timeline", "causal", "reasoning")
 
@@ -74,7 +88,13 @@ def build_parser():
     input_file(create)
     create.add_argument("--reason", default="Create research graph")
     paginated(graph.add_parser("list", help="List compact graph metadata; never prints full studies."))
-    graph.add_parser("summary", help="Main judgments, scope, version, and counts.").add_argument("graph_id")
+    for action in ("summary", "status"):
+        sub = graph.add_parser(
+            action,
+            help="Main judgments and counts." if action == "summary" else "Target coverage, tasks, gaps and readiness.",
+        )
+        sub.add_argument("graph_id")
+        sub.add_argument("--revision", help="Read an immutable historical snapshot.")
     patch = graph.add_parser(
         "patch",
         description='Patch metadata via {"set":{"title":"New title"}}. Omitted fields are preserved; '
@@ -87,8 +107,8 @@ def build_parser():
         group = groups.add_parser(name, help=f"Canonical {collection}; use add/patch --help for field contracts.")
         actions = group.add_subparsers(dest="action", required=True)
         schema = RECORDS[collection]
-        fields = ", ".join(k for k in schema["properties"] if k not in {"needs_review", "retired", "superseded_by"})
-        for action in ("get", "list", "add", "patch", "retire"):
+        fields = ", ".join(k for k in schema["properties"] if k not in MANAGED)
+        for action in ("get", "list") if collection in DERIVED else ("get", "list", "add", "patch", "retire"):
             description = {
                 "get": "Read exactly one canonical record, with graph revision. No visual-only fields.",
                 "list": "Read one canonical collection. Includes retired records; does not print other collections.",
@@ -107,6 +127,8 @@ def build_parser():
                 formatter_class=argparse.RawDescriptionHelpFormatter,
             )
             sub.add_argument("graph_id")
+            if action in {"get", "list"}:
+                sub.add_argument("--revision")
             if action in {"get", "patch", "retire"}:
                 sub.add_argument("id", help="Stable record ID in this collection.")
             if action == "list":
@@ -129,7 +151,7 @@ def build_parser():
     queries = groups.add_parser("query", help="Focused evidence, chain records, or gaps.").add_subparsers(
         dest="action", required=True
     )
-    for name in ("chain", "evidence", "gaps"):
+    for name in ("chain", "evidence", "gaps", "tasks", "discriminators", "results"):
         sub = queries.add_parser(
             name,
             description={
@@ -140,10 +162,16 @@ def build_parser():
                 "Direct queries retain historical evidence of retired objects. "
                 "Sources belong only to this page's evidence.",
                 "gaps": "Page unresolved questions and disputed/refuted/review-needed records.",
+                "tasks": "Page recorded tasks, with eligibility and priority available from graph status.",
+                "discriminators": "Factual differences between opposite witnesses, or a mechanism-probe requirement.",
+                "results": "Live computed results only; --include-stale allows explicit historical inspection.",
             }[name],
         )
         sub.add_argument("graph_id")
+        sub.add_argument("--revision")
         paginated(sub)
+        if name == "results":
+            sub.add_argument("--include-stale", action="store_true")
         if name == "chain":
             sub.add_argument("--view", choices=VIEWS, default="reasoning")
             sub.add_argument("--focus")
@@ -152,6 +180,7 @@ def build_parser():
             sub.add_argument("--transitive", action="store_true")
     history = groups.add_parser("history", help="Latest-first revision reasons and changed IDs; no restore operation.")
     history.add_argument("graph_id")
+    history.add_argument("--revision")
     paginated(history)
     batch = groups.add_parser(
         "batch",
@@ -170,7 +199,7 @@ def build_parser():
     target.add_argument("--graph-id")
     target.add_argument("--input")
     imported = groups.add_parser(
-        "import", help="Import a canonical schema-version-1 graph; preserve IDs/history, refuse an existing ID."
+        "import", help="Import a canonical schema-version-2 graph; preserve immutable versions, refuse an existing ID."
     )
     input_file(imported)
     render = groups.add_parser(
@@ -186,6 +215,25 @@ def build_parser():
     render.add_argument("--output", required=True)
     render.add_argument("--overwrite", action="store_true")
     render.add_argument("--expected-revision", help="Optionally pin the rendered revision.")
+    render.add_argument("--revision")
+    render.add_argument("--branch", help="Select a mechanism branch; never merges branches.")
+    render.add_argument("--computation", help="Select a computed result.")
+    render.add_argument("--stop-reason", choices=("scope_resolved", "limited", "budget"))
+    solve = groups.add_parser(
+        "solve", help="Enumerate declared finite equations and backgrounds; append a checked computation."
+    )
+    solve.add_argument("graph_id")
+    mutation(solve)
+    solve.add_argument("--branch", required=True)
+    solve.add_argument("--intervention", required=True)
+    solve.add_argument("--outcome", required=True)
+    solve.add_argument("--scenario")
+    solve.add_argument("--max-checks", type=int, default=10000)
+    solve.add_argument("--timeout", type=float, default=10.0)
+    report = groups.add_parser("report", help="Commit a versioned answer with a verified stopping reason.")
+    report.add_argument("graph_id")
+    mutation(report)
+    report.add_argument("--stop-reason", required=True, choices=("scope_resolved", "limited", "budget"))
     return parser
 
 
@@ -234,12 +282,32 @@ def dispatch(args):
         )
     if args.group == "batch":
         return store.update(args.graph_id, args.expected_revision, read_input(args), args.reason)
+    if args.group == "solve":
+        return store.solve(
+            args.graph_id,
+            args.expected_revision,
+            args.reason,
+            branch_id=args.branch,
+            intervention_id=args.intervention,
+            outcome=args.outcome,
+            scenario_id=args.scenario,
+            max_checks=args.max_checks,
+            timeout=args.timeout,
+        )
+    if args.group == "report":
+        return store.report(args.graph_id, args.expected_revision, args.reason, args.stop_reason)
     graph = store.load(args.graph_id)
+    if getattr(args, "revision", None):
+        graph = at_revision(graph, args.revision)
     result = {"ok": True, "graph_id": graph["id"], "revision": graph["revision"]}
     if args.group == "review":
         operations = [{"op": "review", "collection": query.record(graph, key)[0], "id": key} for key in args.ids]
         return store.update(args.graph_id, args.expected_revision, operations, args.reason)
     if args.group == "graph":
+        if args.action == "status":
+            from research_graph.investigation import status
+
+            return {**result, **status(graph)}
         return {**result, **query.summary(graph)}
     if args.group in COLLECTIONS:
         collection = COLLECTIONS[args.group]
@@ -259,19 +327,40 @@ def dispatch(args):
             data = query.evidence(graph, args.id, args.transitive, args.offset, args.limit)
         elif args.action == "chain":
             data = query.chain(graph, args.view, args.focus, args.offset, args.limit)
-        else:
+        elif args.action == "gaps":
             data = query.gaps(graph, args.offset, args.limit)
+        else:
+            from research_graph.investigation import available_results, discriminators
+
+            items = (
+                available_results(graph, include_stale=args.include_stale)
+                if args.action == "results"
+                else discriminators(graph)
+                if args.action == "discriminators"
+                else list(graph["tasks"].values())
+            )
+            data = query.page(items, args.offset, args.limit)
         return {**result, **data}
     if args.group == "history":
         return {**result, **query.page(list(reversed(graph["history"])), args.offset, args.limit)}
     if args.expected_revision and args.expected_revision != graph["revision"]:
         raise ResearchError("revision_conflict", "render revision differs", current_revision=graph["revision"])
-    if args.format == "json" and (args.view or args.focus):
-        raise ResearchError("arguments", "JSON exports the complete graph; view/focus are not supported")
+    if args.format == "json" and (args.view or args.focus or args.branch or args.computation or args.stop_reason):
+        raise ResearchError(
+            "arguments", "JSON exports the complete graph; view/focus/branch/computation/stop-reason are not supported"
+        )
     target = Path(args.output).expanduser().absolute()
     if target.resolve().is_relative_to(store.root):
         raise ResearchError("invalid_path", "reports must be outside the authoritative research directory")
-    content = render_graph(graph, args.format, view=args.view or "reasoning", focus_id=args.focus)
+    content = render_graph(
+        graph,
+        args.format,
+        view=args.view or "reasoning",
+        focus_id=args.focus,
+        branch_id=args.branch,
+        computation_id=args.computation,
+        stop=args.stop_reason,
+    )
     atomic_write(target, content, overwrite=args.overwrite)
     return {**result, "path": str(target), "format": args.format}
 

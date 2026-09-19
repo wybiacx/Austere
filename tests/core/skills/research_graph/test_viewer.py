@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.research import graph_catalog, prepare_update, render_graph, seeded_study
+from tests.helpers.research import apply_mutation, graph_catalog, prepare_update, render_graph, seeded_study
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="HTML reader execution tests require Node.js (provided by CI)")
@@ -35,7 +35,15 @@ def assert_complete_inference(snapshot):
 def test_reader_completes_joint_argument_at_neighborhood_boundary(focus, withdrawn):
     state, key = seeded_study()
     graph = graph_catalog(state)[key]
-    graph["main_claim_ids"] = ["C2"]
+    selection = prepare_update(
+        state,
+        graph_id=key,
+        expected_revision=graph["revision"],
+        changes={"metadata": {"main_claim_ids": ["C2"]}},
+        reason="Select main claim",
+    )
+    apply_mutation(state, selection)
+    graph = selection["after"]
     if withdrawn:
         graph = prepare_update(
             state,
@@ -106,3 +114,58 @@ def test_reader_unrelated_relation_filter_does_not_restore_joint_argument():
     _, filtered = reader(graph, actions=[{"id": "relation", "value": "supports", "event": "input"}])
     assert "I1" not in {node["id"] for node in filtered["nodes"]}
     assert [link["id"] for link in filtered["links"]] == ["R4"]
+
+
+def test_reader_switches_branches_and_keeps_one_witness_model(tmp_path):
+    from tests.helpers.research import GraphStore
+    from tests.helpers.research_v2 import factory_graph
+
+    store = GraphStore(tmp_path)
+    graph = factory_graph()
+    store.import_graph(graph)
+    first = store.solve(
+        graph["id"], graph["revision"], "First branch", branch_id="branch", intervention_id="no_rain", outcome="S"
+    )
+    store.update(
+        graph["id"],
+        first["revision"],
+        [
+            {
+                "op": "add",
+                "collection": "branches",
+                "record": {
+                    "id": "alternative",
+                    "label": "Alternative reading",
+                    "specification_id": "spec",
+                    "acceptance_ids": [],
+                },
+            }
+        ],
+        "Add alternative",
+    )
+    graph = store.load(graph["id"])
+    second = store.solve(
+        graph["id"],
+        graph["revision"],
+        "Alternative branch",
+        branch_id="alternative",
+        intervention_id="no_rain",
+        outcome="S",
+    )
+    graph = store.load(graph["id"])
+    snapshots = reader(
+        graph,
+        actions=[
+            {"id": "branch", "value": "branch", "event": "change"},
+            {"id": "computation", "value": first["computation_id"], "event": "change"},
+            {"id": "search", "value": "irrelevant", "event": "input"},
+            {"id": "branch", "value": "alternative", "event": "change"},
+            {"id": "computation", "value": second["computation_id"], "event": "change"},
+        ],
+    )
+    assert snapshots[2]["nodes"]
+    assert all(node["id"].startswith(first["computation_id"] + ":w1:") for node in snapshots[2]["nodes"])
+    assert snapshots[3]["nodes"] == snapshots[2]["nodes"]  # Filters cannot remove equation inputs.
+    assert snapshots[4]["computation"] == ""
+    assert all(node["id"].startswith(second["computation_id"] + ":w1:") for node in snapshots[5]["nodes"])
+    assert "事实" in snapshots[5]["comparison"] and "干预后" in snapshots[5]["comparison"]

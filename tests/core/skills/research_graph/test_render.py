@@ -148,3 +148,40 @@ def test_disputes_paginate_across_record_types_and_keep_full_export(view):
         assert [item["id"] for item in page["disputes"]] == expected[offset : offset + 20]
         assert page["totals"]["disputes"] == 25
     assert dispute_ids(render_graph(graph, "markdown", view=view)) == expected
+
+
+def test_common_causal_view_does_not_merge_scoped_alternatives():
+    from tests.helpers.research_v2 import factory_changes
+
+    changes = factory_changes()
+    changes["nodes"].extend(
+        [
+            {"id": "rain", "kind": "event", "label": "Rain"},
+            {"id": "power", "kind": "event", "label": "Power interruption"},
+        ]
+    )
+    changes["branches"].append(
+        {"id": "other", "label": "Other reading", "specification_id": "spec", "acceptance_ids": []}
+    )
+    changes["relations"] = [
+        {
+            "id": "rain_path",
+            "kind": "causes",
+            "from_id": "rain",
+            "to_id": "event",
+            "basis": "Candidate rain path",
+            "branch_id": "branch",
+        },
+        {
+            "id": "power_path",
+            "kind": "causes",
+            "from_id": "power",
+            "to_id": "event",
+            "basis": "Candidate power path",
+            "branch_id": "other",
+        },
+    ]
+    graph = prepare_update({}, changes=changes, reason="Separate explanations")["after"]
+    assert not semantic_view(graph, "causal")["links"]
+    assert [link["id"] for link in semantic_view(graph, "causal", branch_id="branch")["links"]] == ["rain_path"]
+    assert [link["id"] for link in semantic_view(graph, "causal", branch_id="other")["links"]] == ["power_path"]

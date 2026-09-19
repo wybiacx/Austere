@@ -36,6 +36,7 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInNewContext(script, {document, window: {addEventListener: () => {}}, URL}, {timeout: 3000});
 
 function snapshot() {
+  const textOf = element => element.textContent + " " + element.children.map(textOf).join(" ");
   const groups = elements.get("graph").children;
   return {
     nodes: groups.filter(g => g.attributes.class === "node").map(g => ({
@@ -47,6 +48,9 @@ function snapshot() {
       text: g.children.find(child => child.tag === "text").textContent,
     })),
     counts: elements.get("counts").textContent,
+    comparison: textOf(elements.get("comparison")),
+    branch: elements.get("branch").value,
+    computation: elements.get("computation").value,
   };
 }
 const snapshots = [snapshot()];
