@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from austere.core.persistence.web_pages import WebPageStore
+from austere.core.persistence.web_pages import WebPage, WebPageStore, digest
 from austere.core.tools.implementations.web.provider import build_web_provider
 from austere.core.tools.implementations.web.query import WebFetchService, normalize_url
 from tests.helpers.web_fetch import FakeWebReader, _install_fake_web_fetch_client, _web_response
@@ -42,7 +42,7 @@ async def test_cached_questions_resume_isolation_and_materials(tmp_path, monkeyp
 
     _install_fake_web_fetch_client(monkeypatch, http)
     service = _service(tmp_path, factory=factory)
-    first = await service.web_fetch("What is allowed?", "http://EXAMPLE.com/policy#first")
+    first = await service.web_fetch("What is allowed?", "https://EXAMPLE.com/policy#first")
     second = await service.web_fetch("What are the conditions?", "https://example.com:443/policy#second")
     resumed = _service(tmp_path, factory=factory)
     third = await resumed.web_fetch("Summarize.", "https://example.com/policy")
@@ -79,23 +79,126 @@ async def test_concurrent_same_page_has_one_download(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_redirect_into_cached_target_and_alias(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cached_target", [False, True])
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("https://example.com/start", "https://example.com/target"),
+        ("http://localhost:3000/start", "https://localhost:8443/target"),
+        ("https://localhost:8443/start", "http://localhost:3000/target"),
+    ],
+)
+async def test_observed_redirect_creates_alias_with_or_without_cached_target(
+    tmp_path, monkeypatch, source, target, cached_target
+):
     requests = []
 
     def http(method, url, follow_redirects):
         requests.append(url)
-        if url.endswith("/start"):
-            return _web_response(method, url, 302, {"location": "/target"})
+        if url == source:
+            return _web_response(method, url, 302, {"location": target})
         return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"Final fact")
 
     _install_fake_web_fetch_client(monkeypatch, http)
     service = _service(tmp_path)
-    await service.web_fetch("Read", "https://example.com/target")
-    redirected = await service.web_fetch("Read", "https://example.com/start")
-    await service.web_fetch("Read again", "https://example.com/start")
-    assert requests == ["https://example.com/target", "https://example.com/start"]
-    assert redirected.display_metadata["web_fetch"]["cache_hit"]
-    assert service.store.lookup("run_a", "https://example.com/start").final_url == "https://example.com/target"
+    if cached_target:
+        assert (await service.web_fetch("Read", target)).status == "ok"
+    redirected = await service.web_fetch("Read", source)
+    assert redirected.status == "ok"
+    assert redirected.display_metadata["web_fetch"]["cache_hit"] is cached_target
+    assert redirected.display_metadata["web_fetch"]["final_url"] == target
+    for url in (source, target):
+        cached = await service.web_fetch("Read again", url)
+        assert cached.status == "ok"
+        assert cached.display_metadata["web_fetch"]["cache_hit"]
+    assert requests == ([target, source] if cached_target else [source, target])
+    assert service.store.lookup("run_a", source) == service.store.lookup("run_a", target)
+
+
+@pytest.mark.asyncio
+async def test_cross_host_redirect_cannot_alias_cached_target(tmp_path, monkeypatch):
+    source = "http://localhost:3000/start"
+    target = "http://127.0.0.1:3000/target"
+    calls = []
+
+    def http(method, url, follow_redirects):
+        calls.append(url)
+        if url == source:
+            return _web_response(method, url, 302, {"location": target})
+        return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"Fact")
+
+    _install_fake_web_fetch_client(monkeypatch, http)
+    service = _service(tmp_path)
+    assert (await service.web_fetch("Read", target)).status == "ok"
+    result = await service.web_fetch("Read", source)
+
+    assert result.status == "error"
+    assert "cross-host redirect requires explicit fetch" in result.text
+    assert f"Redirect-To: {target}" in result.text
+    assert calls == [target, source]
+    assert service.store.lookup("run_a", source) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "urls",
+    [
+        ("http://127.0.0.1:3000/docs", "https://127.0.0.1:3000/docs"),
+        ("http://localhost/docs", "http://localhost:443/docs"),
+        ("https://localhost/docs", "https://localhost:80/docs"),
+    ],
+)
+async def test_protocols_and_nondefault_ports_have_distinct_cached_materials(tmp_path, monkeypatch, urls):
+    calls = []
+
+    def http(method, url, follow_redirects):
+        calls.append(url)
+        return _web_response(method, url, headers={"content-type": "text/plain"}, content=url.encode())
+
+    _install_fake_web_fetch_client(monkeypatch, http)
+    service = _service(tmp_path)
+    for url in urls:
+        result = await service.web_fetch("Read", url)
+        assert result.status == "ok"
+        assert result.display_metadata["web_fetch"]["cache_hit"] is False
+        assert service.store.lookup("run_a", url).text == url
+
+    resumed = _service(tmp_path)
+    for url in urls:
+        result = await resumed.web_fetch("Read again", url)
+        assert result.status == "ok"
+        assert result.display_metadata["web_fetch"]["cache_hit"] is True
+        assert result.display_metadata["web_fetch"]["final_url"] == url
+    assert calls == list(urls)
+
+
+@pytest.mark.asyncio
+async def test_legacy_https_material_survives_resume_without_becoming_http_cache_hit(tmp_path, monkeypatch):
+    http_url = "http://example.com/docs"
+    https_url = "https://example.com/docs"
+    store = WebPageStore(tmp_path)
+    legacy = WebPage(digest(b"legacy"), http_url, https_url, "now", "text/plain", "Legacy HTTPS content")
+    store.save("run_a", legacy, b"Legacy HTTPS content", [https_url])
+    calls = []
+
+    def http(method, url, follow_redirects):
+        calls.append(url)
+        return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"New HTTP content")
+
+    _install_fake_web_fetch_client(monkeypatch, http)
+    resumed = _service(tmp_path)
+    cached = await resumed.web_fetch("Read", https_url)
+    fetched = await resumed.web_fetch("Read", http_url)
+
+    assert cached.status == fetched.status == "ok"
+    assert cached.display_metadata["web_fetch"]["cache_hit"] is True
+    assert cached.display_metadata["web_fetch"]["source_uri"] == legacy.uri
+    assert fetched.display_metadata["web_fetch"]["cache_hit"] is False
+    assert calls == [http_url]
+    assert resumed.store.lookup("run_a", https_url) == legacy
+    assert resumed.store.lookup("run_a", http_url).text == "New HTTP content"
+    assert resumed.store.resolve_path("run_a", legacy.page_id + ".md").read_text() == legacy.text
+    assert resumed.store.resolve_path("run_a", legacy.page_id + ".raw").read_bytes() == b"Legacy HTTPS content"
 
 
 @pytest.mark.asyncio
@@ -194,9 +297,30 @@ def test_query_schema_and_url_identity():
     definition = next(tool for tool in build_web_provider().list() if tool.name == "web_fetch")
     assert set(definition.schema["properties"]) == {"query", "url"}
     assert definition.schema["required"] == ["query", "url"]
-    assert normalize_url("http://EXAMPLE.com/a?q=1#x") == "https://example.com/a?q=1"
+    assert normalize_url("http://EXAMPLE.com/a?q=1#x") == "http://example.com/a?q=1"
     assert normalize_url("https://example.com/a?q=1&q=2") != normalize_url("https://example.com/a?q=2&q=1")
     assert normalize_url("https://example.com/a/") != normalize_url("https://example.com/a")
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (" HTTP://EXAMPLE.com:80#fragment ", "http://example.com/"),
+        ("https://EXAMPLE.com:443", "https://example.com/"),
+        ("http://example.com:443", "http://example.com:443/"),
+        ("https://example.com:80", "https://example.com:80/"),
+        ("http://127.0.0.1:3000/docs", "http://127.0.0.1:3000/docs"),
+        ("http://localhost:8080", "http://localhost:8080/"),
+        ("http://[::1]:80#fragment", "http://[::1]/"),
+        ("https://[::1]:443", "https://[::1]/"),
+        ("http://[::1]:443", "http://[::1]:443/"),
+        ("https://[::1]:80", "https://[::1]:80/"),
+        ("http://[FC00::1]:3000/a?q=1&q=2#x", "http://[fc00::1]:3000/a?q=1&q=2"),
+        ("http://printer", "http://printer/"),
+    ],
+)
+def test_url_identity_preserves_protocol_and_normalizes_only_its_default_port(url, expected):
+    assert normalize_url(url) == expected
 
 
 @pytest.mark.asyncio

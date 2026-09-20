@@ -916,6 +916,24 @@ HTML/XHTML, JSON and the existing text/XML types remain supported. PDF, image,
 local-file reading, browser rendering, `query_resource`, and background queries
 are not part of this tool.
 
+Local, intranet and public HTTP(S) hosts are supported without IP-range or
+hostname classification restrictions. Host resolution, including nonstandard IP
+spellings, is delegated to the HTTP client and system resolver without DNS
+pre-resolution. URLs retain their supplied HTTP or HTTPS scheme; HTTPS keeps
+normal certificate verification. URL validation still requires a nonempty host,
+rejects embedded credentials and enforces the input length limit. Network access
+uses the ordinary `ToolExecutor` policy and approval flow: the default policy
+requires human approval in `manual` and `auto_edits`, and auto-approves in `auto`;
+explicit policy denials still win. Web fetches do not use the execution-tool LLM
+safety reviewer.
+
+Redirects are followed only within the same hostname (case-insensitive, ignoring
+trailing dots), including protocol and port changes. Different names are not
+merged by resolved IP. Cross-host redirects return the target URL for a new
+explicit fetch. Every redirect target must still be a valid HTTP(S) URL without
+credentials; redirect count, total deadline and response size limits remain in
+effect.
+
 The optional `setting.json` `web_fetch` section accepts `provider`, `model`, and
 `timeout_seconds` (default 180 seconds for acquisition + all reading calls).
 Provider/model aliases resolve like other auxiliary models; `model` requires
@@ -932,10 +950,14 @@ rebuilding tools or changing an in-flight reader's retries.
 `WebPageStore` holds original response bytes (`.raw`), stable extracted text
 (`.md`) and versioned, hash-checked metadata (`.json`) under the owning run's
 `web/` directory. URL indexes become visible only after complete material files
-are atomically written. Cache keys remove fragments, normalize scheme/host/default
-ports, and upgrade HTTP to HTTPS; path and query parameter semantics are retained.
-Only observed allowed redirects create aliases. Lookup occurs before requests,
-including redirect hops; a hit performs no HTTP revalidation. Acquisition is
+are atomically written. Cache keys remove fragments, lowercase scheme/host, use
+`/` for an empty path and omit only the scheme's default port (HTTP 80, HTTPS 443).
+HTTP and HTTPS have distinct keys; all other ports and path/query parameter
+semantics are retained. Only observed allowed redirects create aliases, including
+between schemes. Existing HTTPS cache entries and resource URIs remain usable;
+HTTP requests no longer implicitly reuse those entries. No cache migration or
+deletion is needed. Lookup occurs before requests, including redirect hops; a hit
+performs no HTTP revalidation. Acquisition is
 serialized per run within the store to coalesce concurrent requests and redirect
 aliases, while model reading proceeds independently. Failed/incomplete downloads
 are not cached; subsequent model errors retain the downloaded material.

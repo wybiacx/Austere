@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import time
@@ -164,72 +163,18 @@ def _validate_url_input(url: str) -> tuple[str, str]:
         raise ValueError("url is required")
     if len(original_url) > _MAX_URL_CHARS:
         raise ValueError(f"url exceeds {_MAX_URL_CHARS} characters")
-    request_url = _upgrade_http_url(original_url)
-    _validate_fetch_url(request_url)
-    return original_url, request_url
-
-
-def _upgrade_http_url(url: str) -> str:
-    parsed = urlparse(url)
-    if parsed.scheme == "http":
-        return parsed._replace(scheme="https").geturl()
-    return url
+    _validate_fetch_url(original_url)
+    return original_url, original_url
 
 
 def _validate_fetch_url(url: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("url must use http or https")
-    if not parsed.hostname:
+    if not parsed.hostname or not parsed.hostname.rstrip("."):
         raise ValueError("url must include a host")
     if parsed.username or parsed.password:
         raise ValueError("url must not include credentials")
-    host = parsed.hostname.rstrip(".").lower()
-    if not host:
-        raise ValueError("url must include a host")
-    if host == "localhost" or host.endswith(".localhost"):
-        raise ValueError("localhost URLs are not allowed")
-    _validate_host_policy(host)
-
-
-def _validate_host_policy(host: str) -> None:
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        _validate_domain_host(host)
-        return
-    if _is_disallowed_address(address):
-        raise ValueError("host IP address is not allowed by web_fetch policy")
-
-
-def _validate_domain_host(host: str) -> None:
-    # Proxy-compatible mode intentionally does not pre-resolve ordinary domains.
-    # It applies URL-level safeguards but is not a strict SSRF boundary.
-    if _looks_like_nonstandard_ipv4(host):
-        raise ValueError("non-standard IPv4-like hosts are not allowed")
-    if "." not in host:
-        raise ValueError("single-label hosts are not allowed")
-    if host.endswith(".local") or host.endswith(".home.arpa"):
-        raise ValueError("local network hostnames are not allowed")
-
-
-def _looks_like_nonstandard_ipv4(host: str) -> bool:
-    parts = host.split(".")
-    if not 1 <= len(parts) <= 4:
-        return False
-    return all(_is_legacy_ipv4_part(part) for part in parts)
-
-
-def _is_legacy_ipv4_part(part: str) -> bool:
-    if not part:
-        return False
-    if part.startswith(("0x", "0X")):
-        return len(part) > 2 and all(char in "0123456789abcdefABCDEF" for char in part[2:])
-    return part.isdigit()
-
-
-def _is_disallowed_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return not address.is_global or address.is_multicast
 
 
 def _total_timeout(timeout: float) -> float:
@@ -304,7 +249,7 @@ def _redirect_target(response: httpx.Response) -> str:
         return ""
     target = urljoin(str(response.url), location)
     _validate_fetch_url(target)
-    return _upgrade_http_url(target)
+    return target
 
 
 def _host_key(url: str) -> str:

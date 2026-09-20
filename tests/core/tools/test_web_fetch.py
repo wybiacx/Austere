@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 
 import httpx
+import pytest
 
 from austere.core.tools.contracts.result import (
     ToolResult,
@@ -45,63 +46,91 @@ class _DrippingResponse:
         yield from self._chunks
 
 
-def test_web_fetch_rejects_invalid_and_private_urls():
-    assert _web_fetch_text("") == "Error: url is required"
-    assert _web_fetch_text("file:///tmp/x").startswith("Error: url must use http or https")
-    assert "localhost URLs are not allowed" in _web_fetch_text("https://localhost/docs")
-    assert "host IP address is not allowed" in _web_fetch_text("https://127.0.0.1/docs")
-    for url in (
-        "https://100.64.0.1/docs",
-        "https://100.127.255.254/docs",
-        "https://192.0.2.1/docs",
-        "https://198.51.100.1/docs",
-        "https://203.0.113.1/docs",
-        "https://224.0.0.1/docs",
-    ):
-        assert "host IP address is not allowed" in _web_fetch_text(url)
-    for url in (
-        "https://127.1/docs",
-        "https://192.168.1/docs",
-        "https://0300.0250.0001.0001/docs",
-        "https://0x7f.1/docs",
-        "https://2130706433/docs",
-    ):
-        assert "non-standard IPv4-like hosts are not allowed" in _web_fetch_text(url)
-    assert "single-label hosts are not allowed" in _web_fetch_text("https://printer/docs")
-    assert "local network hostnames are not allowed" in _web_fetch_text("https://service.local/docs")
-    assert "url must not include credentials" in _web_fetch_text("https://u:p@example.com/docs")
+@pytest.mark.parametrize(
+    ("url", "error"),
+    [
+        (None, "url must be a string"),
+        ("", "url is required"),
+        ("   ", "url is required"),
+        ("file:///tmp/x", "url must use http or https"),
+        ("ftp://localhost/x", "url must use http or https"),
+        ("https:///docs", "url must include a host"),
+        ("https://./docs", "url must include a host"),
+        ("http://u:p@localhost/docs", "url must not include credentials"),
+        ("https://u:p@example.com/docs", "url must not include credentials"),
+        ("https://example.com/" + "x" * 2000, "url exceeds 2000 characters"),
+    ],
+)
+def test_web_fetch_rejects_invalid_urls_before_request(monkeypatch, url, error):
+    _install_fake_web_fetch_client(monkeypatch, lambda *args: pytest.fail("invalid URL reached HTTP client"))
+
+    assert _web_fetch_text(url) == f"Error: {error}"
 
 
-def test_web_fetch_allows_numeric_domain_labels(monkeypatch):
-    _install_fake_web_fetch_client(
-        monkeypatch,
-        lambda method, url, follow_redirects: _web_response(
-            method,
-            url,
-            headers={"content-type": "text/plain"},
-            content=b"ok",
-        ),
-    )
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "127.0.0.1:3000",
+        "[::1]:3000",
+        "[::ffff:127.0.0.1]",
+        "localhost",
+        "app.localhost",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.1.1",
+        "[fc00::1]",
+        "[fe80::1]",
+        "0.0.0.0",
+        "[::]",
+        "100.64.0.1",
+        "100.127.255.254",
+        "192.0.2.1",
+        "198.51.100.1",
+        "203.0.113.1",
+        "224.0.0.1",
+        "[ff02::1]",
+        "127.1",
+        "192.168.1",
+        "0x7f.1",
+        "2130706433",
+        "printer",
+        "service.local",
+        "service.home.arpa",
+        "v1.2.example.com",
+        "100.128.0.1",
+    ],
+)
+def test_web_fetch_delegates_hosts_to_http_client_without_scheme_rewrite(monkeypatch, scheme, host):
+    calls = []
 
-    result = _web_fetch_text("https://v1.2.example.com/docs")
+    def handler(method, url, follow_redirects):
+        calls.append(url)
+        return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"ok")
 
-    assert "[Content]\nok" in result
+    _install_fake_web_fetch_client(monkeypatch, handler)
+    url = f"{scheme}://{host}/docs"
+
+    assert "[Content]\nok" in _web_fetch_text(url)
+    assert calls == [url]
 
 
-def test_web_fetch_allows_global_ip_literal(monkeypatch):
-    _install_fake_web_fetch_client(
-        monkeypatch,
-        lambda method, url, follow_redirects: _web_response(
-            method,
-            url,
-            headers={"content-type": "text/plain"},
-            content=b"ok",
-        ),
-    )
+def test_web_fetch_delegates_nonstandard_ipv4_rejection_to_http_client(monkeypatch):
+    calls = []
 
-    result = _web_fetch_text("https://100.128.0.1/docs")
+    def handler(method, url, follow_redirects):
+        calls.append(url)
+        # httpx rejects this spelling while constructing the request URL.
+        return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"ok")
 
-    assert "[Content]\nok" in result
+    _install_fake_web_fetch_client(monkeypatch, handler)
+    url = "http://0300.0250.0001.0001/docs"
+    result = web_fetch_module.fetch_text(url)
+
+    assert calls == [url]
+    assert result.status == "error"
+    assert result.text.startswith("Error: web fetch failed: Invalid IPv4 address:")
 
 
 def test_web_fetch_filters_html_noise(monkeypatch):
@@ -266,52 +295,82 @@ def test_web_fetch_short_html_notice(monkeypatch):
     assert "Notice: Only a small amount of Markdown was extracted" in result
 
 
-def test_web_fetch_revalidates_redirect_targets(monkeypatch):
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        ("file:///tmp/x", "url must use http or https"),
+        ("http://u:p@example.com/internal", "url must not include credentials"),
+    ],
+)
+def test_web_fetch_revalidates_redirect_targets(monkeypatch, target, error):
+    calls = []
+
     def handler(method, url, follow_redirects):
-        return _web_response(method, url, status=302, headers={"location": "http://127.0.0.1/internal"})
+        calls.append(url)
+        return _web_response(method, url, status=302, headers={"location": target})
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
     result = _web_fetch_text("https://example.com/redirect")
 
-    assert "Error: host IP address is not allowed" in result
+    assert result == f"Error: {error}"
+    assert calls == ["https://example.com/redirect"]
 
 
-def test_web_fetch_redirect_policy_and_http_upgrade(monkeypatch):
+@pytest.mark.parametrize(
+    ("source", "location", "target"),
+    [
+        ("http://127.0.0.1:3000/start", "/final", "http://127.0.0.1:3000/final"),
+        ("https://example.com/start", "/final", "https://example.com/final"),
+        ("http://localhost/start", "https://localhost/final", "https://localhost/final"),
+        ("https://localhost/start", "http://localhost/final", "http://localhost/final"),
+        ("http://localhost:3000/start", "http://localhost:8080/final", "http://localhost:8080/final"),
+        ("http://example.com/start", "http://EXAMPLE.com./final", "http://EXAMPLE.com./final"),
+    ],
+)
+def test_web_fetch_follows_same_host_redirects_without_scheme_rewrite(monkeypatch, source, location, target):
     calls: list[str] = []
 
     def handler(method, url, follow_redirects):
         calls.append(url)
-        if url == "https://example.com/start":
-            return _web_response(method, url, status=302, headers={"location": "/final"})
-        if url == "https://example.com/final":
+        if url == source:
+            return _web_response(method, url, status=302, headers={"location": location})
+        if url == target:
             return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"done")
         return _web_response(method, url, status=500)
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    result = _web_fetch_text("http://example.com/start")
+    result = _web_fetch_text(source)
 
-    assert calls == ["https://example.com/start", "https://example.com/final"]
-    assert "URL: http://example.com/start" in result
-    assert "Final URL: https://example.com/final" in result
+    assert calls == [source, target]
+    assert f"URL: {source}" in result
+    assert f"Final URL: {httpx.URL(target)}" in result
     assert "[Content]\ndone" in result
 
 
-def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch):
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("https://example.com/start", "https://other.example/final"),
+        ("https://example.com/start", "http://127.0.0.1/internal"),
+        ("http://localhost:3000/start", "http://127.0.0.1:3000/final"),
+    ],
+)
+def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch, source, target):
     calls: list[str] = []
 
     def handler(method, url, follow_redirects):
         calls.append(url)
-        return _web_response(method, url, status=302, headers={"location": "https://other.example/final"})
+        return _web_response(method, url, status=302, headers={"location": target})
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    result = _web_fetch_text("https://example.com/start")
+    result = _web_fetch_text(source)
 
-    assert calls == ["https://example.com/start"]
+    assert calls == [source]
     assert result.startswith("Error: cross-host redirect requires explicit fetch")
-    assert "Redirect-To: https://other.example/final" in result
+    assert f"Redirect-To: {target}" in result
 
 
 def test_web_fetch_slow_drip_body_hits_total_deadline(monkeypatch):

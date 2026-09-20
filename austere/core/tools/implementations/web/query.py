@@ -29,9 +29,10 @@ def normalize_url(url: str) -> str:
     if ":" in host:
         host = f"[{host}]"
     port = parsed.port
-    if port is not None and port != 443 and not (urlparse(url.strip()).scheme == "http" and port == 80):
+    default_port = 80 if parsed.scheme == "http" else 443
+    if port is not None and port != default_port:
         host += f":{port}"
-    return parsed._replace(scheme="https", netloc=host, path=parsed.path or "/", fragment="").geturl()
+    return parsed._replace(netloc=host, path=parsed.path or "/", fragment="").geturl()
 
 
 class _CachedPage(Exception):

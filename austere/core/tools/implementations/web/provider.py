@@ -25,8 +25,10 @@ def build_web_provider(service: WebFetchService | None = None) -> LocalToolProvi
         name="web_fetch",
         description=(
             "Answer a self-contained question from a known HTTP(S) page or text URL. "
+            "Supports local, intranet and public hosts, preserving the URL's HTTP or HTTPS scheme. "
+            "Follows same-host redirects; a different host requires an explicit fetch. "
             "Reuses per-run cached material; an isolated reader answers your question from the content. "
-            "PDFs, images and local files are unsupported. URL-level safeguards are not a strict SSRF boundary."
+            "PDFs, images and local files are unsupported."
         ),
         parameters=WEB_FETCH_SCHEMA,
         func=service.web_fetch,
