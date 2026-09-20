@@ -131,7 +131,10 @@ The intelligence persona asks for research depth/acceptance criteria through
 or an answer it ends the reply requesting those requirements, rather than
 investigating under a guessed default. Noninteractive callers should specify
 the depth in their task. Its question normalization, evidence acceptance, competing mechanisms,
-discriminator-driven checks and bounded reports use only exposed tools; it adds no sources
+discriminator-driven checks and bounded reports use only exposed tools. Investigation rounds
+start from a local graph, apply a focused check's findings, and choose subsequent work from
+the revised answer and gaps. Rounds may span several calls and commits; they add no runtime
+scheduler, fixed round count, or per-round user approval. It adds no sources
 or background-research mechanism. Reports remain in the conversation unless
 the user requests a file. Shipped personas are governed project prompts;
 user-authored persona text remains unrestricted by wording governance.
