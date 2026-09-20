@@ -226,7 +226,12 @@ web_search
 web_fetch
 ```
 
-`web_search` 用于显式联网搜索，`web_fetch` 抓取单个 HTTP(S) URL 并转成 Markdown，两者都标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
+`web_search` 用于显式联网搜索；`web_fetch(query, url)` 先复用 run 内持久网页缓存，未命中时获取 HTML/JSON/文本，再由独立阅读模型回答问题。长文分段后汇总，返回答案和来源 URL，实际读取限制才追加说明。两者都标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
+
+网页原始响应与正文由 `WebPageStore` 保存，经只读 `austere://web/` 资源暴露；
+缓存跨同一 run 的恢复和回滚复用，新 run 隔离。app 装配独立阅读客户端与 `web_fetch` 模型配置，
+core 服务负责获取、缓存和有预算的阅读。新问答结果无论长短均走现有工具输出保存；
+回滚清理答案时不删除网页材料。完整契约见 `doc/agent_reference.md` 的 Web Page Questions And Cache。
 
 大型工具输出由 provider 在 `ToolDefinition.output_handling.persistence`
 （`OutputPersistenceKind`，默认 `INLINE`）中声明：shell 前台输出与全部五个

@@ -80,7 +80,9 @@ def _web_activity_label(ctx: ToolRenderContext) -> str:
 
     if ctx.name == "web_fetch":
         url = str(ctx.arguments.get("url", "") or "")
-        return f"{_web_activity_verb('fetch')}{sep}{compact(urlparse(url).netloc or url, 70)}"
+        label = f"{_web_activity_verb('fetch')}{sep}{compact(urlparse(url).netloc or url, 70)}"
+        query = str(ctx.arguments.get("query", "") or "")
+        return f'{label}{sep}"{compact(query, 70)}"' if query else label
     query = str(ctx.arguments.get("query", "") or "")
     return f'{_web_activity_verb("search")}{sep}"{compact(query, 70)}"'
 

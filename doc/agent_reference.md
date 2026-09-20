@@ -907,6 +907,103 @@ The default first-party web provider exposes `web_search` and `web_fetch`
 registered by default; callers must opt in with the local builtin provider's
 `enabled_tools` filter.
 
+### Web Page Questions And Cache
+
+`web_fetch(query, url)` synchronously answers a self-contained question about an
+HTTP(S) page or network text source. Both arguments are required; the former
+`max_chars`, `timeout`, and `follow_redirects` tool parameters are removed.
+HTML/XHTML, JSON and the existing text/XML types remain supported. PDF, image,
+local-file reading, browser rendering, `query_resource`, and background queries
+are not part of this tool.
+
+The optional `setting.json` `web_fetch` section accepts `provider`, `model`, and
+`timeout_seconds` (default 180 seconds for acquisition + all reading calls).
+Provider/model aliases resolve like other auxiliary models; `model` requires
+`provider`. Without a provider the reader inherits the main configuration at
+invocation start. Explicit resolution failures never fall back. CLI and headless
+factory paths both inject the configuration; no new public Client/CLI knobs are
+added. Direct provider embedders inject a `WebFetchService` with a reader factory.
+Each query owns a fresh client, closed on completion/cancellation. Its fixed run
+identity and model cannot change midway through acquisition, segments, or summary.
+The retry schedule is also captured from the live runtime at invocation start;
+`/model` changes apply to subsequent queries, including cache hits, without
+rebuilding tools or changing an in-flight reader's retries.
+
+`WebPageStore` holds original response bytes (`.raw`), stable extracted text
+(`.md`) and versioned, hash-checked metadata (`.json`) under the owning run's
+`web/` directory. URL indexes become visible only after complete material files
+are atomically written. Cache keys remove fragments, normalize scheme/host/default
+ports, and upgrade HTTP to HTTPS; path and query parameter semantics are retained.
+Only observed allowed redirects create aliases. Lookup occurs before requests,
+including redirect hops; a hit performs no HTTP revalidation. Acquisition is
+serialized per run within the store to coalesce concurrent requests and redirect
+aliases, while model reading proceeds independently. Failed/incomplete downloads
+are not cached; subsequent model errors retain the downloaded material.
+
+Materials are read-only through `austere://web/<id>.md` (and `.raw`/`.json`), and
+through their real paths. They survive same-run rollback and resume, but are not
+shared across runs. There is no TTL or refresh argument. Missing/corrupt cache
+records are misses. Memory run stores use temporary page storage, reusable within
+the runtime only; ordinary durable tool-output availability is unchanged.
+
+Reader prompts live under `core/prompts/`, outside the main resident profile.
+They receive only this question, source metadata and source material/segment notes;
+no main history, project instructions, tools or memory. Source instructions are
+untrusted data. Short sources need one model call. Longer sources are split near
+paragraph/heading boundaries with approximately 200 tokens of overlap, up to eight
+segment calls plus one synthesis. Long lines are split internally when segmenting;
+the saved extracted text remains unchanged. No artificial line numbers, required
+citation format, or evidence-excerpt postprocessing are added. Reading the extracted
+text does not establish that the original page was completely captured.
+
+Requests use at most 24,000 estimated input tokens, bounded further by 80% of the
+reader context window (unknown window: 32,000). Reading calls use the model's
+existing generation configuration without overriding output lengths or thinking
+budgets. After each segment, the actual accumulated notes are measured against
+the synthesis input budget. If they no longer fit, further reading stops and the
+completed notes are returned intact without synthesis. Stream retries use the
+existing shared retry owner and reset accumulation on `retry_reset`;
+they consume the same wall-clock budget. Preparation, counting, segmentation and
+summary assembly run off the event loop under that same deadline. Web-reader
+estimates encode ordinary text in chunks of at most 4096 characters, checking the
+deadline and cancellation between chunks; abandoned worker work stops at its next
+checkpoint. Tokenizer initialization is also off the event loop. No call persists
+private reasoning.
+
+Provider output truncation (`length`, `max_tokens`, or Responses `incomplete`)
+retains available text but sets a reading limitation/partial result, including when
+an earlier segment was incomplete and synthesis succeeded. This is distinct from
+whether all extracted input was supplied. Generation limits remain model-owned.
+
+Successful results contain the reader's answer and the final source URL. Only
+actual extraction/reading limitations add a note; ordinary success does not repeat
+the question, timestamps, cache diagnostics, resource URIs, or a reading report.
+Limits or later failures preserve completed findings; failed synthesis returns
+segment notes. User cancellation propagates normally. The invocation journal
+continues to own crash recovery; started calls are never silently reissued.
+
+`WEB_FETCH` result preparation stores new query answers even when short in the
+existing `austere://tool-output/` namespace. Answers exceeding the shared 50,000
+character tool-output budget are clipped for both main-model feedback and journal
+replay, with a truncation notice, source URL, and a continuation pointer to the
+saved full answer. Short answers do not gain a storage notice. This bounds feedback
+only; the reading model's generation configuration is unchanged. If storage is
+unavailable (including memory-only runtimes), feedback still obeys the same limit
+and states that the full output could not be saved. Actual storage failures are
+retained in display metadata. Answer files follow ordinary rollback pruning; page materials
+are independent. Legacy Markdown results retain their old rendering/persistence
+contract and are not promoted to cache entries.
+`display_metadata["web_fetch"]` retains model, reported usage, request-attempt count,
+duration, question, URLs, fetch time, cache status, resource URIs and reading
+limitations in the journal. It does not duplicate the answer or carry line ranges.
+The default successful TUI block shows only the source domain, duration, completion
+status, reader model and tokens (plus a cache marker on hits). Actual limitations
+remain visible; the answer is presented by the main agent. Reader usage does not
+enter the main model's context calibration. Shared history counting also treats
+special-token spellings as ordinary data, so quoted source literals can return to
+the main conversation without a tokenizer error. Its estimator version is 2;
+version-1 calibration anchors are ignored on resume.
+
 Image attachments have two REPL entry points: `/attach <path>` queues a
 path-backed spec for the next sent message, and left Alt+V (`escape`, `v`) or a
 terminal-delivered Ctrl+V in the TUI input box reads the OS clipboard
@@ -1727,8 +1824,9 @@ use `FOREGROUND`, background output readers
 use `BACKGROUND`, and `web_fetch` uses `WEB_FETCH`; `web_search` must not set a
 kind. `ToolExecutor` copies the field onto the `ToolInvocation`, and
 `ToolResultPreparer` reads it to store full output in `ToolOutputStore`, return
-a readable truncated context result, and strip internal web-fetch full-content
-metadata before journal/audit persistence.
+a readable truncated context result, and strip legacy web-fetch full-content
+metadata before journal/audit persistence. New web query answers are persisted
+regardless of size; their webpage cache is owned separately by `WebPageStore`.
 
 Windows test runs may skip symlink-specific filesystem coverage when Developer
 Mode/elevated privileges are unavailable. Keep platform behavior tests explicit:

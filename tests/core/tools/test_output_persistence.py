@@ -117,7 +117,7 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
 
 
 @pytest.mark.asyncio
-async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_path, monkeypatch):
+async def test_executor_persists_legacy_truncated_web_fetch_content_for_read_file(tmp_path, monkeypatch):
     full_content = "\n".join(f"line {index:03d} {'z' * 20}" for index in range(1, 40))
     _install_fake_web_fetch_client(
         monkeypatch,
@@ -132,8 +132,8 @@ async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_p
     provider.register(
         "web_fetch",
         "Fetch URL.",
-        web_fetch_module.WEB_FETCH_SCHEMA,
-        web_fetch_module.web_fetch,
+        {"type": "object", "properties": {"url": {"type": "string"}, "max_chars": {"type": "integer"}}},
+        web_fetch_module.fetch_text,
         risk=RiskLevel.NETWORK,
         output_handling=ToolOutputHandling(OutputPersistenceKind.WEB_FETCH),
     )

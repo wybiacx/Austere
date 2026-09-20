@@ -401,6 +401,11 @@ MESSAGES: dict[str, str] = {
     "tools.utility.text_count.substring": "substring {value}",
     "tools.utility.time.format": "format {format}",
     # ── tools / web ────────────────────────────────────────────────────
+    "tools.web.fetch.completed": "completed",
+    "tools.web.fetch.partial": "partially read",
+    "tools.web.fetch.failed": "failed",
+    "tools.web.fetch.timed_out": "timed out",
+    "tools.web.fetch.cache_hit": "cached page",
     "tools.web.fetch.content_truncated": "content truncated",
     "tools.web.fetch.extracted": "extracted {chars}",
     "tools.web.fetch.notice_label": "notice",

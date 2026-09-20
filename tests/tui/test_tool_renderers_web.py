@@ -1,10 +1,60 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
 )
 from tests.helpers.tui_tool_renderers import _render_to_text
+
+
+@pytest.mark.parametrize("cache_hit", [False, True])
+def test_successful_web_answer_is_two_lines_without_answer_or_diagnostics(recording_console, cache_hit):
+    metadata = {
+        "query": "Which conditions apply?",
+        "final_url": "https://example.com/docs",
+        "cache_hit": cache_hit,
+        "fetched_at": "2026-09-20T00:00:00+00:00",
+        "coverage": "Read: L1-L10; unread: none",
+        "source_uri": "austere://web/source.md",
+        "answer_uri": "austere://tool-output/answer.txt",
+        "model": "reader-model",
+        "calls": 1,
+        "usage": {"total_tokens": 25},
+        "duration_ms": 12000,
+        "answer": "This saved answer must not be displayed. " * 100,
+    }
+    ctx = ToolRenderContext(name="web_fetch", status="ok", display_metadata={"web_fetch": metadata})
+    out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
+    assert len(out.strip().splitlines()) == 2
+    assert "example.com" in out and "12s" in out
+    assert "completed · reader-model · 25 tokens" in out
+    assert ("cached page" in out) == cache_hit
+    for hidden in ("Which conditions", "L1-L10", "austere://", "saved answer", "2026-09-20"):
+        assert hidden not in out
+
+
+@pytest.mark.parametrize("status, label", [("ok", "partially read"), ("error", "failed"), ("timeout", "timed out")])
+def test_web_answer_shows_actual_limitations(recording_console, status, label):
+    limitation = "Only the first segment was read."
+    ctx = ToolRenderContext(
+        name="web_fetch",
+        status=status,
+        display_metadata={
+            "web_fetch": {
+                "final_url": "https://example.com/docs",
+                "partial": True,
+                "limitation": limitation,
+                "model": "reader",
+                "usage": {"total_tokens": 25},
+            }
+        },
+    )
+    out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
+    assert label in out
+    assert limitation in out
+    assert "austere://" not in out
 
 
 def test_web_search_result_is_compact_summary(recording_console):

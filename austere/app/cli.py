@@ -34,6 +34,7 @@ from austere.app.config import (
     resolve_runtime_settings,
     resolve_safety_review_llm_config,
     resolve_sandbox_writable,
+    resolve_web_fetch_llm_config,
 )
 from austere.app.factory import InMemoryRunStore
 from austere.app.model_selection import ModelSelection
@@ -345,6 +346,8 @@ async def _run(
         policy=policy,
         safety_review_llm_config=safety_review_llm_config,
         safety_review_timeout=safety_review_timeout,
+        web_fetch_llm_config=lambda: resolve_web_fetch_llm_config(settings),
+        web_fetch_timeout=(settings.web_fetch.timeout_seconds if settings and settings.web_fetch else None),
         tool_mode=tool_mode,
         mcp_workspace=workspace,
         prompt_profile=custom_prompt_profile if custom_prompt_profile is not None else "react",

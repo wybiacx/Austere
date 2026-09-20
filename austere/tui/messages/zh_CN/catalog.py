@@ -20,6 +20,12 @@
 from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
+    "tools.web.fetch.completed": "已完成",
+    "tools.web.fetch.partial": "读取不完整",
+    "tools.web.fetch.failed": "失败",
+    "tools.web.fetch.timed_out": "超时",
+    "tools.web.fetch.cache_hit": "网页缓存命中",
+
     "adapter.model.title": "选择模型（当前推理强度：{reasoning}）",
     "adapter.model.choice": "{provider} / {alias}{sep}{model}{current}",
     "adapter.model.current": "（当前）",

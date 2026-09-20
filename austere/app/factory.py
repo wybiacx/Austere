@@ -15,6 +15,7 @@ from austere.app.config import (
     resolve_runtime_settings,
     resolve_safety_review_llm_config,
     resolve_sandbox_writable,
+    resolve_web_fetch_llm_config,
 )
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
@@ -347,6 +348,8 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         policy=policy,
         safety_review_llm_config=safety_review_llm_config,
         safety_review_timeout=safety_review_timeout,
+        web_fetch_llm_config=lambda: resolve_web_fetch_llm_config(settings),
+        web_fetch_timeout=(settings.web_fetch.timeout_seconds if settings and settings.web_fetch else None),
         tool_mode=config.tool_mode,
         mcp_workspace=[str(path) for path in workspaces],
         instruction_cwd=workspaces[0],

@@ -554,3 +554,55 @@ def _explore_cost_singular() -> None:
 
 
 register(Scenario(name="special-plural-explore-cost-singular", family="tools", run=_explore_cost_singular))
+
+
+def _web_query_cached_partial() -> None:
+    arguments = {"query": "Which compatibility conditions apply?", "url": "https://example.com/docs"}
+    ctx = _result_ctx(
+        "web_fetch",
+        arguments,
+        status="ok",
+        result_text="Compatibility is conditional.",
+        display_metadata={
+            "web_fetch": {
+                "query": arguments["query"],
+                "final_url": arguments["url"],
+                "cache_hit": True,
+                "fetched_at": "2026-09-20T10:00:00+00:00",
+                "partial": True,
+                "limitation": "Reading budget reached. Later qualifications may remain unread.",
+                "source_uri": "austere://web/" + "a" * 64 + ".md",
+                "answer_uri": "austere://tool-output/web-fetch-output-example.txt",
+                "model": "reader",
+                "calls": 2,
+                "usage": {"total_tokens": 350},
+                "duration_ms": 1200,
+            }
+        },
+    )
+    print_renderable(get_renderer("web_fetch").render_result(ctx))
+
+
+register(Scenario(name="special-web-query-cached-partial", family="tools", run=_web_query_cached_partial))
+
+
+def _web_query_completed() -> None:
+    ctx = _result_ctx(
+        "web_fetch",
+        {"query": "What are the prices?", "url": "https://example.com/prices"},
+        status="ok",
+        result_text="The prices are listed below.",
+        display_metadata={
+            "web_fetch": {
+                "final_url": "https://example.com/prices",
+                "model": "reader",
+                "calls": 1,
+                "usage": {"total_tokens": 3276},
+                "duration_ms": 12000,
+            }
+        },
+    )
+    print_renderable(get_renderer("web_fetch").render_result(ctx))
+
+
+register(Scenario(name="special-web-query-completed", family="tools", run=_web_query_completed))

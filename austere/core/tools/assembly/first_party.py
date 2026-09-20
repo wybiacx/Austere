@@ -20,7 +20,7 @@ from austere.core.tools.implementations.subagent import (
 )
 from austere.core.tools.implementations.tasks import build_tasks_provider
 from austere.core.tools.implementations.user_question import build_user_question_provider
-from austere.core.tools.implementations.web import build_web_provider
+from austere.core.tools.implementations.web import WebFetchService, build_web_provider
 from austere.core.tools.providers.composite import CompositeToolProvider
 
 
@@ -64,12 +64,13 @@ class FirstPartyToolConfig:
     # layer injects a closure reporting the resolved model capability
     # vision=True at call time; subagent runtimes leave this unset.
     vision_capability: Callable[[], bool] | None = None
+    web_fetch_service: WebFetchService | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
     providers: list[ToolProvider] = [
         build_user_question_provider(),
-        build_web_provider(),
+        build_web_provider(config.web_fetch_service),
         build_filesystem_provider(
             mode=config.tool_mode,
             workspace=config.workspace,

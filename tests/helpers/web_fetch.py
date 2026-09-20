@@ -4,6 +4,10 @@ import importlib
 
 import httpx
 
+from austere.core.llm.base import StreamChunk
+from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.messages import llm_message_text
+
 web_fetch_module = importlib.import_module("austere.core.tools.implementations.web.web_fetch")
 
 
@@ -38,3 +42,25 @@ def _install_fake_web_fetch_client(monkeypatch, handler):
 
 def _web_response(method: str, url: str, status: int = 200, headers=None, content: bytes = b"") -> httpx.Response:
     return httpx.Response(status, headers=headers or {}, content=content, request=httpx.Request(method, url))
+
+
+class FakeWebReader:
+    """Deterministic isolated reader used by tool and runtime integration tests."""
+
+    def __init__(self, answer="The page reports a fact.", *, window=32_000, model="reader"):
+        self.model_name = model
+        self.capabilities = ModelCapabilities(context_window=window, max_output_tokens=4000)
+        self.answer = answer
+        self.requests = []
+        self.closed = False
+        self.kwargs = {}
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        assert tools is None
+        self.requests.append((messages, kwargs))
+        text = self.answer(llm_message_text(messages[-1]), len(self.requests)) if callable(self.answer) else self.answer
+        yield StreamChunk(delta_type="text", text=text)
+        yield StreamChunk(delta_type="done", usage={"prompt_tokens": 20, "completion_tokens": 5}, finish_reason="stop")
+
+    async def close(self):
+        self.closed = True

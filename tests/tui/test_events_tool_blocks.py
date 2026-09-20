@@ -201,3 +201,13 @@ def test_web_fetch_live_shimmer_shows_domain(recording_console):
     assert v2_display.get_display().web_activity_view().label == "Fetching · www.example.com"
     on_event_v2(_event(EventKind.TOOL_DENIED, node_id="tools", name="web_fetch", arguments=args, reason="denied"))
     assert v2_display.get_display().web_activity_view() is None
+
+
+def test_web_fetch_live_shimmer_shows_question(recording_console):
+    import austere.tui.display as v2_display
+
+    args = {"url": "https://example.com/docs", "query": "Which conditions apply?"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_fetch", arguments=args))
+    assert v2_display.get_display().web_activity_view().label == 'Fetching · example.com · "Which conditions apply?"'
+    on_event_v2(_event(EventKind.TOOL_DENIED, node_id="tools", name="web_fetch", arguments=args, reason="denied"))
+    assert v2_display.get_display().web_activity_view() is None

@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -66,27 +67,14 @@ _SHORT_HTML_NOTICE_THRESHOLD = 500
 WEB_FETCH_SCHEMA = {
     "type": "object",
     "properties": {
+        "query": {"type": "string", "description": "Self-contained question to answer from this web page."},
         "url": {
             "type": "string",
-            "description": (
-                "HTTP(S) URL to fetch. HTTP is upgraded to HTTPS. Applies URL-level local-target "
-                "safeguards, but is not a strict SSRF boundary. Limited to 2000 characters."
-            ),
-        },
-        "max_chars": {
-            "type": "integer",
-            "description": "Maximum returned Markdown characters. Clamped to 1..100000.",
-        },
-        "timeout": {
-            "type": "number",
-            "description": "Request timeout in seconds. Clamped to 1..30.",
-        },
-        "follow_redirects": {
-            "type": "boolean",
-            "description": "Whether to follow same-host redirects. Cross-host redirects require an explicit fetch.",
+            "description": "HTTP(S) page or text URL (max 2000 characters). Cached within the current run.",
         },
     },
-    "required": ["url"],
+    "required": ["query", "url"],
+    "additionalProperties": False,
 }
 
 
@@ -116,7 +104,7 @@ class _ExtractedContent:
     notice: str = ""
 
 
-def web_fetch(
+def fetch_text(
     url: str,
     max_chars: int = _DEFAULT_MAX_CHARS,
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
@@ -260,6 +248,7 @@ def _fetch(
     timeout: float,
     follow_redirects: bool,
     deadline: float,
+    before_request: Callable[[str], None] | None = None,
 ) -> _FetchData:
     current_url = request_url
     redirect_count = 0
@@ -267,6 +256,8 @@ def _fetch(
         while True:
             _check_deadline(deadline)
             _validate_fetch_url(current_url)
+            if before_request is not None:
+                before_request(current_url)
             with client.stream("GET", current_url, follow_redirects=False) as response:
                 redirect_to = _redirect_target(response)
                 if redirect_to and follow_redirects:
@@ -355,7 +346,7 @@ def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedConten
         source_capped = len(html) > _MAX_HTML_PARSE_CHARS
         if source_capped:
             html = html[:_MAX_HTML_PARSE_CHARS]
-        markdown = _html_to_markdown(html)
+        markdown = _html_to_markdown(html, base_url=fetched.final_url)
         text, content_truncated = _truncate_text(markdown, max_chars)
         notices: list[str] = []
         if source_capped:
@@ -409,7 +400,7 @@ def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedConten
     )
 
 
-def _html_to_markdown(html: str) -> str:
+def _html_to_markdown(html: str, *, base_url: str = "") -> str:
     soup = BeautifulSoup(html, "html.parser")
     for element in soup.find_all(_NOISE_TAGS):
         element.decompose()
@@ -425,6 +416,12 @@ def _html_to_markdown(html: str) -> str:
     for element in hidden_elements:
         if element.parent is not None:
             element.decompose()
+    if base_url:
+        for element in soup.find_all(["a", "img"]):
+            attribute = "href" if element.name == "a" else "src"
+            value = element.get(attribute)
+            if isinstance(value, str):
+                element[attribute] = urljoin(base_url, value)
     markdown = markdownify(
         str(soup),
         heading_style="ATX",

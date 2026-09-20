@@ -13,7 +13,7 @@ web_fetch_module = importlib.import_module("austere.core.tools.implementations.w
 
 
 def _web_fetch_text(*args, **kwargs) -> str:
-    result = web_fetch_module.web_fetch(*args, **kwargs)
+    result = web_fetch_module.fetch_text(*args, **kwargs)
     assert isinstance(result, ToolResult)
     return result.text
 
@@ -325,7 +325,7 @@ def test_web_fetch_slow_drip_body_hits_total_deadline(monkeypatch):
         lambda method, url, follow_redirects: _DrippingResponse(url, [b"x"] * 10),
     )
 
-    result = web_fetch_module.web_fetch("https://example.com/slow")
+    result = web_fetch_module.fetch_text("https://example.com/slow")
 
     assert result.status == "timeout"
     assert "total time limit" in result.text
@@ -339,7 +339,7 @@ def test_web_fetch_redirect_chain_hits_total_deadline(monkeypatch):
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    result = web_fetch_module.web_fetch("https://example.com/start")
+    result = web_fetch_module.fetch_text("https://example.com/start")
 
     assert result.status == "timeout"
     assert "total time limit" in result.text
@@ -358,7 +358,7 @@ def test_web_fetch_caps_html_parse_input(monkeypatch):
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://example.com/huge")
+    result = web_fetch_module.fetch_text("https://example.com/huge")
 
     assert result.status == "ok"
     assert "Source HTML truncated to 100 characters before extraction." in result.text

@@ -18,7 +18,8 @@ IMAGE_CONTEXT_TOKEN_CAP = 1600
 # usage 校准锚点只认同版本的 step——否则旧口径的 estimated_tokens 会作为分母
 # 污染 ratio(如 issue 018 前的 reasoning JSON 口径,分母虚高 →resume 后首调
 # 用 calibrated 大幅低估)。旧快照无此键,按 0 处理,永不成锚。
-TOKEN_ESTIMATOR_VERSION = 1
+# v2 counts special-token spellings as ordinary data, including tool results.
+TOKEN_ESTIMATOR_VERSION = 2
 
 
 class TokenCounter(Protocol):
@@ -71,17 +72,17 @@ class TiktokenCounter:
             # 按 wire 语义每段可读 reasoning 文本恰计一次;协议 blob(签名/加密
             # 内容/raw item JSON)不按文本计,否则会数倍高估 provider 实际输入。
             for reasoning_text in reasoning_countable_texts(message.reasoning):
-                total += len(self._encoder.encode(reasoning_text))
+                total += len(self._encoder.encode_ordinary(reasoning_text))
         for call in message.tool_calls:
-            total += len(self._encoder.encode(call.name))
-            total += len(self._encoder.encode(json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)))
+            total += len(self._encoder.encode_ordinary(call.name))
+            total += len(self._encoder.encode_ordinary(json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)))
         return total
 
     def _count_blocks(self, blocks: list[Any], *, include_image_payload: bool) -> int:
         total = 0
         for block in blocks:
             if isinstance(block, TextBlock):
-                total += len(self._encoder.encode(block.text))
+                total += len(self._encoder.encode_ordinary(block.text))
             elif isinstance(block, ImageBlock):
                 total += self._count_image_block(block, include_image_payload=include_image_payload)
         return total
@@ -92,12 +93,12 @@ class TiktokenCounter:
             ref = block.artifact_id or block.uri
             payload = self._image_payload_estimate(block)
             context_cost = IMAGE_CONTEXT_TOKEN_CAP if payload is None else min(IMAGE_CONTEXT_TOKEN_CAP, payload)
-            return context_cost + len(self._encoder.encode(" ".join(part for part in (metadata, ref) if part)))
+            return context_cost + len(self._encoder.encode_ordinary(" ".join(part for part in (metadata, ref) if part)))
         payload = self._image_payload_estimate(block)
         if payload is not None:
-            return payload + len(self._encoder.encode(metadata))
+            return payload + len(self._encoder.encode_ordinary(metadata))
         ref = block.artifact_id or block.uri
-        return 85 + len(self._encoder.encode(ref))
+        return 85 + len(self._encoder.encode_ordinary(ref))
 
     def _image_payload_estimate(self, block: ImageBlock) -> int | None:
         if block.source == "base64":
@@ -122,7 +123,7 @@ class TiktokenCounter:
             else:
                 serializable.append(tool)
         serialized_tools = json.dumps(serializable, ensure_ascii=False, sort_keys=True)
-        return len(self._encoder.encode(serialized_tools))
+        return len(self._encoder.encode_ordinary(serialized_tools))
 
 
 def _image_size_bytes(block: ImageBlock) -> int:

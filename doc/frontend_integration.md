@@ -219,3 +219,15 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 - 除非有明确需求，不把 `RunEventSink` 改成 async；同步 enqueue 边界更简单，也适用于终端、Web、GUI 和测试。
 - 不把 HTTP/WebSocket 概念引入 `austere.core`。
 - 不让 SDK 依赖 Web/GUI session driver。
+
+## 网页问答结果
+
+`web_fetch` 的工具参数为 `query`、`url`，同步执行；沿用工具开始、审批、结束和取消事件，不新增后台通知。
+模型可见的 `result.text` 只包含阅读答案和最终来源 URL，实际提取或阅读限制才追加说明。
+不附 Evidence、内部行号、资源保存通知或成功诊断报告。
+完成事件及回放中的 `display_metadata.web_fetch` 保留 query、最终 URL、抓取时间、cache_hit、source_uri、
+answer_uri、partial、limitation、model、calls、usage、duration_ms；答案不再在 metadata 中重复保存。
+默认成功块只显示来源域名、耗时、完成状态、阅读模型及 token 数；缓存命中加简短标记。
+实际限制或失败仍明确显示。时间戳、完整 URL 和资源入口保留在记录中，不默认展示。
+`calls` 是包含重试的实际请求次数，usage 只累计 provider 已报告的用量；不将其作为主会话上下文校准依据。
+旧记录没有这一 metadata 时保留原 Markdown 抓取结果展示。

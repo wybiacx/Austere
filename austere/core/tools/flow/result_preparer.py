@@ -132,6 +132,45 @@ class ToolResultPreparer:
         *,
         invocation_id: str | None,
     ) -> tuple[ToolResult, ToolResult]:
+        metadata = result.display_metadata.get("web_fetch")
+        if isinstance(metadata, dict):
+            stored, persist_error = self._store_output(invocation, invocation_id, result.text)
+            answer_uri = stored.uri if stored is not None else ""
+            text = result.text
+            output = replace(result.output, full_text=None, persisted=stored, persist_error=persist_error)
+            if len(text) > EXECUTION_CONTEXT_OUTPUT_LIMIT:
+                line, column = _line_column_at_offset(text, EXECUTION_CONTEXT_OUTPUT_LIMIT)
+                output = replace(
+                    output,
+                    context_truncated=True,
+                    visible_output_chars=EXECUTION_CONTEXT_OUTPUT_LIMIT,
+                    truncation=OutputTruncation(line=line, column=column, continue_read_offset=line),
+                )
+                text = _truncated_execution_text(
+                    text,
+                    tool_name=invocation.tool_name,
+                    path=(stored.uri or stored.path) if stored is not None else "",
+                    line=line,
+                    column=column,
+                )
+                # The source footer follows the answer, outside the visible
+                # prefix for long answers. Keep attribution after truncation.
+                source = metadata.get("final_url")
+                if isinstance(source, str) and source:
+                    text += f"\n\nSource: {source}"
+            prepared = replace(
+                result,
+                text=text,
+                data=None,
+                output=output,
+                display_metadata={
+                    **result.display_metadata,
+                    "web_fetch": {**metadata, "answer_uri": answer_uri, "persist_error": persist_error},
+                },
+            )
+            return prepared, prepared
+        # Older providers/results still carry the original Markdown truncation
+        # contract. Keep it readable without treating it as a webpage cache.
         full_content = result.output.full_text
         content_truncated = result.output.source_truncated
         if not content_truncated or not isinstance(full_content, str):

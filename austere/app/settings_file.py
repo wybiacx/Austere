@@ -77,6 +77,7 @@ __all__ = [
     "SandboxSettings",
     "Settings",
     "SubagentEntry",
+    "WebFetchEntry",
     "SettingsError",
     "load_settings",
     "resolve_api_key",
@@ -143,6 +144,15 @@ class SafetyReviewEntry:
 
 
 @dataclass(frozen=True)
+class WebFetchEntry:
+    """Optional dedicated model and total deadline for web page queries."""
+
+    provider: str | None = None
+    model: str | None = None
+    timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
 class SubagentEntry:
     """Model and budget overrides for spawned read-only subagents.
 
@@ -196,6 +206,7 @@ class Settings:
     llm_user_agent: str | None = None
     safety_review: SafetyReviewEntry | None = None
     subagent: SubagentEntry | None = None
+    web_fetch: WebFetchEntry | None = None
     sandbox: SandboxSettings | None = None
     prompts: PromptsSettings | None = None
 
@@ -230,6 +241,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         llm_user_agent=_opt_str(raw.get("llm_user_agent"), "llm_user_agent", settings_path),
         safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
         subagent=_parse_subagent(raw.get("subagent"), providers, settings_path),
+        web_fetch=_parse_web_fetch(raw.get("web_fetch"), providers, settings_path),
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
         prompts=_parse_prompts(raw.get("prompts"), settings_path),
     )
@@ -431,6 +443,34 @@ def _parse_subagent(raw: object, providers: dict[str, ProviderEntry], settings_p
         timeout_seconds=timeout_seconds,
         max_concurrent=max_concurrent,
     )
+
+
+def _parse_web_fetch(raw: object, providers: dict[str, ProviderEntry], settings_path: Path) -> WebFetchEntry | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'web_fetch' in {settings_path} must be an object")
+    provider = _opt_str(raw.get("provider"), "web_fetch.provider", settings_path)
+    model = _opt_str(raw.get("model"), "web_fetch.model", settings_path)
+    if provider is not None:
+        if not provider or (provider not in providers and provider.lower() not in BUILTIN_PROVIDER_PRESETS):
+            raise SettingsError(f"web_fetch.provider '{provider}' is not a configured provider or built-in preset")
+    if model is not None:
+        if not provider:
+            raise SettingsError("web_fetch.model requires web_fetch.provider")
+        if provider in providers and model not in providers[provider].models:
+            raise SettingsError(f"web_fetch.model '{model}' is not defined under provider '{provider}'")
+    timeout = raw.get("timeout_seconds")
+    if timeout is not None:
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise SettingsError("web_fetch.timeout_seconds must be a finite positive number")
+        timeout = float(timeout)
+    return WebFetchEntry(provider=provider, model=model, timeout_seconds=timeout)
 
 
 def _parse_sandbox(raw: object, settings_path: Path) -> SandboxSettings | None:

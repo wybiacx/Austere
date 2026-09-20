@@ -10,7 +10,15 @@ from rich.text import Text
 
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
-from austere.tui.layout import LABEL_SEP, compact, count_phrase, info_line, key_value_lines, omitted_more_note
+from austere.tui.layout import (
+    LABEL_SEP,
+    compact,
+    count_phrase,
+    format_turn_duration,
+    info_line,
+    key_value_lines,
+    omitted_more_note,
+)
 from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
@@ -124,6 +132,9 @@ class WebFetchRenderer(ToolRenderer):
         return tool_head("web_fetch", extra)
 
     def render_result(self, ctx):
+        metadata = ctx.display_metadata.get("web_fetch")
+        if isinstance(metadata, dict):
+            return self._render_answer(ctx, metadata)
         if is_error_result(ctx):
             return safe_error_block("web_fetch", ctx, branch=True)
         summary = _parse_web_fetch_result(ctx.result_text)
@@ -166,6 +177,38 @@ class WebFetchRenderer(ToolRenderer):
         if body.plain:
             return block(head, body)
         return head
+
+    def _render_answer(self, ctx, metadata):
+        source = str(metadata.get("final_url") or ctx.arguments.get("url") or "")
+        extra = [compact(urlparse(source).netloc or source, 70)]
+        if metadata.get("cache_hit"):
+            extra.append(messages.text("tools.web.fetch.cache_hit"))
+        duration_ms = metadata.get("duration_ms")
+        if isinstance(duration_ms, (int, float)) and duration_ms > 0:
+            extra.append(format_turn_duration(duration_ms / 1000))
+        head = info_line("web_fetch", extra=LABEL_SEP.join(part for part in extra if part))
+        if ctx.status == "timeout":
+            status_key = "tools.web.fetch.timed_out"
+        elif is_error_result(ctx):
+            status_key = "tools.web.fetch.failed"
+        elif metadata.get("partial"):
+            status_key = "tools.web.fetch.partial"
+        else:
+            status_key = "tools.web.fetch.completed"
+        summary = [messages.text(status_key)]
+        model = metadata.get("model")
+        if model:
+            summary.append(str(model))
+        usage = metadata.get("usage")
+        if isinstance(usage, dict) and usage.get("total_tokens") is not None:
+            summary.append(count_phrase(usage["total_tokens"], "token"))
+        body = Text(LABEL_SEP.join(summary), style="muted", overflow="fold")
+        for field in ("limitation", "persist_error"):
+            value = metadata.get(field)
+            if value:
+                body.append("\n")
+                body.append(str(value), style="body")
+        return block(head, body)
 
 
 def _parse_web_search_result(text: str) -> tuple[str, list[tuple[str, str]]] | None:

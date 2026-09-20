@@ -205,6 +205,7 @@ def filesystem_readonly_roots(rt: AgentRuntimeV2) -> list[str]:
     # (background registry finish + sync return) are the only writers,
     # matching the read-only austere://subagent/ handler.
     roots.append(str(rt.subagent_output_store.output_dir(rt.run.id)))
+    roots.append(str(rt.web_page_store.output_dir(rt.run.id)))
     return roots
 
 

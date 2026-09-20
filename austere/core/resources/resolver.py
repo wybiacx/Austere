@@ -8,12 +8,14 @@ from urllib.parse import urlparse
 from austere.core.persistence.plan_file import PlanFileStore
 from austere.core.persistence.subagent_outputs import SubagentOutputStore
 from austere.core.persistence.tool_outputs import ToolOutputStore
+from austere.core.persistence.web_pages import WebPageStore
 from austere.core.resources.memory import MemoryResourceHandler
 from austere.core.resources.model import ResolvedResource, ResourceCapability, ResourceError, ResourceRef
 from austere.core.resources.plan import PlanResourceHandler
 from austere.core.resources.skills import SkillResourceHandler
 from austere.core.resources.subagent import SubagentResourceHandler
 from austere.core.resources.tool_output import ToolOutputResourceHandler
+from austere.core.resources.web import WebResourceHandler
 
 if TYPE_CHECKING:
     from austere.core.skills.registry import SkillRegistry
@@ -44,10 +46,13 @@ class AustereResourceResolver:
         plan_file_store: PlanFileStore | None = None,
         subagent_output_store: SubagentOutputStore | None = None,
         skill_registry: SkillRegistry | None = None,
+        web_page_store: WebPageStore | None = None,
     ) -> AustereResourceResolver:
         handlers: list[ResourceHandler] = [
             ToolOutputResourceHandler(store=tool_output_store, current_run_id=current_run_id)
         ]
+        if web_page_store is not None:
+            handlers.append(WebResourceHandler(web_page_store, current_run_id))
         if memory_root is not None and current_workspace_id is not None:
             handlers.append(MemoryResourceHandler(root=memory_root, current_workspace_id=current_workspace_id))
         if plan_file_store is not None:

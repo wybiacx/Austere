@@ -12,18 +12,21 @@
 from __future__ import annotations
 
 import inspect
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from austere.app.runtime import instructions as instructions_mod
 from austere.core.llm import LLMFactory, SingleModelRouter
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.contracts.provider import ToolProvider
+from austere.core.tools.flow.execution_context import get_tool_execution_context
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.safety_review import (
     DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
     CommandSafetyReviewer,
 )
 from austere.core.tools.implementations.plan_mode import PLAN_MODE_ONLY_TOOLS
+from austere.core.tools.implementations.web.query import DEFAULT_WEB_FETCH_TIMEOUT, WebFetchService
 from austere.core.tools.providers import FilteredToolProvider, build_mcp_provider
 from austere.core.tools.providers.composite import CompositeToolProvider
 
@@ -40,6 +43,13 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
     cwd = rt._instruction_cwd_path
     first_party = build_first_party_provider(
         FirstPartyToolConfig(
+            web_fetch_service=WebFetchService(
+                store=rt.web_page_store,
+                llm_factory=lambda: create_web_reader_llm(rt),
+                current_run_id=lambda: rt.run.id,
+                timeout_seconds=rt.web_fetch_timeout or DEFAULT_WEB_FETCH_TIMEOUT,
+                retry_delays=lambda: rt.retry_delays,
+            ),
             tool_mode=tool_mode,
             workspace=[str(path) for path in instructions_mod.instruction_workspaces(rt, cwd)],
             minimal_env=rt.minimal_env,
@@ -117,6 +127,17 @@ def execution_sandboxed(tool_mode: str) -> bool:
     from austere.core.tools.implementations.shell.posix import sandbox_backend_available
 
     return sandbox_backend_available()
+
+
+def create_web_reader_llm(rt: AgentRuntimeV2):
+    source = rt.web_fetch_llm_config
+    resolved = source() if callable(source) else source
+    config = deepcopy(rt.llm_config if resolved is None else resolved)
+    context = get_tool_execution_context()
+    run_id = context.run_id if context is not None else rt.run.id
+    if config.get("provider") == "openai_responses" or config.get("openrouter_session"):
+        config["current_run_id"] = lambda: f"{run_id}:web"
+    return LLMFactory.create_llm(**config)
 
 
 def build_safety_reviewer(rt: AgentRuntimeV2) -> CommandSafetyReviewer:

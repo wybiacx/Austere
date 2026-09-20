@@ -295,3 +295,13 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签
 PascalCase 三者维持现状——它们跨审批面板 / 状态栏 / 工具标签三层，收敛需要一条
 「哪类文本用什么大小写」的新裁决。`layout/text.py` 的大小写原语槽位为此留空。
+
+## 网页问答展示
+
+`WebFetch` 的新结果由 `display_metadata.web_fetch` 驱动；renderer 不访问缓存、runtime 或模型客户端。
+审批保留完整 query 与 URL，运行浮层显示来源和问题。成功完成块默认两行：域名和耗时；
+完成状态、阅读模型和 token 数。缓存命中增加简短标记，实际限制或保存错误才增加说明。
+默认不展开答案预览、时间戳、内部行号、完整问题或资源路径，答案由主模型统一呈现。
+状态和缓存文案来自语言目录，token/时长使用已有 layout 格式化规则。
+没有新 metadata 的历史结果继续走原 `[Fetch]` / `[Content]` 解析路径。
+回归由 `test_tool_renderers_web.py`、网页活动事件测试及成功/部分阅读的工具快照场景覆盖。

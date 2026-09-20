@@ -77,6 +77,7 @@ from austere.core.persistence import (
     ToolOutputStore,
     restore_run,
 )
+from austere.core.persistence.web_pages import WebPageStore
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, contract_layer_violations
 from austere.core.resources import AustereResourceResolver
@@ -204,6 +205,9 @@ class AgentRuntimeV2:
     # instance, never self._llm).
     safety_review_llm_config: dict | Callable[[], dict | None] | None = None
     safety_review_timeout: float | None = None
+    web_fetch_llm_config: dict | Callable[[], dict | None] | None = None
+    web_fetch_timeout: float | None = None
+    web_page_store: WebPageStore = field(init=False)
     # Executor for the spawn tool (explore). None = the tool is not
     # registered; subagent runtimes are built with None, which is what caps
     # spawn nesting at one level.
@@ -313,6 +317,9 @@ class AgentRuntimeV2:
         # Plan drafts live beside the run's persisted data when the store has a
         # disk root; a memory run store gets a lazily created temp root instead
         # (the plan file is a live-session working file, not run persistence).
+        self.web_page_store = WebPageStore(
+            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
+        )
         self.plan_file_store = PlanFileStore(
             self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
         )
@@ -335,6 +342,7 @@ class AgentRuntimeV2:
         self.history = self.run.history
         self.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=self.tool_output_store,
+            web_page_store=self.web_page_store,
             current_run_id=lambda: self.run.id,
             memory_root=instructions_mod.memory_root_path(self) if self.memory_enabled else None,
             current_workspace_id=self._current_workspace_id if self.memory_enabled else None,

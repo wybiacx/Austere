@@ -32,6 +32,40 @@ def test_m3_tiktoken_counter_returns_positive_count():
     assert count > 0
 
 
+@pytest.mark.parametrize("literal", ["<|endoftext|>", "<|fim_prefix|>", "<|fim_middle|>", "<|fim_suffix|>"])
+def test_special_token_literals_in_web_answers_are_counted_as_plain_text(literal):
+    counter = TiktokenCounter()
+    text = f"The web page documents {literal}."
+    message = LLMMessage(role="tool", tool_result=LLMToolResult(tool_call_id="web", content=[TextBlock(text)]))
+    assert counter.count([message]) == len(counter._encoder.encode_ordinary(text))
+
+
+def test_special_token_literals_are_plain_data_in_reasoning_and_tools():
+    counter = TiktokenCounter()
+    literal = "<|endoftext|>"
+    message = llm_assistant(
+        content=literal,
+        tool_calls=[
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "arguments": '{"path":"<|fim_prefix|>"}',
+                },
+            }
+        ],
+    )
+    message = LLMMessage(
+        role="assistant",
+        content=message.content,
+        tool_calls=message.tool_calls,
+        reasoning=ReasoningContent(text=literal),
+    )
+    tools = [{"name": "read_file", "description": literal}]
+    assert counter.count([message], tools) > counter.count([LLMMessage(role="user", content=[TextBlock(literal)])])
+
+
 def test_m3_tiktoken_counter_rejects_openai_shaped_dict():
     counter = TiktokenCounter()
 

@@ -77,6 +77,10 @@ def test_anchor_rejects_steps_from_another_estimator_version():
     current = _step("llm", prompt_tokens=100, estimated_tokens=80, step_id="current")
     assert latest_calibration_anchor([current, stale]) == CalibrationAnchor(usage_tokens=100, local_tokens=80)
 
+    previous = _step("llm", prompt_tokens=900, estimated_tokens=100, estimator_version=TOKEN_ESTIMATOR_VERSION - 1)
+    assert latest_calibration_anchor([previous]) is None
+    assert latest_calibration_anchor([current, previous]) == CalibrationAnchor(usage_tokens=100, local_tokens=80)
+
 
 def test_anchor_filters_model_sources_and_can_reuse_an_earlier_source():
     first = _step("llm", prompt_tokens=100, estimated_tokens=50)

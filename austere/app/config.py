@@ -524,6 +524,13 @@ def resolve_safety_review_llm_config(settings: Settings | None) -> dict | None:
     )
 
 
+def resolve_web_fetch_llm_config(settings: Settings | None) -> dict | None:
+    entry = settings.web_fetch if settings is not None else None
+    if entry is None or entry.provider is None:
+        return None
+    return resolve_config(entry.provider, entry.model, settings=settings)
+
+
 def resolve_subagent_selection(
     settings: Settings | None,
     *,
