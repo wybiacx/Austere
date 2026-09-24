@@ -8,7 +8,6 @@ import openai
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk, resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import (
-    apply_output_token_limit,
     cap_max_output_tokens,
     require_tool_capability,
     require_vision_capability,
@@ -30,8 +29,6 @@ from austere.core.llm.messages import (
 )
 from austere.core.llm.reasoning_details import normalize_chat_reasoning_details
 from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
-
-_OUTPUT_BUDGET_KEYS = ("extra_body", "max_tokens", "max_completion_tokens")
 
 
 @dataclass
@@ -62,16 +59,6 @@ def build_chat_completion_kwargs(
         **default_kwargs,
         **call_kwargs,
     }
-    extra = client_kwargs.get("extra_body")
-    uses_completion_tokens = "max_completion_tokens" in client_kwargs or (
-        isinstance(extra, dict) and "max_completion_tokens" in extra
-    )
-    client_kwargs = apply_output_token_limit(
-        client_kwargs,
-        capabilities or ModelCapabilities(),
-        output_key="max_completion_tokens" if uses_completion_tokens else "max_tokens",
-        budget_keys=_OUTPUT_BUDGET_KEYS,
-    )
     if stream:
         client_kwargs["stream"] = True
         client_kwargs.setdefault("stream_options", {"include_usage": True})
@@ -311,8 +298,6 @@ _DEFAULT_CAPABILITIES = ModelCapabilities(
 
 
 class ChatCompletionsCompatibleLLM(BaseLLM):
-    _output_budget_keys = _OUTPUT_BUDGET_KEYS
-
     def __init__(
         self,
         model_name: str,

@@ -12,11 +12,11 @@ from austere.core.context.compaction import (
     batch_end,
     batch_messages,
     fence_transcript,
+    is_context_capacity_error,
     split_compaction_input,
 )
 from austere.core.llm import ModelRouter
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
-from austere.core.llm.errors import is_context_capacity_error
 from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -92,7 +92,7 @@ class SummarizeNode:
             if not budget.fits(request):
                 raise SummaryCapacityError("summary request exceeds its input budget")
             try:
-                content, usage = await self._generate(llm, request, ctx, output_limit=budget.output_tokens)
+                content, usage = await self._generate(llm, request, ctx)
             except Exception as exc:
                 if is_context_capacity_error(exc):
                     # Re-plan at half the rejected input size, including fixed
@@ -191,13 +191,11 @@ class SummarizeNode:
             raise SummaryCapacityError("no source text fits the summary request")
         return summary
 
-    async def _generate(
-        self, llm, messages: list[LLMMessage], ctx: NodeContext, *, output_limit: int
-    ) -> tuple[str, dict | None]:
+    async def _generate(self, llm, messages: list[LLMMessage], ctx: NodeContext) -> tuple[str, dict | None]:
         content = ""
         usage: dict | None = None
         async for chunk in generate_stream_with_retries(
-            lambda: llm.generate_stream(messages, None, output_token_limit=output_limit),
+            lambda: llm.generate_stream(messages, None),
             on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
             delays=self.retry_delays,
         ):

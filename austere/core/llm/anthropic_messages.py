@@ -11,7 +11,6 @@ import anthropic
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk, resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import (
-    apply_output_token_limit,
     cap_max_output_tokens,
     require_tool_capability,
     require_vision_capability,
@@ -35,7 +34,6 @@ DEFAULT_CACHE_CONTROL = {"type": "ephemeral"}
 # Anthropic 允许打 cache_control 断点的 block 类型;thinking/redacted_thinking 不接受断点。
 _CACHEABLE_BLOCK_TYPES = frozenset({"text", "image", "tool_use", "tool_result", "document"})
 _UNSET = object()
-_OUTPUT_BUDGET_KEYS = ("thinking", "max_tokens")
 _OPENAI_ONLY_KWARGS = frozenset({"response_format", "extra_body", "reasoning_effort", "stream_options"})
 _ANTHROPIC_KWARGS = frozenset(
     {
@@ -105,12 +103,7 @@ def build_anthropic_messages_request(
     if stream:
         payload["stream"] = True
 
-    merged_kwargs = apply_output_token_limit(
-        {**default_kwargs, **(call_kwargs or {})},
-        effective_capabilities,
-        output_key="max_tokens",
-        budget_keys=_OUTPUT_BUDGET_KEYS,
-    )
+    merged_kwargs = {**default_kwargs, **(call_kwargs or {})}
     cache_setting = merged_kwargs.pop("cache_control", _UNSET)
     if cache_setting is _UNSET:
         cache_setting = DEFAULT_CACHE_CONTROL
@@ -508,8 +501,6 @@ _DEFAULT_CAPABILITIES = ModelCapabilities(
 
 
 class AnthropicMessagesLLM(BaseLLM):
-    _output_budget_keys = _OUTPUT_BUDGET_KEYS
-
     def __init__(
         self,
         model_name: str,

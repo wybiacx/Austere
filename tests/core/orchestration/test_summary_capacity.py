@@ -3,16 +3,25 @@ from __future__ import annotations
 import asyncio
 import re
 
+import httpx
+import openai
 import pytest
 
 from austere.core.agents.react import build_manual_compact_graph
 from austere.core.context import HistoryStore, TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
-from austere.core.context.compaction import SummaryBudget, SummaryCapacityError, batch_messages, split_compaction_input
+from austere.core.context.compaction import (
+    SummaryBudget,
+    SummaryCapacityError,
+    batch_messages,
+    is_context_capacity_error,
+    split_compaction_input,
+)
+from austere.core.context.history_store import HistoryItemKind
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.errors import LLMProviderStreamError, is_context_capacity_error
+from austere.core.llm.errors import LLMProviderStreamError
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
@@ -34,9 +43,9 @@ class BoundedSummaryLLM:
         self.waiting = asyncio.Event()
         self.counter = TiktokenCounter()
 
-    async def generate_stream(self, messages, tools=None, **kwargs):
+    async def generate_stream(self, messages, tools=None):
         tokens = self.counter.count(messages, include_image_payload=False)
-        output = kwargs["output_token_limit"]
+        output = 512  # The service reserves output independently of the caller.
         self.calls.append((messages, tokens, output))
         if tokens * self.scale + output > self.actual:
             raise LLMProviderStreamError("too much input", error_type="context_length_exceeded")
@@ -89,6 +98,22 @@ async def _context(history, window=None):
         node_id="compact",
         emit=lambda *_: None,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("declared", [None, 200_000, 1_000_000])
+async def test_large_model_does_not_split_at_the_old_32k_fallback(declared):
+    history = HistoryStore()
+    history.append_message(LLMMessage(role="user", content=[TextBlock("evidence " * 50_000)]))
+    model = BoundedSummaryLLM(declared=declared, actual=declared or 200_000)
+    ctx = await _context(history)
+
+    result = await SummarizeNode("compact", SingleModelRouter(model)).run(ctx)
+
+    assert result.summary == "stage-1"
+    assert len(model.calls) == len(model.accepted) == 1
+    assert 32_000 < model.calls[0][1] < 160_000
+    assert model.accepted[0] == ctx.window.llm_messages
 
 
 @pytest.mark.asyncio
@@ -161,6 +186,82 @@ async def test_explicit_capacity_rejection_shrinks_requests_without_skipping_sou
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message, capacity_error",
+    [("context length exceeded", True), ("unsupported parameter: temperature", False)],
+)
+async def test_sdk_400_only_recovers_explicit_capacity_errors(message, capacity_error):
+    history = HistoryStore()
+    history.append_message(LLMMessage(role="user", content=[TextBlock("evidence " * 40_000)]))
+    original = list(history.items())
+    errors = []
+
+    class SDKErrorSummaryLLM(BoundedSummaryLLM):
+        async def generate_stream(self, messages, tools=None):
+            assert list(history.items()) == original
+            try:
+                async for chunk in super().generate_stream(messages, tools):
+                    yield chunk
+            except LLMProviderStreamError:
+                body = {"message": message, "type": "invalid_request_error", "code": None}
+                response = httpx.Response(
+                    400,
+                    request=httpx.Request("POST", "https://test.invalid/v1/chat/completions"),
+                    json={"error": body},
+                )
+                error = openai.BadRequestError(message, response=response, body=body)
+                errors.append(error)
+                raise error from None
+
+    model = SDKErrorSummaryLLM(declared=None, actual=32_000)
+    ctx = await _context(history)
+    _, source = split_compaction_input(ctx.window.llm_messages)
+    assert 32_000 < model.counter.count(ctx.window.llm_messages, include_image_payload=False) < 160_000
+    run = Run(id="sdk-capacity", history=history)
+    graph = build_manual_compact_graph(SingleModelRouter(model), compact_context=_builder())
+    if not capacity_error:
+        with pytest.raises(openai.BadRequestError) as caught:
+            await GraphEngine().run(graph, run)
+        assert caught.value is errors[0]
+        assert len(model.calls) == 1
+        assert model.accepted == []
+        assert list(history.items()) == original
+        assert run.state.current_node == "compact"
+        assert "compact_completed" not in run.state.data
+        return
+
+    await GraphEngine().run(graph, run)
+
+    assert errors and len(model.accepted) > 1
+    for index, (_, tokens, output) in enumerate(model.calls[:-1]):
+        if tokens + output > model.actual:
+            assert model.calls[index + 1][1] < tokens
+    fragments = []
+    cursor = 0
+    for index, messages in enumerate(model.accepted):
+        assert model.counter.count(messages, include_image_payload=False) + 512 <= model.actual
+        text = llm_message_text(messages[-1])
+        match = re.search(r"\[transcript fragment at characters (\d+):(\d+)\]\n(.*)\n</transcript>$", text, re.S)
+        assert match
+        start, end = map(int, match.group(1, 2))
+        assert start == cursor and end > start
+        assert match.group(3) == source[start:end]
+        if index:
+            assert f"stage-{index}" in text
+        fragments.append(match.group(3))
+        cursor = end
+    assert "".join(fragments) == source
+    assert list(history.items())[: len(original)] == original
+    summaries = list(history.items(kind=HistoryItemKind.SUMMARY))
+    assert len(summaries) == 1
+    assert summaries[0].content == f"stage-{len(model.accepted)}"
+    compact_step = next(step for step in run.state.steps if step.node_id == "compact")
+    assert compact_step.usage.total_tokens == sum(
+        model.counter.count(messages, include_image_payload=False) + 10 for messages in model.accepted
+    )
+
+
+@pytest.mark.asyncio
 async def test_corrective_request_also_respects_capacity_and_accounts_for_all_calls():
     model = BoundedSummaryLLM(derail=True)
     result = await SummarizeNode("compact", SingleModelRouter(model)).run(await _context(_history()))
@@ -201,9 +302,7 @@ async def test_accumulated_summary_gets_one_bounded_shortening_attempt(shrinks):
             return sum(len(llm_message_text(message)) for message in messages)
 
     counter = CharCounter()
-    budget = SummaryBudget(
-        output_tokens=128, input_tokens=counter.count(batch_messages([], "", "", offset=0)) + 60, counter=counter
-    )
+    budget = SummaryBudget(input_tokens=counter.count(batch_messages([], "", "", offset=0)) + 60, counter=counter)
     calls = []
 
     async def summarize(messages):

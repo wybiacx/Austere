@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.capability_policy import resolve_output_token_limit
 from austere.core.llm.messages import LLMMessage, LLMToolSchema
 
 
@@ -43,8 +42,6 @@ class LLMCallResult:
 
 
 class BaseLLM(ABC):
-    _output_budget_keys: tuple[str, ...] = ()
-
     def __init__(
         self,
         model_name: str,
@@ -64,10 +61,6 @@ class BaseLLM(ABC):
     @property
     def capabilities(self) -> ModelCapabilities:
         return self._capabilities
-
-    def resolve_output_token_limit(self, requested: int) -> int:
-        options = {key: self.kwargs[key] for key in self._output_budget_keys if key in self.kwargs}
-        return resolve_output_token_limit(requested, self.capabilities, options)
 
     @abstractmethod
     async def generate(

@@ -195,16 +195,20 @@ output truncation and persistence remain separate tool-result policies.
   in the compact transcript. Summary validation and runtime-reminder carry and
   regeneration are unchanged.
 
-Summary requests are capacity-bounded using the **acquired compact model**, not
-its caller's automatic trigger. The declared `context_window` is preferred;
-unknown capacity starts at 32,000 (an estimate, not a guarantee). Output reserves
-start at min(8,192, window/4), respect both the declared capability cap and any
-smaller effective configured output limit, and leave room for an explicit thinking
-budget plus 1,024 visible tokens. An incompatible configured ceiling raises an
-error rather than being increased. Requests use at most 80% of
-(window minus reserved output), measured with the local tokenizer. Successful
-batch usage can conservatively increase the local cost multiplier for this
-compaction only; compact usage never becomes a main-model calibration anchor.
+Summary input is estimated using the **acquired compact model**, not its caller's
+automatic trigger. A positive declared `context_window` is preferred; otherwise
+capacity is estimated at 200,000. Smaller or unusual windows should be declared
+in model capabilities. The initial input budget is 80% of this window, measured
+with the local tokenizer. This headroom is an estimate, not a guarantee that
+input plus output will fit the provider's actual capacity. Successful batch usage
+can conservatively increase the local cost multiplier for this compaction only;
+compact usage never becomes a main-model calibration anchor.
+
+Compaction uses the model's existing generation configuration without overriding
+output lengths, translating output parameter names, or inspecting thinking budgets.
+Provider defaults and configured native parameters retain their ordinary behavior.
+There is no separate output reservation or compaction-specific thinking validation;
+invalid generation settings remain ordinary provider/configuration errors.
 
 If one request will not fit, marked flat-transcript data is split in order,
 including a large previous summary or a single large tool result. Every batch
@@ -357,17 +361,9 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 `other`'s non-`None` fields override `self`, so a model's `capabilities` block in
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
-`BaseLLM.resolve_output_token_limit(requested)` returns a call-specific output
-reservation, including explicit thinking budgets. `generate`/`generate_stream`
-accept `output_token_limit` through their existing keyword-options contract;
-request builders translate it to `max_tokens` (Anthropic and ordinary Chat
-Completions), configured `max_completion_tokens` (Chat Completions, including
-configuration in `extra_body`), or `max_output_tokens` (Responses). It consolidates
-output fields while preserving the smaller effective configured ceiling; SDK
-extra-body values take precedence over the same top-level key. The reservation
-and the wire request use the same resolved limit, without mutating defaults. A caller
-that omits it retains the existing provider behavior. Custom LLM implementations
-used for compact must accept this option; it is not an SDK settings knob.
+`generate`/`generate_stream` retain their provider-native keyword-options contract.
+Summarization calls `generate_stream(messages, None)` without additional generation
+options; custom LLM implementations need no compaction-specific output interface.
 `vision` does double duty: besides the pre-flight image rejection when
 explicitly `false`, the resolved value gates `read_file`'s image branch —
 only an explicit `True` lets the tool attach image content (see the

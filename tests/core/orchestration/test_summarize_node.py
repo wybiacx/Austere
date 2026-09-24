@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
 import ssl
+from copy import deepcopy
 
+import httpx
+import openai
 import pytest
 
 from austere.core.agents import build_react_graph
@@ -13,14 +17,14 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
 from austere.core.orchestration.nodes.summarize_node import normalize_summary_content
 from austere.core.runtime.event import EventKind
-from austere.core.runtime.run import Run
+from austere.core.runtime.run import Run, RunState
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 class SummaryLLM:
-    async def generate_stream(self, messages, tools=None, **kwargs):
+    async def generate_stream(self, messages, tools=None):
         yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 10, "prompt_tokens": 5, "completion_tokens": 5})
 
@@ -51,6 +55,81 @@ async def test_m3_summarize_node_returns_summary_field():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options, expected_output",
+    [
+        ({}, {}),
+        ({"max_tokens": 1024}, {"max_tokens": 1024}),
+        ({"max_completion_tokens": 1024}, {"max_completion_tokens": 1024}),
+        ({"extra_body": {"max_completion_tokens": 1024}}, {"max_completion_tokens": 1024}),
+        ({"max_tokens": 2048, "extra_body": {"max_tokens": 1024}}, {"max_tokens": 1024}),
+        ({"max_tokens": 1024, "extra_body": {"max_tokens": 2048}}, {"max_tokens": 2048}),
+        ({"extra_body": {"reasoning": {"max_tokens": 10000}}}, {}),
+    ],
+)
+async def test_summary_preserves_native_generation_configuration_on_sdk_wire(options, expected_output):
+    from austere.core.context.window import ContextWindow
+    from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
+    from austere.core.orchestration.node import NodeContext
+
+    original = deepcopy(options)
+    observed = []
+
+    def backend(request):
+        body = json.loads(request.content)
+        observed.append(body)
+        fields = {key: body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body}
+        if fields != expected_output:
+            return httpx.Response(
+                400, json={"error": {"message": "unsupported output parameter", "type": "invalid_request_error"}}
+            )
+        chunk = {
+            "id": "test",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "test",
+            "choices": [
+                {"index": 0, "finish_reason": "stop", "delta": {"content": "<summary>retained task</summary>"}}
+            ],
+        }
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+        )
+
+    llm = ChatCompletionsCompatibleLLM(
+        model_name="test", api_key="not-needed", base_url="https://test.invalid/v1", **options
+    )
+    await llm.client.close()
+    llm.client = openai.AsyncOpenAI(
+        api_key="not-needed",
+        base_url="https://test.invalid/v1",
+        max_retries=0,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(backend)),
+    )
+    try:
+        messages = [llm_from_dict({"role": "user", "content": "retain the task"})]
+        [_ async for _ in llm.generate_stream(messages)]
+        ctx = NodeContext(
+            window=ContextWindow(llm_messages=messages),
+            history=HistoryStore(),
+            state=RunState(),
+            run_id="native-config",
+            step_id="summary",
+            node_id="compact",
+            emit=lambda *_: None,
+        )
+        result = await SummarizeNode("compact", SingleModelRouter(llm)).run(ctx)
+        assert result.summary == "retained task"
+        assert len(observed) == 2
+        assert observed[0] == observed[1]
+        assert llm.kwargs == original
+    finally:
+        await llm.close()
+
+
+@pytest.mark.asyncio
 async def test_summarize_node_materializes_artifact_images_before_the_wire():
     # compact_context is a public parameter: a projecting (non-flat) builder
     # hands this node ImageBlock(source="artifact") content, which the wire
@@ -67,7 +146,7 @@ async def test_summarize_node_materializes_artifact_images_before_the_wire():
     captured: list[list[LLMMessage]] = []
 
     class CapturingLLM:
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             captured.append(messages)
             yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
             yield StreamChunk(delta_type="done", usage={})
@@ -133,7 +212,7 @@ async def test_summarize_node_degrades_all_images_on_a_non_vision_compact_model(
     class NonVisionLLM:
         capabilities = ModelCapabilities(vision=False)
 
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             captured.append(messages)
             yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
             yield StreamChunk(delta_type="done", usage={})
@@ -189,7 +268,7 @@ async def test_summarize_node_resolves_images_once_across_the_corrective_retry()
     captured: list[list[LLMMessage]] = []
 
     class NonCompliantThenSummaryLLM:
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             captured.append(messages)
             if len(captured) == 1:
                 yield StreamChunk(delta_type="text", text="this is not a summary")
@@ -285,7 +364,7 @@ async def test_m3_summarize_node_retries_derailed_output_then_succeeds():
         def __init__(self):
             self.calls: list[list] = []
 
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             self.calls.append(list(messages))
             if len(self.calls) == 1:
                 yield StreamChunk(delta_type="text", text="在本次对话中，我只收到了一条系统提醒，原文如下：…")
@@ -335,7 +414,7 @@ async def test_summarize_node_mid_stream_retry_discards_partial_prefix(monkeypat
         def __init__(self):
             self.calls = 0
 
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             self.calls += 1
             if self.calls == 1:
                 yield StreamChunk(delta_type="text", text="<summary>truncated prefi")
@@ -378,7 +457,7 @@ async def test_m3_summarize_node_treats_empty_summary_block_as_noncompliant():
         def __init__(self):
             self.calls = 0
 
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             self.calls += 1
             if self.calls == 1:
                 yield StreamChunk(delta_type="text", text="I did not summarize. Please use <summary></summary> tags.")
@@ -411,7 +490,7 @@ async def test_m3_summarize_failure_leaves_history_unchanged():
     # A compactor that never complies must fail the compact loudly instead of
     # replacing the conversation with its derailed reply.
     class AlwaysDerailedLLM:
-        async def generate_stream(self, messages, tools=None, **kwargs):
+        async def generate_stream(self, messages, tools=None):
             yield StreamChunk(delta_type="text", text="here is my answer to your question instead")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 

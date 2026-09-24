@@ -1,4 +1,4 @@
-"""Pure input preparation for capacity-bounded summary requests."""
+"""Input estimation and preparation for summary compaction."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.capability_policy import resolve_output_token_limit
+from austere.core.llm.errors import LLMProviderStreamError
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.prompts.catalog import COMPACT_BATCH_MESSAGE, SUMMARY_HEADER
 
@@ -17,6 +17,43 @@ TRANSCRIPT_CLOSE = "</transcript>"
 
 class SummaryCapacityError(RuntimeError):
     pass
+
+
+def is_context_capacity_error(exc: BaseException) -> bool:
+    """Recognize explicit capacity failures, never generic 400s or throttling."""
+    seen: set[int] = set()
+    while id(exc) not in seen:
+        seen.add(id(exc))
+        fields = [getattr(exc, name, None) for name in ("code", "error_code", "error_type")]
+        body = getattr(exc, "body", None)
+        if isinstance(body, dict):
+            error = body.get("error", body)
+            if isinstance(error, dict):
+                fields.extend((error.get("code"), error.get("type")))
+        if any(
+            value in ("context_length_exceeded", "context_window_exceeded", "input_tokens_exceeded") for value in fields
+        ):
+            return True
+        if isinstance(exc, LLMProviderStreamError) or getattr(exc, "status_code", None) in (400, 413, 422):
+            message = str(exc).lower()
+            if any(
+                phrase in message
+                for phrase in (
+                    "maximum context length",
+                    "context length exceeded",
+                    "prompt is too long",
+                    "prompt too long",
+                    "input is too long",
+                    "exceeds the context window",
+                    "exceeds context window",
+                )
+            ):
+                return True
+        cause = exc.__cause__
+        if cause is None:
+            break
+        exc = cause
+    return False
 
 
 def fence_transcript(text: str) -> str:
@@ -47,7 +84,6 @@ def split_compaction_input(messages: list[LLMMessage]) -> tuple[list[LLMMessage]
 
 @dataclass
 class SummaryBudget:
-    output_tokens: int
     input_tokens: int
     ratio: float = 1.0
     counter: TiktokenCounter = field(default_factory=TiktokenCounter)
@@ -55,14 +91,10 @@ class SummaryBudget:
     @classmethod
     def for_model(cls, llm) -> SummaryBudget:
         caps = getattr(llm, "capabilities", None) or ModelCapabilities()
-        capacity = caps.context_window if caps.context_window and caps.context_window > 0 else 32000
-        requested = max(1, min(8192, capacity // 4))
-        resolver = getattr(llm, "resolve_output_token_limit", None)
-        output = resolver(requested) if resolver else resolve_output_token_limit(requested, caps)
-        available = int(0.8 * (capacity - output))
-        if available <= 0:
-            raise SummaryCapacityError("summary output/thinking budget leaves no input capacity")
-        return cls(output_tokens=output, input_tokens=available)
+        capacity = caps.context_window if caps.context_window and caps.context_window > 0 else 200_000
+        # Input headroom is an estimate, not a reservation of provider output
+        # or thinking tokens. Generation keeps the model's native configuration.
+        return cls(input_tokens=int(0.8 * capacity))
 
     def count(self, messages: list[LLMMessage]) -> int:
         return self.counter.count(messages, include_image_payload=False)

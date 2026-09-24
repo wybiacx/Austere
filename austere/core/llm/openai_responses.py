@@ -11,7 +11,6 @@ import openai
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk, resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import (
-    apply_output_token_limit,
     cap_max_output_tokens,
     require_tool_capability,
     require_vision_capability,
@@ -34,7 +33,6 @@ from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 DEFAULT_OPENAI_RESPONSES_BASE_URL = "https://api.openai.com/v1"
 RESPONSES_OUTPUT_ITEMS_METADATA_KEY = "responses_output_items"
-_OUTPUT_BUDGET_KEYS = ("max_output_tokens",)
 _PROMPT_CACHE_KEY_PREFIX = "ar-v1-"
 _PROMPT_CACHE_KEY_DIGEST_CHARS = 48
 _RESPONSES_KWARGS = frozenset(
@@ -116,13 +114,7 @@ def build_openai_responses_request(
         payload["stream"] = True
 
     ignored: dict[str, Any] = {}
-    merged_kwargs = apply_output_token_limit(
-        {**default_kwargs, **(call_kwargs or {})},
-        effective_capabilities,
-        output_key="max_output_tokens",
-        budget_keys=_OUTPUT_BUDGET_KEYS,
-    )
-    for key, value in merged_kwargs.items():
+    for key, value in {**default_kwargs, **(call_kwargs or {})}.items():
         if key == "response_format":
             translated = _translate_response_format(value)
             if translated is None:
@@ -710,8 +702,6 @@ _DEFAULT_CAPABILITIES = ModelCapabilities(
 
 
 class OpenAIResponsesLLM(BaseLLM):
-    _output_budget_keys = _OUTPUT_BUDGET_KEYS
-
     def __init__(
         self,
         model_name: str,

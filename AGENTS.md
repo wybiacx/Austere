@@ -115,9 +115,10 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - Context compaction is summary-only: automatic overflow and argument-free
   `/compact` both use `SummarizeNode`; tool-result text stays intact until
   summarized. Projection uses the latest SUMMARY plus its tail, while history,
-  journal, replay, and rollback retain the original data. Capacity-bounded
-  batches keep intermediate summaries transient and commit one SUMMARY only
-  after every source fragment succeeds; see `doc/agent_reference.md`.
+  journal, replay, and rollback retain the original data. Input-estimated
+  batches retain native generation settings, keep intermediate summaries transient,
+  and commit one SUMMARY only after every source fragment succeeds;
+  see `doc/agent_reference.md`.
 - Historical image blocks stay in the context projection (stripping them
   would break prompt-prefix caching); growth is bounded by the capped
   per-image token estimate and the byte budget stripping oldest-first.

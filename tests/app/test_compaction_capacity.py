@@ -28,10 +28,10 @@ class CapacityLLM:
         self.requests = []
         self.counter = TiktokenCounter()
 
-    async def generate_stream(self, messages, tools=None, **kwargs):
+    async def generate_stream(self, messages, tools=None):
         compact = bool(messages and llm_message_text(messages[0]) == COMPACT_SYSTEM_PROMPT)
         tokens = self.counter.count(messages, tools, include_image_payload=False)
-        output = kwargs.get("output_token_limit", 0)
+        output = 512  # Simulate the provider's own output allowance.
         self.requests.append((compact, tokens, output))
         if tokens + output > self.capabilities.context_window:
             raise LLMProviderStreamError("input exceeds context window", error_type="context_length_exceeded")
