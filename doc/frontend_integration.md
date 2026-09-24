@@ -127,7 +127,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | `node_started` | `{}` | 进程内 | 可选：分段刷新 |
 | `node_completed` | `stop`、`duration_ms`、`context_build_ms` | 进程内 | 可选 |
 | `node_failed` | `error`、`duration_ms`、`context_build_ms` | durable | 必需：错误展示 |
-| `phase_transition` | `target`（llm/compact）、`reason`、`overflow_tokens`，有淘汰建议时另带 `eviction_count`、`eviction_tokens_saved` | durable | 可选：compact/淘汰可观测性 |
+| `phase_transition` | `target`（llm/compact）、`reason`、`overflow_tokens` | durable | 可选：摘要压缩路由可观测性 |
 | `run_paused` | `{}` | durable | 可选：等待用户输入 |
 | `run_completed` | `{}` | durable | 可选：图跑完 |
 

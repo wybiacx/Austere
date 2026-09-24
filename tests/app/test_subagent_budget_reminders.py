@@ -14,6 +14,7 @@ import time
 from austere.app.subagent import (
     _BUDGET_TIER1_NAME,
     _BUDGET_TIER2_NAME,
+    _context_pressure_count,
     build_subagent_budget_reminder_provider,
 )
 from austere.core.context.history_store import HistoryStore
@@ -116,9 +117,8 @@ def test_compact_step_window_is_not_read_as_a_water_level():
 
 
 def test_first_compaction_fires_tier1_not_tier2():
-    # One pressure event is routine (eviction is the zero-LLM-cost first
-    # response and the run keeps working) — it must wind the run down, not
-    # order an immediate final answer that forfeits the remaining wall clock.
+    # One summary is routine: start winding down without forfeiting the
+    # remaining wall clock by demanding an immediate final answer.
     runtime = _StubRuntime()
     runtime.run.history.append_summary("compacted")
     provider = _provider(runtime)
@@ -129,31 +129,14 @@ def test_first_compaction_fires_tier1_not_tier2():
     assert "hit its compaction line once" in reminders[0].content
 
 
-def test_first_eviction_fires_tier1():
+def test_pressure_counts_only_completed_summaries_and_caps_at_two():
     runtime = _StubRuntime()
-    runtime.run.history.append_eviction({"entries": []})
-    provider = _provider(runtime)
-
-    reminders = provider(_observation())
-
-    assert [reminder.name for reminder in reminders] == [_BUDGET_TIER1_NAME]
-
-
-def test_single_hit_eviction_plus_summary_is_one_cycle_and_fires_tier1():
-    # The real single-hit layout when eviction alone cannot save enough: the
-    # gate lands an EVICTION and the compact step lands a SUMMARY right
-    # behind it (strictly adjacent — no other writer runs in between). That
-    # is ONE compaction-line hit, not "repeatedly": it must wind down, not
-    # order an immediate final answer on the first hit.
-    runtime = _StubRuntime()
-    runtime.run.history.append_eviction({"entries": []})
-    runtime.run.history.append_summary("compacted")
-    provider = _provider(runtime)
-
-    reminders = provider(_observation())
-
-    assert [reminder.name for reminder in reminders] == [_BUDGET_TIER1_NAME]
-    assert "hit its compaction line once" in reminders[0].content
+    runtime.run.state.steps.append(_context_step("compact", 1000))
+    assert _context_pressure_count(runtime.run) == 0
+    for index in range(1, 4):
+        runtime.run.history.append_summary(f"summary {index}")
+        runtime.run.history.append_message(LLMMessage(role="assistant", content=[TextBlock("continue")]))
+        assert _context_pressure_count(runtime.run) == min(index, 2)
 
 
 def test_repeated_pressure_fires_tier2():
@@ -161,9 +144,9 @@ def test_repeated_pressure_fires_tier2():
     # them) are the runaway-exploration signature: refilling the window
     # faster than concluding.
     runtime = _StubRuntime()
-    runtime.run.history.append_eviction({"entries": []})
+    runtime.run.history.append_summary("compacted")
     runtime.run.history.append_message(LLMMessage(role="assistant", content=[TextBlock("kept exploring")]))
-    runtime.run.history.append_eviction({"entries": []})
+    runtime.run.history.append_summary("compacted")
     provider = _provider(runtime)
 
     reminders = provider(_observation())
@@ -177,7 +160,7 @@ def test_watermark_and_first_event_yield_a_single_context_cause():
     # reminder, one context clause, no double-naming of the same pressure.
     runtime = _StubRuntime(token_budget=100_000, compact_threshold=0.9)
     runtime.run.state.steps.append(_context_step("gate", 72_000))
-    runtime.run.history.append_eviction({"entries": []})
+    runtime.run.history.append_summary("compacted")
     provider = _provider(runtime)
 
     reminders = provider(_observation())
@@ -199,7 +182,7 @@ def test_tier1_then_tier2_escalation_each_fires_once():
     assert provider(_observation()) == ()
 
     # The second event does.
-    runtime.run.history.append_eviction({"entries": []})
+    runtime.run.history.append_summary("compacted")
     assert [reminder.name for reminder in provider(_observation())] == [_BUDGET_TIER2_NAME]
     assert provider(_observation()) == ()
 

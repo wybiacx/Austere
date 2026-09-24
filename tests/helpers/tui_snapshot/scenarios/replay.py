@@ -10,7 +10,6 @@ from __future__ import annotations
 from austere.app.views import (
     ReplayApprovedPlan,
     ReplayEvent,
-    ReplayEviction,
     ReplayMessage,
     ReplaySummary,
     ReplayToolResult,
@@ -102,7 +101,6 @@ def _event_backed_notice_and_plan():
             )
         ),
         ReplaySummary(text="- 修好了超时\n- 剩余：补测试"),
-        ReplayEviction(text="[8 tool results evicted]"),
     )
     print_run_replay(ReplayView(entries=entries, event_backed=True))
 
@@ -139,7 +137,6 @@ def _memory_replay():
         ),
         ReplayMessage(role="assistant", text="改完了，超时已调到 60 秒。"),
         ReplaySummary(text="上一段对话的摘要。"),
-        ReplayEviction(text="[3 tool results evicted]"),
     )
     print_run_replay(ReplayView(entries=entries, event_backed=False))
 

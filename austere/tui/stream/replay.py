@@ -16,7 +16,6 @@ from __future__ import annotations
 from austere.app.views import (
     ReplayApprovedPlan,
     ReplayEvent,
-    ReplayEviction,
     ReplaySummary,
     ReplayUserPrompt,
     ReplayView,
@@ -25,7 +24,6 @@ from austere.tui.display import get_display
 from austere.tui.screens import (
     print_memory_replay,
     print_replayed_approved_plan,
-    print_replayed_eviction,
     print_replayed_summary,
     print_replayed_user_prompt,
 )
@@ -64,9 +62,6 @@ def _print_event_replay(view: ReplayView) -> None:
         elif isinstance(entry, ReplaySummary):
             get_display().hide()
             print_replayed_summary(entry.text)
-        elif isinstance(entry, ReplayEviction):
-            get_display().hide()
-            print_replayed_eviction(entry.text)
 
     flush_event_stream_v2()
     get_display().hide()

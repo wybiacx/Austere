@@ -97,7 +97,7 @@ def test_m5_snapshot_runtime_instructions_round_trip():
     encoded = snapshot_to_dict(snapshot)
     restored = snapshot_from_dict(encoded)
 
-    assert encoded["schema_version"] == 5
+    assert encoded["schema_version"] == 6
     assert encoded["runtime_instructions"]["layers"][0]["tags"] == ["environment", "instructions"]
     assert restored.runtime_instructions == instructions
 

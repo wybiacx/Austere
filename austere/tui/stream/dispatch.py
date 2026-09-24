@@ -73,7 +73,7 @@ def commit_pending_tool_blocks(*, turn_over: bool = False) -> None:
     explore spawn fold, the read-only batch.
 
     Anything that prints to the transcript WITHOUT going through on_event_v2 —
-    replay's user prompt / approved plan / summary / eviction blocks — must call
+    replay's user prompt / approved plan / summary blocks — must call
     this first, or a held block lands below it (and, across a turn boundary,
     below the next turn's prompt).
 

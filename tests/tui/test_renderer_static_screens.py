@@ -129,7 +129,7 @@ def test_user_message_fills_line_before_wrapping_continuous_cjk(recording_consol
 
 
 def test_messages_summary_label_is_muted_not_warning(recording_console):
-    # summary 是上下文管理产物（与 eviction 同族），标签退居
+    # summary 是上下文管理产物，标签退居
     # muted，不再借 warning 的琥珀。
     print_messages(MessagesView(items=(HistoryItemView(index=0, kind="summary", text="早前对话已压缩成摘要。"),)))
 

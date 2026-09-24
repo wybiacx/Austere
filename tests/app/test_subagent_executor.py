@@ -813,7 +813,7 @@ async def test_sync_explore_persists_through_runtime_wiring(monkeypatch, tmp_pat
         assert runtime.subagent_output_store.read_text(runtime.run.id, name) == result.text
         assert result.display_metadata["subagent"]["uri"] == persisted.uri
 
-        # 驱逐 stub 指向的恢复通道真实可用:URI 经 resolver 解析为只读文件。
+        # 完成通知指向的恢复通道真实可用:URI 经 resolver 解析为只读文件。
         resolved = runtime.resource_resolver.resolve(persisted.uri, ResourceCapability.READ_TEXT)
         assert resolved.readonly is True
         assert resolved.path.read_text(encoding="utf-8") == result.text

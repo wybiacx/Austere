@@ -27,7 +27,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
     executor = ToolExecutor(LocalToolProvider())
 
     class SummaryOnlyLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
             else:
@@ -61,7 +61,7 @@ async def test_m3_react_graph_compact_via_force_compact():
         def __init__(self):
             self.modes = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>forced</summary>")
@@ -102,7 +102,7 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
         def __init__(self):
             self.modes = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 transcript = llm_text(messages[-1])
@@ -170,7 +170,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
         def __init__(self):
             self.calls = 0
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             self.calls += 1
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
@@ -217,7 +217,7 @@ def _anchored_react_run(anchor: CalibrationAnchor):
     history.append_message(llm_from_dict({"role": "user", "content": "word " * 120}))
 
     class CompactAwareLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
             else:
@@ -292,7 +292,7 @@ async def test_react_graph_does_not_compact_over_reasoning_blobs():
     )
 
     class FinalAnswerLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             yield StreamChunk(delta_type="text", text="final answer")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 10})
 
@@ -328,7 +328,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
         def __init__(self):
             self.modes = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
@@ -386,7 +386,7 @@ async def test_m3_gate_stops_compacting_when_summary_cannot_shrink_below_thresho
         def __init__(self):
             self.modes = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
@@ -443,7 +443,7 @@ async def test_m3_gate_compacts_after_abandoned_compact_route():
         def __init__(self):
             self.modes = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
@@ -522,7 +522,7 @@ async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
             self.modes = []
             self.messages = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>image ref only</summary>")
@@ -575,7 +575,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
         def __init__(self):
             self.modes = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")

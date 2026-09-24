@@ -60,7 +60,7 @@ MESSAGES: dict[str, str] = {
     ),
     "adapter.model.result.images": (
         "The current context contains user images, but the selected model does not support vision. "
-        "Nothing changed; use /compact force first if a summary can replace the images, then retry."
+        "Nothing changed; use /compact first if a summary can replace the images, then retry."
     ),
     "adapter.model.result.reasoning_unavailable": (
         "The selected model explicitly disables reasoning controls. Nothing changed."
@@ -222,7 +222,7 @@ MESSAGES: dict[str, str] = {
     "screens.help.attach": "attach an image to the next prompt",
     "screens.help.checkpoints": "list conversation rollback points",
     "screens.help.clear": "clear conversation",
-    "screens.help.compact": "compact context in tiers ('/compact force' always summarizes)",
+    "screens.help.compact": "summarize the conversation to compact context",
     "screens.help.delete_run": "delete a saved run snapshot",
     "screens.help.exit": "exit the repl",
     "screens.help.messages": "print history items",

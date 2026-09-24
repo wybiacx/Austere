@@ -20,7 +20,7 @@ from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 
 class SummaryLLM:
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 10, "prompt_tokens": 5, "completion_tokens": 5})
 
@@ -67,7 +67,7 @@ async def test_summarize_node_materializes_artifact_images_before_the_wire():
     captured: list[list[LLMMessage]] = []
 
     class CapturingLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             captured.append(messages)
             yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
             yield StreamChunk(delta_type="done", usage={})
@@ -133,7 +133,7 @@ async def test_summarize_node_degrades_all_images_on_a_non_vision_compact_model(
     class NonVisionLLM:
         capabilities = ModelCapabilities(vision=False)
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             captured.append(messages)
             yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
             yield StreamChunk(delta_type="done", usage={})
@@ -189,7 +189,7 @@ async def test_summarize_node_resolves_images_once_across_the_corrective_retry()
     captured: list[list[LLMMessage]] = []
 
     class NonCompliantThenSummaryLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             captured.append(messages)
             if len(captured) == 1:
                 yield StreamChunk(delta_type="text", text="this is not a summary")
@@ -285,7 +285,7 @@ async def test_m3_summarize_node_retries_derailed_output_then_succeeds():
         def __init__(self):
             self.calls: list[list] = []
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             self.calls.append(list(messages))
             if len(self.calls) == 1:
                 yield StreamChunk(delta_type="text", text="在本次对话中，我只收到了一条系统提醒，原文如下：…")
@@ -335,7 +335,7 @@ async def test_summarize_node_mid_stream_retry_discards_partial_prefix(monkeypat
         def __init__(self):
             self.calls = 0
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             self.calls += 1
             if self.calls == 1:
                 yield StreamChunk(delta_type="text", text="<summary>truncated prefi")
@@ -378,7 +378,7 @@ async def test_m3_summarize_node_treats_empty_summary_block_as_noncompliant():
         def __init__(self):
             self.calls = 0
 
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             self.calls += 1
             if self.calls == 1:
                 yield StreamChunk(delta_type="text", text="I did not summarize. Please use <summary></summary> tags.")
@@ -411,7 +411,7 @@ async def test_m3_summarize_failure_leaves_history_unchanged():
     # A compactor that never complies must fail the compact loudly instead of
     # replacing the conversation with its derailed reply.
     class AlwaysDerailedLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             yield StreamChunk(delta_type="text", text="here is my answer to your question instead")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 

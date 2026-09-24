@@ -24,7 +24,6 @@ from austere.tui.screens.notices import (
 from austere.tui.screens.replay import (
     print_memory_replay,
     print_replayed_approved_plan,
-    print_replayed_eviction,
     print_replayed_summary,
     print_replayed_user_prompt,
     print_user_message,
@@ -39,7 +38,6 @@ __all__ = [
     "print_memory_replay",
     "print_messages",
     "print_replayed_approved_plan",
-    "print_replayed_eviction",
     "print_replayed_summary",
     "print_replayed_user_prompt",
     "print_runs",

@@ -32,7 +32,7 @@ class FakeLLM:
         self.closed = 0
         self.calls = []
 
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         self.calls.append(messages)
         yield StreamChunk(delta_type="text", text="<summary>retained conversation</summary>")
         yield StreamChunk(delta_type="done", usage={"prompt_tokens": 100, "completion_tokens": 10})
@@ -132,7 +132,7 @@ async def test_switch_preserves_runtime_and_new_turn_and_compact_use_new_model(t
     assert session.status().model == "small"
     assert (await session.submit_message("continue")).status == "ok"
     assert len(created[0].calls) == 1 and not old.calls
-    assert (await session.compact(force=True)).status == "ok"
+    assert (await session.compact()).status == "ok"
     assert len(created[0].calls) == 2
     await rt.close()
 
@@ -408,15 +408,16 @@ async def test_subagent_selection_is_read_at_each_spawn_unless_pinned(tmp_path, 
 
 
 @pytest.mark.asyncio
-async def test_compact_preparation_blocks_switch_until_it_finishes(tmp_path, monkeypatch):
+async def test_active_compaction_blocks_switch_until_it_finishes(tmp_path, monkeypatch):
     session, created = _session(tmp_path, monkeypatch)
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def prepare_compact():
+    async def run_compact(runtime, **kwargs):
+        assert runtime is session.runtime
         entered.set()
         await release.wait()
 
-    monkeypatch.setattr(session.runtime, "manual_compact_first_tier", prepare_compact)
+    monkeypatch.setattr("austere.app.session.run_manual_compact_v2", run_compact)
     task = asyncio.create_task(session.compact())
     await entered.wait()
     try:

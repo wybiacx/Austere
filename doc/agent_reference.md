@@ -172,39 +172,59 @@ instructions.
 `AdaptiveHistoryBuilder` only projects history and tool observations into
 context windows; LLM-backed summarization belongs in `SummarizeNode`.
 
-### Tool-result eviction (microcompaction)
+### Summary compaction
 
-Tool-result eviction is the first compaction tier: before a full compact, old
-oversized tool outputs are replaced in the *projection* with a short stub,
-while history, journal, replay, and rollback keep the full data. The durable
-record is a `HistoryItemKind.EVICTION` marker in history:
+Compaction has one stage: LLM-backed summarization. The builder preserves
+historical tool-result text in both the main-model projection and the compact
+transcript; it does not replace old results with placeholders. Execution-time
+output truncation and persistence remain separate tool-result policies.
 
-- `floor_item_id` stays explicit in the marker content — auto eviction stops
-  at a watermark mid-history, so the floor cannot be inferred from the
-  marker's own position. The latest in-range marker wins, and an out-of-range
-  floor fails closed.
-- Auto eviction exempts the newest `EVICTION_EXEMPT_TAIL_RATIO × token_budget`
-  tokens of the projection — a recency window independent of turn boundaries;
-  the item straddling the window edge counts as exempt.
-- Eligibility is judged on `result.text` alone, and the stub replaces exactly
-  that text while keeping artifact summary lines — so stubbed items always
-  drop below the 2000-char eligibility line and flip-once is structural, not
-  tokenizer-dependent.
-- Eviction deliberately does NOT reclaim images: an image-bearing tool result
-  carries a short text (never eligible), and even a stubbed observation keeps
-  its artifacts — which is exactly what the projection re-derives ImageBlocks
-  from. Image context pressure is released only by the historical-image byte
-  budget and by full compaction (which flattens images to artifact refs).
-- Markers are applied only by `AdaptiveHistoryBuilder` projections and are
-  never themselves projected to the LLM. The llm projection and the compact
-  flat transcript deliberately share the evicted view: evicted outputs are not
-  absorbed into summaries, and retrieval rides the stub's persisted URI when
-  one exists. `force_compact` lands no marker.
+- Automatic compaction routes from `gate` directly to `SummarizeNode` when the
+  calibrated context estimate exceeds `token_budget × compact_threshold`
+  (default threshold 0.9). A non-positive budget disables this automatic trigger.
+- `/compact` accepts no arguments and runs the existing `compact → human` graph
+  immediately, even below the trigger. It cancels pending tool calls at the input
+  boundary and preserves the normal stop/resume and checkpoint lifecycle.
+- A successful summary appends `HistoryItemKind.SUMMARY`. Subsequent context
+  windows use the latest summary and the history after it; raw history, journal,
+  replay, and rollback retain the original data.
+- If the summary cannot bring context below the trigger, the next gate pass
+  proceeds to the main model instead of repeatedly summarizing without progress.
+  The completion guard is set only when a summary lands and cleared on new input.
+- Images retain their separate byte-budget policy and become artifact references
+  in the compact transcript. Summary validation and runtime-reminder carry and
+  regeneration are unchanged.
 
-The design derivation behind this tier — why eviction precedes summarization,
-which thresholds were chosen and why, and the status table of the compaction
-improvements not yet started — is in
-`doc/notes/proposed/2026-08-01-compact_strategy.md`.
+Summary requests are capacity-bounded using the **acquired compact model**, not
+its caller's automatic trigger. The declared `context_window` is preferred;
+unknown capacity starts at 32,000 (an estimate, not a guarantee). Output reserves
+start at min(8,192, window/4), respect both the declared capability cap and any
+smaller effective configured output limit, and leave room for an explicit thinking
+budget plus 1,024 visible tokens. An incompatible configured ceiling raises an
+error rather than being increased. Requests use at most 80% of
+(window minus reserved output), measured with the local tokenizer. Successful
+batch usage can conservatively increase the local cost multiplier for this
+compaction only; compact usage never becomes a main-model calibration anchor.
+
+If one request will not fit, marked flat-transcript data is split in order,
+including a large previous summary or a single large tool result. Every batch
+merges the preceding stage summary with the next source fragment. Splitting
+preserves Unicode text and the transcript's data fence; runtime reminders stay
+out of the transcript. An explicit provider context-capacity rejection reduces
+the next input allowance instead of resending the same oversized request.
+Transport retries still belong to the shared retry helper. Format correction
+is budget-checked too: an oversized bad reply can be omitted from the corrective
+request, but source data cannot. Fixed prompts or an intermediate summary that
+cannot fit or shrink produce an explicit error, never silent truncation.
+
+Intermediate summaries live only inside the compact node. All batches must
+succeed before one SUMMARY and its completion flag land. Failure/cancellation
+keeps source history and the compact resume position; resuming starts the whole
+compaction again, not at a saved batch. Reported usage from completed calls is
+aggregated even if a later call fails or is cancelled. Non-flat custom
+`compact_context` inputs (including images) retain the single-request path when
+they fit; oversized unmarked inputs fail explicitly and require the standard
+flat builder for batching. No generic multimodal splitting is performed.
 
 ### Historical images
 
@@ -279,7 +299,7 @@ persists the pair (local `inputs.estimated_tokens`, provider
 latest qualifying llm step and multiplies: `calibrated = local × ratio`,
 which is algebraically identical to anchoring on the last real call
 (`usage_last + ratio × (local_now − local_last)`), so projection shrinkage
-from SUMMARY/EVICTION needs no special-casing and every call re-anchors.
+from SUMMARY needs no special-casing and every call re-anchors.
 Mechanics (`core/context/calibration.py`):
 
 - Anchor selection: latest step with `node_id == "llm"`, non-zero
@@ -299,12 +319,11 @@ Mechanics (`core/context/calibration.py`):
   plan builders share one anchor (historical steps carry no profile tag; the
   prefix mismatch is a bounded few percent), the compact builder gets none,
   and builder-direct tests/default graphs stay purely local.
-- Units: eviction savings/watermarks stay local-vs-local; only the compact
-  trigger is rescaled (`budget × threshold / ratio`), which is equivalent to
-  comparing the calibrated total against the real trigger. Display surfaces
-  (status row, /stats context estimate, subagent water level, manual /compact
-  tally) show the calibrated number; the /stats prompt-tokens pairing row
-  keeps the raw local value — it documents the ratio's denominator.
+- Units: the compact trigger is rescaled (`budget × threshold / ratio`),
+  which is equivalent to comparing the calibrated total against the real
+  trigger. Display surfaces (status row, /stats context estimate, subagent
+  water level) show the calibrated number; the /stats prompt-tokens pairing
+  row keeps the raw local value — it documents the ratio's denominator.
 - Feedback red line: `step.inputs.estimated_tokens` must remain the raw local
   count (it is the next ratio's denominator; storing the calibrated value
   would compound the ratio). The calibrated value rides the separate
@@ -338,6 +357,17 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 `other`'s non-`None` fields override `self`, so a model's `capabilities` block in
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
+`BaseLLM.resolve_output_token_limit(requested)` returns a call-specific output
+reservation, including explicit thinking budgets. `generate`/`generate_stream`
+accept `output_token_limit` through their existing keyword-options contract;
+request builders translate it to `max_tokens` (Anthropic and ordinary Chat
+Completions), configured `max_completion_tokens` (Chat Completions, including
+configuration in `extra_body`), or `max_output_tokens` (Responses). It consolidates
+output fields while preserving the smaller effective configured ceiling; SDK
+extra-body values take precedence over the same top-level key. The reservation
+and the wire request use the same resolved limit, without mutating defaults. A caller
+that omits it retains the existing provider behavior. Custom LLM implementations
+used for compact must accept this option; it is not an SDK settings knob.
 `vision` does double duty: besides the pre-flight image rejection when
 explicitly `false`, the resolved value gates `read_file`'s image branch —
 only an explicit `True` lets the tool attach image content (see the
@@ -704,8 +734,8 @@ default). Both bounds are still hard kills, but no longer blind ones
 (`issues/012-subagent-budget-wind-down.md`): a per-spawn budget reminder
 provider (`build_subagent_budget_reminder_provider`) injects two escalating
 one-shot runtime reminders — wind down at 75% of the wall clock, 75% of the
-context compaction line, or the first compaction/eviction; finalize at 90%
-wall clock or repeated (two or more) compaction/eviction events, the
+context compaction line, or the first completed summary; finalize at 90%
+wall clock or repeated (two or more) completed summaries, the
 runaway-exploration signature. The reflux carries only the run's final
 message — deliberately no salvage of mid-run narration: a sub-run that never
 wrote a final message comes back with "(no draft answer was produced)", and
@@ -879,10 +909,10 @@ executor exceptions fold into an error outcome exactly like the background
 `_run` — empty `run_id` skips, write failure degrades to a warning): the
 answer URI rides `result.output.persisted`, and `/rollback`'s tool-output
 pruning explicitly skips the `austere://subagent/` namespace (answer files
-are deliberately kept, matching the background settlement) — so the
-microcompaction eviction stub carries a `read_file` recovery URI instead of
-"re-run the tool", and the standing-guidance re-read bullet (`persists`
-flag on `subagent_tool_instruction`) follows the store, not the registry.
+are deliberately kept, matching the background settlement). Answers remain
+available through `read_file`, and the standing-guidance re-read bullet
+(`persists` flag on `subagent_tool_instruction`) follows the store, not the
+registry.
 The URI is metadata-only at completion time (the sync result text stays
 identical to `outcome_to_text`), so the guidance also points at grepping
 the namespace by content for answers whose file name has left context. Reminders inline
@@ -1231,8 +1261,8 @@ graph-entry repair until the batch closes. Deduplication compares the complete
 last marked plan-state reminder since the latest summary with the current
 generated text; an earlier matching state must not hide a newer transition.
 `carry=False` prevents stale state from being copied over a full compact, and
-the current state is regenerated afterward; eviction alone leaves the reminder
-in place. Explicit exit appends an off reminder that invalidates old planning
+the current state is regenerated afterward. Explicit exit appends an off
+reminder that invalidates old planning
 instructions without claiming approval. The existing approval reminder
 provides the approved-execution handoff. Because carried directives precede
 regenerable state, the off reminder positively defers to still-applicable

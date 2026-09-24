@@ -53,8 +53,8 @@ class SubagentOutputStore:
     not removed at close — the OS reclaims it with the rest of the temp dir.
     Writes happen only on the explore tool's completion paths — the
     background registry's finish and the sync return; the resource handler
-    exposes the files read-only, so the URI a completion notification or an
-    eviction stub hands to the model can never be rewritten by a tool call.
+    exposes the files read-only, so the URI a completion notification hands
+    to the model can never be rewritten by a tool call.
     """
 
     def __init__(self, runs_root: Path | str | None) -> None:

@@ -13,7 +13,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from austere.app.attachments import user_prompt_text
-from austere.core.context.eviction import EvictionRecord
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
@@ -364,20 +363,7 @@ class ReplaySummary:
     text: str
 
 
-@dataclass(frozen=True)
-class ReplayEviction:
-    text: str
-
-
-ReplayEntry = (
-    ReplayUserPrompt
-    | ReplayApprovedPlan
-    | ReplayEvent
-    | ReplayMessage
-    | ReplayToolResult
-    | ReplaySummary
-    | ReplayEviction
-)
+ReplayEntry = ReplayUserPrompt | ReplayApprovedPlan | ReplayEvent | ReplayMessage | ReplayToolResult | ReplaySummary
 
 
 @dataclass(frozen=True)
@@ -410,10 +396,6 @@ def build_messages_view(history: HistoryStore) -> MessagesView:
                     artifact_summary=item.content.summary()[:200],
                 )
             )
-        elif item.kind == HistoryItemKind.EVICTION:
-            text = _eviction_view_text(item.content)
-            if text:
-                rows.append(HistoryItemView(index=index, kind="eviction", text=text))
         elif item.kind == HistoryItemKind.MESSAGE:
             message = item.content
             tool_names = _tool_call_names(message)
@@ -427,17 +409,6 @@ def build_messages_view(history: HistoryStore) -> MessagesView:
                 )
             )
     return MessagesView(items=tuple(rows))
-
-
-def _eviction_view_text(content: Any) -> str | None:
-    record = EvictionRecord.from_content(content)
-    if record is None:
-        return None
-    plural = "" if record.evicted_count == 1 else "s"
-    return (
-        f"context eviction: {record.evicted_count} stale tool result{plural} stubbed, "
-        f"~{record.tokens_saved} tokens saved"
-    )
 
 
 def build_summary_view(history: HistoryStore) -> SummaryView:
@@ -886,11 +857,6 @@ def _build_semantic_event_replay_view(
         elif item.kind == HistoryItemKind.SUMMARY:
             entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
             sequence += 1
-        elif item.kind == HistoryItemKind.EVICTION:
-            text = _eviction_view_text(item.content)
-            if text:
-                entries.append((item.ts, sequence, ReplayEviction(text=text)))
-                sequence += 1
 
     for record in tool_records or ():
         if record.invocation_id in seen_record_ids:
@@ -994,11 +960,6 @@ def _build_history_replay_view(
         elif item.kind == HistoryItemKind.SUMMARY:
             entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
             sequence += 1
-        elif item.kind == HistoryItemKind.EVICTION:
-            text = _eviction_view_text(item.content)
-            if text:
-                entries.append((item.ts, sequence, ReplayEviction(text=text)))
-                sequence += 1
     for record in tool_records or ():
         if record.invocation_id in seen_record_ids:
             continue

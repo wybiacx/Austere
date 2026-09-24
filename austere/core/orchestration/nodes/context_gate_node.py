@@ -25,20 +25,9 @@ class ContextGateNode:
         overflow_tokens = report.overflow_tokens if report else 0
         force_compact = bool(ctx.state.data.get("force_compact"))
         just_compacted = bool(ctx.state.data.pop(COMPACT_COMPLETED_KEY, None))
-        # 第一级淘汰建议:overflow_tokens 已按试算淘汰后计,所以建议存在时
-        # 必须落地(engine 在路由前落 EVICTION 标记),否则 overflow==0 的
-        # 放行是基于一次从未生效的淘汰,下个 build 会永远重新试算。
-        # force_compact 保持全量压缩语义,不落标记。
-        eviction = None
-        if not force_compact and report is not None:
-            eviction = report.eviction_suggestion
 
         def payload(target: str, reason: str) -> dict:
-            data = {"target": target, "reason": reason, "overflow_tokens": overflow_tokens}
-            if eviction is not None:
-                data["eviction_count"] = eviction.evicted_count
-                data["eviction_tokens_saved"] = eviction.tokens_saved
-            return data
+            return {"target": target, "reason": reason, "overflow_tokens": overflow_tokens}
 
         if force_compact or overflow_tokens > 0:
             if just_compacted and not force_compact:
@@ -51,11 +40,11 @@ class ContextGateNode:
                 # limit, so the call may succeed — and if not, it fails with
                 # an honest provider error.
                 ctx.emit(EventKind.PHASE_TRANSITION, payload("llm", "compact_no_progress"))
-                return NodeResult(outcome="llm", output_text="compact_no_progress", eviction=eviction)
+                return NodeResult(outcome="llm", output_text="compact_no_progress")
             ctx.state.data["force_compact"] = False
             reason = "force_compact" if force_compact else "overflow"
             ctx.emit(EventKind.PHASE_TRANSITION, payload("compact", reason))
-            return NodeResult(outcome="compact", output_text=reason, eviction=eviction)
+            return NodeResult(outcome="compact", output_text=reason)
 
         ctx.emit(EventKind.PHASE_TRANSITION, payload("llm", "within_budget"))
-        return NodeResult(outcome="llm", output_text="within_budget", eviction=eviction)
+        return NodeResult(outcome="llm", output_text="within_budget")

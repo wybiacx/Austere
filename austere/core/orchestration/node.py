@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from austere.core.artifacts import ArtifactStore, InMemoryArtifactStore
-from austere.core.context.eviction import EvictionRecord
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
@@ -43,9 +42,6 @@ class NodeResult:
     pause: bool = False
     outcome: str = ""
     summary: str = ""
-    # gate 携带的工具结果淘汰记录:engine 在路由前落成 EVICTION 标记
-    # (与 summary 落地同模式),后续节点 build 时读到并应用。
-    eviction: EvictionRecord | None = None
 
 
 class Node(Protocol):

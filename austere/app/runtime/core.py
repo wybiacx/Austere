@@ -30,7 +30,6 @@ from austere.app.runtime import instructions as instructions_mod
 from austere.app.runtime import persistence as persistence_mod
 from austere.app.runtime import rollback as rollback_mod
 from austere.app.runtime import task_control as task_control_mod
-from austere.app.runtime.compaction import ManualCompactTier
 from austere.app.runtime.recovery import build_tool_journal, reconcile_tool_journal_after_load
 from austere.app.runtime.reminders import (
     append_runtime_reminders,
@@ -521,11 +520,8 @@ class AgentRuntimeV2:
     def begin_manual_compact(self) -> Run:
         return compaction_mod.begin_manual_compact(self)
 
-    def _manual_compact_input_boundary(self) -> bool:
-        return compaction_mod.manual_compact_input_boundary(self)
-
-    async def manual_compact_first_tier(self) -> ManualCompactTier | None:
-        return await compaction_mod.manual_compact_first_tier(self)
+    def _manual_compact_input_boundary(self) -> None:
+        compaction_mod.manual_compact_input_boundary(self)
 
     def begin_plan_turn(
         self,

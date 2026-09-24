@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 
+from austere.core.context.compaction import (
+    SummaryBudget,
+    SummaryCapacityError,
+    batch_end,
+    batch_messages,
+    fence_transcript,
+    split_compaction_input,
+)
 from austere.core.llm import ModelRouter
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
+from austere.core.llm.errors import is_context_capacity_error
 from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.prompts.catalog import COMPACT_SHORTEN_MESSAGE
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.step import Usage
 
@@ -73,41 +84,120 @@ class SummarizeNode:
             capabilities=getattr(llm, "capabilities", None),
             degrade_scope="all",
         )
-        content, usage = await self._generate(llm, messages, ctx)
-        total_usage = Usage.from_dict(usage or {})
-        summary = _compliant_summary(content)
-        if summary is None:
-            ctx.emit(EventKind.LLM_RETRYING, {"reason": "summary_not_compliant"})
-            correction = [
-                *messages,
-                LLMMessage(role="assistant", content=[TextBlock(content)]),
-                LLMMessage(role="user", content=[TextBlock(_SUMMARY_CORRECTION_MESSAGE)]),
-            ]
-            content, usage = await self._generate(llm, correction, ctx)
-            total_usage = _add_usage(total_usage, Usage.from_dict(usage or {}))
+        budget = SummaryBudget.for_model(llm)
+        total_usage = Usage()
+
+        async def generate(request):
+            nonlocal total_usage
+            if not budget.fits(request):
+                raise SummaryCapacityError("summary request exceeds its input budget")
+            try:
+                content, usage = await self._generate(llm, request, ctx, output_limit=budget.output_tokens)
+            except Exception as exc:
+                if is_context_capacity_error(exc):
+                    # Re-plan at half the rejected input size, including fixed
+                    # prompts. A new batching envelope must not grow it again.
+                    budget.ratio = max(budget.ratio, budget.input_tokens / max(1, budget.count(request) // 2))
+                raise
+            reported = Usage.from_dict(usage or {})
+            total_usage = _add_usage(total_usage, reported)
+            budget.observe(request, reported.prompt_tokens)
+            return content
+
+        async def summarize(request):
+            content = await generate(request)
             summary = _compliant_summary(content)
-        if summary is None:
-            # Fail closed: an explicit error the user can retry beats
-            # silently replacing the conversation with a derailed reply.
-            raise SummaryComplianceError(
-                "compaction failed: the summarizer did not return a <summary>-wrapped "
-                "summary; the conversation was left unchanged — try again",
-                usage=total_usage,
-            )
+            if summary is None:
+                ctx.emit(EventKind.LLM_RETRYING, {"reason": "summary_not_compliant"})
+                instruction = LLMMessage(role="user", content=[TextBlock(_SUMMARY_CORRECTION_MESSAGE)])
+                correction = [*request, LLMMessage(role="assistant", content=[TextBlock(content)]), instruction]
+                if not budget.fits(correction):
+                    # The bad reply is diagnostic, not source material. It may
+                    # be omitted, but the entire source batch must remain.
+                    correction = [*request, instruction]
+                content = await generate(correction)
+                summary = _compliant_summary(content)
+            if summary is None:
+                raise SummaryComplianceError(
+                    "compaction failed: the summarizer did not return a <summary>-wrapped "
+                    "summary; the conversation was left unchanged — try again"
+                )
+            return summary
+
+        try:
+            try:
+                summary = await summarize(messages)
+            except Exception as exc:
+                if not isinstance(exc, SummaryCapacityError) and not is_context_capacity_error(exc):
+                    raise
+                prepared = split_compaction_input(messages)
+                if prepared is None:
+                    raise SummaryCapacityError(
+                        "oversized custom compact_context cannot be split; use the standard flat compact builder"
+                    ) from exc
+                prefix, text = prepared
+                summary = await self._summarize_batches(prefix, text, summarize, budget)
+        except (Exception, asyncio.CancelledError) as exc:
+            # The engine persists usage on failures; stages themselves never
+            # enter history, including when cancellation interrupts a later call.
+            exc.usage = total_usage
+            raise
 
         message = LLMMessage(role="assistant", content=[TextBlock(summary)])
-        return NodeResult(
-            llm_messages=[message],
-            usage=total_usage,
-            output_text=summary,
-            summary=summary,
-        )
+        return NodeResult(llm_messages=[message], usage=total_usage, output_text=summary, summary=summary)
 
-    async def _generate(self, llm, messages: list[LLMMessage], ctx: NodeContext) -> tuple[str, dict | None]:
+    async def _summarize_batches(self, prefix, text, summarize, budget: SummaryBudget) -> str:
+        summary = ""
+        offset = 0
+        while offset < len(text):
+            maximum = len(text)
+            shortened = False
+            while True:
+
+                def request(fragment, summary=summary, offset=offset):
+                    return batch_messages(prefix, summary, fragment, offset=offset)
+
+                end = batch_end(text, offset, maximum, request, budget)
+                if end == offset:
+                    if not summary or shortened:
+                        raise SummaryCapacityError(
+                            "summary prompts or accumulated summary leave no room for source text"
+                        )
+                    smaller = await summarize(
+                        [
+                            *prefix,
+                            LLMMessage(role="user", content=[TextBlock(COMPACT_SHORTEN_MESSAGE)]),
+                            LLMMessage(role="user", content=[TextBlock(fence_transcript(summary))]),
+                        ]
+                    )
+                    if budget.count([LLMMessage(role="user", content=[TextBlock(smaller)])]) >= budget.count(
+                        [LLMMessage(role="user", content=[TextBlock(summary)])]
+                    ):
+                        raise SummaryCapacityError("intermediate summary did not shrink; history was left unchanged")
+                    summary, shortened = smaller, True
+                    continue
+                try:
+                    next_summary = await summarize(request(text[offset:end]))
+                except Exception as exc:
+                    if not isinstance(exc, SummaryCapacityError) and not is_context_capacity_error(exc):
+                        raise
+                    if end - offset <= 1:
+                        raise SummaryCapacityError("even the smallest summary fragment exceeds model capacity") from exc
+                    maximum = offset + (end - offset) // 2
+                    continue
+                summary, offset = next_summary, end
+                break
+        if not summary:
+            raise SummaryCapacityError("no source text fits the summary request")
+        return summary
+
+    async def _generate(
+        self, llm, messages: list[LLMMessage], ctx: NodeContext, *, output_limit: int
+    ) -> tuple[str, dict | None]:
         content = ""
         usage: dict | None = None
         async for chunk in generate_stream_with_retries(
-            lambda: llm.generate_stream(messages, None),
+            lambda: llm.generate_stream(messages, None, output_token_limit=output_limit),
             on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
             delays=self.retry_delays,
         ):

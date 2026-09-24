@@ -48,8 +48,6 @@ def print_messages(view: MessagesView) -> None:
             console.print(prefix + line)
         elif item.kind == "artifact":
             console.print(prefix + Text("artifact  ", style="accent") + Text(item.artifact_summary, style="body"))
-        elif item.kind == "eviction":
-            console.print(prefix + Text(item.text, style="muted"))
         elif item.kind == "message":
             if item.tool_names:
                 # `tools=a,b` rather than an arrow plus a Python list repr: the

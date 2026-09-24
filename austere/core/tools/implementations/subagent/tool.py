@@ -367,8 +367,8 @@ def _persist_sync_answer(result: ToolResult, store: SubagentOutputStore) -> None
     context)跳过、写失败降级为 warning 且结果照常内联返回。落盘的
     result.text 与后台的 outcome_to_text 同源,两条路径的文件内容零漂移。
 
-    URI 挂上 persisted 后,eviction stub 自动携带 read_file 恢复指引;
-    答案文件在 rollback 时刻意保留(与后台路径一致),由 rollback 的
+    答案 URI 支持后续 read_file 重读。文件在 rollback 时刻意保留
+    (与后台路径一致),由 rollback 的
     prune 按 URI 命名空间显式跳过。
     """
     context = get_tool_execution_context()

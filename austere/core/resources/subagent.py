@@ -15,7 +15,7 @@ class SubagentResourceHandler:
     exploration completes — background and sync alike; the root URI lists
     them. The namespace is deliberately not writable through the resource
     layer: the explore tool's completion paths are the only writers, so the
-    URI a completion notification or an eviction stub hands to the model
+    URI a completion notification hands to the model
     always reflects what the subagent actually returned. Answers are grep
     material as much as read material, hence SEARCH_TEXT on both the root
     and the files.

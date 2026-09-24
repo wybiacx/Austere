@@ -30,7 +30,7 @@ class BlockingCompactLLM:
     def __init__(self):
         self.started = asyncio.Event()
 
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
             self.started.set()
             await asyncio.sleep(30)
@@ -39,8 +39,7 @@ class BlockingCompactLLM:
 
 @pytest.mark.asyncio
 async def test_compact_blocked_while_run_active_leaves_state_untouched(tmp_path):
-    """第一级也在 _run_turn 的并发守卫之内:一次运行进行中的 /compact
-    必须先被 blocked,不能先作废在跑 turn 的 pending 与执行位置。"""
+    """运行中的 /compact 必须被拒绝,不能作废在跑 turn 的 pending 与执行位置。"""
     runtime = _runtime(tmp_path)
     runtime.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments="{}")]
     runtime.run.state.current_node = "tools"
@@ -59,42 +58,33 @@ async def test_compact_blocked_while_run_active_leaves_state_untouched(tmp_path)
     assert result.status == "blocked"
     assert runtime.run.state.pending_tool_calls  # 未被作废
     assert runtime.run.state.current_node == "tools"
-    assert not list(runtime.history.items(kind=HistoryItemKind.EVICTION))
+    assert not list(runtime.history.items(kind=HistoryItemKind.SUMMARY))
 
 
 @pytest.mark.asyncio
-async def test_compact_force_command_parses_and_runs_full_compaction(tmp_path):
-    runtime = _runtime(tmp_path)
-    llm = CompactOnlyLLM()
-    _install_compact_llm(runtime, llm)
-    runtime.history.append_message(llm_from_dict({"role": "user", "content": "tiny conversation"}))
-    frontend = RecordingReplUI()
-
-    await _handle_command("/compact force", runtime, frontend)
-
-    assert llm.modes == ["compact"]
-    assert "conversation compacted." in frontend.info_messages
-
-
-@pytest.mark.asyncio
-async def test_compact_rejects_unknown_argument(tmp_path):
+@pytest.mark.parametrize("argument", ["force", "hard", "force extra", "extra force"])
+async def test_compact_rejects_all_arguments_without_changing_state(tmp_path, argument):
     runtime = _runtime(tmp_path)
     llm = CompactOnlyLLM()
     _install_compact_llm(runtime, llm)
     frontend = RecordingReplUI()
 
-    await _handle_command("/compact hard", runtime, frontend)
+    runtime.run.state.current_node = "tools"
+    runtime.run.state.pending_tool_calls = [ToolCall(id="pending", name="echo", arguments="{}")]
+    before = list(runtime.history.items())
 
-    assert any("usage: /compact" in message for message in frontend.error_messages)
+    await _handle_command(f"/compact {argument}", runtime, frontend)
+
+    assert frontend.error_messages == ["usage: /compact"]
     assert llm.modes == []
+    assert runtime.run.state.current_node == "tools"
+    assert runtime.run.state.pending_tool_calls[0].id == "pending"
+    assert list(runtime.history.items()) == before
 
 
 @pytest.mark.asyncio
 async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
     runtime = _runtime(tmp_path)
-    # 计数关闭 → 分级不可用,小上下文也直接跑全量压缩(旧语义);
-    # 这里验证的是 compact 图本身的行为,分级判定有自己的测试。
-    runtime.token_budget = 0
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
     llm = CompactOnlyLLM("manual compacted")
     _install_compact_llm(runtime, llm)
@@ -120,7 +110,6 @@ async def test_manual_compact_completion_flag_cleared_by_next_user_turn(tmp_path
     from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 
     runtime = _runtime(tmp_path)
-    runtime.token_budget = 0  # 关闭分级,保证 compact 图实际运行
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
     _install_compact_llm(runtime, CompactOnlyLLM("manual compacted"))
 
@@ -141,7 +130,7 @@ async def test_compact_command_stop_does_not_print_compacted(tmp_path, monkeypat
     started = asyncio.Event()
     frontend = StopReplUI(started)
 
-    async def fake_manual_compact(self, *, force=False):
+    async def fake_manual_compact(self):
         assert self.runtime is runtime
         self._active_task = asyncio.current_task()
         started.set()

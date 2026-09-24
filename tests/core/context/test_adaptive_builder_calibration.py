@@ -34,7 +34,6 @@ def _store(*, tool_result_chars: int = 0) -> HistoryStore:
                 result=ToolResult(status="ok", text="x" * tool_result_chars),
             )
         )
-        # 尾随对话把大 tool result 推出尾部豁免窗(最近工作集),使其可淘汰。
         store.append_message(llm_from_dict({"role": "user", "content": "filler " * 500}))
         store.append_message(llm_from_dict({"role": "assistant", "content": "filler " * 500}))
     store.append_message(llm_from_dict({"role": "assistant", "content": "answer " * 40}))
@@ -125,8 +124,8 @@ async def test_estimated_tokens_stay_local_under_anchor():
 
 
 @pytest.mark.asyncio
-async def test_anchor_scales_eviction_proposal_line():
-    # 锚 2× 时,本地未过名义线也应产生淘汰试算建议(触发线已换算到本地口径)。
+async def test_anchor_scales_tool_result_overflow_line():
+    # 锚 2× 时,本地未过名义线也应报告超线(触发线已换算到本地口径)。
     store = _store(tool_result_chars=8_000)
     local = await _local_tokens(store)
     budget = int(local * 1.5 / 0.9)
@@ -135,8 +134,9 @@ async def test_anchor_scales_eviction_proposal_line():
     unanchored = await _builder(budget).build(store, node_id="llm", run_id="r1")
     anchored = await _builder(budget, anchor=anchor).build(store, node_id="llm", run_id="r1")
 
-    assert unanchored.truncation_report.eviction_suggestion is None
-    assert anchored.truncation_report.eviction_suggestion is not None
+    assert unanchored.truncation_report.overflow_tokens == 0
+    assert anchored.truncation_report.overflow_tokens > 0
+    assert anchored.estimated_tokens == unanchored.estimated_tokens == local
 
 
 @pytest.mark.asyncio

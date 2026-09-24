@@ -9,7 +9,7 @@
 
 校准即 ``local_now × ratio``——它与"锚定增量"公式
 ``usage_last + ratio × (local_now − local_last)`` 精确等价,因此无需
-跨 step 减法,SUMMARY/EVICTION 导致的投影收缩天然稳健,每次合格
+跨 step 减法,SUMMARY 导致的投影收缩天然稳健,每次合格
 llm 调用自动重新锚定,误差不累积。
 
 锚点只取 ``node_id == "llm"`` 的 step:compact/summarize step 的

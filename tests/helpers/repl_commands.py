@@ -44,7 +44,7 @@ class CompactOnlyLLM:
         self.modes: list[str] = []
         self.transcripts: list[str] = []
 
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
             self.modes.append("compact")
             self.transcripts.append("\n".join(str(llm_text(message) or "") for message in messages))
@@ -60,7 +60,7 @@ class CaptureMessagesLLM:
     def __init__(self):
         self.messages: list[LLMMessage] = []
 
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         self.messages = list(messages)
         yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 5})

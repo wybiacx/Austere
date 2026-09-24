@@ -42,7 +42,7 @@ MESSAGES: dict[str, str] = {
     "adapter.model.result.busy": "对话轮次或模型切换正在进行，请等待完成后再切换。",
     "adapter.model.result.paused": "请先完成或明确处理已中断的轮次，再切换模型；待执行工具未改变。",
     "adapter.model.result.images": (
-        "当前上下文含用户图片，但所选模型不支持视觉。设置未改变；如可接受摘要代替图片，可先 /compact force 再重试。"
+        "当前上下文含用户图片，但所选模型不支持视觉。设置未改变；如可接受摘要代替图片，可先 /compact 再重试。"
     ),
     "adapter.model.result.reasoning_unavailable": "所选模型明确禁用推理控制，设置未改变。",
     "adapter.model.result.config_error": (

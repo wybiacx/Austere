@@ -196,14 +196,12 @@ async def _handle_command(
         repl_ui.print_stats(session.stats_view())
         return None
     if cmd == "/compact":
-        arg = parts[1].lower() if len(parts) > 1 else ""
-        if arg not in ("", "force"):
-            repl_ui.print_error("usage: /compact [force]")
+        if len(parts) != 1:
+            repl_ui.print_error("usage: /compact")
             return None
-        force = arg == "force"
         repl_ui.print_blank()
         try:
-            result = await _run_with_stop(session, repl_ui, lambda: session.compact(force=force))
+            result = await _run_with_stop(session, repl_ui, session.compact)
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:

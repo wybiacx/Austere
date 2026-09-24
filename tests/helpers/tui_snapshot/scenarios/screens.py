@@ -45,7 +45,6 @@ def _messages():
                 HistoryItemView(index=3, kind="message", role="assistant", text="问题在超时配置。"),
                 HistoryItemView(index=4, kind="summary", text="早前的对话已压缩成摘要。"),
                 HistoryItemView(index=5, kind="artifact", artifact_summary="artifact_1: build log (12 KB)"),
-                HistoryItemView(index=6, kind="eviction", text="[8 tool results evicted]"),
             )
         )
     )

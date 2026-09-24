@@ -5,7 +5,6 @@
 包内实现细节。
 """
 
-from austere.app.runtime.compaction import ManualCompactTier
 from austere.app.runtime.core import AgentRuntimeV2
 from austere.app.runtime.shared import (
     MANUAL_COMPACT_GRAPH,
@@ -24,5 +23,4 @@ __all__ = [
     "RESUME_GRAPH_KEY",
     "AgentRuntimeV2",
     "LLMFactory",
-    "ManualCompactTier",
 ]

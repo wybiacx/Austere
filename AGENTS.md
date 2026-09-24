@@ -112,12 +112,12 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - Research graphs are a portable skill backed by workspace files, not RunState.
   Skill URIs resolve through the live registry and are read-only; scripts follow
   ordinary shell policy. See `doc/research_graph.md` for lifecycle and commands.
-- Tool-result eviction (microcompaction) markers
-  (`HistoryItemKind.EVICTION`, explicit `floor_item_id`) are the durable
-  record. Two writers append them — the gate/engine node boundary and
-  `/compact`'s first tier — and they only ever take effect through
-  `apply_evictions` in a context projection; history, journal, replay, and
-  rollback keep the full data.
+- Context compaction is summary-only: automatic overflow and argument-free
+  `/compact` both use `SummarizeNode`; tool-result text stays intact until
+  summarized. Projection uses the latest SUMMARY plus its tail, while history,
+  journal, replay, and rollback retain the original data. Capacity-bounded
+  batches keep intermediate summaries transient and commit one SUMMARY only
+  after every source fragment succeeds; see `doc/agent_reference.md`.
 - Historical image blocks stay in the context projection (stripping them
   would break prompt-prefix caching); growth is bounded by the capped
   per-image token estimate and the byte budget stripping oldest-first.

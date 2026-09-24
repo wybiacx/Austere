@@ -14,7 +14,6 @@ from rich.text import Text
 
 from austere.app.views import (
     ReplayApprovedPlan,
-    ReplayEviction,
     ReplayMessage,
     ReplaySummary,
     ReplayToolResult,
@@ -106,13 +105,6 @@ def print_replayed_summary(summary_text: str) -> None:
     get_display().end_screen()
 
 
-def print_replayed_eviction(text: str) -> None:
-    console = get_console()
-    get_display().begin_screen()
-    console.print(Text(text, style="muted"))
-    get_display().end_screen()
-
-
 def print_memory_replay(view: ReplayView) -> None:
     console = get_console()
     if not view.entries:
@@ -172,8 +164,6 @@ def print_memory_replay(view: ReplayView) -> None:
                 get_display().end_screen()
         elif isinstance(entry, ReplaySummary):
             print_replayed_summary(entry.text)
-        elif isinstance(entry, ReplayEviction):
-            print_replayed_eviction(entry.text)
     get_display().begin_screen()
     console.print(section_rule())
     get_display().end_screen()

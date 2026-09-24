@@ -37,8 +37,9 @@ async def test_compaction_carries_current_reminder_past_summary():
     _append_reminder(store, "carry-me")
 
     class SummaryOnlyLLM:
-        async def generate_stream(self, messages, tools=None):
+        async def generate_stream(self, messages, tools=None, **kwargs):
             if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+                assert kwargs["output_token_limit"] > 0
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
             else:
                 yield StreamChunk(delta_type="text", text="answer")

@@ -22,7 +22,7 @@ from austere.app.runners import (
     run_react_v2,
     run_wake_v2,
 )
-from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2, ManualCompactTier
+from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2
 from austere.app.runtime.assembly import close_llm_client
 from austere.app.runtime.model_switch import ModelSwitchRejected, commit_model, prepare_model
 from austere.app.views import (
@@ -143,7 +143,6 @@ class AgentSession:
         self.background_wake = background_wake
         self.model_selection = model_selection
         self._model_switching = False
-        self._compact_preparing = False
         self._active_task: asyncio.Task[object] | None = None
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
@@ -407,25 +406,7 @@ class AgentSession:
             )
         )
 
-    async def compact(self, *, force: bool = False) -> SessionCommandResult:
-        # 第一级在 _run_turn 之外改运行状态(取消 pending、消费执行位置、
-        # 落淘汰标记并 checkpoint),必须先做与 _run_turn 相同的并发检查:
-        # 并发调用者不能先把在跑 turn 的状态作废、之后才收到 blocked。
-        if self._turn_active():
-            return SessionCommandResult("blocked", "a run is already active", self.runtime.run)
-        # 分级压缩第一级:先零成本淘汰陈旧大工具结果,淘汰后已在 trigger
-        # 之内就跳过 LLM 压缩。token 计数关闭时 tier 为 None,保持旧的
-        # 直接全量压缩行为;force 显式跳过分级,直通全量压缩(输入边界
-        # 清理由 begin_manual_compact 执行)。
-        tier: ManualCompactTier | None = None
-        if not force:
-            self._compact_preparing = True
-            try:
-                tier = await self.runtime.manual_compact_first_tier()
-            finally:
-                self._compact_preparing = False
-        if tier is not None and tier.skip_llm:
-            return SessionCommandResult("ok", _eviction_only_message(tier), self.runtime.run)
+    async def compact(self) -> SessionCommandResult:
         result = await self._run_turn(
             lambda: run_manual_compact_v2(
                 self.runtime,
@@ -435,13 +416,7 @@ class AgentSession:
             graph_name=MANUAL_COMPACT_GRAPH,
         )
         if result.status == "ok" and result.run is not None and is_waiting_for_human(result.run.state):
-            message = "conversation compacted."
-            if tier is not None and tier.record is not None:
-                message = (
-                    f"evicted {tier.record.evicted_count} stale tool result(s) "
-                    f"(~{tier.record.tokens_saved} tokens), then compacted the rest."
-                )
-            return SessionCommandResult("ok", message, result.run)
+            return SessionCommandResult("ok", "conversation compacted.", result.run)
         return result
 
     async def resume_current(self) -> SessionCommandResult:
@@ -781,11 +756,7 @@ class AgentSession:
     # Internals
 
     def _turn_active(self) -> bool:
-        return (
-            self._model_switching
-            or self._compact_preparing
-            or (self._active_task is not None and not self._active_task.done())
-        )
+        return self._model_switching or (self._active_task is not None and not self._active_task.done())
 
     async def _run_turn(self, factory, *, graph_name: str = "plannable_react") -> SessionCommandResult:
         if self._turn_active():
@@ -907,17 +878,3 @@ def _snapshot_status(runtime: AgentRuntimeV2, snapshot) -> str:
     if is_waiting_for_human(runtime.run.state):
         return "waiting"
     return "incomplete"
-
-
-def _eviction_only_message(tier: ManualCompactTier) -> str:
-    # skip 路径不产生 context step,/stats 的上下文占用要到下一轮才刷新;
-    # 战果文案直接带上淘汰后的估算值。
-    if tier.record is None:
-        return (
-            f"context is within budget (~{tier.context_tokens:,} tokens) and has "
-            "no stale tool results to evict; nothing to compact."
-        )
-    return (
-        f"evicted {tier.record.evicted_count} stale tool result(s) (~{tier.record.tokens_saved:,} tokens); "
-        f"context is now ~{tier.context_tokens:,} tokens, within budget — LLM compaction skipped."
-    )

@@ -6,16 +6,8 @@ from dataclasses import replace
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.calibration import CalibrationAnchor
-from austere.core.context.eviction import (
-    EVICTION_EXEMPT_TAIL_RATIO,
-    EVICTION_WATERMARK_RATIO,
-    EvictionRecord,
-    apply_evictions,
-    exempt_tail_boundary,
-    propose_eviction,
-    stub_token_saving,
-)
-from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
+from austere.core.context.compaction import COMPACTION_DATA_KEY, fence_transcript
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION, TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
@@ -177,25 +169,6 @@ def _is_legal_llm_message(message: LLMMessage) -> bool:
     return bool(message.content) or bool(message.tool_calls)
 
 
-TRANSCRIPT_OPEN = "<transcript>"
-TRANSCRIPT_CLOSE = "</transcript>"
-
-
-def _fence_transcript(text: str) -> str:
-    """Wrap the flat transcript in explicit data delimiters.
-
-    A bare transcript reads like a live conversation, and its tail can derail
-    the compactor: an unanswered question or imperative text near the end
-    pulls the model into continuing the dialog instead of compressing it (a
-    transcript-embedded instruction wins the role contest). The fence marks
-    the whole block as data; the compact prompts tell the model that nothing
-    inside it is addressed to it. A literal closing tag inside the
-    conversation content is defused so it cannot end the fence early.
-    """
-    body = text.replace(TRANSCRIPT_CLOSE, "[/transcript]")
-    return f"{TRANSCRIPT_OPEN}\n{body}\n{TRANSCRIPT_CLOSE}"
-
-
 def _flatten_items(items) -> str:
     """Convert history items into a flat text transcript for compaction."""
     lines: list[str] = []
@@ -283,20 +256,30 @@ class AdaptiveHistoryBuilder(ContextBuilder):
 
         latest = history.latest_summary()
         if latest and isinstance(latest.content, str):
-            messages.append(LLMMessage(role="user", content=[TextBlock(SUMMARY_HEADER + latest.content)]))
+            messages.append(
+                LLMMessage(
+                    role="user",
+                    content=[TextBlock(SUMMARY_HEADER + latest.content)],
+                    metadata={COMPACTION_DATA_KEY: "summary"} if self._uses_flat_transcript() else {},
+                )
+            )
             relevant_items = history.items_after(latest.id)
         else:
             relevant_items = history.items()
 
-        # 已落地的 EVICTION 标记先生效:llm 投影与 compact flat transcript
-        # 共用同一淘汰后视图。
-        items = apply_evictions(list(relevant_items))
+        items = list(relevant_items)
 
         if self._uses_flat_transcript():
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
             text = _flatten_items(items)
             if text:
-                messages.append(LLMMessage(role="user", content=[TextBlock(_fence_transcript(text))]))
+                messages.append(
+                    LLMMessage(
+                        role="user",
+                        content=[TextBlock(fence_transcript(text))],
+                        metadata={COMPACTION_DATA_KEY: "transcript"},
+                    )
+                )
         else:
             messages.extend(
                 _project_items(
@@ -307,22 +290,11 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         tokens = self._count(messages, self.llm_tools)
         ratio = self._calibration_ratio()
         truncated = 0
-        suggestion: EvictionRecord | None = None
-        final_tokens = tokens
         if self.token_budget > 0:
             # 有锚点时把触发线换算到本地口径(≡ 用 calibrated 与
-            # budget×threshold 比较),淘汰试算与水位保持本地对本地。
+            # budget×threshold 比较)。
             budget_at = int(self.token_budget * self.compact_threshold / (ratio if ratio is not None else 1.0))
-            if tokens > budget_at:
-                # 第一级:先试算工具结果淘汰(零 LLM 成本)。overflow 按试算
-                # 淘汰后的总数计——淘汰足够则 gate 直接放行给 llm,不够才落
-                # 到全量 LLM 压缩。flat transcript 模式(compact 节点)只
-                # 应用已有标记,不再试算。
-                if not self._uses_flat_transcript():
-                    suggestion = self._propose_eviction(items, tokens, budget_at, ratio)
-                if suggestion is not None:
-                    final_tokens = tokens - suggestion.tokens_saved
-                truncated = max(final_tokens - budget_at, 0)
+            truncated = max(tokens - budget_at, 0)
 
         return ContextWindow(
             llm_messages=messages,
@@ -335,11 +307,10 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             calibrated_tokens=round(tokens * ratio) if ratio is not None else None,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
-                final_tokens=final_tokens,
+                final_tokens=tokens,
                 overflow_tokens=truncated,
                 strategy="adaptive",
                 calibration_ratio=ratio,
-                eviction_suggestion=suggestion,
             ),
         )
 
@@ -354,51 +325,6 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         if anchor is None:
             return None
         return anchor.ratio()
-
-    def _propose_eviction(
-        self,
-        items: list[HistoryItem],
-        tokens: int,
-        budget_at: int,
-        ratio: float | None = None,
-    ) -> EvictionRecord | None:
-        if self.token_counter is None:
-            return None
-        # 淘汰到滞后水位而非 trigger 本身,避免"刚淘汰又撞线"的每 turn
-        # 前缀突变;豁免投影尾部最近 EVICTION_EXEMPT_TAIL_RATIO × budget
-        # token 的条目(模型正在依赖的近期工作集,不看 turn 边界)。
-        # budget_at 已按校准 ratio 换算到本地口径,水位随之自动缩放;豁免
-        # 窗的语义是"真实容量 25% 的近期工作集",同样换算。
-        return propose_eviction(
-            items,
-            saving_for=self._eviction_saving,
-            current_tokens=tokens,
-            target_tokens=int(budget_at * EVICTION_WATERMARK_RATIO),
-            exempt_from_index=exempt_tail_boundary(
-                items,
-                size_for=self._item_projected_size,
-                exempt_budget=int(
-                    self.token_budget * EVICTION_EXEMPT_TAIL_RATIO / (ratio if ratio is not None else 1.0)
-                ),
-            ),
-            reason="auto",
-        )
-
-    def _eviction_saving(self, item: HistoryItem) -> int:
-        return stub_token_saving(item, self._count)
-
-    def _item_projected_size(self, item: HistoryItem) -> int:
-        if item.kind == HistoryItemKind.MESSAGE:
-            message = compatible_history_message(
-                item.content,
-                recorded_source=item.metadata.model_source,
-                current_source=self.model_source,
-                discard_unknown=self.discard_unknown_reasoning,
-            )
-            return self._count([message])
-        if item.kind == HistoryItemKind.TOOL_RESULT:
-            return self._count([tool_observation_to_llm_message(item.content)])
-        return 0
 
     def _count(self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None) -> int:
         if self.token_counter is None:

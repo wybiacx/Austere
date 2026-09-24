@@ -8,8 +8,8 @@ limits, accepted by design
 
 - Sub-run usage reaches the parent only via the tool result's
   display_metadata/journal data; it is not folded into the parent's /stats.
-- The in-memory run store keeps no tool_output_store: oversized sub-run tool
-  outputs evicted by microcompaction cannot be re-read by the subagent.
+- The in-memory run store keeps no tool_output_store: truncated sub-run tool
+  outputs have no persisted full-output URI for the subagent to re-read.
 - The sub-run's tool journal is the null journal, so a crash leaves no
   sub-run trace; the parent journal's STARTED entry is handled by the
   existing crash-recovery notice. Read-only tools make this safe.
@@ -282,10 +282,9 @@ def build_subagent_budget_reminder_provider(
 
     - tier 1 (wind down): either clock crossed ``_BUDGET_TIER1_FRACTION`` —
       75% of the wall clock or of the context compaction line — or the
-      context hit the line once (first eviction/compaction). One pressure
-      event is routine, not terminal: eviction is the zero-LLM-cost first
-      response and drops the level back to its watermark, so the run can
-      keep working — it just needs to start consolidating. Water marks
+      context has been summarized once. One pressure event is routine,
+      not terminal: a summary can lower context usage so the run can keep
+      working — it just needs to start consolidating. Water marks
       above the compaction line are deliberately not used: enforcement
       fires in the same gate step that crosses the line, so a post-batch
       reading can never show the crossing, and a single large tool batch
@@ -343,10 +342,9 @@ def build_subagent_budget_reminder_provider(
         if context_fraction >= _BUDGET_TIER1_FRACTION:
             causes.append(f"your working context is at about {int(context_fraction * 100)}% of its compaction line")
         elif pressure_events > 0:
-            # Post-eviction the level reads back around its watermark, so the
-            # water-mark cause misses exactly the runs that already hit the
-            # line once; the event is the honest signal for those.
-            causes.append("your working context hit its compaction line once — older tool output is being dropped")
+            # A summary can lower usage below the watermark; the durable
+            # completion still records that this run already hit the line.
+            causes.append("your working context hit its compaction line once — earlier history has been summarized")
         if not causes:
             return ()
         fired.add(_BUDGET_TIER1_NAME)
@@ -370,28 +368,13 @@ def _latest_context_tokens(steps: Sequence[Step]) -> int:
 
 
 def _context_pressure_count(run) -> int:
-    # Counts compaction-line HITS, not durable items: a single hit whose
-    # eviction did not save enough lands BOTH an EVICTION (from the gate
-    # step) and a SUMMARY (from the compact step), and those two are
-    # strictly adjacent in history — the gate's _persist_result appends
-    # exactly the eviction marker, the compact step's first append is the
-    # summary, and no other writer runs in between. So: every EVICTION is a
-    # hit; a SUMMARY is a hit only when it does NOT immediately follow an
-    # EVICTION (full compaction with nothing evictable). A second EVICTION
-    # after a summary (the gate's compact_no_progress pass) is separated by
-    # the post-summary reminders and counts as a fresh hit — a context the
-    # summary itself could not shrink is the heaviest pressure there is.
-    # Caps at 2: the provider only distinguishes "once" from "repeatedly".
+    # Only completed summaries count; routing intent or a failed attempt
+    # does not prove compaction happened. The reminders distinguish at most two.
     count = 0
-    previous_kind: HistoryItemKind | None = None
-    for item in run.history.items():
-        if item.kind == HistoryItemKind.EVICTION:
-            count += 1
-        elif item.kind == HistoryItemKind.SUMMARY and previous_kind != HistoryItemKind.EVICTION:
-            count += 1
+    for _ in run.history.items(kind=HistoryItemKind.SUMMARY):
+        count += 1
         if count >= 2:
             return count
-        previous_kind = item.kind
     return count
 
 

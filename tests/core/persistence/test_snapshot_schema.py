@@ -12,6 +12,15 @@ from austere.core.persistence.snapshot import RunSnapshot
 from tests.helpers.persistence_snapshot import _make_run
 
 
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_restore_rejects_v5_snapshots(as_dict):
+    snapshot = RunSnapshot(schema_version=5, run_id="old-run")
+    payload = {"schema_version": 5, "run_id": "old-run"} if as_dict else snapshot
+
+    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version: 5"):
+        restore_run(payload)
+
+
 def test_m5_restore_rejects_unknown_schema_version():
     snapshot = RunSnapshot(schema_version=999, run_id="run_bad")
 

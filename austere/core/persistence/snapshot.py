@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     # 不变式由 tests/core/persistence/test_import_hygiene.py 钉住。
     from austere.core.instructions import InstructionBundle
 
-SNAPSHOT_SCHEMA_VERSION = 5
+SNAPSHOT_SCHEMA_VERSION = 6
 
 
 @dataclass(frozen=True)

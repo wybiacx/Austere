@@ -665,7 +665,7 @@ async def test_explicit_sync_flag_with_registry_persists_via_store(tmp_path):
 
 @pytest.mark.asyncio
 async def test_background_spawn_result_carries_no_persisted(tmp_path):
-    # spawn 确认不是答案:不得进 eviction-URI / rollback-prune 语义。
+    # spawn 确认不是答案:不得附加答案 URI 或进入 rollback-prune 语义。
     executor = _gated_executor()
     registry = _registry_for(tmp_path, executor)
     store = SubagentOutputStore(tmp_path / "runs")
