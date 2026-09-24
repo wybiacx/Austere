@@ -81,7 +81,7 @@ def print_wake_notice(view: WakeNoticeView) -> None:
         head_text = messages.text("screens.wake.finished_count", tasks=tasks)
         head = Text(head_text, style="muted", no_wrap=True, overflow="ellipsis")
         body = Group(head, *rows)
-        marker_style = "tool"
+        marker_style = "muted"
 
     console.print(body, marker=GLYPHS["response_prefix"], marker_style=marker_style)
     get_display().end_screen()

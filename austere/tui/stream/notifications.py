@@ -112,7 +112,7 @@ def _on_background_task_killed(event: Event) -> None:
             line = Text()
             line.append(messages.text("stream.notify.killed_by_user"), style="warning")
             line.append(LABEL_SEP, style="muted")
-            line.append(source, style="tool")
+            line.append(source, style="label.tool")
             if label:
                 line.append(LABEL_SEP, style="muted")
                 line.append(label, style="muted")

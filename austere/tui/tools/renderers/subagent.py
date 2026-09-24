@@ -270,9 +270,8 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
     for ctx in contexts:
         spawn = ctx.display_metadata.get("subagent_background")
         task_id = str(spawn.get("task_id", "") or "") if isinstance(spawn, dict) else ""
-        # 摘要取正文色,只在这里:折叠行没有工具名打头(头行说过了),整行就是
-        # 内容本身,tool 蓝会把「标签」语气加到一行纯内容上。带工具名的头行
-        # (_head / 完成通知)仍是 `Explore · <摘要>` 一整段 label.tool。
+        # 折叠行没有工具名打头，摘要用正文色；带工具名的头行仍用
+        # label.tool 的浅中性灰，元信息继续使用 muted。
         row = Text(renderer._label(ctx), style="body")
         if task_id:
             row.append(sep, style="muted")

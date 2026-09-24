@@ -187,7 +187,7 @@ def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
     if not meta:
         return None
     # Mirror the live tool-line grammar so replay matches: the tool name carries
-    # the slate-blue `label.tool` hue, separators and metadata stay muted.
+    # the lighter neutral `label.tool`, separators and metadata stay muted.
     sep = LABEL_SEP
     line = Text()
     line.append(display_tool_name(entry.tool_name), style="label.tool")

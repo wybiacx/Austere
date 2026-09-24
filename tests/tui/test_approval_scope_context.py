@@ -86,6 +86,22 @@ def test_git_approval_and_call_identify_repo_not_path_filter(recording_console, 
     assert "/other/repo" in recording_console.export_text()
 
 
+@pytest.mark.parametrize("reason", [RiskReason.OUTSIDE_WORKSPACE, RiskReason.GIT_METADATA])
+def test_scope_warning_colors_marker_not_details(recording_console, reason):
+    from austere.tui.approval import _risk_resolution_detail
+    from austere.tui.theme import GLYPHS, PALETTE
+    from tests.helpers.tui_styles import rendered_spans
+
+    resolution = RiskResolution(RiskLevel.DANGEROUS, reason, "/effective/target")
+    detail = _risk_resolution_detail(resolution, {"file_path": "alias"})
+    spans = rendered_spans(recording_console, detail)
+    warning = [text.strip() for text, style in spans if style.color.name == PALETTE["warning"]]
+    assert warning == [GLYPHS["warning"]]
+    assert "requires approval" in detail.plain
+    assert "/effective/target" in detail.plain
+    assert all(style.color.name in {"default", PALETTE["muted"]} for text, style in spans if "approval" in text)
+
+
 def test_display_payload_cannot_inject_transient_resolution():
     ctx = ToolRenderContext.from_payload({"name": "read_file", "risk_resolution": {"reason": "outside_workspace"}})
     assert ctx.risk_resolution is None

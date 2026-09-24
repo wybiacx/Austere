@@ -92,7 +92,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         title = head
 
     dangerous = _is_dangerous_safety_review(invocation.safety_review)
-    # Same head + left-rule grammar as tool blocks (tool blue, blank line
+    # Same neutral head + left-rule grammar as tool blocks (blank line
     # after the head) — full-width horizontal rules and the accent orange
     # broke the transcript's visual language. Shell commands drop the left
     # rule entirely: the highlighted command reads better bare.
@@ -102,7 +102,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         panel: RenderableType = block(title, detail, form="rule", rule_style=rule_style)
     else:
         # Unruled details (shell commands) sit flush with the head: the
-        # tinted code strip provides the boundary, and a tool-blue top
+        # tinted code strip provides the boundary, and a neutral top
         # rule marks where the approval block begins.
         #
         # 顶线是 live region 的**边界**而不是块内容（D31），所以它单独走
@@ -470,7 +470,7 @@ def _risk_resolution_detail(resolution: RiskResolution | None, arguments: dict[s
         message = messages.text("approval.scope.git_metadata")
     else:
         return None
-    line = Text(message, style="warning")
+    line = Text.assemble((GLYPHS["warning"], "warning"), " ", (message, "body"))
     requested = arguments.get("file_path") or arguments.get("repo_path") or arguments.get("path")
     if resolution.target and resolution.target != requested:
         line.append("\n")
@@ -496,24 +496,26 @@ def _safety_review_line(review: SafetyReviewResult | None) -> Text | None:
     label = messages.text("approval.safety.label")
     if review.verdict == SafetyVerdict.DANGEROUS:
         style = "danger"
-        loud = messages.text("approval.safety.verdict.dangerous_upper")
-        line.append(f"{label}{LABEL_SEP}{loud}{truncated_suffix}", style=style)
+        verdict = messages.text("approval.safety.verdict.dangerous_upper")
     elif review.verdict == SafetyVerdict.UNCERTAIN:
         style = "warning"
-        uncertain = messages.text("approval.safety.verdict.uncertain")
-        line.append(f"{label}{LABEL_SEP}{uncertain}{truncated_suffix}", style=style)
+        verdict = messages.text("approval.safety.verdict.uncertain")
     else:
         return None
+    line.append(f"{label}{LABEL_SEP}", style="muted")
+    line.append(verdict, style=style)
+    line.append(truncated_suffix, style="muted")
     if review.reason:
-        line.append(f" — {review.reason}", style=style)
+        line.append(f" — {review.reason}", style="body")
     if review.categories:
         line.append("\n")
         categories = messages.text("approval.safety.categories_label")
-        line.append(f"{categories}{LABEL_SEP}{', '.join(review.categories)}", style=style)
+        line.append(f"{categories}{LABEL_SEP}", style="muted")
+        line.append(", ".join(review.categories), style="body")
     if review.evidence:
         line.append("\n")
-        line.append(f"{messages.text('approval.safety.evidence_label')}{LABEL_SEP}", style=style)
-        line.append(review.evidence, style="muted")
+        line.append(f"{messages.text('approval.safety.evidence_label')}{LABEL_SEP}", style="muted")
+        line.append(review.evidence, style="body")
     return line
 
 

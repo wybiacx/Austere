@@ -49,7 +49,7 @@ class AskUserQuestionRenderer(ToolRenderer):
         # Canceled question: same shape as a success/error block — a red ● head
         # with the denial reason on its own ⎿ line.
         text = " ".join((ctx.result_text or "").split()) or messages.text("tools.interaction.canceled")
-        return block(info_line("ask_user_question"), Text(text, style="danger"), rule_style="left_rule.danger")
+        return block(info_line("ask_user_question"), Text(text, style="body"), rule_style="left_rule.danger")
 
 
 def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:

@@ -11,6 +11,7 @@ from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, compact, display_tool_name, info_line, status_line
 from austere.tui.markdown import CompactMarkdown
+from austere.tui.theme import GLYPHS
 from austere.tui.tools.base import ToolRenderer, tool_head
 from austere.tui.tools.registry import register
 
@@ -94,7 +95,9 @@ class ExitPlanModeRenderer(ToolRenderer):
         preview = ctx.preview
         if preview is None or getattr(preview, "tool", "") != "exit_plan_mode" or preview.kind == "error":
             error = getattr(preview, "error", "") or messages.text("tools.plan.preview_unavailable")
-            return Text(messages.text("tools.plan.preview_error", error=error), style="danger")
+            return Text.assemble(
+                (GLYPHS["warning"], "danger"), " ", (messages.text("tools.plan.preview_error", error=error), "body")
+            )
         header = Text(f"{messages.text('tools.plan.file_label')}{LABEL_SEP}{preview.path}", style="muted")
         empty = messages.text("tools.plan.empty")
         return block(header, CompactMarkdown(preview.content or empty), form="bare")

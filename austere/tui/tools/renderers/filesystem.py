@@ -7,6 +7,7 @@ from rich.text import Text
 from austere.tui import messages
 from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
 from austere.tui.layout import count_phrase, format_byte_size, info_line, key_value_lines
+from austere.tui.theme import GLYPHS
 from austere.tui.tools.base import PathToolRenderer, ToolRenderer, preview_value, tool_head
 from austere.tui.tools.registry import register
 
@@ -119,7 +120,9 @@ class WriteFileRenderer(ToolRenderer):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         content = ctx.arguments.get("content")
         if not isinstance(content, str):
-            return Text(messages.text("tools.filesystem.write.missing_content"), style="danger")
+            return Text.assemble(
+                (GLYPHS["warning"], "danger"), " ", (messages.text("tools.filesystem.write.missing_content"), "body")
+            )
 
         preview = ctx.preview
         # Overwriting an existing file: show a line-numbered diff against the
@@ -127,7 +130,7 @@ class WriteFileRenderer(ToolRenderer):
         if preview is not None and getattr(preview, "tool", "") == "write_file":
             if preview.kind == "error":
                 unavailable = messages.text("tools.filesystem.write.preview_unavailable")
-                return Text(preview.error or unavailable, style="danger")
+                return Text.assemble((GLYPHS["warning"], "danger"), " ", (preview.error or unavailable, "body"))
             if preview.kind == "overwrite":
                 header = Text(messages.text("tools.filesystem.write.overwrite"), style="muted")
                 if not preview.diff:
@@ -185,13 +188,17 @@ class UpdateFileRenderer(ToolRenderer):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         old_string = ctx.arguments.get("old_string")
         if not isinstance(old_string, str) or not old_string:
-            return Text(messages.text("tools.filesystem.update.missing_old_string"), style="danger")
+            return Text.assemble(
+                (GLYPHS["warning"], "danger"),
+                " ",
+                (messages.text("tools.filesystem.update.missing_old_string"), "body"),
+            )
 
         preview = ctx.preview
         if preview is not None and getattr(preview, "tool", "") == "update_file":
             if preview.kind == "error":
                 note = messages.text("tools.filesystem.update.will_not_apply", error=preview.error)
-                return Text(note, style="danger")
+                return Text.assemble((GLYPHS["warning"], "danger"), " ", (note, "body"))
             header = Text()
             count = preview.match_count
             # 多处命中是 update_file 最常见的意外，所以计数本身着 warning；

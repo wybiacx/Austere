@@ -10,7 +10,7 @@ from rich.text import Text
 from austere.tui import messages
 from austere.tui.blocks import ClampedCommand, ClampedOutput, branch_row, result_block
 from austere.tui.layout import LABEL_SEP, format_duration
-from austere.tui.theme import PALETTE
+from austere.tui.theme import GLYPHS, PALETTE
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, strip_exit_code, tool_head
 from austere.tui.tools.registry import register
 
@@ -97,7 +97,9 @@ class RunBashRenderer(ToolRenderer):
     def render_approval_detail(self, ctx):
         command = ctx.arguments.get("command")
         if not isinstance(command, str) or command == "":
-            return Text(messages.text("tools.execution.missing_command"), style="danger")
+            return Text.assemble(
+                (GLYPHS["warning"], "danger"), " ", (messages.text("tools.execution.missing_command"), "body")
+            )
 
         # 无左竖条的命令用与 markdown 围栏代码块同款的底色块提供边界感。
         return Syntax(

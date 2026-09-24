@@ -303,8 +303,8 @@ def test_replayed_summary_heading_is_muted_not_warning(recording_console):
 
 def test_replay_tool_status_line_styles_tool_name_with_label_tool():
     # The replay audit line must match the live tool-line grammar: the tool name
-    # carries the slate-blue `label.tool` hue, separators/metadata stay muted —
-    # not a uniformly grey line. Assert the style spans, not just plain text.
+    # carries the lighter neutral `label.tool`, separators/metadata stay muted.
+    # Assert the style spans, not just plain text.
     from austere.app.views import ReplayToolResult
     from austere.tui.screens.replay import _replay_tool_status_line
 
@@ -324,5 +324,5 @@ def test_replay_tool_status_line_styles_tool_name_with_label_tool():
     assert line.plain == "Bash · unknown_after_crash · provider=first_party · risk=runs_code"
     spans = {(line.plain[s.start : s.end], str(s.style)) for s in line.spans}
     assert ("Bash", "label.tool") in spans
-    # Everything except the tool name is muted; the tool hue is never on metadata.
+    # Everything except the tool name keeps the quieter metadata style.
     assert all(str(s.style) == "muted" for s in line.spans if line.plain[s.start : s.end] != "Bash")

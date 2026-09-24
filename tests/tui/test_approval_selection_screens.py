@@ -120,6 +120,21 @@ async def test_rollback_scope_selection(recording_console, monkeypatch, selected
     assert captured["kwargs"]["allow_approval_mode_cycle"] is False
 
 
+def test_rollback_side_effect_warning_only_colors_the_marker(recording_console):
+    from austere.tui.rollback import _preview_panel
+    from austere.tui.theme import GLYPHS, PALETTE
+    from tests.helpers.tui_styles import rendered_spans
+
+    view = RollbackPreviewView(target_label="checkpoint", unknown_side_effects=("bash",))
+    spans = rendered_spans(recording_console, _preview_panel(view))
+    colored = [
+        text.strip() for text, style in spans if style.color is not None and style.color.name == PALETTE["warning"]
+    ]
+    assert colored == [GLYPHS["warning"]]
+    detail = [style for text, style in spans if "unknown external side effects" in text]
+    assert detail and all(style.color.name == "default" for style in detail)
+
+
 @pytest.mark.asyncio
 async def test_rollback_preview_stays_out_of_scrollback(recording_console, monkeypatch):
     # 预览是选范围时的瞬态上下文：回滚成功后会重打整份 transcript，它若留在

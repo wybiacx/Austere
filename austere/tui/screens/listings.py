@@ -38,7 +38,7 @@ def print_messages(view: MessagesView) -> None:
             # the tool's identity is a field like its status, not a word glued
             # to the kind.
             line = Text()
-            line.append("tool", style="tool")
+            line.append("tool", style="label")
             line.append("  ")
             line.append(f"name={item.tool_name}", style="muted")
             line.append("  ")
@@ -47,20 +47,19 @@ def print_messages(view: MessagesView) -> None:
             line.append(item.text, style="body")
             console.print(prefix + line)
         elif item.kind == "artifact":
-            console.print(prefix + Text("artifact  ", style="accent") + Text(item.artifact_summary, style="body"))
+            console.print(prefix + Text("artifact  ", style="label") + Text(item.artifact_summary, style="body"))
         elif item.kind == "message":
             if item.tool_names:
                 # `tools=a,b` rather than an arrow plus a Python list repr: the
                 # quotes and brackets were the language's, not this screen's.
                 console.print(
                     prefix
-                    + Text("assistant", style="tool")
+                    + Text("assistant", style="label")
                     + Text("  ")
                     + Text(f"tools={','.join(item.tool_names)}", style="muted")
                 )
             else:
-                role_style = "accent" if item.role == "user" else "body"
-                console.print(prefix + Text(f"{item.role}  ", style=role_style) + Text(item.text, style="body"))
+                console.print(prefix + Text(f"{item.role}  ", style="label") + Text(item.text, style="body"))
     console.print(section_rule())
     get_display().end_screen()
 

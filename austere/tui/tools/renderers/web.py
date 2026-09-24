@@ -45,7 +45,7 @@ class WebSearchRenderer(ToolRenderer):
     # The call block is suppressed: the merged result carries the query in its
     # head, so the transcript reads as one bash-like block (● head + ⎿ output).
     suppress_call = True
-    # Borrow bash's approval form: no │ rail, a tool-blue top rule, and the full
+    # Borrow bash's approval form: no │ rail, a neutral top rule, and the full
     # argument body below a concise title.
     approval_detail_ruled = False
 

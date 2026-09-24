@@ -8,6 +8,37 @@ from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _bullet_triplet, _event
 
 
+@pytest.mark.parametrize("kind", [EventKind.TOOL_INVOCATION_UNKNOWN, EventKind.POLICY_DECIDED])
+def test_risk_events_keep_identifiers_and_reason_neutral(recording_console, kind):
+    from rich.text import Text
+
+    from austere.tui.theme import PALETTE
+
+    on_event_v2(
+        _event(
+            kind,
+            name="bash",
+            arguments={"command": "echo pending"},
+            decision="deny",
+            risk="runs_code",
+            reason="diagnostic detail",
+        )
+    )
+    text = Text.from_ansi(recording_console.export_text(styles=True))
+    reason_style = text.get_style_at_offset(recording_console, text.plain.index("diagnostic detail"))
+    name_style = text.get_style_at_offset(recording_console, text.plain.index("Bash"))
+    assert reason_style.color.name == "default"
+    assert name_style.color.name == PALETTE["tool_text"]
+    state = "unknown" if kind == EventKind.TOOL_INVOCATION_UNKNOWN else "policy denied"
+    color = "warning" if kind == EventKind.TOOL_INVOCATION_UNKNOWN else "danger"
+    assert text.get_style_at_offset(recording_console, text.plain.index(state)).color.name == PALETTE[color]
+    if kind == EventKind.TOOL_INVOCATION_UNKNOWN:
+        assert (
+            text.get_style_at_offset(recording_console, text.plain.index("echo pending")).color.name
+            == PALETTE["tool_text"]
+        )
+
+
 def test_tool_denied_renders_warning(recording_console):
     on_event_v2(
         _event(
@@ -34,7 +65,12 @@ def test_ask_user_question_denied_renders_red_bullet_and_reason_branch(recording
         )
     )
     triplet = _bullet_triplet(recording_console)
-    out = recording_console.export_text()
+    from rich.text import Text
+
+    rich_text = Text.from_ansi(recording_console.export_text(styles=True))
+    out = rich_text.plain
+    reason_style = rich_text.get_style_at_offset(recording_console, out.index("user question canceled"))
+    assert reason_style.color.name == "default"
     # A canceled question mirrors the success block: a red ● head with the
     # reason on its own ⎿ line (not the generic "· denied ·" one-liner).
     assert triplet is not None and triplet.hex == PALETTE["danger"]

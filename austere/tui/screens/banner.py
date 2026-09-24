@@ -154,8 +154,8 @@ def print_help() -> None:
     key_rows = [(key_syntax(*names), messages.hint(f"screens.help.key.{name}")) for names, name in _KEY_ROWS]
     get_display().begin_screen()
     console.print(section_rule(messages.text("screens.title.help")))
-    console.print(key_value_lines(commands, key_style="accent", val_style="muted"))
+    console.print(key_value_lines(commands, key_style="body", val_style="muted"))
     console.print(section_rule(messages.text("screens.title.keys")))
-    console.print(key_value_lines(key_rows, key_style="accent", val_style="muted"))
+    console.print(key_value_lines(key_rows, key_style="body", val_style="muted"))
     console.print(section_rule())
     get_display().end_screen()

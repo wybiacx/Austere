@@ -1,10 +1,9 @@
 """Atelier theme — warm-pigment palette for v2 TUI.
 
 所有颜色集中点。渲染层禁止写裸色，必须从此处的 style key 取。
-单一暖色 accent (terracotta) 对应人类视角；冷色 tool (slate blue) 对应机器视角。
-accent 的边界（D9 已裁决）：只用于人类视角与非交互静态标记（横幅、/help 的
-key 列、/messages 的 user/artifact 标签、排队输入标记、输入框选区），禁止用作
-数据高亮——数据即正文，用 body。
+工具文字与非状态标记使用灰白；tool 蓝只表达进行中状态。
+accent 橙只留给横幅品牌与交互状态（排队、输入选区），不染身份标签或帮助条目。
+风险与结果由短状态、字形和轨道着色，详细说明使用正文色；内容高亮独立。
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ PALETTE = {
     "subtle": "#6a655d",
     "accent": "#e88a6a",
     "tool": "#8aaabe",
+    "tool_text": "#bcb8b0",
     "thinking_color": "#a8a39a",
     "success": "#8ab57a",
     "warning": "#dcb870",
@@ -76,9 +76,9 @@ THEME_STYLES = {
     "user_message.prompt": PALETTE["subtle"],
     "rule": PALETTE["subtle"],
     "label": f"{PALETTE['muted']}",
-    "label.tool": f"{PALETTE['tool']}",
+    "label.tool": PALETTE["tool_text"],
     "left_rule": PALETTE["subtle"],
-    "left_rule.tool": PALETTE["tool"],
+    "left_rule.tool": PALETTE["subtle"],
     "left_rule.accent": PALETTE["accent"],
     "left_rule.warning": PALETTE["warning"],
     "left_rule.danger": PALETTE["danger"],
@@ -94,15 +94,13 @@ THEME_STYLES = {
     "diff.gap": PALETTE["muted"],
     "diff.header": "bold",
     "diff.context": "default",
-    "tool.name": f"{PALETTE['tool']} bold",
+    "tool.name": PALETTE["tool_text"],
     "tool.arg_key": PALETTE["muted"],
     "tool.arg_val": PALETTE["body"],
     "banner.title": f"{PALETTE['body']} bold",
     "banner.meta": PALETTE["muted"],
-    # 工具审批块用机器视角的冷色(tool blue),与工具调用块同族;
-    # 明细 key 与选择菜单一同收成灰/白(对齐 ask_user_question 向导),
-    # 不再用 accent 橙——橙只留给横幅/历史等非交互标记。
-    "approval.head": f"{PALETTE['tool']} bold",
+    # 审批用字重标识待决策区域，色彩留给风险短标签与轨道。
+    "approval.head": f"{PALETTE['tool_text']} bold",
     "approval.key": PALETTE["muted"],
     "approval.value": "bold",
     # 标题两级口径（D2 已裁决）：h1 下划线标章级，h2–h6 维持 bold 同貌的

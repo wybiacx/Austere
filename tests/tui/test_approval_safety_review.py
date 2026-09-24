@@ -9,6 +9,24 @@ from austere.tui import adapter as v2_adapter
 from tests.helpers.tui_approval import _frontend
 
 
+@pytest.mark.parametrize("verdict", [SafetyVerdict.DANGEROUS, SafetyVerdict.UNCERTAIN])
+def test_safety_review_colors_only_the_verdict(recording_console, verdict):
+    from austere.tui.approval import _safety_review_line
+    from austere.tui.theme import PALETTE
+    from tests.helpers.tui_styles import rendered_spans
+
+    review = SafetyReviewResult(
+        verdict=verdict, reason="review explanation", categories=("external_access",), evidence="command evidence"
+    )
+    spans = rendered_spans(recording_console, _safety_review_line(review))
+    state_color = PALETTE["danger" if verdict == SafetyVerdict.DANGEROUS else "warning"]
+    colored = [text for text, style in spans if style.color is not None and style.color.name == state_color]
+    assert colored == ["DANGEROUS" if verdict == SafetyVerdict.DANGEROUS else "uncertain"]
+    for fragment in ("review explanation", "external_access", "command evidence"):
+        styles = [style for text, style in spans if fragment in text]
+        assert styles and all(style.color.name == "default" for style in styles)
+
+
 def _invocation_with_safety_review(review: SafetyReviewResult) -> ToolInvocation:
     return ToolInvocation(
         tool_name="bash",

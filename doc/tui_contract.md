@@ -214,6 +214,9 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
 - **Markdown 段落边界保留一行空白**（D36）：普通段落与独立粗体小标题不再紧排；
   多个块间空行归一为一行，软/硬换行不升级成段落。静态文档、流式分片与结束尾部
   遵循同一规则，不按供应商区分；列表条目不额外增距，代码块自身的空白保留。
+- **工具文字中性，颜色留给状态**（D37）：工具名称与说明用 `tool_text`，普通轨道、
+  助手圆点、角色标签和 `/help` 去掉装饰色；风险短标签和风险轨道保留颜色，详细说明
+  用正文色。品牌橙只留给横幅及交互状态；Markdown、语法、diff 和输出自带颜色不变。
 - **margin 是 `print` 的一等参数**：`margin=False` 顶格，`marker=` 在首行
   左 gutter 放块头字形。没有逃逸上下文管理器。
 - **选单 header 装不下就退回 scrollback**：`menu_header.capture_menu_header` 是
@@ -264,7 +267,7 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 | D6 | `/messages` 与 `/tools` **保留原始工具名** + 屏级标记（2026-08-14）。两屏在 section rule 之后各加一行 muted 说明。理由：`/tools` 列的是注册表，原始名就是工具身份——MCP 配置、模型看到的名字、审批标题与审计记录用的都是它，curated 表只是终端显示层的转换 |
 | D7 | 列表导航越界**统一钳位**（2026-08-14）。审批菜单的首尾常是「批准」与「取消」，环绕过去正是最危险的相邻；面板本来就钳位，理由是任务完成时行会自己漂移，边缘按键会跳到远端。落在四个表面：select 页内、wizard 的行与题步、面板的行与分组、状态栏芯片 |
 | D8 | turn 完成词与流式状态词的**随机轮换保留**（2026-08-14），登记为有意设计；两处避重复的实现收敛为 `layout/text.rotate_word` 一份 |
-| D9 | accent 橙**禁止用作数据高亮**（2026-08-14）。收紧为「人类视角 + 非交互静态标记」（横幅、`/help` key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body |
+| D9 | accent 橙**禁止用作数据高亮**（2026-08-14）。收紧为「人类视角 + 非交互静态标记」（横幅、`/help` key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body。**装饰色范围已由 D37 收紧**：仅横幅品牌与交互状态保留橙，`/help` 和角色标签改中性。 |
 | D10 | slash 屏**不并入** transcript 块语法（2026-08-14）。transcript 是事件流（一块 = 一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同。落地形态：`/messages` 的元数据并轨 `key=value`（`assistant → tools ['read_file']` 改为 `assistant  tools=read_file`，去 Python repr），序号前缀 `[i]` 作为列表语法保留 |
 | D11 | 文案目录承载形式 = **模块内常量表**（2026-08-14），文案条目与词形数据同形。不换 JSON 资源或 gettext：本仓发 Cython wheel，JSON 要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲 |
 | D12 | locale 来源 = `~/.austere/setting.json` 的运行期 knob（2026-08-14）。不开 `LANG` 探测例外（仓库已废除参数类环境变量）、不加 CLI flag。**至今未接线**：`resolve_locale(None)` 恒返回 `en`，接线要改 `app/config.py` 与 `cli.py` |
@@ -295,6 +298,8 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 | D35 | 只读工具的授权与普通调用共用暂存块（2026-09-17）。需要人工授权时，当前 pending 只读项由 `APPROVAL_REQUIRED` 从批次移交暂存块，已完成的前序批次正常提交；同意保持暂存至完成，图片结果替代路径头，取消只留带目标的 `canceled` 记录。自动批准仍聚合，不新增 `approval · Tool` 仪式行。文件系统/Git 授权头统一带目标，显式 `repo_path` 也进调用摘要；原因由 core 的瞬态 `risk_resolution` 提供，不由 TUI 重算路径或从 `DANGEROUS` 猜测。**区外原因仅属于审核面板**，不附加到最终记录，获批写入提交的审核内容块也不带它。非 TTY/超高面板仍按既有规则留在 scrollback 供完整审阅，不为去重截断预览。完整事件回放使用同一授权事件处理器；只有语义历史时保留聚合降级，不猜测人工/自动批准，也不扩展持久化格式。由 `test_approval_read_only.py`、`test_approval_scope_context.py` 和 `approval/outside-*` 快照覆盖。 |
 
 | D36 | Markdown 阅读舒适度（2026-09-24）：标题、strong 和表头用 `markdown_strong`（终端默认前景色）并保留 bold，h1 仍带下划线，不按标题层级增加色阶；行内代码与 kbd 经终端预览确认改为明亮紫蓝 `#ccccff` 并显式 `not bold`，包括嵌在标题、strong、表头中的情况。正文、工具色、输入控件和代码块高亮不变。普通顶层段落恢复一行空白，多个块间空行归一；取消「只有结构块保留间距」的规则，不修改源文本，也不按模型分流。Rich 容器闭合子元素引入的首行空白按解析 token 识别并去除，不根据表格边框字形猜测；代码块仅去掉末尾行终止符，保留内部首尾空行。样式、中文折行、块间距与静态/流式一致性由 `test_markdown.py`、`test_display.py` 覆盖。 |
+
+| D37 | 工具文字灰白化（2026-09-24）：`tool_text` = `#bcb8b0`，`label.tool` / `tool.name` 不加粗，审批头保留粗体；普通工具轨道用 subtle。`tool` 蓝保留给进行中标记与脉动，不再承担身份色。助手及多任务完成汇总圆点、消息角色、帮助键名全部中性；横幅品牌橙和输入选区、排队、补全等交互状态保留。安全审查仅短结论着红/黄，原因、分类内容与证据回正文；节点失败、崩溃后未知调用、拒绝与回滚说明同样处理。没有其他状态信号的预览错误/边界提示使用彩色警告字形加中性说明，原有风险轨道不变。Markdown、diff、语法高亮、原始工具输出及审批行为不改。样式解析断言、审批/事件/回放测试与前后快照共同验证边界。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

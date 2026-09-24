@@ -512,12 +512,11 @@ class DisplayManager:
             if self._stream_printed_any:
                 console.line(1)
             if is_first:
-                # First block of an assistant text segment carries the ● bullet
-                # in the left gutter (machine-view "tool" hue), like Claude Code.
+                # The assistant marker identifies a speaker, not a running state.
                 console.print(
                     CompactMarkdown(block),
                     marker=GLYPHS["response_prefix"],
-                    marker_style="tool",
+                    marker_style="muted",
                 )
             else:
                 console.print(CompactMarkdown(block))

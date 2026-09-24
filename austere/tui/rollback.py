@@ -20,6 +20,7 @@ from austere.tui.console import get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, key_value_lines, omitted_more_note
 from austere.tui.menu_header import capture_menu_header
+from austere.tui.theme import GLYPHS
 
 #: 无冲突的文件改动最多列几行——它们只是「还有多少东西会被还原」的量感，
 #: 脚注补上剩下的数目。冲突行不受这条限制（见 `_changes_value`）。
@@ -82,7 +83,7 @@ def _preview_panel(view: RollbackPreviewView) -> RenderableType:
         "adapter.select.rollback.preview.side_effects",
         tools=", ".join(view.unknown_side_effects),
     )
-    return Group(fields, Text(warning, style="warning"))
+    return Group(fields, Text.assemble((GLYPHS["warning"], "warning"), " ", (warning, "body")))
 
 
 def _changes_value(view: RollbackPreviewView) -> str:

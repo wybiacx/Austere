@@ -23,6 +23,18 @@ _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 _FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
 
 
+def test_assistant_response_marker_is_neutral(recording_console):
+    from tests.helpers.tui_styles import fg_sgr
+
+    dm = DisplayManager()
+    dm.feed_markdown("Plain response.")
+    dm.hide()
+    output = recording_console.export_text(styles=True)
+
+    assert fg_sgr("muted") + GLYPHS["response_prefix"] in output
+    assert fg_sgr("tool") not in output
+
+
 def test_response_prefix_is_u25cf_black_circle():
     assert GLYPHS["response_prefix"] == "●"
     assert ord(GLYPHS["response_prefix"]) == 0x25CF

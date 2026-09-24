@@ -13,6 +13,53 @@ from austere.tui.tools.registry import _REGISTRY
 from tests.helpers.tui_tool_renderers import _render_to_text
 
 
+def test_approval_error_details_are_neutral_with_a_danger_marker(recording_console):
+    from austere.core.tools.contracts.preview import ToolPreview
+    from austere.tui.theme import GLYPHS, PALETTE
+    from tests.helpers.tui_styles import rendered_spans
+
+    cases = [ToolRenderContext(name=name) for name in ("bash", "write_file", "update_file", "exit_plan_mode")]
+    for name in ("write_file", "update_file", "exit_plan_mode"):
+        cases.append(
+            ToolRenderContext(
+                name=name,
+                arguments={"content": "new", "old_string": "old"},
+                preview=ToolPreview(tool=name, kind="error", error="preview detail", path="file.txt"),
+            )
+        )
+    for ctx in cases:
+        spans = rendered_spans(recording_console, get_renderer(ctx.name).render_approval_detail(ctx))
+        colored = [
+            text.strip() for text, style in spans if style.color is not None and style.color.name == PALETTE["danger"]
+        ]
+        assert colored == [GLYPHS["warning"]], ctx.name
+        detail = [(text, style) for text, style in spans if text.strip() != GLYPHS["warning"]]
+        assert detail and all(style.color.name == "default" for _text, style in detail)
+        if ctx.preview:
+            assert "preview detail" in "".join(text for text, _style in detail)
+
+
+def test_tool_call_names_and_descriptions_render_without_status_colors(recording_console):
+    from austere.tui.theme import PALETTE
+    from tests.helpers.tui_styles import rendered_spans
+
+    calls = {
+        "bash": {"command": "echo preview", "explanation": "execution description"},
+        "explore": {"task_summary": "investigation description", "task": "read-only task"},
+        "skill": {"name": "code-review"},
+        "external_tool": {"argument": "value"},
+    }
+    for name, arguments in calls.items():
+        rendered = get_renderer(name).render_call(ToolRenderContext(name=name, arguments=arguments))
+        spans = rendered_spans(recording_console, rendered)
+        assert any(style.color is not None and style.color.name == PALETTE["tool_text"] for _text, style in spans)
+        assert all(
+            style.color is None
+            or style.color.name in {"default", PALETTE["tool_text"], PALETTE["muted"], PALETTE["subtle"]}
+            for _text, style in spans
+        ), name
+
+
 def test_registry_returns_generic_for_unknown():
     renderer = get_renderer("definitely_not_registered")
     assert isinstance(renderer, ToolRenderer)

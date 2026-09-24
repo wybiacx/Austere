@@ -15,7 +15,7 @@ from rich.text import Text
 from austere.core.runtime.event import Event
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.tui import messages
-from austere.tui.blocks import labeled_block
+from austere.tui.blocks import block
 from austere.tui.console import get_console
 from austere.tui.display import WebActivityView, get_display
 from austere.tui.layout import (
@@ -374,22 +374,13 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     # Name the target: for a crashed write, which file may be partially written
     # is the audit fact that matters most. The header carries it when present.
     identifier = _unknown_call_identifier(payload.get("arguments"))
-    label = display_tool_name(name)
+    head = Text(display_tool_name(name), style="label.tool")
     if identifier:
-        label += f"{sep}{identifier}"
-    label += f"{sep}{messages.text('stream.tool.unknown_after_crash')}{sep}{risk}"
-    body = Text(
-        messages.text("stream.tool.no_retry", reason=reason),
-        style="warning",
-    )
-    get_console().print(
-        labeled_block(
-            label,
-            body,
-            label_style="warning",
-            rule_style="left_rule.warning",
-        )
-    )
+        head.append(f"{sep}{identifier}", style="label.tool")
+    head.append(sep, style="muted")
+    head.append(f"{messages.text('stream.tool.unknown_after_crash')}{sep}{risk}", style="warning")
+    body = Text(messages.text("stream.tool.no_retry", reason=reason), style="body")
+    get_console().print(block(head, body, form="rule_flush", rule_style="left_rule.warning"))
 
 
 def _unknown_call_identifier(arguments: Any) -> str:
@@ -464,15 +455,13 @@ def _on_policy_decided(event: Event) -> None:
         "deny": ("danger", "left_rule.danger", messages.text("stream.tool.policy_denied")),
     }.get(decision, ("warning", "left_rule.warning", f"policy{LABEL_SEP}{decision}"))
 
-    body = Text(str(reason) if reason else messages.text("stream.tool.no_reason"), style="muted")
-    get_console().print(
-        labeled_block(
-            f"policy{LABEL_SEP}{display_tool_name(name)}{LABEL_SEP}{title}",
-            body,
-            label_style=label_style,
-            rule_style=rule_style,
-        )
+    body = Text(str(reason) if reason else messages.text("stream.tool.no_reason"), style="body")
+    head = Text.assemble(
+        (f"policy{LABEL_SEP}{display_tool_name(name)}", "label.tool"),
+        (LABEL_SEP, "muted"),
+        (title, label_style),
     )
+    get_console().print(block(head, body, form="rule_flush", rule_style=rule_style))
 
 
 def _on_safety_reviewed(event: Event) -> None:

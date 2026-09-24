@@ -17,7 +17,7 @@ from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import messages
-from austere.tui.blocks import labeled_block
+from austere.tui.blocks import block
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display_for_turn
 from austere.tui.layout import LABEL_SEP, section_rule
@@ -213,15 +213,13 @@ def _on_node_failed(event: Event) -> None:
     _flush_read_only_batch()
     node = event.node_id or "node"
     err = str(event.payload.get("error", "") or "")
-    body = Text(err or messages.text("stream.node.no_error_message"), style="danger")
-    get_console().print(
-        labeled_block(
-            f"node{LABEL_SEP}{node}{LABEL_SEP}{messages.text('stream.node.failed')}",
-            body,
-            label_style="danger",
-            rule_style="left_rule.danger",
-        )
+    body = Text(err or messages.text("stream.node.no_error_message"), style="body")
+    head = Text.assemble(
+        (f"node{LABEL_SEP}{node}", "label.tool"),
+        (LABEL_SEP, "muted"),
+        (messages.text("stream.node.failed"), "danger"),
     )
+    get_console().print(block(head, body, form="rule_flush", rule_style="left_rule.danger"))
 
 
 # ── run lifecycle ───────────────────────────────────────────────────────────

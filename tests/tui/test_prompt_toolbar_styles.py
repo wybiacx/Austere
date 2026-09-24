@@ -117,6 +117,21 @@ def test_style_sheets_share_no_conflicting_key_names():
         assert same_token[name] in THEME_STYLES[name]
 
 
+def test_tool_text_and_normal_rules_are_neutral_without_changing_status_colors():
+    from rich.style import Style
+
+    for name in ("label.tool", "tool.name", "approval.head"):
+        style = Style.parse(THEME_STYLES[name])
+        assert style.color.name == PALETTE["tool_text"]
+        assert style.color.name not in {PALETTE["tool"], PALETTE["accent"]}
+        assert bool(style.bold) == (name == "approval.head")
+    assert THEME_STYLES["left_rule.tool"] == PALETTE["subtle"]
+    for name in ("tool", "success", "warning", "danger"):
+        assert THEME_STYLES[name] == PALETTE[name]
+    assert THEME_STYLES["left_rule.warning"] == PALETTE["warning"]
+    assert THEME_STYLES["left_rule.danger"] == PALETTE["danger"]
+
+
 def test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim():
     rules = _style_rules()
     # 「进行中」的语义色是 tool 蓝——任务面板 ◐ 与面板 ● 脉冲同色；

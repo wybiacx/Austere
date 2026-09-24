@@ -25,6 +25,34 @@ def _hint_lines(console) -> list[str]:
     return [line.rstrip() for line in console.export_text().splitlines() if line.strip() and not line.startswith("│")]
 
 
+def test_help_is_neutral_but_banner_keeps_brand_accent(recording_console):
+    print_help()
+    help_output = recording_console.export_text(styles=True, clear=True)
+    assert fg_sgr("accent") not in help_output
+    assert fg_sgr("tool") not in help_output
+
+    print_banner("deepseek", "deepseek-chat")
+    assert fg_sgr("accent") in recording_console.export_text(styles=True)
+
+
+def test_message_roles_are_neutral(recording_console):
+    print_messages(
+        MessagesView(
+            items=(
+                HistoryItemView(index=0, kind="message", role="user", text="prompt"),
+                HistoryItemView(index=1, kind="message", role="assistant", tool_names=("read_file",)),
+                HistoryItemView(index=2, kind="tool_result", tool_name="read_file", tool_status="ok", text="body"),
+                HistoryItemView(index=3, kind="artifact", artifact_summary="attachment"),
+            )
+        )
+    )
+    output = recording_console.export_text(styles=True, clear=False)
+    assert fg_sgr("accent") not in output
+    assert fg_sgr("tool") not in output
+    plain = recording_console.export_text()
+    assert all(label in plain for label in ("user", "assistant", "tool", "artifact", "attachment"))
+
+
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     print_banner("openrouter", "openai/gpt-5.4-mini", reasoning="high")
 
