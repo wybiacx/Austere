@@ -31,8 +31,7 @@ def _rendered_lines_at_width(recording_console, markdown: str, width: int) -> li
 
 
 def test_compact_markdown_inline_styles_match_adjudicated_theme(recording_console):
-    # D2/D3 口径：下划线恰好出现在 h1（章级标记）与链接文字上；*斜体* 维持
-    # 与正文同貌（D3 裁决保留压平），行内代码仍是唯一带色的行内元素。
+    # 强调用终端默认前景色，行内代码用紫蓝但不加粗；其余文字不额外染色。
     lines = recording_console.render_lines(
         CompactMarkdown(
             "# Heading\n\n"
@@ -49,15 +48,43 @@ def test_compact_markdown_inline_styles_match_adjudicated_theme(recording_consol
     assert segments
     assert all(not seg.style.italic for seg in segments)
     assert {seg.text for seg in segments if seg.style.underline} == {"Heading", "link"}
-    colored = [seg.text for seg in segments if seg.style.color is not None and seg.style.color.name != "default"]
-    assert colored == ["inline_code"], "only inline code may have color"
+    colored = {
+        seg.text: seg.style for seg in segments if seg.style.color is not None and seg.style.color.name != "default"
+    }
+    assert set(colored) == {"inline_code"}
+    emphasized = [seg.style for seg in segments if seg.text in {"Heading", "strong"}]
+    assert len(emphasized) == 2
+    assert all(style.color.name == "default" and style.bold is True for style in emphasized)
+    assert colored["inline_code"].color.name == PALETTE["inline_code"]
+    assert colored["inline_code"].bold is False
     assert all(seg.style.bgcolor is None for seg in segments)
 
 
 def test_markdown_headings_are_two_tier_h1_underlined():
-    # D2 两级口径：h1 = bold underline（章级），h2–h6 = bold（节级同貌）。
-    assert THEME_STYLES["markdown.h1"] == "bold underline"
-    assert all(THEME_STYLES[f"markdown.h{level}"] == "bold" for level in range(2, 7))
+    assert THEME_STYLES["markdown.h1"] == f"{PALETTE['markdown_strong']} bold underline"
+    assert all(THEME_STYLES[f"markdown.h{level}"] == f"{PALETTE['markdown_strong']} bold" for level in range(2, 7))
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ["**strong `code`**", "# Heading `code`", "| Heading `code` |\n| --- |\n| body |"],
+)
+def test_inline_code_does_not_inherit_surrounding_emphasis(recording_console, markdown):
+    lines = recording_console.render_lines(CompactMarkdown(markdown), recording_console.options, pad=False)
+    code_styles = [seg.style for line in lines for seg in line if seg.text == "code"]
+
+    assert code_styles
+    assert all(style.color.name == PALETTE["inline_code"] and style.bold is False for style in code_styles)
+
+
+@pytest.mark.parametrize("source", ["**strong *emphasis***", "## Heading *emphasis*"])
+def test_emphasis_does_not_reset_surrounding_strong_color(recording_console, source):
+    lines = recording_console.render_lines(CompactMarkdown(source), recording_console.options, pad=False)
+    styles = [seg.style for line in lines for seg in line if seg.text == "emphasis"]
+
+    assert styles
+    assert all(style.color.name == PALETTE["markdown_strong"] and style.bold for style in styles)
+    assert all(not style.italic for style in styles)
 
 
 def test_markdown_kbd_joins_inline_code_family_and_strike_is_pinned(recording_console):
@@ -73,7 +100,7 @@ def test_markdown_kbd_joins_inline_code_family_and_strike_is_pinned(recording_co
     spans = [(seg.text, seg.style) for line in lines for seg in line if seg.style is not None]
     kbd = [style for text, style in spans if text == "Ctrl"]
     struck = [style for text, style in spans if text == "删除"]
-    assert kbd and all(s.bold and s.color is not None and s.color.name == PALETTE["inline_code"] for s in kbd)
+    assert kbd and all(s.bold is False and s.color is not None and s.color.name == PALETTE["inline_code"] for s in kbd)
     assert struck and all(s.strike for s in struck)
 
 
@@ -124,6 +151,49 @@ def test_fenced_code_blocks_share_the_transcript_background(recording_console):
         # None` 收——那样这一半会连同证据一起被丢掉，断言恒真。
         assert body in "".join(seg.text for seg in segments), markdown
         assert all(seg.style is None or seg.style.bgcolor is None for seg in segments), markdown
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("\n\nFirst.\n\n\nSecond.\n\n", ["First.", "", "Second."]),
+        ("**小标题**\n\n说明文字。", ["小标题", "", "说明文字。"]),
+        ("## 小标题\n说明文字。", ["小标题", "", "说明文字。"]),
+        ("First\nsecond", ["First second"]),
+        ("First  \nsecond", ["First", "second"]),
+        ("- one\n- two", [" - one", " - two"]),
+        ("```text\nfirst\n\nsecond\n```", ["first", "", "second"]),
+        ("```text\n\nfirst\n\nsecond\n\n```", ["", "first", "", "second", ""]),
+    ],
+)
+def test_markdown_preserves_paragraphs_without_expanding_line_breaks(recording_console, source, expected):
+    lines = _rendered_text(recording_console, source).splitlines()
+
+    assert [line[len(_MARGIN) :].rstrip() for line in lines] == expected
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "## Heading",
+        "**Heading**",
+        "- one\n- two",
+        "1. one\n2. two",
+        "> quoted",
+        "```text\ncode\n```",
+        "| A | B |\n| --- | --- |\n| one | two |",
+        "---",
+    ],
+)
+def test_markdown_separates_top_level_blocks_once(recording_console, block):
+    lines = _rendered_text(recording_console, f"Before.\n\n{block}\n\nAfter.").splitlines()
+    lines = [line.rstrip() for line in lines]
+
+    assert lines[0] == f"{_MARGIN}Before."
+    assert lines[1] == ""
+    assert lines[-2] == ""
+    assert lines[-1] == f"{_MARGIN}After."
+    assert not any(left == right == "" for left, right in zip(lines, lines[1:], strict=False))
 
 
 def test_compact_markdown_adds_single_blank_line_before_tables_after_content(recording_console):
@@ -191,7 +261,7 @@ def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording
     assert len(lines) == 2
 
 
-def test_compact_markdown_renders_tables_without_colored_header_or_rule(recording_console):
+def test_compact_markdown_renders_tables_with_default_foreground_and_bold_header(recording_console):
     markdown = "| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n"
     styles = _rendered_styles(recording_console, markdown)
     text = _rendered_text(recording_console, markdown)
@@ -206,7 +276,11 @@ def test_compact_markdown_renders_tables_without_colored_header_or_rule(recordin
     assert "│ quicksort │ 35.7 KB │" in text
     assert all(not style.italic for style in styles)
     assert all(not style.underline for style in styles)
+    lines = recording_console.render_lines(CompactMarkdown(markdown), recording_console.options, pad=False)
     assert all(style.color is None or style.color.name == "default" for style in styles)
+    bold = [seg for line in lines for seg in line if seg.text.strip() and seg.style is not None and seg.style.bold]
+    assert {seg.text.strip() for seg in bold} == {"File", "Size"}
+    assert all(seg.style.color.name == "default" for seg in bold)
     assert all(style.bgcolor is None for style in styles)
 
 
@@ -281,8 +355,19 @@ def test_compact_markdown_preserves_link_style_across_cjk_wrap(recording_console
     assert len(lines) >= 2
 
 
-def test_compact_markdown_keeps_inline_code_atomic_when_it_fits(recording_console):
+def test_strong_cjk_prose_wraps_like_plain_text(recording_console):
+    source = "中文段落需要自然填满一行，不能因为强调样式而被当作代码。"
+    plain = _rendered_lines_at_width(recording_console, source, 20)
+    strong = _rendered_lines_at_width(recording_console, f"**{source}**", 20)
+
+    assert strong == plain
+
+
+@pytest.mark.parametrize("strong", [False, True])
+def test_compact_markdown_keeps_inline_code_atomic_when_it_fits(recording_console, strong):
     markdown = "前缀 `中文代码中文代码` 后续中文后续中文"
+    if strong:
+        markdown = f"**{markdown}**"
 
     lines = _rendered_lines_at_width(recording_console, markdown, 20)
 

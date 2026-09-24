@@ -25,7 +25,7 @@ from austere.tui.markdown.wrap import CJKText
 
 
 class CompactParagraph(Paragraph):
-    new_line = False
+    new_line = True
 
     def on_enter(self, context: MarkdownContext) -> None:
         super().on_enter(context)
@@ -33,7 +33,7 @@ class CompactParagraph(Paragraph):
 
 
 class CompactHeading(Heading):
-    new_line = False
+    new_line = True
     LEVEL_ALIGN = {f"h{level}": "left" for level in range(1, 7)}
 
     def on_enter(self, context: MarkdownContext) -> None:
@@ -46,7 +46,8 @@ class CompactListElement(ListElement):
 
 
 class CompactListItem(ListItem):
-    new_line = False
+    # Rich uses the last closed child to decide the gap before its container.
+    new_line = True
 
     def render_bullet(self, console: Console, options: ConsoleOptions) -> RenderResult:
         render_options = options.update(width=options.max_width - 3)
@@ -63,7 +64,7 @@ class CompactListItem(ListItem):
 
 
 class CompactHorizontalRule(HorizontalRule):
-    new_line = False
+    new_line = True
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         style = console.get_style("markdown.hr", default="none")
@@ -84,10 +85,11 @@ class CompactCodeBlock(CodeBlock):
     ever stop overriding ``CodeBlock`` (see ``theme.py``).
     """
 
-    new_line = False
+    new_line = True
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        code = str(self.text).rstrip()
+        # Remove only the fence's final line terminator, not code whitespace.
+        code = str(self.text).removesuffix("\n")
         if not code:
             return
         yield Syntax(
@@ -102,7 +104,7 @@ class CompactCodeBlock(CodeBlock):
 
 
 class CompactTableElement(TableElement):
-    new_line = False
+    new_line = True
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         table = Table(
@@ -118,7 +120,8 @@ class CompactTableElement(TableElement):
         if self.header is not None and self.header.row is not None:
             for column in self.header.row.cells:
                 heading = column.content.copy()
-                heading.stylize("markdown.table.header")
+                # Inline code keeps its own color and weight inside a header.
+                heading.stylize_before("markdown.table.header")
                 table.add_column(heading, overflow="fold")
 
         if self.body is not None:
@@ -136,11 +139,11 @@ class CompactTableDataElement(TableDataElement):
 
 
 class CompactMarkdown(Markdown):
-    """Rich Markdown without implicit block padding.
+    """Rich Markdown with one blank line between top-level blocks.
 
-    The streaming display layer already decides when to preserve a blank source
-    separator. Rich's default Markdown also inserts padding between block
-    renderables, which doubles visible blank lines in streamed transcripts.
+    Element spacing handles whole documents and blocks within a streamed chunk;
+    the display layer only supplies the gap between independently rendered chunks.
+    Lists keep their item layout, and code blocks have no surrounding box padding.
     """
 
     elements = {
@@ -181,6 +184,15 @@ class CompactMarkdown(Markdown):
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         pending_line: Segment | None = None
         emitted_any = False
+        # Rich's spacing flag survives closing children even before the first
+        # container is rendered. That leading gap is synthetic, unlike a blank
+        # first line inside a fenced code block, which must remain untouched.
+        starts_container = bool(self.parsed) and self.parsed[0].type in {
+            "bullet_list_open",
+            "ordered_list_open",
+            "blockquote_open",
+            "table_open",
+        }
 
         for segment in super().__rich_console__(console, options):
             if _is_line(segment):
@@ -190,7 +202,7 @@ class CompactMarkdown(Markdown):
                 continue
 
             if pending_line is not None:
-                if emitted_any or not _starts_table(segment):
+                if emitted_any or not starts_container:
                     yield pending_line
                 pending_line = None
 
@@ -203,7 +215,3 @@ class CompactMarkdown(Markdown):
 
 def _is_line(segment: Segment) -> bool:
     return not segment.control and segment.text == "\n"
-
-
-def _starts_table(segment: Segment) -> bool:
-    return not segment.control and segment.text.startswith("┌")

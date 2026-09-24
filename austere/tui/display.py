@@ -42,7 +42,6 @@ from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name, rotate_word
 from austere.tui.markdown import (
     CompactMarkdown,
-    is_structural_block,
     split_committable_markdown,
     split_markdown_blocks,
 )
@@ -150,10 +149,8 @@ class DisplayManager:
         self._web_activity: WebActivityView | None = None
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
-        # Committed-block spacing state: paragraphs pack tightly, structural
-        # blocks (headings/lists/tables/fences/quotes) keep one blank line.
+        # Every committed Markdown block keeps one separating blank line.
         self._stream_printed_any = False
-        self._stream_last_structural = False
         # What the transcript currently ends with: "" (a blank line),
         # "tool_compact" (one-line tool summary), "tool_block" (multi-line
         # tool block) or "text". Owns the tool-block separator decision:
@@ -196,7 +193,6 @@ class DisplayManager:
             self._deferred_markdown_chunks = []
             self._last_transcript_flush = None
             self._stream_printed_any = False
-            self._stream_last_structural = False
             now = time.time()
             self._streaming_started = now
             self._reset_stream_status(now)
@@ -275,7 +271,6 @@ class DisplayManager:
             self._deferred_markdown_chunks = []
             self._last_transcript_flush = None
             self._stream_printed_any = False
-            self._stream_last_structural = False
             self._tool_output_started = time.time()
             self._tool_output_command = ""
             self._tool_output_head_suffix = ""
@@ -339,7 +334,6 @@ class DisplayManager:
                 get_console().line(1)
                 self._transcript_tail = ""
         self._stream_printed_any = False
-        self._stream_last_structural = False
 
     def discard_stream(self) -> bool:
         """Drop the unflushed stream tail WITHOUT committing it to scrollback.
@@ -361,7 +355,6 @@ class DisplayManager:
             get_console().line(1)
             self._transcript_tail = ""
         self._stream_printed_any = False
-        self._stream_last_structural = False
         return scrollback_has_attempt_text
 
     def reset(self, *, keep_transcript_tail: bool = False) -> None:
@@ -378,7 +371,6 @@ class DisplayManager:
         self._deferred_markdown_chunks = []
         self._last_transcript_flush = None
         self._stream_printed_any = False
-        self._stream_last_structural = False
         if not keep_transcript_tail:
             self._transcript_tail = ""
         self._read_batch = None
@@ -507,19 +499,17 @@ class DisplayManager:
         """Print a committed chunk block by block with deterministic spacing.
 
         Splitting per block makes spacing independent of how deltas were
-        chunked: a blank line separates a boundary only when either side is a
-        structural block; consecutive paragraphs pack tightly.
+        chunked. Paragraph boundaries stay visible just like headings and lists.
         """
         console = get_console()
         for block in split_markdown_blocks(markdown):
             if not block.strip():
                 continue
-            structural = is_structural_block(block)
             is_first = not self._stream_printed_any
             if is_first and self._transcript_tail.startswith("tool"):
                 # Tool blocks no longer trail a blank; supply the tool→text gap.
                 console.line(1)
-            if self._stream_printed_any and (structural or self._stream_last_structural):
+            if self._stream_printed_any:
                 console.line(1)
             if is_first:
                 # First block of an assistant text segment carries the ● bullet
@@ -533,7 +523,6 @@ class DisplayManager:
                 console.print(CompactMarkdown(block))
             self._transcript_tail = "text"
             self._stream_printed_any = True
-            self._stream_last_structural = structural
 
     def _reset_stream_status(self, now: float) -> None:
         self._stream_status_word = rotate_word(_stream_status_words())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from rich.cells import cell_len
 
 from austere.tui import display as display_module
@@ -14,6 +15,7 @@ from austere.tui.display import (
     _stream_status_words,
     get_display,
 )
+from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
@@ -366,10 +368,8 @@ def test_hide_force_flushes_deferred_markdown_with_final_tail(recording_console)
     assert "Tail in progress" in out
 
 
-def test_feed_markdown_packs_committed_paragraphs_tightly(recording_console):
-    # Plain paragraphs pack without blank lines — Chinese model output often
-    # puts every sentence in its own paragraph, which used to read as a wall
-    # of alternating blank lines.
+def test_feed_markdown_preserves_paragraph_separator(recording_console):
+    # A source paragraph boundary remains visible, independent of model style.
     dm = DisplayManager()
     dm.feed_markdown("First paragraph.\n\n")
     dm.feed_markdown("Second paragraph.\n\n")
@@ -378,7 +378,8 @@ def test_feed_markdown_packs_committed_paragraphs_tightly(recording_console):
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
     first = lines.index(f"{_FIRST_MARGIN}First paragraph.")
-    assert lines[first + 1] == f"{_MARGIN}Second paragraph."
+    assert lines[first + 1] == ""
+    assert lines[first + 2] == f"{_MARGIN}Second paragraph."
 
 
 def test_streamed_spacing_is_independent_of_chunk_rhythm(recording_console):
@@ -393,6 +394,42 @@ def test_streamed_spacing_is_independent_of_chunk_rhythm(recording_console):
         return recording_console.export_text(clear=True)
 
     assert render(3) == render(len(source))
+
+
+@pytest.mark.parametrize("width", [24, 60, 100])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "\n\n**小标题**\n\n这是第一段说明。\n\n\n这是第二段说明。\n\n",
+        "## Heading\nParagraph with **strong** and `code`.\n\nNext paragraph.",
+        "Soft\nbreak.\n\nHard  \nbreak.\n\nEnd.",
+        "Intro.\n\n- one\n  - nested\n- two\n\nEnd.",
+        "Intro.\n\n1. title\n\n   continuation\n\n2. next\n\nEnd.",
+        "Intro.\n\n> one\n>\n> two\n\nEnd.",
+        "Intro.\n\n```text\nfirst\n\nsecond\n```\n\nEnd.",
+        "Intro.\n\n| A | B |\n| --- | --- |\n| one | two |\n\nEnd.",
+        "Intro.\n\n---\n\nEnd.",
+    ],
+)
+def test_streamed_paragraph_spacing_matches_static_rendering(recording_console, source, width):
+    recording_console.width = width
+    recording_console.print(CompactMarkdown(source))
+    expected = [line.rstrip() for line in recording_console.export_text(clear=True).splitlines()]
+
+    for step in (1, 3, len(source)):
+        for flush_each in (False, True):
+            dm = DisplayManager()
+            for index in range(0, len(source), step):
+                dm.feed_markdown(source[index : index + step])
+                if flush_each:
+                    dm.flush_deferred_markdown(force=True)
+            dm.hide()
+            lines = [line.rstrip() for line in recording_console.export_text(clear=True).splitlines()]
+            # Streaming adds the assistant marker and its existing turn-end gap.
+            assert lines[0].startswith(_FIRST_MARGIN)
+            lines[0] = _MARGIN + lines[0][len(_FIRST_MARGIN) :]
+            assert lines[-1] == ""
+            assert lines[:-1] == expected, (step, flush_each)
 
 
 def test_streamed_cjk_wrapping_is_independent_of_chunk_rhythm(recording_console):

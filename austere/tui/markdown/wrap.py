@@ -103,9 +103,9 @@ def _has_unprotected_cjk(text: Text, code_style: Style) -> bool:
 def _protected_ranges(text: Text, code_style: Style) -> list[tuple[int, int]]:
     # A span counts as inline code when it already carries every attribute of
     # ``markdown.code`` (adding the style leaves it unchanged). This assumes the
-    # theme gives ``markdown.code`` a distinctive combination (color + bgcolor +
-    # bold by default); a theme that reduced it to e.g. bare ``bold`` would make
-    # plain bold prose look protected here.
+    # theme gives ``markdown.code`` a distinctive combination (violet-blue color
+    # and explicitly non-bold); reducing it to bare ``bold`` would make plain
+    # bold prose look protected here.
     ranges = [
         (span.start, span.end)
         for span in text.spans

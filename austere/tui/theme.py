@@ -25,7 +25,8 @@ PALETTE = {
     # takes a cool hue so it never reads as the warm safe/danger anchors.
     "mode_auto_edits": "#6fa89e",  # teal — auto edits, safety-reviewed commands
     "code_bg": "#1c1a18",
-    "inline_code": "#a6cce0",
+    "markdown_strong": "default",
+    "inline_code": "#ccccff",
     # Low-key highlight background shared by the echoed user message and the
     # focused background-task chip — one vocabulary, one token.
     "highlight_bg": "#2a2622",
@@ -106,12 +107,12 @@ THEME_STYLES = {
     "approval.value": "bold",
     # 标题两级口径（D2 已裁决）：h1 下划线标章级，h2–h6 维持 bold 同貌的
     # 节级——终端样式轴有限，不为深层级引入颜色阶梯。
-    "markdown.h1": "bold underline",
-    "markdown.h2": "bold",
-    "markdown.h3": "bold",
-    "markdown.h4": "bold",
-    "markdown.h5": "bold",
-    "markdown.h6": "bold",
+    "markdown.h1": f"{PALETTE['markdown_strong']} bold underline",
+    "markdown.h2": f"{PALETTE['markdown_strong']} bold",
+    "markdown.h3": f"{PALETTE['markdown_strong']} bold",
+    "markdown.h4": f"{PALETTE['markdown_strong']} bold",
+    "markdown.h5": f"{PALETTE['markdown_strong']} bold",
+    "markdown.h6": f"{PALETTE['markdown_strong']} bold",
     "markdown.item": "default",
     "markdown.item.bullet": "default",
     "markdown.item.number": "default",
@@ -120,7 +121,7 @@ THEME_STYLES = {
     # 同值只为词汇一致。
     "markdown.link": "underline",
     "markdown.link_url": "underline",
-    "markdown.code": f"{PALETTE['inline_code']} bold",
+    "markdown.code": f"{PALETTE['inline_code']} not bold",
     # 这条是**防御性覆盖**，不是代码块今天的外观：rich 的默认值是
     # `cyan on black`，而 `markdown/document.py` 的 `CompactCodeBlock` 走
     # `background_color=None`，刻意不消费本条——代码块与正文同底，只靠语法高亮
@@ -131,19 +132,19 @@ THEME_STYLES = {
     "markdown.block_quote": "default",
     "markdown.hr": "default",
     "markdown.table.border": "default",
-    "markdown.table.header": "bold",
-    # *斜体* 维持与正文同貌（D3 已裁决保留压平：CJK 斜体在终端字体下不可
-    # 靠）；emph 是 rich 默认表里的旧别名，本版本零消费，仅同步覆盖。
-    "markdown.em": "default",
-    "markdown.emph": "default",
-    "markdown.strong": "bold",
+    "markdown.table.header": f"{PALETTE['markdown_strong']} bold",
+    # *斜体* 不增加样式（CJK 斜体在终端字体下不可靠），只继承外层样式，
+    # 不重置前景色。emph 是旧别名。
+    "markdown.em": "none",
+    "markdown.emph": "none",
+    "markdown.strong": f"{PALETTE['markdown_strong']} bold",
     # 钉住其余可达的 rich 默认。kbd 是键位字面量，归行内代码族
     # （不再泄漏 rich 的 bold bright_yellow）；s/paragraph 钉默认值，零外观
     # 变化。rich 默认表里剩下的 markdown.{h1.border,h7,list,text} 是本版本
     # rich 零消费的死默认，不 cargo-cult 覆盖——由 test_markdown.py 的闭合
     # 守卫两层钉住：默认表 key 集合相等抓 rich 升级新增的默认；渲染证据抓
     # h7 类会现形的复活（list 因 item 层 default 钉扎恒无视觉影响）。
-    "markdown.kbd": f"{PALETTE['inline_code']} bold",
+    "markdown.kbd": f"{PALETTE['inline_code']} not bold",
     "markdown.s": "strike",
     # paragraph 钉 rich 默认的空样式原值："none" 不发任何 SGR；写 "default"
     # 会给每个段落包一层显式前景重置（SGR 39），字节层面就不再是零变化。

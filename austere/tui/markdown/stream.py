@@ -87,10 +87,10 @@ def split_markdown_blocks(buffer: str) -> list[str]:
 
 
 def is_structural_block(text: str) -> bool:
-    """True for blocks that keep a separating blank line around them.
+    """Classify explicit structural blocks, excluding ordinary paragraphs.
 
-    Headings, lists, tables, fenced code, block quotes and rules read as
-    structure; plain paragraphs pack tightly against each other.
+    This classification does not control spacing: paragraph boundaries also
+    retain a separating blank line in the display layer.
     """
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:

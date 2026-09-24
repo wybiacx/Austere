@@ -211,6 +211,9 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
   `●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序）。不并轨。
 - **间距只有惰性协议一套**（D21）：屏前按欠账补、屏尾只记账；`begin_screen` /
   `end_screen` 是屏的唯一进出口。
+- **Markdown 段落边界保留一行空白**（D36）：普通段落与独立粗体小标题不再紧排；
+  多个块间空行归一为一行，软/硬换行不升级成段落。静态文档、流式分片与结束尾部
+  遵循同一规则，不按供应商区分；列表条目不额外增距，代码块自身的空白保留。
 - **margin 是 `print` 的一等参数**：`margin=False` 顶格，`marker=` 在首行
   左 gutter 放块头字形。没有逃逸上下文管理器。
 - **选单 header 装不下就退回 scrollback**：`menu_header.capture_menu_header` 是
@@ -290,6 +293,8 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 | D34 | 键位名排版**改判全小写**（2026-08-15），推翻 D22 的 Title case：`esc` / `enter` / `ctrl+j` / `shift+tab` / `alt+v`。D22 的其余两半（`+` 连接修饰键、裸箭头对、键位名只住 `keys.py`）不变，改的只是大小写。理由是同一行里的大小写分歧：`ctrl+j newline`、`/help for commands` 中键位写法与它周围的提示正文、命令写法本是同一档信息，Title case 让键位在每行里跳出来一次，而它并不比它解释的动作更重要。小写与键帽上实际印的字无关——那从来不是取值依据（`kill` 一直写 `x`）。**代价**已登记：`test_no_raw_key_spellings_in_the_catalog` 对 `enter` / `space` / `tab` 三个词的棘轮松了一档（手写的 `enter` 现在与真键位名同形，扫不出来）。没有改成大小写不敏感是因为那会把 "enter plan mode"、"space between" 这类正当条目全判成违规，而一条误报的守卫会被加白名单加到失效；修饰键前缀与 `esc` 仍是全覆盖的，它们才是高频项 |
 
 | D35 | 只读工具的授权与普通调用共用暂存块（2026-09-17）。需要人工授权时，当前 pending 只读项由 `APPROVAL_REQUIRED` 从批次移交暂存块，已完成的前序批次正常提交；同意保持暂存至完成，图片结果替代路径头，取消只留带目标的 `canceled` 记录。自动批准仍聚合，不新增 `approval · Tool` 仪式行。文件系统/Git 授权头统一带目标，显式 `repo_path` 也进调用摘要；原因由 core 的瞬态 `risk_resolution` 提供，不由 TUI 重算路径或从 `DANGEROUS` 猜测。**区外原因仅属于审核面板**，不附加到最终记录，获批写入提交的审核内容块也不带它。非 TTY/超高面板仍按既有规则留在 scrollback 供完整审阅，不为去重截断预览。完整事件回放使用同一授权事件处理器；只有语义历史时保留聚合降级，不猜测人工/自动批准，也不扩展持久化格式。由 `test_approval_read_only.py`、`test_approval_scope_context.py` 和 `approval/outside-*` 快照覆盖。 |
+
+| D36 | Markdown 阅读舒适度（2026-09-24）：标题、strong 和表头用 `markdown_strong`（终端默认前景色）并保留 bold，h1 仍带下划线，不按标题层级增加色阶；行内代码与 kbd 经终端预览确认改为明亮紫蓝 `#ccccff` 并显式 `not bold`，包括嵌在标题、strong、表头中的情况。正文、工具色、输入控件和代码块高亮不变。普通顶层段落恢复一行空白，多个块间空行归一；取消「只有结构块保留间距」的规则，不修改源文本，也不按模型分流。Rich 容器闭合子元素引入的首行空白按解析 token 识别并去除，不根据表格边框字形猜测；代码块仅去掉末尾行终止符，保留内部首尾空行。样式、中文折行、块间距与静态/流式一致性由 `test_markdown.py`、`test_display.py` 覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签
