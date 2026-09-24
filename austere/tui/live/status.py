@@ -146,15 +146,15 @@ def _context_status_fragments(
 
 
 def _context_status_level(ratio: float, overflow_tokens: int) -> str:
-    # The denominator is the COMPACTION TRIGGER (token_budget *
-    # compact_threshold), not the model's hard limit — 100% means "compaction
+    # The denominator is the COMPACTION TRIGGER (with minimum headroom),
+    # not the model's hard limit — 100% means "compaction
     # fires", not "context blown". So red is reserved for the point where
     # content actually starts being dropped or summarized; anything lower would
     # leave the row red through the back half of every long session and train
     # the eye to ignore it.
     #
     # `overflow_tokens > 0` is subsumed by `ratio >= 1` today: both are measured
-    # against the same int(token_budget * compact_threshold), so overflow
+    # against the same compact_trigger_tokens result, so overflow
     # implies the ratio already crossed. It stays as insurance in case those two
     # budgets ever diverge — do not "simplify" it away without re-checking that.
     if overflow_tokens > 0 or ratio >= 1:

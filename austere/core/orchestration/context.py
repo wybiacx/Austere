@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from austere.core.context.builders.base import ContextBuilder
+from austere.core.context.compaction import compact_trigger_tokens
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -47,7 +48,7 @@ class PolicyContextBuilder(ContextBuilder):
         tokens = self.token_counter.count(messages, tools) if self.token_counter else 0
         truncated = 0
         if self.token_budget > 0:
-            budget_at = int(self.token_budget * self.compact_threshold)
+            budget_at = compact_trigger_tokens(self.token_budget, self.compact_threshold)
             truncated = max(tokens - budget_at, 0) if tokens > budget_at else 0
         return ContextWindow(
             llm_messages=messages,

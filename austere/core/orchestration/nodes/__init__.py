@@ -4,10 +4,8 @@ from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.summarize_node import SummarizeNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
-from austere.core.prompts.catalog import COMPACT_SYSTEM_PROMPT
 
 __all__ = [
-    "COMPACT_SYSTEM_PROMPT",
     "ContextGateNode",
     "HumanNode",
     "LLMNode",

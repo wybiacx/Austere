@@ -48,12 +48,9 @@ def resolve_artifact_images_for_llm(
     capability pre-flight loudly — better feedback for a current-turn paste —
     and None still ships optimistically.
 
-    `degrade_scope="all"` widens the SCOPE of that degrade (same trigger) to
-    every message role. It exists for the compact path: the summarizer is a
-    background call whose default flat projection never ships pixels anyway,
-    and a loud pre-flight failure there wedges auto-compact instead of giving
-    anyone feedback — so user-message images degrade to the omission marker
-    too rather than tripping require_vision_capability.
+    `degrade_scope="all"` explicitly widens that degrade to every message role.
+    Main and compact requests both use the default tool-only policy so their
+    historical image prefixes remain identical.
     """
     degrade = capabilities is not None and capabilities.vision is not True
     return [

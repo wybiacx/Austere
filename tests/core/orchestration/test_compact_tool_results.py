@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from austere.core.agents import build_react_graph
-from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT, COMPACT_TASK_MESSAGE, AdaptiveHistoryBuilder
+from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, AdaptiveHistoryBuilder
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
@@ -26,7 +26,7 @@ class RecordingLLM:
         self.compact_calls = []
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        if messages and llm_message_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+        if messages and llm_message_text(messages[-1]) == COMPACT_TASK_MESSAGE:
             self.compact_calls.append(messages)
             yield StreamChunk(delta_type="text", text="<summary>short</summary>")
         else:
@@ -53,8 +53,7 @@ async def test_tool_results_reach_summary_or_main_model_intact(budget, compact):
         compact_context=AdaptiveHistoryBuilder(
             token_budget=0,
             token_counter=CharCounter(),
-            system_prompt=COMPACT_SYSTEM_PROMPT,
-            task_message=COMPACT_TASK_MESSAGE,
+            system_prompt="main system",
         ),
     )
     run = Run(id="tool-results", history=history)

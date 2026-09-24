@@ -62,7 +62,7 @@ async def _local_tokens(store: HistoryStore) -> int:
 @pytest.mark.asyncio
 async def test_no_anchor_keeps_pure_local_behavior():
     store = _store()
-    window = await _builder(10_000).build(store, node_id="llm", run_id="r1")
+    window = await _builder(50_000).build(store, node_id="llm", run_id="r1")
 
     assert window.calibrated_tokens is None
     assert window.truncation_report.calibration_ratio is None
@@ -73,7 +73,7 @@ async def test_no_anchor_keeps_pure_local_behavior():
 async def test_ratio_above_one_triggers_overflow_before_local_line():
     store = _store()
     local = await _local_tokens(store)
-    budget = int(local * 1.5 / 0.9)  # 本地口径线 1.5×local:无锚不触发
+    budget = 40_000 + int(local * 1.5)  # 本地口径线 1.5×local:无锚不触发
     anchor = CalibrationAnchor(usage_tokens=200, local_tokens=100)  # ratio 2.0
 
     unanchored = await _builder(budget).build(store, node_id="llm", run_id="r1")
@@ -88,7 +88,7 @@ async def test_ratio_above_one_triggers_overflow_before_local_line():
 async def test_ratio_below_one_delays_overflow():
     store = _store()
     local = await _local_tokens(store)
-    budget = int(local * 0.8 / 0.9)  # 本地口径线 0.8×local:无锚必触发
+    budget = 40_000 + int(local * 0.8)  # 本地口径线 0.8×local:无锚必触发
     anchor = CalibrationAnchor(usage_tokens=50, local_tokens=100)  # ratio 0.5
 
     unanchored = await _builder(budget).build(store, node_id="llm", run_id="r1")
@@ -104,7 +104,7 @@ async def test_calibrated_tokens_scale_local_estimate():
     local = await _local_tokens(store)
     anchor = CalibrationAnchor(usage_tokens=177, local_tokens=100)
 
-    window = await _builder(10_000, anchor=anchor).build(store, node_id="llm", run_id="r1")
+    window = await _builder(50_000, anchor=anchor).build(store, node_id="llm", run_id="r1")
 
     assert window.calibrated_tokens == round(local * 1.77)
 
@@ -116,7 +116,7 @@ async def test_estimated_tokens_stay_local_under_anchor():
     store = _store()
     local = await _local_tokens(store)
 
-    window = await _builder(10_000, anchor=CalibrationAnchor(usage_tokens=200, local_tokens=100)).build(
+    window = await _builder(50_000, anchor=CalibrationAnchor(usage_tokens=200, local_tokens=100)).build(
         store, node_id="llm", run_id="r1"
     )
 
@@ -128,7 +128,7 @@ async def test_anchor_scales_tool_result_overflow_line():
     # 锚 2× 时,本地未过名义线也应报告超线(触发线已换算到本地口径)。
     store = _store(tool_result_chars=8_000)
     local = await _local_tokens(store)
-    budget = int(local * 1.5 / 0.9)
+    budget = 40_000 + int(local * 1.5)
     anchor = CalibrationAnchor(usage_tokens=200, local_tokens=100)
 
     unanchored = await _builder(budget).build(store, node_id="llm", run_id="r1")
@@ -148,7 +148,7 @@ async def test_custom_counter_without_declared_version_never_calibrates():
             return 123
 
     builder = AdaptiveHistoryBuilder(
-        token_budget=10_000,
+        token_budget=50_000,
         token_counter=FlatCounter(),
         anchor_provider=lambda: CalibrationAnchor(usage_tokens=200, local_tokens=100),
     )
@@ -163,7 +163,7 @@ async def test_custom_counter_without_declared_version_never_calibrates():
 @pytest.mark.asyncio
 async def test_anchor_is_inert_without_token_counter():
     builder = AdaptiveHistoryBuilder(
-        token_budget=10_000,
+        token_budget=50_000,
         token_counter=None,
         anchor_provider=lambda: CalibrationAnchor(usage_tokens=200, local_tokens=100),
     )

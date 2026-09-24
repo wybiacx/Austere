@@ -1,7 +1,6 @@
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
     AUSTERE_IDENTITY_PROMPT,
-    COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
     REACT_COMMUNICATION_PROMPT,
     REACT_DELIVERY_PROMPT,
@@ -18,14 +17,12 @@ from austere.core.prompts.catalog import (
 from austere.core.prompts.model import PromptAssembly, PromptLayer, PromptProfile
 from austere.core.prompts.profiles import (
     RESERVED_PROFILE_NAMES,
-    compact_profile,
     custom_profile,
     react_profile,
 )
 
 __all__ = [
     "AUSTERE_IDENTITY_PROMPT",
-    "COMPACT_SYSTEM_PROMPT",
     "COMPACT_TASK_MESSAGE",
     "PromptAssembler",
     "PromptAssembly",
@@ -43,7 +40,6 @@ __all__ = [
     "ROLE_PROMPT",
     "SUMMARY_HEADER",
     "TOOL_DENIAL_CONTRACT_PROMPT",
-    "compact_profile",
     "custom_profile",
     "react_profile",
 ]

@@ -11,7 +11,7 @@ from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes import ContextGateNode, HumanNode, LLMNode, SummarizeNode, ToolNode
 from austere.core.orchestration.spec import CompiledGraph
-from austere.core.prompts.profiles import compact_profile, react_profile
+from austere.core.prompts.profiles import react_profile
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.executor import ToolExecutor
 
@@ -66,11 +66,7 @@ def build_react_graph(
             token_counter=TiktokenCounter(),
         )
     if compact_context is None:
-        compact_context = AdaptiveHistoryBuilder(
-            token_budget=200000,
-            prompt_profile=compact_profile(),
-            token_counter=TiktokenCounter(),
-        )
+        compact_context = llm_context
 
     nodes = {
         "gate": ContextGateNode("gate"),
@@ -114,7 +110,7 @@ def build_manual_compact_graph(
     if compact_context is None:
         compact_context = AdaptiveHistoryBuilder(
             token_budget=200000,
-            prompt_profile=compact_profile(),
+            prompt_profile=react_profile(),
             token_counter=TiktokenCounter(),
         )
 

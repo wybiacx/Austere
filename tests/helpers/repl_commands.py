@@ -11,7 +11,7 @@ from austere.app.repl import (
 from austere.app.runners import run_manual_compact_v2 as _run_manual_compact_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession, StopSignal
-from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT
+from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -45,7 +45,7 @@ class CompactOnlyLLM:
         self.transcripts: list[str] = []
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+        if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
             self.modes.append("compact")
             self.transcripts.append("\n".join(str(llm_text(message) or "") for message in messages))
             yield StreamChunk(delta_type="text", text=f"<summary>{self.summary}</summary>")

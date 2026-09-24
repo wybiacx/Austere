@@ -62,6 +62,10 @@ MESSAGES: dict[str, str] = {
         "The current context contains user images, but the selected model does not support vision. "
         "Nothing changed; use /compact first if a summary can replace the images, then retry."
     ),
+    "adapter.model.result.context_budget": (
+        "The effective context budget must exceed 40,000 tokens to reserve compaction headroom. "
+        "Choose a larger budget or model, or set token_budget <= 0 to disable automatic compaction. Nothing changed."
+    ),
     "adapter.model.result.reasoning_unavailable": (
         "The selected model explicitly disables reasoning controls. Nothing changed."
     ),

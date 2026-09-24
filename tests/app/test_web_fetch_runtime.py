@@ -121,7 +121,9 @@ async def test_cached_query_through_executor_persists_answer_and_survives_rollba
     answer = "The page reports a fact."
     if long_answer:
         answer = "A finding on the page.\n" * 5000 + "Final finding beyond the context limit."
-    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: FakeWebReader(answer))
+    monkeypatch.setattr(
+        "austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: FakeWebReader(answer, window=200_000)
+    )
     rt = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "main"},
         mcp_workspace=[str(tmp_path)],
@@ -221,7 +223,7 @@ async def test_runtime_query_pins_model_before_downloading(tmp_path, monkeypatch
         return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"Fact")
 
     def create(**config):
-        llm = FakeWebReader(model=config["model_name"])
+        llm = FakeWebReader(model=config["model_name"], window=200_000)
         created.append(llm)
         return llm
 
@@ -292,13 +294,13 @@ async def test_web_reader_uses_retry_settings_after_model_switch(tmp_path, monke
     _install_fake_web_fetch_client(
         monkeypatch,
         lambda method, url, follow_redirects: (
-            downloads.append(url)
-            or _web_response(method, url, headers={"content-type": "text/plain"}, content=b"Fact")
+            downloads.append(url) or _web_response(method, url, headers={"content-type": "text/plain"}, content=b"Fact")
         ),
     )
     monkeypatch.setattr(reader_module, "generate_stream_with_retries", track_retries)
     monkeypatch.setattr(
-        "austere.app.runtime.LLMFactory.create_llm", lambda **config: FakeWebReader(model=config["model_name"])
+        "austere.app.runtime.LLMFactory.create_llm",
+        lambda **config: FakeWebReader(model=config["model_name"], window=200_000),
     )
     await rt.start(None)
     provider, executor = rt.provider, rt.executor

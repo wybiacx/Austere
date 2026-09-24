@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from austere.app.attachments import user_prompt_text
+from austere.core.context.compaction import compact_trigger_tokens
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
@@ -634,7 +635,7 @@ def build_context_status_view(runtime: AgentRuntimeV2) -> ContextStatusView:
         context_tokens = inputs.estimated_tokens
     return ContextStatusView(
         context_tokens=context_tokens,
-        compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
+        compact_at_tokens=compact_trigger_tokens(runtime.token_budget, runtime.compact_threshold),
         # overflow 是本地口径的量,换算后与上面两个数字同单位。
         context_overflow_tokens=round(overflow * ratio) if ratio is not None else overflow,
     )
@@ -716,7 +717,7 @@ def _latest_context_step(steps) -> Any | None:
 
 def _latest_usage_step(steps) -> Any | None:
     # 只认 llm step:compact/summarize step 的 usage 可能是纠正重试两次请求的
-    # 合计、inputs 又是 flat transcript——与校准锚点同源过滤,否则 /stats 的
+    # 合计、inputs 不含临时压缩任务——与校准锚点同源过滤,否则 /stats 的
     # reported/estimate 配对会在 compact 刚跑完的窗口里并列两个不可比的数。
     for step in reversed(steps):
         if step.node_id != "llm":

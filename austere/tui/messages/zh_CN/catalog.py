@@ -25,7 +25,6 @@ MESSAGES: dict[str, str] = {
     "tools.web.fetch.failed": "失败",
     "tools.web.fetch.timed_out": "超时",
     "tools.web.fetch.cache_hit": "网页缓存命中",
-
     "adapter.model.title": "选择模型（当前推理强度：{reasoning}）",
     "adapter.model.choice": "{provider} / {alias}{sep}{model}{current}",
     "adapter.model.current": "（当前）",
@@ -43,6 +42,10 @@ MESSAGES: dict[str, str] = {
     "adapter.model.result.paused": "请先完成或明确处理已中断的轮次，再切换模型；待执行工具未改变。",
     "adapter.model.result.images": (
         "当前上下文含用户图片，但所选模型不支持视觉。设置未改变；如可接受摘要代替图片，可先 /compact 再重试。"
+    ),
+    "adapter.model.result.context_budget": (
+        "有效上下文预算必须大于 40,000 tokens，才能预留压缩空间。"
+        "请提高预算、更换模型，或设置 token_budget <= 0 禁用自动压缩。设置未改变。"
     ),
     "adapter.model.result.reasoning_unavailable": "所选模型明确禁用推理控制，设置未改变。",
     "adapter.model.result.config_error": (

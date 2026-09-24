@@ -48,7 +48,7 @@ def _guidance_probe_provider(*, skip: frozenset[str] = frozenset()) -> LocalTool
 
 
 class CapabilityOnlyLLM:
-    capabilities = ModelCapabilities(context_window=128)
+    capabilities = ModelCapabilities(context_window=128_000)
 
     async def generate_stream(self, messages, tools=None, **kwargs):
         yield StreamChunk(delta_type="done")
@@ -236,13 +236,13 @@ async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch,
             "base_url": "http://127.0.0.1/v1",
         },
         instructions=InstructionBundle(),
-        token_budget=1000,
+        token_budget=200_000,
         run_store_path=tmp_path,
     )
 
     await runtime.start(approval_callback=None)
     try:
-        assert runtime.token_budget == 128
+        assert runtime.token_budget == 128_000
     finally:
         await runtime.close()
 
@@ -373,7 +373,7 @@ async def test_context_builder_replays_historical_image_attachments(tmp_path):
 @pytest.mark.parametrize("preset", ["writer", "intelligence"])
 def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_path, preset):
     # A custom PromptProfile object is the main surface's resident identity;
-    # planning keeps it; only compact uses a separate built-in profile.
+    # planning and compaction both retain it.
     from austere.app.config import resolve_prompt_profile
     from austere.core.prompts.profiles import custom_profile
 
@@ -398,17 +398,99 @@ def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_pa
     llm_context, compact_context = runtime.build_context_builders()
 
     assert llm_context.prompt_profile is custom
-    assert compact_context.prompt_profile.name == "compact"
+    assert compact_context is llm_context
     runtime.begin_plan_turn("Investigate the task")
     assert runtime.build_context_builders()[0].prompt_profile is custom
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("planning", [False, True])
+async def test_compaction_reuses_main_prefix_with_persona_and_plan_state(tmp_path, custom, planning):
+    from austere.core.context.runtime_reminders import RuntimeReminder, runtime_reminder_message
+    from austere.core.llm import SingleModelRouter
+    from austere.core.llm.messages import LLMMessage, LLMToolCall, ReasoningContent
+    from austere.core.orchestration.node import NodeContext
+    from austere.core.orchestration.nodes import SummarizeNode
+    from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE
+    from austere.core.prompts.profiles import custom_profile
+    from austere.core.tools.contracts.observation import ToolObservation
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed"},
+        instructions=InstructionBundle(),
+        instruction_cwd=tmp_path,
+        prompt_profile=custom_profile("Technical writer") if custom else "react",
+    )
+    runtime.executor = ToolExecutor(_guidance_probe_provider())
+    try:
+        runtime.history.append_summary("Previous task state")
+        if planning:
+            runtime.begin_plan_turn("Design the change")
+        else:
+            runtime.begin_turn("Implement the change")
+        runtime.history.append_message(runtime_reminder_message([RuntimeReminder(name="notice", content="state")]))
+        runtime.history.append_message(
+            LLMMessage(
+                role="assistant",
+                content=[TextBlock("Inspecting")],
+                reasoning=ReasoningContent(text="reasoning"),
+                tool_calls=[LLMToolCall("call", "read_file", {})],
+            )
+        )
+        runtime.history.append_tool_observation(
+            ToolObservation(
+                tool_call_id="call",
+                tool_name="read_file",
+                arguments={},
+                result=ToolResult(status="ok", text="full result"),
+            )
+        )
+        runtime.history.append_message(
+            LLMMessage(
+                role="user",
+                content=[
+                    TextBlock("image"),
+                    ImageBlock(source="base64", data="aW1hZ2U=", mime_type="image/png"),
+                ],
+            )
+        )
+        main_builder, compact_builder = runtime.build_context_builders()
+        assert compact_builder is main_builder
+        main = await main_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+        compact = await compact_builder.build(runtime.history, node_id="compact", run_id=runtime.run.id)
+        captured = []
+
+        class Model:
+            capabilities = ModelCapabilities(vision=True)
+
+            async def generate_stream(self, messages, tools=None):
+                captured.append((messages, tools))
+                yield StreamChunk(delta_type="text", text="<summary>task state</summary>")
+                yield StreamChunk(delta_type="done", usage={})
+
+        ctx = NodeContext(
+            window=compact,
+            history=runtime.history,
+            state=runtime.run.state,
+            run_id=runtime.run.id,
+            step_id="compact",
+            node_id="compact",
+            emit=lambda *_: None,
+        )
+        await SummarizeNode("compact", SingleModelRouter(Model())).run(ctx)
+        assert captured[0][0][:-1] == main.llm_messages
+        assert captured[0][0][-1].content == [TextBlock(COMPACT_TASK_MESSAGE)]
+        assert captured[0][1] == main.llm_tools
+    finally:
+        await runtime.close()
 
 
 @pytest.mark.parametrize("reserved", ["react", "planner", "compact", "explorer"])
 def test_runtime_v2_rejects_reserved_named_profile_objects(tmp_path, reserved):
     # Runtime-side gate of the reserved-name double gate: bare PromptProfile
-    # objects never pass settings validation, and the names carry semantics
-    # ("compact" flips flat-transcript mode, "explorer" wears the read-only
-    # surface's name without its validation).
+    # objects never pass settings validation; framework stage names stay
+    # reserved, and "explorer" must not bypass read-only surface validation.
     from austere.core.prompts.model import PromptProfile
 
     with pytest.raises(ValueError, match="reserved"):

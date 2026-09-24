@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import replace
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.calibration import CalibrationAnchor
-from austere.core.context.compaction import COMPACTION_DATA_KEY, fence_transcript
+from austere.core.context.compaction import compact_trigger_tokens
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION, TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -19,16 +18,14 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     TextBlock,
     image_block_ref,
-    llm_message_text,
     merge_marker_into_blocks,
     tool_observation_to_llm_message,
 )
 from austere.core.prompts.assembler import PromptAssembler
-from austere.core.prompts.catalog import COMPACT_SYSTEM_PROMPT, COMPACT_TASK_MESSAGE, SUMMARY_HEADER
+from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE, SUMMARY_HEADER
 from austere.core.prompts.model import PromptLayer, PromptProfile
 
 __all__ = [
-    "COMPACT_SYSTEM_PROMPT",
     "COMPACT_TASK_MESSAGE",
     "SUMMARY_HEADER",
     "AdaptiveHistoryBuilder",
@@ -47,7 +44,7 @@ HISTORICAL_IMAGE_BYTE_BUDGET = 12 * 1024 * 1024
 def _project_items(items, *, model_source: str = "", discard_unknown_reasoning: bool = False) -> list[LLMMessage]:
     # Historical image blocks are intentionally kept: rewriting a past user
     # message would mutate the prompt prefix and break provider prompt caching.
-    # Images leave context when compaction flattens them to artifact refs, or
+    # Images leave context when a summary replaces their history, or
     # oldest-first when the cumulative payload exceeds the byte budget.
     projected: list[LLMMessage] = []
     real_user_flags: list[bool] = []
@@ -169,38 +166,6 @@ def _is_legal_llm_message(message: LLMMessage) -> bool:
     return bool(message.content) or bool(message.tool_calls)
 
 
-def _flatten_items(items) -> str:
-    """Convert history items into a flat text transcript for compaction."""
-    lines: list[str] = []
-    for item in items:
-        if item.kind == HistoryItemKind.MESSAGE:
-            if item.metadata.runtime_reminder:
-                # Reminders reflect runtime state at injection time; keep the
-                # stale operational noise out of compaction summaries.
-                continue
-            msg = item.content
-            role = msg.role
-            content = llm_message_text(msg, include_non_text_refs=True)
-            if msg.tool_calls:
-                if content:
-                    lines.append(f"[{role}] {content}")
-                for call in msg.tool_calls:
-                    args = json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)
-                    lines.append(f"[{role} -> {call.name}] {args}")
-            elif content:
-                lines.append(f"[{role}] {content}")
-        elif item.kind == HistoryItemKind.TOOL_RESULT:
-            msg = tool_observation_to_llm_message(item.content)
-            status = msg.metadata.get("status", "")
-            tool_name = msg.metadata.get("tool_name", "")
-            lines.append(f"[tool {tool_name}: {status}] {llm_message_text(msg)}")
-        elif item.kind == HistoryItemKind.SUMMARY:
-            lines.append(f"[summary] {str(item.content)}")
-        elif item.kind == HistoryItemKind.ARTIFACT:
-            lines.append(f"[artifact] {item.content.summary()}")
-    return "\n".join(lines)
-
-
 class AdaptiveHistoryBuilder(ContextBuilder):
     def __init__(
         self,
@@ -209,7 +174,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         system_prompt: str = "",
         # 注入的 system 消息，如 ROLE_PROMPT。空字符串则不注入 system 消息。
         task_message: str = "",
-        # 紧跟 system prompt 之后注入的 user 消息，用于显式任务指令（如 compact 节点）。
+        # 紧跟 system prompt 之后注入的通用 user 消息；compact 任务由节点追加到末尾。
         tools: list[LLMToolSchema] | None = None,
         # Provider-neutral tool schemas are injected into ContextWindow.llm_tools.
         token_counter: TokenCounter | None = None,
@@ -218,8 +183,8 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         # 触发 compact 的阈值比例（默认与 app 层 DEFAULT_COMPACT_THRESHOLD 一致）。
         # estimated_tokens 使用 context 成本计数：图片按封顶估算
         # （min(IMAGE_CONTEXT_TOKEN_CAP, payload 推算)）计入，而非 base64 体积；
-        # 当 estimated_tokens > token_budget * compact_threshold 时，TruncationReport.overflow_tokens
-        # > 0，route 函数据此路由到 compact 节点。
+        # 校准后超过 compact_trigger_tokens 的水位时报告 overflow；预留至少40k。
+        # route 函数据此路由到 compact 节点。
         prompt_profile: PromptProfile | None = None,
         # 分层 prompt profile。传入时优先使用 profile 渲染 prompt 层；
         # 未传入时保留 system_prompt/task_message 兼容路径。
@@ -260,7 +225,6 @@ class AdaptiveHistoryBuilder(ContextBuilder):
                 LLMMessage(
                     role="user",
                     content=[TextBlock(SUMMARY_HEADER + latest.content)],
-                    metadata={COMPACTION_DATA_KEY: "summary"} if self._uses_flat_transcript() else {},
                 )
             )
             relevant_items = history.items_after(latest.id)
@@ -269,31 +233,19 @@ class AdaptiveHistoryBuilder(ContextBuilder):
 
         items = list(relevant_items)
 
-        if self._uses_flat_transcript():
-            # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
-            text = _flatten_items(items)
-            if text:
-                messages.append(
-                    LLMMessage(
-                        role="user",
-                        content=[TextBlock(fence_transcript(text))],
-                        metadata={COMPACTION_DATA_KEY: "transcript"},
-                    )
-                )
-        else:
-            messages.extend(
-                _project_items(
-                    items, model_source=self.model_source, discard_unknown_reasoning=self.discard_unknown_reasoning
-                )
+        messages.extend(
+            _project_items(
+                items, model_source=self.model_source, discard_unknown_reasoning=self.discard_unknown_reasoning
             )
+        )
 
         tokens = self._count(messages, self.llm_tools)
         ratio = self._calibration_ratio()
         truncated = 0
         if self.token_budget > 0:
             # 有锚点时把触发线换算到本地口径(≡ 用 calibrated 与
-            # budget×threshold 比较)。
-            budget_at = int(self.token_budget * self.compact_threshold / (ratio if ratio is not None else 1.0))
+            # 预留 headroom 后的真实触发水位比较)。
+            budget_at = int(compact_trigger_tokens(self.token_budget, self.compact_threshold) / (ratio or 1.0))
             truncated = max(tokens - budget_at, 0)
 
         return ContextWindow(
@@ -347,8 +299,3 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         if self.task_message:
             messages.append(LLMMessage(role="user", content=[TextBlock(self.task_message)]))
         return messages
-
-    def _uses_flat_transcript(self) -> bool:
-        if self.task_message:
-            return True
-        return self.prompt_profile is not None and self.prompt_profile.name == "compact"

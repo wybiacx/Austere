@@ -15,9 +15,9 @@
 
 Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共三个:react、compact,以及探索子 agent 运行时的常驻 explorer profile。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):固定的 `AUSTERE_IDENTITY_PROMPT` 声明 Austere 是交互式 AI 代理且不可替换;用户 persona 层整体替换 react 的角色、principles/communication/delivery/engineering_workflow 与 safety 层,**persona 文件内容不受本文档文案治理**;四个其余框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。内置 profile 共两个:react 和探索子 agent 运行时的常驻 explorer profile。compact 复用当前 profile，仅在本次请求末尾追加压缩任务。另有用户自定义 custom profile(`custom_profile` 工厂,经 setting.json `prompts` 段 / `--prompt` / SDK `system_prompt` 选定):固定的 `AUSTERE_IDENTITY_PROMPT` 声明 Austere 是交互式 AI 代理且不可替换;用户 persona 层整体替换 react 的角色、principles/communication/delivery/engineering_workflow 与 safety 层,**persona 文件内容不受本文档文案治理**;四个其余框架契约层(runtime_reminders/tool_use/tool_denials/turn_ending)必须与 react 共享 catalog 常量,不得复制文案。
 - 运行时指令源(环境事实、项目文件、记忆):`austere/core/instructions/sources.py`。各工具的使用指导随工具实现存放(各 `instruction.py`),并按每个表面实际列出的工具名条件注入(`first_party_tool_instruction_sources`)——被 `tool_selection` 裁掉的工具,其指导随之消失;计划模式不改变工具或指导列表。
-- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它渲染三个内置 profile 面并单独列出短计划提醒的 token 成本;`--tool-mode host|sandbox` 影响 react 行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染 custom 面(复用 react 指令带)。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py` 现测,不引用冻结的数字。它渲染两个内置 profile 面，并单独列出短计划提醒与末尾压缩任务的增量 token 成本;`--tool-mode host|sandbox` 影响 react 行,explorer 行固定按 host 且无执行事实——那是它镜像的派生表面(子 runtime 恒为 host)。`--prompt-file <md>` 可追加渲染 custom 面(复用 react 指令带)。
 - 随包 persona:`core/prompts/builtin/` 中的 `security` 与 `intelligence` 是受本治理约束的项目文案，通过同一个 `custom_profile` 工厂加载，不增加 profile 类型。它们的完整 Markdown 正文承担被替换的语言、工作方式与安全约束；其余框架契约仍由工厂共享，不在 Markdown 中复制。用户自行提供的 persona 正文仍不受文案治理。元数据集中在 `core/prompts/presets.py`，不维护文档副本。
 
 ## 概念完整性规则
@@ -28,7 +28,7 @@ Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组�
 - environment 指令只写陈述性事实("是什么");祈使性预案("X 失败时做 Y")归属对应工具的指导文案。
 - 工具使用指导随工具实现存放,不进静态 profile 文案。
 - 安全红线等跨 profile 规则在 `catalog.py` 中以单一共享片段表达(附注释说明共享原因),绝不复制文案;刻意的措辞分歧要在片段处注明。
-- Plan mode 是主会话内的工作阶段:保留 ReAct/custom system 与完整已配置工具 schema,通过短 `plan_state` runtime reminder 追加到真实历史改变当前交付目标。规划正文归 catalog,阶段状态归持久 run state,文件操作细节归工具指导;不得每轮漂浮注入、替换 system 或另建 planner profile。explorer 是探索子 agent 运行时的常驻 profile,custom 是主表面的常驻替代,都在构造期选定且不随计划阶段切换;custom 不影响 compact/explorer。子 agent 的身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
+- Plan mode 是主会话内的工作阶段:保留 ReAct/custom system 与完整已配置工具 schema,通过短 `plan_state` runtime reminder 追加到真实历史改变当前交付目标。规划正文归 catalog,阶段状态归持久 run state,文件操作细节归工具指导;不得每轮漂浮注入、替换 system 或另建 planner profile。explorer 是探索子 agent 运行时的常驻 profile,custom 是主表面的常驻替代,都在构造期选定且不随计划阶段切换;compact 保留所选 custom profile；explorer 不受影响。子 agent 的身份/边界/汇报规则住在 explorer profile,逐次 spawn 消息只携带 TASK 与 OUTPUT CONTRACT。
 - 内置 skill 的正文是受治理的指令表面:按需加载、叠加在常驻层之上,只承载常驻层没有的任务专有流程与门槛。复述常驻层规则(安全、上下文经济、验证工作流、review 交付分支本身)属于应删除的重复;为常驻规则补充任务专有的具体门槛、格式或流程是细化,不算复述;与常驻层冲突时以常驻层为准——在常驻规则之上收紧门槛是分层,不算冲突。
 
 ## 常驻政策

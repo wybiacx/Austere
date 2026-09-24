@@ -75,7 +75,7 @@ plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子�
 `austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
 
 - `catalog.py` 保存 ROLE、compact、短计划行为提醒、repair 等 prompt 文本。
-- `profiles.py` 定义 `react`、`compact`、`explorer` 三类内置 profile，每个 profile 由有序 `PromptLayer` 组成。`explorer` 是探索子 agent runtime 的常驻 profile（由 `prompt_profile` 一次选定、会话内不切换），不是主会话的模式。另有第四类用户自定义 custom profile：`custom_profile(content, name=..., source=...)` 用用户 persona 文本替换 react 的角色与 safety 层，但保留固定的 `AUSTERE_IDENTITY_PROMPT` 与 runtime reminder / tool use / tool denial / turn ending 四个框架契约层（名单即 `CUSTOM_PROFILE_CONTRACT_LAYERS`）。选择通道与 fail-closed 规则见 `doc/agent_reference.md` § Prompt And Instructions。
+- `profiles.py` 定义 `react`、`explorer` 两类内置 profile，每个 profile 由有序 `PromptLayer` 组成；compact 复用当前主 profile，不另建 system 提示词。`explorer` 是探索子 agent runtime 的常驻 profile（由 `prompt_profile` 一次选定、会话内不切换），不是主会话的模式。另有用户自定义 custom profile：`custom_profile(content, name=..., source=...)` 用用户 persona 文本替换 react 的角色与 safety 层，但保留固定的 `AUSTERE_IDENTITY_PROMPT` 与 runtime reminder / tool use / tool denial / turn ending 四个框架契约层（名单即 `CUSTOM_PROFILE_CONTRACT_LAYERS`）。选择通道与 fail-closed 规则见 `doc/agent_reference.md` § Prompt And Instructions。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
 `ContextWindow` 仍然是 provider 调用边界，包含 `llm_messages`、`llm_tools`、`estimated_tokens` 和 `truncation_report`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
@@ -86,7 +86,7 @@ memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sourc
 
 skill 子系统（默认开启；`AgentRuntimeV2.skills_enabled=False` 时 manifest 与 `skill` 工具一并关闭，子 agent 运行时即如此）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
-ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers。第一方工具指导层不进 bundle：`build_context_builders` 在 start 后按各 surface 实际列出的工具名推导（`first_party_tool_instruction_sources`）追加到常驻主表面——指导与工具 schema 均不随计划模式变化，被 `tool_selection` 裁掉的工具其指导随之消失；主表面 profile 由 `AgentRuntimeV2.prompt_profile` 选定（名字 `react` / 探索子 agent 的 `explorer`，或一个 custom `PromptProfile` 对象；后者在构造器上双重校验：名字不得占用保留名，且每个契约层必须与 `CUSTOM_PROFILE_CONTRACT_LAYERS` 逐层等值且只出现一次——文本、role、priority 全部一致，同名冒充层、同名重复层与缺层一样被拒；该保证只覆盖这几层本身，persona 层与其他附加层同属用户所有、不受约束）；compact context 不注入项目指令。
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers。第一方工具指导层不进 bundle：`build_context_builders` 在 start 后按各 surface 实际列出的工具名推导（`first_party_tool_instruction_sources`）追加到常驻主表面——指导与工具 schema 均不随计划模式变化，被 `tool_selection` 裁掉的工具其指导随之消失；主表面 profile 由 `AgentRuntimeV2.prompt_profile` 选定（名字 `react` / 探索子 agent 的 `explorer`，或一个 custom `PromptProfile` 对象；后者在构造器上双重校验：名字不得占用保留名，且每个契约层必须与 `CUSTOM_PROFILE_CONTRACT_LAYERS` 逐层等值且只出现一次——文本、role、priority 全部一致，同名冒充层、同名重复层与缺层一样被拒；该保证只覆盖这几层本身，persona 层与其他附加层同属用户所有、不受约束）；compact 复用同一个主 context，保留项目指令、工具定义和历史前缀，仅由摘要节点在本次请求末尾追加压缩任务。
 
 ## ReAct graph
 
@@ -98,7 +98,7 @@ compact -> gate
 human -> gate
 ```
 
-`gate` 使用和 `llm` 相同的 context policy 预估上下文。超过阈值或设置 `force_compact` 时进入 `compact`，由 `SummarizeNode` 调用 LLM 生成 summary。summary 写入 history 后再回到 `gate`。图片附件的 payload 大小不参与自动 compact 触发；自动 compact 只处理文本上下文和工具 schema 预算，图片大小风险在附件入口和 provider 调用前检查。
+`gate` / `llm` / `compact` 共用主 context policy。有效窗口 B 为受模型窗口限制后的 token_budget；预留 `max(40_000, B × (1 - compact_threshold))`，校准估算超过剩余触发水位或设置 `force_compact` 时进入 `compact`。`SummarizeNode` 保留原请求前缀并追加任务，使用同一模型单次生成 summary，不执行工具调用、不分批；失败不改变历史。summary 写入 history 后回到 `gate`。图片沿用封顶 context token 估算、独立字节预算与主请求物化策略。
 
 `llm` 产生 tool call 时路由到 `tools`；`tools` 在同批审批被取消（`approval_canceled`）时路由到 `human`，否则回 `gate`。`llm` 没有 tool call 且有正文时路由到 `human`——这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。若 `llm` 回复既非 stop 又无可见正文（如推理模型把答案全写进 thinking 通道的退化轮），则路由回 `gate` 重试而不是停在空白轮，重试有上限（`_MAX_EMPTY_REPLY_RETRIES=2`，`austere/core/agents/react.py`），持续空回复不会无限循环。
 

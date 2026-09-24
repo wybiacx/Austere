@@ -14,7 +14,7 @@ from austere.core.context.runtime_reminders import (
     runtime_reminder_message,
 )
 from austere.core.persistence.codec import _decode_history_item, _encode_history_item
-from austere.core.prompts.profiles import compact_profile
+from austere.core.prompts.profiles import react_profile
 from tests.helpers.llm_messages import llm_from_dict, llm_text
 from tests.helpers.runtime_reminders import _append_reminder, _runtime
 
@@ -85,20 +85,22 @@ async def test_projection_keeps_reminder_in_history_order(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_compact_flat_transcript_excludes_reminders():
+async def test_compact_projection_preserves_reminders_for_prefix_stability():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     _append_reminder(store, "secret-note")
     store.append_message(llm_from_dict({"role": "assistant", "content": "done"}))
 
-    builder = AdaptiveHistoryBuilder(token_budget=0, prompt_profile=compact_profile())
+    builder = AdaptiveHistoryBuilder(token_budget=0, prompt_profile=react_profile())
     window = await builder.build(store, node_id="compact", run_id="r1")
 
     transcript = "\n".join(llm_text(message) for message in window.llm_messages)
     assert "hello" in transcript
     assert "done" in transcript
-    assert "secret-note" not in transcript
-    assert "<runtime-reminder>" not in transcript
+    assert "secret-note" in transcript
+    assert "<runtime-reminder>" in transcript
+    main = await builder.build(store, node_id="llm", run_id="r1")
+    assert window.llm_messages == main.llm_messages
 
 
 def test_carried_reminders_are_those_after_last_real_user_message():

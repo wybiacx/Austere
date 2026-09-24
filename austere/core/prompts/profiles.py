@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from austere.core.prompts.catalog import (
     AUSTERE_IDENTITY_PROMPT,
-    COMPACT_SYSTEM_PROMPT,
-    COMPACT_TASK_MESSAGE,
     EXPLORER_BOUNDARIES_PROMPT,
     EXPLORER_IDENTITY_PROMPT,
     EXPLORER_METHOD_PROMPT,
@@ -23,10 +21,7 @@ from austere.core.prompts.catalog import (
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 
-# Profile names with built-in semantics: react/explorer select resident
-# factories, "compact" switches AdaptiveHistoryBuilder into flat-transcript
-# mode; planner remains the reserved planning command name. Custom (user-persona)
-# profiles must not shadow any of them.
+# Resident profiles and framework stage names remain reserved for compatibility.
 RESERVED_PROFILE_NAMES = frozenset({"react", "planner", "compact", "explorer"})
 
 
@@ -116,31 +111,6 @@ def react_profile() -> PromptProfile:
             ),
         ),
         tags=frozenset({"react"}),
-    )
-
-
-def compact_profile() -> PromptProfile:
-    return PromptProfile(
-        name="compact",
-        layers=(
-            PromptLayer(
-                name="compact.role",
-                role="system",
-                content=COMPACT_SYSTEM_PROMPT,
-                priority=0,
-                source="austere.core.prompts.catalog.COMPACT_SYSTEM_PROMPT",
-                tags=frozenset({"compact", "identity"}),
-            ),
-            PromptLayer(
-                name="compact.task",
-                role="user",
-                content=COMPACT_TASK_MESSAGE,
-                priority=10,
-                source="austere.core.prompts.catalog.COMPACT_TASK_MESSAGE",
-                tags=frozenset({"compact", "task"}),
-            ),
-        ),
-        tags=frozenset({"compact"}),
     )
 
 

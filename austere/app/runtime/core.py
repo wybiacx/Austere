@@ -835,10 +835,9 @@ class AgentRuntimeV2:
 
         The runtime-side gate of the reserved-name double gate (the settings
         parser is the other): SDK text and directly constructed runtimes never
-        pass through settings validation. The names carry semantics — a
-        "compact" object would flip AdaptiveHistoryBuilder into flat-transcript
-        mode, and an "explorer" object would wear the explorer name while
-        skipping `_validate_explorer_surface`'s read-only requirements.
+        pass through settings validation. Framework stage names stay reserved;
+        an "explorer" object must not wear the explorer name while skipping
+        `_validate_explorer_surface`'s read-only requirements.
 
         The layer check enforces structurally what the field's type only
         describes: a custom main surface is custom in its persona, and the

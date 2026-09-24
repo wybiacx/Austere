@@ -250,13 +250,13 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 }
 ```
 
-已知的正常 miss 场景:compact 触发后前缀重写(一次性);历史图片累计超过 12MiB 字节预算时最旧图片被移出上下文(每张图至多发生一次;预算内历史图片随稳定前缀重发、正常命中);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
+compact 请求保留当前 system、工具和历史前缀，仅末尾追加任务；缓存命中仍取决于供应商规则。已知的正常 miss 场景:摘要落地后替换旧历史投影，下一次请求的历史部分变化(system 和工具仍稳定);历史图片累计超过 12MiB 字节预算时最旧图片被移出上下文(每张图至多发生一次;预算内历史图片随稳定前缀重发、正常命中);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
 
 ### 3. runtime(框架自用,不进请求)
 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays`。
 
 - 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
-- `compact_threshold` ∈ [0, 1];缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。
+- `compact_threshold` ∈ [0, 1];缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。有效窗口 B 为已受模型 `context_window` 限制的 `token_budget`，预留量为 `max(40_000, B × (1 - compact_threshold))`，校准后的已用上下文超过 `max(0, B - 预留量)` 时触发。默认比例下，200k / 500k / 1M 窗口分别在超过 160k / 450k / 900k 时压缩。`token_budget <= 0` 仍禁用自动触发；启动及模型切换时，会在模型窗口裁剪后明确拒绝 `0 < B <= 40_000`，不会进入零水位反复压缩；切换失败保持原模型和历史不变。不增加预留量配置项，CLI/SDK 与文件配置共用该规则。压缩保留主请求前缀并追加任务，无分批或小窗口兜底；真实超限时报错且不改历史。
 - `token_budget` 缺省查 `DEFAULT_TOKEN_BUDGETS`,查找键是 `preset or type`——写了 `preset` 的
   alias 按 **preset 名**取(`preset: "deepseek"` → 1M),只写 `type` 的按 **adapter kind** 取
   (`chat_completions` → 200K);`max_steps` 缺省 `None`。

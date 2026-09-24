@@ -16,6 +16,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from austere.app.runtime import instructions as instructions_mod
+from austere.core.context.compaction import validate_compaction_budget
 from austere.core.llm import LLMFactory, SingleModelRouter
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.contracts.provider import ToolProvider
@@ -37,7 +38,13 @@ if TYPE_CHECKING:
 async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=None) -> None:
     rt.approval_callback = approval_callback
     rt._llm = create_llm(rt)
-    apply_llm_context_window(rt)
+    try:
+        apply_llm_context_window(rt)
+    except ValueError:
+        if not await close_llm_client(rt._llm):
+            rt._retired_llms.append(rt._llm)
+        rt._llm = None
+        raise
     rt.model_router = SingleModelRouter(rt._llm)
     tool_mode = rt._effective_tool_mode()
     cwd = rt._instruction_cwd_path
@@ -224,11 +231,10 @@ def llm_config_for_create(rt: AgentRuntimeV2, llm_config: dict | None = None) ->
 def apply_llm_context_window(rt: AgentRuntimeV2) -> None:
     capabilities = getattr(rt._llm, "capabilities", None)
     context_window = getattr(capabilities, "context_window", None)
-    if context_window is None:
-        return
     try:
         limit = int(context_window)
     except (TypeError, ValueError):
-        return
-    if limit > 0:
-        rt.token_budget = min(rt.token_budget, limit)
+        limit = 0
+    budget = min(rt.token_budget, limit) if limit > 0 else rt.token_budget
+    validate_compaction_budget(budget)
+    rt.token_budget = budget

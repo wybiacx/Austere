@@ -11,7 +11,6 @@ from austere.core.instructions import resolve_instructions, runtime_instruction_
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
     AUSTERE_IDENTITY_PROMPT,
-    COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
     EXPLORER_BOUNDARIES_PROMPT,
     EXPLORER_IDENTITY_PROMPT,
@@ -31,7 +30,7 @@ from austere.core.prompts.catalog import (
     TRUTH_AND_CONTEXT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import compact_profile, explorer_profile, react_profile
+from austere.core.prompts.profiles import explorer_profile, react_profile
 from austere.core.tools.assembly import first_party_tool_instruction_sources
 from austere.core.tools.implementations.filesystem import (
     filesystem_read_instruction,
@@ -446,13 +445,12 @@ def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
     assert counts["react"] > react_without_tool_instructions
 
 
-def test_compact_profile_renders_system_then_task_message():
-    messages = PromptAssembler(compact_profile()).render_profile_messages()
-
-    assert [(message.role, llm_text(message)) for message in messages] == [
-        ("system", COMPACT_SYSTEM_PROMPT),
-        ("user", COMPACT_TASK_MESSAGE),
-    ]
+def test_compact_task_is_self_contained_and_does_not_require_a_system_profile():
+    assert "preceding conversation" in COMPACT_TASK_MESSAGE
+    assert "Do not call tools" in COMPACT_TASK_MESSAGE
+    assert "<summary></summary>" in COMPACT_TASK_MESSAGE
+    assert "<transcript>" not in COMPACT_TASK_MESSAGE
+    assert "following your system prompt" not in COMPACT_TASK_MESSAGE
 
 
 def test_shell_execution_instruction_names_the_current_platform_tools():

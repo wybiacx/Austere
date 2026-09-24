@@ -59,13 +59,12 @@ runs paused at normal nodes).
 ## Prompt And Instructions
 
 `austere.core.prompts` stores the static prompt catalog, profiles, and assembler
-that renders profile layers into provider-neutral `LLMMessage`s. Three built-in
-profiles exist: `react`, `compact`, and `explorer` — the resident
-profile of exploration subagent runtimes, selected once by `prompt_profile` and
-never switched within a session (see "Tools / MCP Details") — each composed of
-ordered `PromptLayer`s.
+that renders profile layers into provider-neutral `LLMMessage`s. Two built-in
+profiles exist: `react` and `explorer` (the resident exploration subagent profile),
+each composed of ordered `PromptLayer`s. Compaction retains the resident profile
+and appends a task message instead of switching system prompts.
 
-A fourth kind is a persona preset: `custom_profile(content, name=..., source=...)`
+Another kind is a persona preset: `custom_profile(content, name=..., source=...)`
 builds a custom resident main-surface profile from shipped or user persona text. The fixed
 framework identity (priority 0, `AUSTERE_IDENTITY_PROMPT`) always establishes
 that Austere is an interactive AI agent. The persona layer (priority 1)
@@ -83,9 +82,8 @@ Three channels select it, in precedence order: SDK `system_prompt` text > CLI
 Resolution is fail-closed (unknown preset, missing/empty file → startup error,
 never a silent fallback) and reserved names
 (`react`/`planner`/`compact`/`explorer`) are rejected at both the settings
-parser and the `AgentRuntimeV2` constructor — the names carry semantics
-(`compact` flips flat-transcript mode; `explorer` would wear the read-only
-surface's name without its validation). `AgentRuntimeV2.prompt_profile` also
+parser and the `AgentRuntimeV2` constructor — resident profiles and framework
+stage names stay reserved (`explorer` must not bypass its read-only validation). `AgentRuntimeV2.prompt_profile` also
 accepts a `PromptProfile` object directly (that is how the three channels pass
 a persona), so the constructor additionally requires every contract layer to
 appear exactly once and to equal what the factory emits — text, role, priority
@@ -102,10 +100,8 @@ equally unconstrained, and a profile with no persona layer at all is allowed —
 that is a thin surface, not a broken contract. The selection is NOT
 persisted: resume follows the current configuration (an explicit `--prompt` is
 pinned into the resume hint command, an implicit `prompts.active` re-resolves).
-Plan mode retains the selected main persona. The compact and explorer
-surfaces are unaffected, so `/compact` summaries keep the built-in voice, and
-subagent runtimes are
-structurally immune to `prompts.active` (it applies only when
+Plan mode and compaction retain the selected main persona. Explorer subagent
+runtimes remain structurally immune to `prompts.active` (it applies only when
 `prompt_profile == "react"`).
 
 Shipped persona presets `security` and `intelligence` live in
@@ -174,69 +170,67 @@ context windows; LLM-backed summarization belongs in `SummarizeNode`.
 
 ### Summary compaction
 
-Compaction has one stage: LLM-backed summarization. The builder preserves
-historical tool-result text in both the main-model projection and the compact
-transcript; it does not replace old results with placeholders. Execution-time
-output truncation and persistence remain separate tool-result policies.
+Compaction has one stage: single-request LLM-backed summarization. The runtime
+reuses the main `AdaptiveHistoryBuilder` for `gate`, `llm`, and `compact`.
+`SummarizeNode` appends `COMPACT_TASK_MESSAGE` to a local request copy, preserving
+the main system/project instructions, tool definitions, native history, and model
+configuration. It does not flatten tool results or replace them with placeholders.
+The task and corrective instructions never enter persisted history.
 
-- Automatic compaction routes from `gate` directly to `SummarizeNode` when the
-  calibrated context estimate exceeds `token_budget × compact_threshold`
-  (default threshold 0.9). A non-positive budget disables this automatic trigger.
-- `/compact` accepts no arguments and runs the existing `compact → human` graph
-  immediately, even below the trigger. It cancels pending tool calls at the input
-  boundary and preserves the normal stop/resume and checkpoint lifecycle.
+- Automatic compaction routes from `gate` to `SummarizeNode` when the calibrated
+  context estimate exceeds the trigger computed by `compact_trigger_tokens`.
+  For effective window B (the configured `token_budget`, capped by a positive
+  declared model `context_window`), reserve `max(40_000, B × (1 - compact_threshold))`.
+  The trigger is `max(0, B - reserve)`. The ratio defaults to 0.9: 200k / 500k / 1M
+  windows trigger above 160k / 450k / 900k. A non-positive budget still disables
+  automatic compaction. Startup and model switching reject a positive effective
+  budget at or below 40k after model-window capping, before tools start or the
+  model replacement commits. Rejected candidates are closed; failed switches
+  preserve the current model and history.
+  Builders, status views, and subagent pressure reminders share this calculation.
+- `/compact` accepts no arguments and runs `compact → human` immediately, even
+  below the trigger. Pending tool calls are cancelled at the input boundary;
+  normal stop/resume and checkpoint behavior is unchanged.
 - A successful summary appends `HistoryItemKind.SUMMARY`. Subsequent context
-  windows use the latest summary and the history after it; raw history, journal,
-  replay, and rollback retain the original data.
-- If the summary cannot bring context below the trigger, the next gate pass
-  proceeds to the main model instead of repeatedly summarizing without progress.
-  The completion guard is set only when a summary lands and cleared on new input.
-- Images retain their separate byte-budget policy and become artifact references
-  in the compact transcript. Summary validation and runtime-reminder carry and
-  regeneration are unchanged.
+  windows use the latest summary plus its tail; raw history, journal, replay,
+  and rollback retain the original data.
+- If the summary cannot bring context below the trigger, the next gate proceeds
+  to the main model instead of repeatedly summarizing without progress. The
+  completion guard is set only on success and cleared on new input.
+- Images follow the main projection's byte budget and send-time materialization
+  policy. Runtime reminders stay in the stable request prefix; summary tasks
+  exclude stale operational notices, and reminder carry/regeneration remains
+  engine-owned after successful compaction.
 
-Summary input is estimated using the **acquired compact model**, not its caller's
-automatic trigger. A positive declared `context_window` is preferred; otherwise
-capacity is estimated at 200,000. Smaller or unusual windows should be declared
-in model capabilities. The initial input budget is 80% of this window, measured
-with the local tokenizer. This headroom is an estimate, not a guarantee that
-input plus output will fit the provider's actual capacity. Successful batch usage
-can conservatively increase the local cost multiplier for this compaction only;
-compact usage never becomes a main-model calibration anchor.
+Compaction preserves generation parameters, including tool choice, thinking and
+output lengths. Tool schemas remain present for prefix reuse, but compact never
+executes or queues tool calls. A tool call (even alongside a valid summary), an
+empty summary, or a response without the required `<summary>` wrapper is invalid.
+At most one corrective instruction is appended to the original request; the bad
+reply and its tool calls are not replayed. A second invalid response fails loudly.
+Transient transport retries still belong to the shared retry helper.
 
-Compaction uses the model's existing generation configuration without overriding
-output lengths, translating output parameter names, or inspecting thinking budgets.
-Provider defaults and configured native parameters retain their ordinary behavior.
-There is no separate output reservation or compaction-specific thinking validation;
-invalid generation settings remain ordinary provider/configuration errors.
+There is no separate 80% summary budget, batch splitting, intermediate-summary
+rollup, automatic input trimming, or small-window/model-switch recovery. The
+headroom reduces risk but cannot guarantee fit after an arbitrary large input.
+Provider capacity/configuration errors propagate without rewriting the request.
+Failure/cancellation leaves history and the compact resume position unchanged;
+reported usage from completed attempts is retained, and compact usage never
+becomes a main-model calibration anchor. Explicit custom `compact_context`
+builders remain supported, but receive no special capacity fallback.
 
-If one request will not fit, marked flat-transcript data is split in order,
-including a large previous summary or a single large tool result. Every batch
-merges the preceding stage summary with the next source fragment. Splitting
-preserves Unicode text and the transcript's data fence; runtime reminders stay
-out of the transcript. An explicit provider context-capacity rejection reduces
-the next input allowance instead of resending the same oversized request.
-Transport retries still belong to the shared retry helper. Format correction
-is budget-checked too: an oversized bad reply can be omitted from the corrective
-request, but source data cannot. Fixed prompts or an intermediate summary that
-cannot fit or shrink produce an explicit error, never silent truncation.
-
-Intermediate summaries live only inside the compact node. All batches must
-succeed before one SUMMARY and its completion flag land. Failure/cancellation
-keeps source history and the compact resume position; resuming starts the whole
-compaction again, not at a saved batch. Reported usage from completed calls is
-aggregated even if a later call fails or is cancelled. Non-flat custom
-`compact_context` inputs (including images) retain the single-request path when
-they fit; oversized unmarked inputs fail explicitly and require the standard
-flat builder for batching. No generic multimodal splitting is performed.
+Stable requests improve cache reuse opportunities, not a guaranteed hit rate.
+Provider TTL, minimum cache size, thinking replay rules and configuration still
+apply. After a summary replaces the historical projection, that history portion
+of the next request changes even though system and tools remain stable.
 
 ### Historical images
 
 Historical image blocks are NOT stripped from the projection — rewriting a
 past user message would mutate the prompt prefix and break provider prompt
 caching, and it would take the pixels away from later turns. Images ride the
-stable prefix (base64 encoding is deterministic) until compaction flattens
-them to artifact-id references and the pre-summary items leave the projection.
+stable prefix (base64 encoding is deterministic), including during compaction,
+until a successful summary replaces the pre-summary history in the projection.
 Growth is bounded on two independent axes:
 
 - Automatic compact counts each image at a capped context-cost estimate
@@ -315,15 +309,14 @@ Mechanics (`core/context/calibration.py`):
   require a matching `inputs.model_source`: it identifies the provider selection,
   adapter, model and effective reasoning setting without any credentials. Legacy
   steps without provenance are not calibration anchors. Compact steps never
-  qualify — a summarize retry sums two requests' usage and its window is the
-  flat transcript. The ratio is clamped to [0.25, 4.0] against degenerate
-  anchors.
-- Injection is a constructor closure (`anchor_provider`, same pattern as the
-  plan-mode predicate) wired only in `build_context_builders`; the react and
-  plan builders share one anchor (historical steps carry no profile tag; the
-  prefix mismatch is a bounded few percent), the compact builder gets none,
-  and builder-direct tests/default graphs stay purely local.
-- Units: the compact trigger is rescaled (`budget × threshold / ratio`),
+  qualify — a summarize retry sums two requests' usage and its window excludes
+  the transient task instruction. The ratio is clamped to [0.25, 4.0] against
+  degenerate anchors.
+- Injection is a constructor closure (`anchor_provider`) wired in
+  `build_context_builders`; ordinary, plan, and compact requests reuse one
+  builder. Only main-model steps supply anchors; builder-direct tests/default
+  graphs stay purely local unless explicitly given an anchor.
+- Units: the compact trigger is rescaled (`compact_trigger_tokens(B, threshold) / ratio`),
   which is equivalent to comparing the calibrated total against the real
   trigger. Display surfaces (status row, /stats context estimate, subagent
   water level) show the calibrated number; the /stats prompt-tokens pairing

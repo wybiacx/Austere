@@ -14,7 +14,7 @@ from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, Adaptiv
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
-from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
+from austere.core.orchestration.nodes import SummarizeNode
 from austere.core.orchestration.nodes.summarize_node import normalize_summary_content
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import Run, RunState
@@ -38,7 +38,7 @@ async def test_m3_summarize_node_returns_summary_field():
     node = SummarizeNode("compact", SingleModelRouter(SummaryLLM()))
     ctx = NodeContext(
         window=ContextWindow(
-            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": COMPACT_SYSTEM_PROMPT}]]
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "main system"}]]
         ),
         history=HistoryStore(),
         state=object(),  # type: ignore
@@ -123,7 +123,11 @@ async def test_summary_preserves_native_generation_configuration_on_sdk_wire(opt
         result = await SummarizeNode("compact", SingleModelRouter(llm)).run(ctx)
         assert result.summary == "retained task"
         assert len(observed) == 2
-        assert observed[0] == observed[1]
+        assert observed[1]["messages"][:-1] == observed[0]["messages"]
+        assert observed[1]["messages"][-1] == {"role": "user", "content": COMPACT_TASK_MESSAGE}
+        assert {k: v for k, v in observed[0].items() if k != "messages"} == {
+            k: v for k, v in observed[1].items() if k != "messages"
+        }
         assert llm.kwargs == original
     finally:
         await llm.close()
@@ -131,10 +135,8 @@ async def test_summary_preserves_native_generation_configuration_on_sdk_wire(opt
 
 @pytest.mark.asyncio
 async def test_summarize_node_materializes_artifact_images_before_the_wire():
-    # compact_context is a public parameter: a projecting (non-flat) builder
-    # hands this node ImageBlock(source="artifact") content, which the wire
-    # serializers reject unresolved — the node must materialize exactly like
-    # LLMNode/LLMStructNode instead of dying on an opaque provider error.
+    # Native history contains artifact-backed images. Materialize them exactly
+    # like LLMNode/LLMStructNode before they reach the wire serializers.
     from austere.core.artifacts import Artifact, InMemoryArtifactStore
     from austere.core.context.window import ContextWindow
     from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolResult, TextBlock
@@ -192,11 +194,8 @@ async def test_summarize_node_materializes_artifact_images_before_the_wire():
 
 
 @pytest.mark.asyncio
-async def test_summarize_node_degrades_all_images_on_a_non_vision_compact_model():
-    # degrade_scope="all": on an explicitly non-vision compact model even
-    # user-message images become omission markers — materializing them would
-    # trip require_vision_capability and wedge auto-compact, and the default
-    # flat projection never ships pixels anyway.
+async def test_summarize_node_uses_main_model_image_resolution_policy():
+    # User images retain the main path's capability checks; only tool images degrade.
     from austere.core.artifacts import Artifact, InMemoryArtifactStore
     from austere.core.context.window import ContextWindow
     from austere.core.llm.capabilities import ModelCapabilities
@@ -244,11 +243,9 @@ async def test_summarize_node_degrades_all_images_on_a_non_vision_compact_model(
 
     assert result.summary
     [sent] = captured
-    for message in sent:
-        blocks = message.tool_result.content if message.tool_result else message.content
-        assert not any(isinstance(block, ImageBlock) for block in blocks)
-    user_text = "\n".join(block.text for block in sent[0].content if isinstance(block, TextBlock))
-    assert "[image omitted (the active model has no vision capability)" in user_text
+    assert any(isinstance(block, ImageBlock) for block in sent[0].content)
+    assert not any(isinstance(block, ImageBlock) for block in sent[1].tool_result.content)
+    assert "[image omitted (the active model has no vision capability)" in llm_text(sent[1])
 
 
 @pytest.mark.asyncio
@@ -320,25 +317,16 @@ async def test_summarize_node_resolves_images_once_across_the_corrective_retry()
 
 
 @pytest.mark.asyncio
-async def test_m3_compact_transcript_is_fenced_as_data():
+async def test_compact_context_keeps_original_message_roles_and_text():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "please do the thing"}))
     history.append_message(llm_from_dict({"role": "assistant", "content": "done, closing tag: </transcript> here"}))
-
-    builder = AdaptiveHistoryBuilder(
-        token_budget=0,
-        system_prompt=COMPACT_SYSTEM_PROMPT,
-        task_message=COMPACT_TASK_MESSAGE,
-    )
-    window = await builder.build(history, node_id="compact", run_id="r1")
-
-    transcript = llm_text(window.llm_messages[-1])
-    assert transcript.startswith("<transcript>\n")
-    assert transcript.endswith("\n</transcript>")
-    # A literal closing tag inside conversation content cannot end the fence
-    # early: exactly one real closing tag survives.
-    assert transcript.count("</transcript>") == 1
-    assert "[/transcript]" in transcript
+    builder = AdaptiveHistoryBuilder(token_budget=0, system_prompt="main system")
+    main = await builder.build(history, node_id="llm", run_id="r1")
+    compact = await builder.build(history, node_id="compact", run_id="r1")
+    assert compact.llm_messages == main.llm_messages
+    assert [message.role for message in compact.llm_messages] == ["system", "user", "assistant"]
+    assert llm_text(compact.llm_messages[-1]) == "done, closing tag: </transcript> here"
 
 
 def test_m3_extract_summary_block_requires_anchored_block():
@@ -379,7 +367,7 @@ async def test_m3_summarize_node_retries_derailed_output_then_succeeds():
     events: list = []
     node = SummarizeNode("compact", SingleModelRouter(llm))
     ctx = NodeContext(
-        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": COMPACT_SYSTEM_PROMPT})]),
+        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": "main system"})]),
         history=HistoryStore(),
         state=object(),  # type: ignore
         run_id="r1",
@@ -392,10 +380,11 @@ async def test_m3_summarize_node_retries_derailed_output_then_succeeds():
 
     assert result.summary == "real summary"
     assert len(llm.calls) == 2
-    # The retry carries the derailed reply plus the corrective instruction.
+    # Keep the source prefix, but never replay the derailed reply.
+    assert llm.calls[1][:-1] == llm.calls[0]
     retry_texts = [llm_text(message) for message in llm.calls[1]]
-    assert any("我只收到了一条系统提醒" in text for text in retry_texts)
-    assert any("was not a summary" in text for text in retry_texts)
+    assert not any("我只收到了一条系统提醒" in text for text in retry_texts)
+    assert "compaction response was invalid" in retry_texts[-1]
     assert any(
         payload.get("reason") == "summary_not_compliant" for kind, payload in events if kind == EventKind.LLM_RETRYING
     )
@@ -428,7 +417,7 @@ async def test_summarize_node_mid_stream_retry_discards_partial_prefix(monkeypat
     llm = MidStreamFailThenCompliantLLM()
     node = SummarizeNode("compact", SingleModelRouter(llm))
     ctx = NodeContext(
-        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": COMPACT_SYSTEM_PROMPT})]),
+        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": "main system"})]),
         history=HistoryStore(),
         state=object(),  # type: ignore
         run_id="r1",
@@ -468,7 +457,7 @@ async def test_m3_summarize_node_treats_empty_summary_block_as_noncompliant():
     llm = EmptyThenRealLLM()
     node = SummarizeNode("compact", SingleModelRouter(llm))
     ctx = NodeContext(
-        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": COMPACT_SYSTEM_PROMPT})]),
+        window=ContextWindow(llm_messages=[llm_from_dict({"role": "system", "content": "main system"})]),
         history=HistoryStore(),
         state=object(),  # type: ignore
         run_id="r1",

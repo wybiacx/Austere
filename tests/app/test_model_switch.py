@@ -41,7 +41,7 @@ class FakeLLM:
         self.closed += 1
 
 
-def _session(tmp_path, monkeypatch, *, fixed_reviewer=False):
+def _session(tmp_path, monkeypatch, *, fixed_reviewer=False, small_window=64000, small_budget=200000):
     settings = Settings(
         providers={
             "test": ProviderEntry(
@@ -60,8 +60,8 @@ def _session(tmp_path, monkeypatch, *, fixed_reviewer=False):
                     "small": ModelEntry(
                         alias="small",
                         model_name="small",
-                        token_budget=200000,
-                        capabilities={"context_window": 32000, "vision": False},
+                        token_budget=small_budget,
+                        capabilities={"context_window": small_window, "vision": False},
                         retry_delays=(0.01,),
                     ),
                 },
@@ -98,6 +98,53 @@ def _session(tmp_path, monkeypatch, *, fixed_reviewer=False):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "budget, window", [(200000, 32000), (200000, 40000), (32000, 200000), (40000, 200000), (32000, None)]
+)
+async def test_switch_rejects_insufficient_effective_budget_without_changing_runtime(
+    tmp_path, monkeypatch, budget, window
+):
+    session, created = _session(tmp_path, monkeypatch, small_budget=budget, small_window=window)
+    rt = session.runtime
+    old = (rt._llm, rt.model_router, rt.llm_config, rt.token_budget, rt.executor, session.model_selection.current)
+    rt.history.append_message(LLMMessage(role="user", content=[TextBlock("keep original details")]))
+    before = list(rt.history.items())
+    try:
+        result = await session.set_model("test", "small")
+        assert result.status == "blocked" and result.view.code == "context_budget"
+        assert (
+            rt._llm,
+            rt.model_router,
+            rt.llm_config,
+            rt.token_budget,
+            rt.executor,
+            session.model_selection.current,
+        ) == old
+        assert list(rt.history.items()) == before
+        assert created[0].closed == 1 and old[0].closed == 0
+        assert not created[0].calls and not rt.run.state.steps
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "budget, window, effective", [(40001, 200000, 40001), (200000, 40001, 40001), (0, 32000, 0), (-1, 32000, -1)]
+)
+async def test_switch_accepts_budget_above_headroom_or_disabled_compaction(
+    tmp_path, monkeypatch, budget, window, effective
+):
+    session, created = _session(tmp_path, monkeypatch, small_budget=budget, small_window=window)
+    try:
+        result = await session.set_model("test", "small")
+        assert result.status == "ok"
+        assert session.runtime.token_budget == effective
+        assert session.runtime._llm is created[0]
+    finally:
+        await session.runtime.close()
+
+
+@pytest.mark.asyncio
 async def test_switch_preserves_runtime_and_new_turn_and_compact_use_new_model(tmp_path, monkeypatch):
     session, created = _session(tmp_path, monkeypatch)
     rt = session.runtime
@@ -127,11 +174,13 @@ async def test_switch_preserves_runtime_and_new_turn_and_compact_use_new_model(t
     assert not rt.run.events
     assert old.closed == 1 and len(created) == 1
     assert rt._llm is created[0]
-    assert rt.token_budget == 32000 and rt.retry_delays == (0.01,)
+    assert rt.token_budget == 64000 and rt.retry_delays == (0.01,)
+    assert session.context_status().compact_at_tokens == 24000
     assert not rt._model_vision_enabled()
     assert session.status().model == "small"
     assert (await session.submit_message("continue")).status == "ok"
     assert len(created[0].calls) == 1 and not old.calls
+    assert [step.node_id for step in rt.run.state.steps] == ["gate", "llm", "human"]
     assert (await session.compact()).status == "ok"
     assert len(created[0].calls) == 2
     await rt.close()

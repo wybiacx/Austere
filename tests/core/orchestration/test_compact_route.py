@@ -11,7 +11,6 @@ from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.engine import GraphEngine
-from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
@@ -28,7 +27,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
 
     class SummaryOnlyLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
             else:
                 yield StreamChunk(delta_type="text", text="answer")
@@ -62,7 +61,7 @@ async def test_m3_react_graph_compact_via_force_compact():
             self.modes = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>forced</summary>")
             else:
@@ -103,11 +102,10 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
             self.modes = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
-                transcript = llm_text(messages[-1])
-                assert "[assistant -> echo]" in transcript
-                assert "[tool echo: ok] 4" in transcript
+                assert any(call.name == "echo" for message in messages for call in message.tool_calls)
+                assert any(message.role == "tool" and llm_text(message) == "4" for message in messages)
                 yield StreamChunk(delta_type="text", text="<summary>tool result captured</summary>")
             elif "compact" not in self.modes:
                 self.modes.append("llm_tool")
@@ -172,7 +170,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 
         async def generate_stream(self, messages, tools=None, **kwargs):
             self.calls += 1
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
             else:
                 yield StreamChunk(delta_type="text", text=f"response {self.calls}")
@@ -183,17 +181,16 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 
     counter = TiktokenCounter()
     llm_builder = AdaptiveHistoryBuilder(
-        token_budget=500,
+        token_budget=40_150,
         token_counter=counter,
         compact_threshold=0.3,
         tools=executor.llm_tools(),
     )
     compact_builder = AdaptiveHistoryBuilder(
-        token_budget=500,
+        token_budget=40_150,
         token_counter=counter,
         compact_threshold=0.3,
-        system_prompt=COMPACT_SYSTEM_PROMPT,
-        task_message=COMPACT_TASK_MESSAGE,
+        system_prompt="main system",
     )
 
     await GraphEngine(max_auto_steps=10).run(
@@ -211,14 +208,14 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 
 
 def _anchored_react_run(anchor: CalibrationAnchor):
-    # 本地约 120 tokens 的历史:低于名义线(500×0.3=150),但高于 2× 锚换算后
+    # 本地约120 tokens的历史:低于名义线(40_150-40_000=150),但高于2×锚换算后
     # 的本地口径线(75)。
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "word " * 120}))
 
     class CompactAwareLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
             else:
                 yield StreamChunk(delta_type="text", text="final answer")
@@ -227,18 +224,17 @@ def _anchored_react_run(anchor: CalibrationAnchor):
     executor = ToolExecutor(LocalToolProvider())
     counter = TiktokenCounter()
     llm_builder = AdaptiveHistoryBuilder(
-        token_budget=500,
+        token_budget=40_150,
         token_counter=counter,
         compact_threshold=0.3,
         tools=executor.llm_tools(),
         anchor_provider=lambda: anchor,
     )
     compact_builder = AdaptiveHistoryBuilder(
-        token_budget=500,
+        token_budget=40_150,
         token_counter=counter,
         compact_threshold=0.3,
-        system_prompt=COMPACT_SYSTEM_PROMPT,
-        task_message=COMPACT_TASK_MESSAGE,
+        system_prompt="main system",
     )
     graph = build_react_graph(
         SingleModelRouter(CompactAwareLLM()),
@@ -299,7 +295,7 @@ async def test_react_graph_does_not_compact_over_reasoning_blobs():
     executor = ToolExecutor(LocalToolProvider())
     run = Run(id="run_reasoning_no_compact", history=history)
     llm_builder = AdaptiveHistoryBuilder(
-        token_budget=500,
+        token_budget=40_150,
         token_counter=TiktokenCounter(),
         compact_threshold=0.3,
         tools=executor.llm_tools(),
@@ -329,7 +325,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
             self.modes = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -357,15 +353,14 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
                 # this exercises the normal compact-once-then-proceed path.
                 # The gate's no-progress guard (a budget too small for even
                 # that pair) has its own regression test below.
-                token_budget=300,
+                token_budget=40_150,
                 compact_threshold=0.5,
                 token_counter=counter,
                 tools=executor.llm_tools(),
             ),
             compact_context=AdaptiveHistoryBuilder(
                 token_budget=10000,
-                system_prompt=COMPACT_SYSTEM_PROMPT,
-                task_message=COMPACT_TASK_MESSAGE,
+                system_prompt="main system",
                 token_counter=counter,
             ),
         ),
@@ -387,7 +382,7 @@ async def test_m3_gate_stops_compacting_when_summary_cannot_shrink_below_thresho
             self.modes = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
             else:
@@ -414,8 +409,7 @@ async def test_m3_gate_stops_compacting_when_summary_cannot_shrink_below_thresho
             ),
             compact_context=AdaptiveHistoryBuilder(
                 token_budget=10000,
-                system_prompt=COMPACT_SYSTEM_PROMPT,
-                task_message=COMPACT_TASK_MESSAGE,
+                system_prompt="main system",
                 token_counter=TiktokenCounter(),
             ),
         ),
@@ -444,7 +438,7 @@ async def test_m3_gate_compacts_after_abandoned_compact_route():
             self.modes = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
             else:
@@ -461,15 +455,14 @@ async def test_m3_gate_compacts_after_abandoned_compact_route():
             SingleModelRouter(llm),
             executor,
             llm_context=AdaptiveHistoryBuilder(
-                token_budget=300,
+                token_budget=40_150,
                 compact_threshold=0.5,
                 token_counter=TiktokenCounter(),
                 tools=executor.llm_tools(),
             ),
             compact_context=AdaptiveHistoryBuilder(
                 token_budget=10000,
-                system_prompt=COMPACT_SYSTEM_PROMPT,
-                task_message=COMPACT_TASK_MESSAGE,
+                system_prompt="main system",
                 token_counter=TiktokenCounter(),
             ),
         )
@@ -523,7 +516,7 @@ async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
             self.messages = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>image ref only</summary>")
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -544,15 +537,14 @@ async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
             llm_context=AdaptiveHistoryBuilder(
                 # The capped context estimate (~IMAGE_CONTEXT_TOKEN_CAP per image)
                 # must fit; the uncapped payload estimate (~200k) must not.
-                token_budget=10_000,
+                token_budget=50_000,
                 compact_threshold=0.9,
                 token_counter=TiktokenCounter(),
                 tools=executor.llm_tools(),
             ),
             compact_context=AdaptiveHistoryBuilder(
-                token_budget=10_000,
-                system_prompt=COMPACT_SYSTEM_PROMPT,
-                task_message=COMPACT_TASK_MESSAGE,
+                token_budget=50_000,
+                system_prompt="main system",
                 token_counter=TiktokenCounter(),
             ),
         ),
@@ -576,7 +568,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
             self.modes = []
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -628,15 +620,14 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
             SingleModelRouter(llm),
             executor,
             llm_context=AdaptiveHistoryBuilder(
-                token_budget=token_budget,
+                token_budget=token_budget + 40_000,
                 compact_threshold=1.0,
                 token_counter=counter,
                 tools=tools,
             ),
             compact_context=AdaptiveHistoryBuilder(
                 token_budget=10000,
-                system_prompt=COMPACT_SYSTEM_PROMPT,
-                task_message=COMPACT_TASK_MESSAGE,
+                system_prompt="main system",
                 token_counter=counter,
             ),
         ),

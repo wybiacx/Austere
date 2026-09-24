@@ -37,6 +37,7 @@ from pathlib import Path
 
 from austere.app.interactions import DENY_CONTINUE_USER_INTERACTION_PORT
 from austere.app.settings_file import Settings
+from austere.core.context.compaction import compact_trigger_tokens
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.context.runtime_reminders import (
     RuntimeReminder,
@@ -331,7 +332,7 @@ def build_subagent_budget_reminder_provider(
         if _BUDGET_TIER1_NAME in fired:
             return ()
         context_fraction = 0.0
-        compact_line = int(runtime.token_budget * runtime.compact_threshold)
+        compact_line = compact_trigger_tokens(runtime.token_budget, runtime.compact_threshold)
         if compact_line > 0:
             estimated = _latest_context_tokens(runtime.run.state.steps)
             if estimated > 0:
@@ -356,8 +357,8 @@ def build_subagent_budget_reminder_provider(
 def _latest_context_tokens(steps: Sequence[Step]) -> int:
     # Parity with app.views._latest_context_step (deliberately not imported:
     # that is the slash-command view layer). gate/llm steps carry the
-    # projected ContextWindow the model actually saw; a compact step's inputs
-    # are the flat transcript and must never be read as a water level.
+    # projected ContextWindow before compaction; a compact step is not a new
+    # main-model water level and must never replace that measurement.
     # 校准值(provider 口径)优先:compact_line 是真实口径,分子分母才同单位。
     for step in reversed(steps):
         if step.node_id in ("gate", "llm"):

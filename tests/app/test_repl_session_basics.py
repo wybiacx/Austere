@@ -81,7 +81,7 @@ def test_refresh_session_status_pushes_context_numbers_to_the_frontend(tmp_path)
 
     assert frontend.status == {
         "context_tokens": 75,
-        "context_limit_tokens": 180000,
+        "context_limit_tokens": 160000,
         "context_overflow_tokens": 15,
         "task_panel": (),
     }

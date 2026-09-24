@@ -9,7 +9,7 @@ Usage:
   austere --run-store memory            # use in-memory persistence (no disk)
   austere --workspace /foo,/bar        # custom workspace paths
   austere --mcp-config config/mcp.local.json  # add external MCP servers
-  austere --token-budget 32000 --compact-threshold 0.7
+  austere --token-budget 200000 --compact-threshold 0.7
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--compact-threshold",
         type=float,
         default=None,
-        help="Fraction of token budget that triggers compact (0.0-1.0); default setting.json or 0.9",
+        help="Compact ratio (0.0-1.0), reserving at least 40k tokens; default setting.json or 0.9",
     )
     parser.add_argument(
         "--max-steps",

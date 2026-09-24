@@ -90,6 +90,7 @@ def print_model_result(ui, view: ModelSwitchView) -> None:
         "busy": "adapter.model.result.busy",
         "paused": "adapter.model.result.paused",
         "images": "adapter.model.result.images",
+        "context_budget": "adapter.model.result.context_budget",
         "reasoning_unavailable": "adapter.model.result.reasoning_unavailable",
         "config_error": "adapter.model.result.config_error",
         "prepare_error": "adapter.model.result.prepare_error",

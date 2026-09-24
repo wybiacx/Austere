@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from austere.app.model_selection import ResolvedModelChoice
 from austere.app.runtime.assembly import close_llm_client, llm_config_for_create
+from austere.core.context.compaction import validate_compaction_budget
 from austere.core.llm.factory import LLMFactory
 from austere.core.llm.messages import ImageBlock
 from austere.core.llm.router import SingleModelRouter
@@ -48,6 +49,10 @@ async def prepare_model(rt: AgentRuntimeV2, resolved: ResolvedModelChoice) -> Pr
         context_window = getattr(caps, "context_window", None)
         if context_window is not None and int(context_window) > 0:
             budget = min(budget, int(context_window))
+        try:
+            validate_compaction_budget(budget)
+        except ValueError as exc:
+            raise ModelSwitchRejected("context_budget") from exc
         return PreparedModel(llm, SingleModelRouter(llm), budget, vision is None)
     except BaseException:
         if not await close_llm_client(llm):

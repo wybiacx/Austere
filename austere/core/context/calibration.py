@@ -13,8 +13,8 @@
 llm 调用自动重新锚定,误差不累积。
 
 锚点只取 ``node_id == "llm"`` 的 step:compact/summarize step 的
-usage 可能是纠正重试两次请求的合计,其 inputs 又是 flat transcript,
-分子分母都不成口径。ratio 的 clamp 带覆盖实测偏差并为退化锚
+usage 可能是纠正重试两次请求的合计,其 inputs 不含临时追加的压缩任务,
+分子分母不成口径。ratio 的 clamp 带覆盖实测偏差并为退化锚
 (如测试 fake LLM 报出的极小 usage)兜底。
 """
 

@@ -81,8 +81,8 @@ def test_wall_clock_past_tier2_fires_finalize_without_backfilling_tier1():
 
 def test_context_watermark_fires_tier1_and_names_the_context():
     runtime = _StubRuntime(token_budget=100_000, compact_threshold=0.9)
-    # Compaction line = 90_000 tokens; 72_000 is 80% of it.
-    runtime.run.state.steps.append(_context_step("gate", 72_000))
+    # Compaction line = 60_000 tokens after the minimum headroom; 48_000 is 80%.
+    runtime.run.state.steps.append(_context_step("gate", 48_000))
     provider = _provider(runtime)
 
     reminders = provider(_observation())
@@ -92,11 +92,10 @@ def test_context_watermark_fires_tier1_and_names_the_context():
 
 
 def test_context_watermark_reads_calibrated_tokens_when_present():
-    # usage 锚定后水位分子取校准值:compact line 是真实口径,本地 60,000 不到
-    # 80%,校准 76,000 过线。
+    # 水位为60k，本地40k不到80%，校准后49k跨过提醒线。
     runtime = _StubRuntime(token_budget=100_000, compact_threshold=0.9)
-    step = _context_step("gate", 60_000)
-    step.inputs.calibrated_tokens = 76_000
+    step = _context_step("gate", 40_000)
+    step.inputs.calibrated_tokens = 49_000
     runtime.run.state.steps.append(step)
     provider = _provider(runtime)
 
@@ -108,8 +107,8 @@ def test_context_watermark_reads_calibrated_tokens_when_present():
 def test_compact_step_window_is_not_read_as_a_water_level():
     runtime = _StubRuntime(token_budget=100_000, compact_threshold=0.9)
     runtime.run.state.steps.append(_context_step("llm", 1_000))
-    # A compact step's window projects the flat transcript — large by
-    # construction, but not a water level.
+    # Compact inputs describe the pre-summary context, not the latest
+    # main-model water level.
     runtime.run.state.steps.append(_context_step("compact", 500_000))
     provider = _provider(runtime)
 

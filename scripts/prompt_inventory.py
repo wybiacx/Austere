@@ -6,10 +6,10 @@ from pathlib import Path
 from austere.core.context.runtime_reminders import RuntimeReminder, runtime_reminder_message
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
+from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.prompts.assembler import PromptAssembler
-from austere.core.prompts.catalog import PLAN_MODE_BEHAVIOR_PROMPT, PLAN_STATE_HEADER
+from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE, PLAN_MODE_BEHAVIOR_PROMPT, PLAN_STATE_HEADER
 from austere.core.prompts.profiles import (
-    compact_profile,
     custom_profile,
     explorer_profile,
     react_profile,
@@ -101,7 +101,7 @@ def build_inventory(
             ),
         ),
         ("explorer", _profile_tokens(explorer_profile(), explorer_instructions.layers, counter)),
-        ("compact", _profile_tokens(compact_profile(), (), counter)),
+        ("compact", counter.count([LLMMessage(role="user", content=[TextBlock(COMPACT_TASK_MESSAGE)])])),
     ]
     if prompt_file is not None:
         # The custom face reuses the react instruction band: a custom persona

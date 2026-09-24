@@ -29,7 +29,7 @@ async def test_compaction_carries_current_reminder_past_summary():
     from austere.core.context.history_store import HistoryItemKind
     from austere.core.llm import SingleModelRouter, StreamChunk
     from austere.core.orchestration.engine import GraphEngine
-    from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT
+    from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE
     from austere.core.runtime.run import Run
 
     store = HistoryStore()
@@ -38,7 +38,7 @@ async def test_compaction_carries_current_reminder_past_summary():
 
     class SummaryOnlyLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 assert kwargs == {}
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
             else:
@@ -185,11 +185,11 @@ async def test_compaction_drops_stale_task_snapshot_and_regenerates(tmp_path):
     # mid-turn compaction must not carry the stale copy past the summary.
     # Instead the engine regenerates a fresh snapshot behind it — or nothing,
     # once every task completed.
-    from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT
+    from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE
 
     class SummaryOnlyLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
-            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
             else:
                 yield StreamChunk(delta_type="text", text="answer")

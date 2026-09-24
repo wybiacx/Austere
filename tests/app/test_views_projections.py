@@ -104,7 +104,7 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.cache_write_tokens == 4
     assert stats.cache_hit_rate == 20 / 30
     assert stats.context_tokens == 75
-    assert stats.compact_at_tokens == 180000
+    assert stats.compact_at_tokens == 160000
     assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
 
@@ -379,7 +379,7 @@ def test_stats_last_reported_prompt_tokens_skips_unreported_usage(tmp_path):
 
 def test_stats_pairing_skips_compact_step_usage(tmp_path):
     # compact/summarize step 的 usage 可能是纠正重试两次请求的合计,inputs 是
-    # flat transcript——配对与校准锚点同源,只认 llm step。
+    # 缺少临时追加任务——配对与校准锚点同源,只认 llm step。
     runtime = _runtime(tmp_path)
     runtime.run.state.steps.append(
         Step(

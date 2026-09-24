@@ -103,8 +103,8 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   resolution is fail-closed (unknown
   preset / missing / empty file errors, never a silent react fallback), the
   selection is never persisted (resume follows current config), and
-  compact/explorer surfaces plus subagent runtimes are unaffected; plan mode
-  retains the selected main profile.
+  compact and plan mode retain the selected main profile; explorer and
+  subagent runtimes remain unaffected.
   See `doc/agent_reference.md` § Prompt And Instructions.
 - Shipped persona presets are Markdown package-data under `core/prompts/builtin/`;
   user `prompts.presets` mappings override them fail-closed. `--list-prompts`
@@ -115,10 +115,11 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - Context compaction is summary-only: automatic overflow and argument-free
   `/compact` both use `SummarizeNode`; tool-result text stays intact until
   summarized. Projection uses the latest SUMMARY plus its tail, while history,
-  journal, replay, and rollback retain the original data. Input-estimated
-  batches retain native generation settings, keep intermediate summaries transient,
-  and commit one SUMMARY only after every source fragment succeeds;
-  see `doc/agent_reference.md`.
+  journal, replay, and rollback retain the original data. Compact reuses the main
+  prefix/tools/settings and appends a task; no batching or separate input budget.
+  Triggers reserve max(40k, budget × (1-threshold)); startup/model switches reject
+  capped effective budgets 0 < B <= 40k. Errors preserve history.
+  See `doc/agent_reference.md`.
 - Historical image blocks stay in the context projection (stripping them
   would break prompt-prefix caching); growth is bounded by the capped
   per-image token estimate and the byte budget stripping oldest-first.

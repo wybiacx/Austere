@@ -6,7 +6,7 @@ import pytest
 
 from austere.app.runtime import MANUAL_COMPACT_GRAPH
 from austere.app.session import AgentSession
-from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT
+from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import StreamChunk
 from austere.core.runtime.human import is_waiting_for_human
@@ -31,7 +31,7 @@ class BlockingCompactLLM:
         self.started = asyncio.Event()
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+        if messages and llm_text(messages[-1]) == COMPACT_TASK_MESSAGE:
             self.started.set()
             await asyncio.sleep(30)
             yield StreamChunk(delta_type="text", text="<summary>unreachable</summary>")

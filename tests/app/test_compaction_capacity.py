@@ -5,7 +5,7 @@ import pytest
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.core.context import TiktokenCounter
-from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT
+from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -19,9 +19,9 @@ from austere.core.tools.providers.local import LocalToolProvider
 
 
 class CapacityLLM:
-    capabilities = ModelCapabilities(context_window=32000)
+    capabilities = ModelCapabilities(context_window=200_000)
 
-    def __init__(self, *, fail_compact=False, window=32000):
+    def __init__(self, *, fail_compact=False, window=200_000):
         self.capabilities = ModelCapabilities(context_window=window)
         self.fail_compact = fail_compact
         self.requested_tools = False
@@ -29,7 +29,7 @@ class CapacityLLM:
         self.counter = TiktokenCounter()
 
     async def generate_stream(self, messages, tools=None):
-        compact = bool(messages and llm_message_text(messages[0]) == COMPACT_SYSTEM_PROMPT)
+        compact = bool(messages and llm_message_text(messages[-1]) == COMPACT_TASK_MESSAGE)
         tokens = self.counter.count(messages, tools, include_image_payload=False)
         output = 512  # Simulate the provider's own output allowance.
         self.requests.append((compact, tokens, output))
@@ -65,13 +65,13 @@ def _runtime(tmp_path, model):
         instructions=InstructionBundle(),
         memory_enabled=False,
         skills_enabled=False,
-        token_budget=32000,
+        token_budget=200_000,
         compact_threshold=0.9,
         max_auto_steps=12,
         autosave=True,
     )
     provider = LocalToolProvider()
-    provider.register("read_data", "Return sample data", {"type": "object", "properties": {}}, lambda: "beta " * 10000)
+    provider.register("read_data", "Return sample data", {"type": "object", "properties": {}}, lambda: "beta " * 80_000)
     runtime.executor = ToolExecutor(provider)
     runtime.model_router = SingleModelRouter(model)
     return runtime
@@ -89,19 +89,20 @@ async def test_capacity_follows_acquired_compact_model_not_main_model(tmp_path):
     runtime = _runtime(tmp_path, main)
     runtime.model_router = SplitRouter()
     try:
-        result = await AgentSession(runtime).submit_message("alpha " * 12000)
-        assert result.status == "ok"
-        assert is_waiting_for_human(runtime.run.state)
-        assert len(compact.requests) > 1
-        assert all(tokens + output <= 4096 for _, tokens, output in compact.requests)
-        assert len(main.requests) == 2
+        with pytest.raises(LLMProviderStreamError):
+            await AgentSession(runtime).submit_message("alpha " * 12000)
+        assert runtime.run.state.current_node == "compact"
+        assert not list(runtime.history.items(kind=HistoryItemKind.SUMMARY))
+        assert len(compact.requests) == 1
+        assert compact.requests[0][1] > 4096
+        assert len(main.requests) == 1
     finally:
         await runtime.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry", ["automatic", "manual", "reload_resume"])
-async def test_oversized_history_can_be_summarized_and_resumed(tmp_path, entry):
+async def test_threshold_compaction_can_be_summarized_and_resumed(tmp_path, entry):
     model = CapacityLLM(fail_compact=entry != "automatic")
     runtime = _runtime(tmp_path, model)
     session = AgentSession(runtime)
@@ -128,12 +129,12 @@ async def test_oversized_history_can_be_summarized_and_resumed(tmp_path, entry):
         assert result.status == "ok"
         assert is_waiting_for_human(runtime.run.state)
         assert len(list(runtime.history.items(kind=HistoryItemKind.SUMMARY))) == 1
-        assert sum(compact for compact, _, _ in model.requests) >= 2
-        assert all(tokens + output <= 32000 for _, tokens, output in model.requests)
+        assert sum(compact for compact, _, _ in model.requests) == 1
+        assert all(tokens + output <= 200_000 for _, tokens, output in model.requests)
         assert all(output > 0 for compact, _, output in model.requests if compact)
         results = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
         assert len(results) == 2
-        assert all(item.content.result.text == "beta " * 10000 for item in results)
+        assert all(item.content.result.text == "beta " * 80_000 for item in results)
         restored = restore_run(runtime.run_store.load(runtime.run.id))
         assert is_waiting_for_human(restored.state)
         assert len(list(restored.history.items(kind=HistoryItemKind.SUMMARY))) == 1

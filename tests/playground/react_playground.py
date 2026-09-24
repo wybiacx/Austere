@@ -38,8 +38,6 @@ from austere.app.config import ROLE_PROMPT, SUPPORTED_PROVIDERS, resolve_config
 from austere.core.agents import build_react_graph
 from austere.core.context import TiktokenCounter, latest_calibration_anchor
 from austere.core.context.builders.adaptive import (
-    COMPACT_SYSTEM_PROMPT,
-    COMPACT_TASK_MESSAGE,
     AdaptiveHistoryBuilder,
 )
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
@@ -429,13 +427,7 @@ async def _run_turn(
         tools=executor.llm_tools(),
         anchor_provider=lambda: _playground_anchor(state),
     )
-    compact_context = AdaptiveHistoryBuilder(
-        token_budget=state.token_budget,
-        token_counter=counter,
-        compact_threshold=state.compact_threshold,
-        system_prompt=COMPACT_SYSTEM_PROMPT,
-        task_message=COMPACT_TASK_MESSAGE,
-    )
+    compact_context = llm_context
     graph = build_react_graph(
         SingleModelRouter(llm),
         executor,

@@ -3,7 +3,7 @@
 被 core 装配、持久化、回滚多方调用的最宽簇。`_runtime_owned_instructions`
 所有权旗标的语义（调用方自带 bundle 绝不覆盖）在各函数内保持原样；
 :func:`build_context_builders` 返回的 ``AdaptiveHistoryBuilder`` 必须由调用方
-以同一实例注册给 gate 与 llm（AGENTS.md 载荷契约），这里只构造一次。
+以同一实例注册给 gate、llm 与 compact，这里只构造一次。
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from austere.core.instructions import (
 from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence import SavedRunRecord
 from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import compact_profile, explorer_profile, react_profile
+from austere.core.prompts.profiles import explorer_profile, react_profile
 from austere.core.skills import builtin_skills_root, skill_manifest_instruction
 from austere.core.tools.assembly import (
     first_party_tool_instruction_sources,
@@ -309,8 +309,7 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
     tools = rt.executor.llm_tools()
 
     # usage 锚定校准:闭包在 build() 时读当前 run 的 steps(resume/clear/
-    # rollback 整体换 run 后自动跟随)。compact
-    # builder 不锚定(flat transcript 口径不同,其估算也无路由消费者)。
+    # rollback 整体换 run 后自动跟随)。compact 用量不参与锚点选择。
     model_source = rt.model_source()
 
     def anchor_provider() -> CalibrationAnchor | None:
@@ -330,10 +329,4 @@ def build_context_builders(rt: AgentRuntimeV2) -> tuple[ContextBuilder, Adaptive
         model_source=model_source,
         discard_unknown_reasoning=rt.discard_unknown_reasoning,
     )
-    compact_context = AdaptiveHistoryBuilder(
-        token_budget=rt.token_budget,
-        token_counter=counter,
-        compact_threshold=rt.compact_threshold,
-        prompt_profile=compact_profile(),
-    )
-    return llm_context, compact_context
+    return llm_context, llm_context

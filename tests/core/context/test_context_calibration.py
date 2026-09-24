@@ -47,7 +47,7 @@ def test_anchor_picks_latest_qualifying_llm_step():
 
 def test_anchor_skips_compact_steps():
     # compact/summarize step 的 usage 可能是纠正重试两次请求的合计,inputs 又是
-    # flat transcript——分子分母都不成口径,必须跳过。
+    # 缺少临时追加任务——分子分母不成口径,必须跳过。
     steps = [
         _step("llm", prompt_tokens=100, estimated_tokens=80),
         _step("compact", prompt_tokens=500, estimated_tokens=60),

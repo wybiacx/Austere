@@ -128,6 +128,7 @@ async def test_actual_reasoning_menu_pages_and_confirmation_can_cancel(recording
         "paused",
         "images",
         "reasoning_unavailable",
+        "context_budget",
         "config_error",
         "prepare_error",
         "cleanup_warning",
@@ -143,6 +144,9 @@ def test_model_result_messages_are_rendered_from_catalog(recording_console, code
     assert "adapter.model." not in text
     assert "{model}" not in text
     assert "{error_type}" not in text
+    if code == "context_budget":
+        assert "40,000" in text
+        assert "token_budget <= 0" in text
 
 
 def test_model_command_is_in_help_and_completion(recording_console):
@@ -203,6 +207,7 @@ async def test_standalone_reasoning_menu_non_tty_preserves_custom_names(recordin
         "paused",
         "images",
         "reasoning_unavailable",
+        "context_budget",
         "config_error",
         "prepare_error",
         "cleanup_warning",
