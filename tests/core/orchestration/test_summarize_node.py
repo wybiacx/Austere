@@ -25,7 +25,7 @@ from tests.helpers.llm_messages import llm_from_dict, llm_text
 
 class SummaryLLM:
     async def generate_stream(self, messages, tools=None):
-        yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+        yield StreamChunk(delta_type="text", text="<summary>## Goals and boundaries\nComplete the test task.</summary>")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 10, "prompt_tokens": 5, "completion_tokens": 5})
 
 
@@ -150,7 +150,9 @@ async def test_summarize_node_materializes_artifact_images_before_the_wire():
     class CapturingLLM:
         async def generate_stream(self, messages, tools=None):
             captured.append(messages)
-            yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+            yield StreamChunk(
+                delta_type="text", text="<summary>## Goals and boundaries\nComplete the test task.</summary>"
+            )
             yield StreamChunk(delta_type="done", usage={})
 
     tool_content = [
@@ -213,7 +215,9 @@ async def test_summarize_node_uses_main_model_image_resolution_policy():
 
         async def generate_stream(self, messages, tools=None):
             captured.append(messages)
-            yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+            yield StreamChunk(
+                delta_type="text", text="<summary>## Goals and boundaries\nComplete the test task.</summary>"
+            )
             yield StreamChunk(delta_type="done", usage={})
 
     tool_content = [TextBlock("Read image file: shot.png"), image_block]
@@ -270,7 +274,9 @@ async def test_summarize_node_resolves_images_once_across_the_corrective_retry()
             if len(captured) == 1:
                 yield StreamChunk(delta_type="text", text="this is not a summary")
             else:
-                yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
+                yield StreamChunk(
+                    delta_type="text", text="<summary>## Goals and boundaries\nComplete the test task.</summary>"
+                )
             yield StreamChunk(delta_type="done", usage={})
 
     tool_content = [
@@ -435,7 +441,15 @@ async def test_summarize_node_mid_stream_retry_discards_partial_prefix(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_m3_summarize_node_treats_empty_summary_block_as_noncompliant():
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "I did not summarize. Please use <summary></summary> tags.",
+        "<summary></summary>",
+        "<summary> \n\t </summary>",
+    ],
+)
+async def test_m3_summarize_node_treats_empty_summary_block_as_noncompliant(invalid):
     from austere.core.context.window import ContextWindow
     from austere.core.orchestration.node import NodeContext
 
@@ -449,7 +463,7 @@ async def test_m3_summarize_node_treats_empty_summary_block_as_noncompliant():
         async def generate_stream(self, messages, tools=None):
             self.calls += 1
             if self.calls == 1:
-                yield StreamChunk(delta_type="text", text="I did not summarize. Please use <summary></summary> tags.")
+                yield StreamChunk(delta_type="text", text=invalid)
             else:
                 yield StreamChunk(delta_type="text", text="<summary>real</summary>")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -501,38 +515,29 @@ async def test_m3_summarize_failure_leaves_history_unchanged():
     assert failed_compact.usage.total_tokens == 2
 
 
-def test_m3_normalize_summary_content_converts_legacy_xml_to_markdown():
-    summary = normalize_summary_content(
-        """
-<summary>
-  <user_intent>Fix compact display.</user_intent>
-  <actions>
-    <action><tool>rg</tool><purpose>inspect code</purpose><result>found TUI event path</result></action>
-  </actions>
-  <current_state>In progress</current_state>
-  <decisions>Use Markdown summaries.</decisions>
-  <open_questions>None</open_questions>
-</summary>
-""",
-    )
+@pytest.mark.parametrize("wrapper", ["{}", "<summary>\n{}\n</summary>", "```xml\n<summary>\n{}\n</summary>\n```"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "## 目标与边界\n只分析，不修改代码。\n\n## 待办与阻塞\n尚未向用户交付分析。",
+        "Progress:\n- Inspected code.\n  - Tests pending.\n\nNext:\n1. Run checks.\n2. Report results.",
+        'Example:\n```python\ndef ready():\n    return {"ready": False}\n```\n\nNot executed.',
+        'Input:\n```json\n{\n  "enabled": false\n}\n```',
+        'Keep the literal <flag enabled="false">off</flag>.\n\nIt is source data.',
+        "<current_state>\n  pending\n</current_state>\n<decisions>Inspect first.</decisions>",
+        "Before the example.\n<current_state>pending</current_state>",
+        "<current_state>pending</current_state>\nAfter the example.",
+        "<current_state>pending</current_state>\nBetween sections.\n<decisions>Inspect first.</decisions>",
+        '<config>\n  <enabled value="false" />\n</config>',
+        "Literal entity: &amp;\n\nDo not decode it.",
+        "Special characters: a < b && c > d.\n\nKeep the original spelling.",
+        "Evidence:\n- `austere://tool-output/log-ab12.txt`, line 2.\n- <austere://subagent/task1.md>",
+    ],
+)
+def test_normalize_summary_preserves_markdown_body(body, wrapper):
+    assert normalize_summary_content(" \n" + wrapper.format(body) + "\n ") == body
 
-    assert "User intent: Fix compact display." in summary
-    assert "- rg: inspect code; found TUI event path" in summary
-    assert "Current state: In progress" in summary
-    assert "<user_intent>" not in summary
 
-
-def test_m3_normalize_summary_content_preserves_unexpected_xml_tags(caplog):
-    summary = normalize_summary_content(
-        """
-<summary>
-  <user_intent>Fix compact display.</user_intent>
-  <next_steps>Run focused regression tests.</next_steps>
-</summary>
-""",
-    )
-
-    assert "User intent: Fix compact display." in summary
-    assert "Additional summary:" in summary
-    assert "- next_steps: Run focused regression tests." in summary
-    assert "Unexpected summary XML tag(s): next_steps" in caplog.text
+def test_normalize_summary_preserves_inner_code_fence():
+    body = "```xml\n<current_state>pending</current_state>\n```"
+    assert normalize_summary_content(f"<summary>\n{body}\n</summary>") == body

@@ -177,6 +177,23 @@ the main system/project instructions, tool definitions, native history, and mode
 configuration. It does not flatten tool results or replace them with placeholders.
 The task and corrective instructions never enter persisted history.
 
+The task requests a continuation state organized as goals/boundaries,
+progress/evidence, pending work/blockers, and optional reference materials,
+in the actual user's language. Goals, constraints, and authorization take
+priority over incidental detail; per-item completion and verification remain
+distinct. Recompaction merges previous summaries with subsequent evidence and
+corrections without dropping still-valid constraints or promoting proposals,
+quoted instructions, or hypotheses into authorization or verified facts.
+Feedback retains its scope rather than becoming an inferred permanent preference.
+
+Relevant existing `austere://` references may replace long logs or reports with
+their conclusion, exact URI, and known locators. Goals, authorization, key
+conclusions, and next actions stay inline. A reference alone does not establish
+that its contents were read, verified, or remain accessible. Compaction does not
+create resources, invent locators, or assume unavailable retrieval tools; resource
+access continues to use the existing resolver and tool guidance. Summary length
+adapts to task complexity with deduplication, not a fixed output-token target.
+
 - Automatic compaction routes from `gate` to `SummarizeNode` when the calibrated
   context estimate exceeds the trigger computed by `compact_trigger_tokens`.
   For effective window B (the configured `token_budget`, capped by a positive
@@ -209,6 +226,12 @@ empty summary, or a response without the required `<summary>` wrapper is invalid
 At most one corrective instruction is appended to the original request; the bad
 reply and its tool calls are not replayed. A second invalid response fails loudly.
 Transient transport retries still belong to the shared retry helper.
+
+Normalization removes the summary wrapper and surrounding whitespace while
+preserving the Markdown body's internal whitespace, literal text, code fences,
+and resource URIs. Short code and JSON/XML excerpts are valid task material.
+The body is opaque text: normalization does not parse XML, interpret section
+tags, or convert the contents to another format.
 
 There is no separate 80% summary budget, batch splitting, intermediate-summary
 rollup, automatic input trimming, or small-window/model-switch recovery. The

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import re
-import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 
 from austere.core.llm import ModelRouter
@@ -14,8 +12,6 @@ from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.step import Usage
-
-_LOG = logging.getLogger(__name__)
 
 # A chat reply or tool request must never replace the conversation's projection.
 _SUMMARY_CORRECTION_MESSAGE = (
@@ -153,16 +149,11 @@ def _add_usage(first: Usage, second: Usage) -> Usage:
 
 
 def normalize_summary_content(content: str) -> str:
+    """Strip the envelope without interpreting or rewriting the body."""
     summary = _strip_code_fence(content.strip())
     if not summary.lower().startswith("<summary"):
         return summary
-    try:
-        root = ET.fromstring(summary)
-    except ET.ParseError:
-        return _strip_outer_summary_tag(summary)
-    if root.tag != "summary":
-        return summary
-    return _summary_xml_to_markdown(root).strip()
+    return _strip_outer_summary_tag(summary)
 
 
 def _strip_code_fence(text: str) -> str:
@@ -174,56 +165,3 @@ def _strip_outer_summary_tag(text: str) -> str:
     text = re.sub(r"(?is)^<summary(?:\s[^>]*)?>", "", text.strip(), count=1)
     text = re.sub(r"(?is)</summary>$", "", text.strip(), count=1)
     return text.strip()
-
-
-def _summary_xml_to_markdown(root: ET.Element) -> str:
-    sections: list[str] = []
-    simple_labels = {
-        "user_intent": "User intent",
-        "current_state": "Current state",
-        "decisions": "Decisions",
-        "open_questions": "Open questions",
-    }
-    for tag, label in simple_labels.items():
-        text = _element_text(root.find(tag))
-        if text:
-            sections.append(f"{label}: {text}")
-
-    actions = root.find("actions")
-    action_lines: list[str] = []
-    if actions is not None:
-        for action in actions.findall("action"):
-            tool = _element_text(action.find("tool")) or "action"
-            purpose = _element_text(action.find("purpose"))
-            result = _element_text(action.find("result"))
-            details = "; ".join(part for part in (purpose, result) if part)
-            action_lines.append(f"- {tool}: {details}" if details else f"- {tool}")
-        actions_text = _element_text(actions)
-        if not action_lines and actions_text:
-            action_lines.append(f"- {actions_text}")
-    if action_lines:
-        insert_at = 1 if sections and sections[0].startswith("User intent:") else len(sections)
-        sections.insert(insert_at, "Actions:\n" + "\n".join(action_lines))
-
-    expected_tags = {*simple_labels, "actions"}
-    unknown_lines: list[str] = []
-    for child in root:
-        if child.tag in expected_tags:
-            continue
-        text = _element_text(child)
-        if text:
-            unknown_lines.append(f"- {child.tag}: {text}")
-    if unknown_lines:
-        unknown_tags = ", ".join(child.tag for child in root if child.tag not in expected_tags)
-        _LOG.warning("Unexpected summary XML tag(s): %s", unknown_tags)
-        sections.append("Additional summary:\n" + "\n".join(unknown_lines))
-
-    if sections:
-        return "\n\n".join(sections)
-    return _element_text(root)
-
-
-def _element_text(element: ET.Element | None) -> str:
-    if element is None:
-        return ""
-    return " ".join(" ".join(element.itertext()).split())
