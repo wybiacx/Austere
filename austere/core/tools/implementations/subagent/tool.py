@@ -41,12 +41,16 @@ SUBAGENT_TOOL_SCHEMA = {
         "task": {
             "type": "string",
             "description": (
-                "Complete, self-contained exploration task (paths, names, constraints, what is out of scope)."
+                "Complete, self-contained fact-finding task (paths, names, constraints, what is out of scope). "
+                "Request evidence and code/data-flow tracing, not reviews, diagnoses, or recommendations."
             ),
         },
         "expected_output": {
             "type": "string",
-            "description": ("Output contract: the structure and granularity the subagent's answer must follow."),
+            "description": (
+                "Output contract for factual findings: specify structure, granularity, file:line evidence, "
+                "and Open questions for unconfirmed facts. Do not request judgments or recommendations."
+            ),
         },
         "task_summary": {
             "type": "string",
@@ -86,13 +90,17 @@ SUBAGENT_KILL_SCHEMA = {
 }
 
 _SUBAGENT_DESCRIPTION_BASE = (
-    "Spawn a read-only exploration subagent that investigates the codebase in "
-    "its own separate context window and returns only the conclusions, keeping "
-    "raw file contents out of your context.\n"
+    "Spawn a read-only exploration subagent that gathers factual findings and "
+    "evidence in its own separate context window, keeping raw file contents "
+    "out of your context.\n"
     "\n"
-    "Use it when answering requires reading across many files but you will not "
-    "need the raw content afterwards: locating every occurrence of a pattern, "
-    "mapping how a subsystem works, or verifying a claim across the repository. "
+    "Use it for cross-file fact collection: locating definitions and references, "
+    "tracing call/data flow and branch conditions, or listing test inputs and "
+    "assertions. Do not delegate reviews, correctness verdicts, bug classification, "
+    "severity/risk ranking, root-cause diagnosis, prioritization, design choices, "
+    "recommendations, or acceptance decisions. The main agent owns those judgments "
+    "and must personally verify their critical evidence.\n"
+    "\n"
     "Do not use it for a single known file, for code you are about to edit "
     "yourself, or for anything requiring writes, command execution, or user "
     "input — the subagent is strictly read-only (it can read files, grep, and "
@@ -104,8 +112,9 @@ _SUBAGENT_DESCRIPTION_BASE = (
     "self-contained (paths, names, constraints, what is out of scope) and state "
     "a verifiable end state rather than an activity ('list all locations that "
     "…', not 'investigate …'). `expected_output` is the output contract: demand "
-    "evidence anchors (file:line) at the granularity you need, plus an 'Open "
-    "questions' section for anything it could not confirm."
+    "file:line evidence for each factual finding at the granularity you need, "
+    "plus an 'Open questions' section for unconfirmed facts. No-match reports "
+    "must state the search scope, not imply absence across unread material."
 )
 
 # Sync-only runtimes (no background registry): the pre-background contract.

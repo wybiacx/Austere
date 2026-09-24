@@ -402,7 +402,7 @@ compact 请求保留当前 system、工具和历史前缀，仅末尾追加任�
 ## `subagent` —— 派生只读探索子 agent 的模型与预算
 
 主 agent 可通过 `explore` 工具派生只读子 agent 做代码库探索(子 agent 复用完整 headless
-runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 使用的模型与预算上限。
+runtime,工具面收窄为只读,事实与证据回流;评价与决策由主 agent 负责)。本节配置子 agent 使用的模型与预算上限。
 
 ```jsonc
 "subagent": {

@@ -9,13 +9,20 @@ SUBAGENT_TOOL_PRIORITY = 65
 _SUBAGENT_GUIDANCE = """\
 Exploration delegation (the explore tool is available):
 - For broad codebase reconnaissance that would otherwise require reading many
-  files, proactively delegate to explore instead of filling the main context
-  with raw file contents. Use its conclusions and evidence anchors to guide
-  the main task.
+  files, proactively delegate to explore for factual findings and evidence
+  anchors instead of filling the main context with raw file contents. Use it
+  to locate definitions and references, trace call/data flow and branch
+  conditions, or list test inputs and assertions.
+- Scope both task and expected_output to fact collection. Do not delegate
+  reviews, correctness verdicts, bug classification, severity/risk ranking,
+  root-cause diagnosis, prioritization, design choices, recommendations, or
+  acceptance decisions. These remain the main agent's responsibility.
+- You may delegate fact collection to support your own review, not the review
+  itself. After results arrive, personally read the critical evidence behind
+  your judgments or decisions; a subagent's answer is not a review verdict.
 - Keep direct reads in the main agent focused on files whose exact contents
-  are needed for the answer or an upcoming edit.
-- Spot-check a few returned anchors instead of re-reading everything the
-  subagent read — re-reading forfeits the isolation you delegated for.
+  are needed for the answer or an upcoming edit. Verify critical anchors
+  without re-reading everything the subagent read.
 - Items under "Open questions" in the result are unconfirmed by definition.
   Triage them yourself; never present them as established findings."""
 

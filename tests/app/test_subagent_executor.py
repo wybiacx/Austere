@@ -17,6 +17,7 @@ from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_NAME,
     SubagentRequest,
 )
+from tests.helpers.llm_messages import llm_text
 
 
 @pytest.fixture(autouse=True)
@@ -235,13 +236,17 @@ async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, 
     outcome = await execute(_request())
     assert outcome.status == "completed"
 
-    system_text = "\n".join(
-        str(getattr(m, "content", m)) for m in llm.seen_messages if getattr(m, "role", "") == "system"
-    )
+    system_text = "\n".join(llm_text(m) for m in llm.seen_messages if m.role == "system")
     # Explorer resident identity and rules (lifted out of the task message).
     assert "exploration subagent" in system_text
     assert '"Open questions"' in system_text
     assert "Never reveal secrets" in system_text
+    rules = " ".join(system_text.split())
+    assert "read-only fact finder" in rules
+    assert "Do not provide reviews, correctness verdicts" in rules
+    assert "complete only the separable fact-finding portion" in rules
+    assert "Static reading is not runtime verification" in rules
+    assert "Lead with a factual summary" in rules
     # Minimal instruction band: environment facts + project AGENTS.md +
     # read-surface tool guidance.
     assert "current workspace:" in system_text
@@ -686,6 +691,12 @@ async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tm
         runtime.begin_plan_turn("Investigate the implementation")
         plan_context, _ = runtime.build_context_builders()
         plan = {layer.name for layer in plan_context.instruction_layers}
+        for context in (llm_context, plan_context):
+            for layer in context.instruction_layers:
+                if layer.name == "instructions.subagent_tool":
+                    guidance = " ".join(layer.content.split())
+                    assert "Scope both task and expected_output to fact collection" in guidance
+                    assert "After results arrive, personally read the critical evidence" in guidance
         return react, plan
 
     enabled = build_headless_runtime(HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory"))
@@ -960,6 +971,10 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     assert "user explicitly requests" in background_source.content
     assert "austere://subagent/" in background_source.content
     assert background_source.content.count("Completed answers persist") == 1
+    for source in (sync_source, background_source):
+        guidance = " ".join(source.content.split())
+        assert "Do not delegate reviews, correctness verdicts" in guidance
+        assert "fact collection to support your own review, not the review itself" in guidance
 
 
 @pytest.mark.parametrize("preset", ["writer", "intelligence"])

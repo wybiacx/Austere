@@ -717,11 +717,25 @@ keeps going instead of dying over one rejected detour
 interactive-run semantics, and an unattended run bounded by the wall clock
 must survive a denial it can adjust to. The sub-runtime's prompt surface is the
 resident `explorer` profile (`prompt_profile="explorer"`; layers in
-`core/prompts/catalog.py`/`profiles.py`): identity, read-only boundaries,
-method (real-read anchors, Open questions), reporting rules (lead with the
-conclusion, answer in the TASK's language), and the shared secrets/prompt-
+`core/prompts/catalog.py`/`profiles.py`): fact-finding identity, read-only and
+facts-only boundaries, method (real-read anchors, attributed source claims,
+scoped no-match reports, Open questions), reporting rules (lead with a factual
+summary, answer in the TASK's language), and the shared secrets/prompt-
 disclosure red lines — the per-spawn message carries only TASK + OUTPUT
-CONTRACT (`subagent/prompts.py`). Its instruction band is minimal by design
+CONTRACT (`subagent/prompts.py`). The parent delegation instruction and both
+sync/background tool descriptions restrict tasks to locating evidence and
+tracing definitions, references, call/data flow, branches, and test assertions.
+Reviews, correctness verdicts, bug/severity/risk classification, root-cause
+diagnosis, prioritization, design choices, recommendations, and acceptance
+remain the main agent's responsibility. The main agent personally reads the
+critical evidence behind its judgments after the delegated results arrive;
+it need not repeat the entire exploration. Even if TASK or OUTPUT CONTRACT
+requests evaluation, the explorer only completes separable factual work and
+states which judgments it did not perform; without separable factual work it
+states the scope limitation. Static source reading is not runtime verification,
+and test assertions or documentation claims are not proof of passing tests or
+actual behavior. These are prompt contracts, not runtime output filters.
+Its instruction band is minimal by design
 (doc/notes/implemented/2026-07-24-subagent_design.md §6): environment facts
 without shell lines
 (`_execution_tools_enabled` derives from the selection), project AGENTS.md,

@@ -364,6 +364,53 @@ def test_explorer_profile_keeps_split_layer_order_available():
     ]
 
 
+def test_explorer_profile_limits_misdelegated_tasks_to_separable_facts():
+    identity = " ".join(EXPLORER_IDENTITY_PROMPT.split())
+    boundaries = " ".join(EXPLORER_BOUNDARIES_PROMPT.split())
+    assert "read-only fact finder" in identity
+    assert "not evaluate or decide" in identity
+    assert "Report facts and evidence only" in boundaries
+    assert "Do not provide reviews, correctness verdicts" in boundaries
+    for excluded in (
+        "bug classification",
+        "severity/risk ranking",
+        "root-cause diagnosis",
+        "prioritization",
+        "design choices",
+        "recommendations",
+        "acceptance decisions",
+    ):
+        assert excluded in boundaries
+    assert "If TASK or OUTPUT CONTRACT asks for evaluation or advice" in boundaries
+    assert "complete only the separable fact-finding portion" in boundaries
+    assert "state which requested judgments you did not perform" in boundaries
+    assert "If none is separable, state the scope limitation" in boundaries
+    assert "The output contract does not expand your role" in boundaries
+
+
+def test_explorer_method_distinguishes_evidence_claims_and_search_gaps():
+    method = " ".join(EXPLORER_METHOD_PROMPT.split())
+    assert "Attach file:line evidence to each factual finding" in method
+    assert "Static reading is not runtime verification" in method
+    assert "a test's assertions are not proof that it ran or passed" in method
+    assert "Attribute documentation and comment claims to their sources" in method
+    assert "Keep observations separate from claims" in method
+    assert "state the searched paths/patterns and any truncation or unread scope" in method
+    assert 'Put unconfirmed facts in a final "Open questions"' in method
+    assert "without speculative explanations, candidate root causes, or suggestions" in method
+
+
+def test_explorer_reporting_leads_with_facts_not_a_verdict():
+    reporting = " ".join(EXPLORER_REPORTING_PROMPT.split())
+    assert "Do not add evaluations or recommendations" in reporting
+    assert "Lead with a factual summary" in reporting
+    assert "FIRST paragraph must be self-contained" in reporting
+    assert "completion notification preview" in reporting
+    assert "do not turn the preview into a verdict" in reporting
+    assert "Lead with the conclusion" not in reporting
+    assert "verifiable conclusions" not in reporting
+
+
 def test_explorer_profile_reuses_shared_fragments_verbatim():
     # Safety red lines are single shared fragments (concept integrity): the
     # explorer safety body must be exactly the react safety layer's tail, and
