@@ -140,6 +140,7 @@ class ToolAuditEventFactory:
             "display_arguments": display_arguments,
             "status": result.status,
             "text": result.text,
+            "duration_ms": result.duration_ms,
             **_result_payload(result),
         }
         # The human-facing display channels ride the completed event so the UI

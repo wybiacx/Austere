@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from rich.cells import cell_len
@@ -13,6 +15,7 @@ from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.control import Control
 from rich.segment import Segment
 
+from austere.tui import messages
 from austere.tui.theme import ATELIER_THEME
 
 OUTPUT_MARGIN_COLUMNS = 2
@@ -125,6 +128,34 @@ def get_console() -> AustereConsole:
         # reports isatty()=False) so colors still render through the proxy.
         _console = create_console(force_terminal=_real_stdout_is_tty())
     return _console
+
+
+@contextmanager
+def terminal_title() -> Iterator[None]:
+    """Own the title outside patch_stdout; xterm title stacks restore it on exit."""
+    console = get_console()
+    stream = console.file
+    enabled = False
+    with suppress(OSError, ValueError):
+        # force_terminal can be set for recordings, so check the actual stream too.
+        enabled = (
+            stream.isatty() and console.is_terminal and not console.is_dumb_terminal and not console.legacy_windows
+        )
+    saved = False
+    try:
+        if enabled:
+            with suppress(OSError, ValueError):
+                stream.write("\x1b[22;0t")
+                saved = True
+                stream.flush()
+                console.set_window_title(messages.text("console.terminal_title"))
+        yield
+    finally:
+        if saved:
+            # No title query: responses would compete with the REPL's input reader.
+            with suppress(OSError, ValueError):
+                stream.write("\x1b[23;0t")
+                stream.flush()
 
 
 def _real_stdout_is_tty() -> bool:

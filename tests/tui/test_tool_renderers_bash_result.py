@@ -3,6 +3,7 @@ from __future__ import annotations
 import string
 from io import StringIO
 
+import pytest
 from rich.console import Console
 
 from austere.tui.blocks import ClampedOutput
@@ -238,7 +239,7 @@ def test_run_bash_success_with_no_output_renders_head_and_command(recording_cons
 
 
 def test_run_bash_result_places_exit_code_on_the_command_head(recording_console):
-    # Merged block grammar: `RunBash · <desc>  timeout=Ns · exit N`, command
+    # Merged block grammar: `RunBash · <desc> · exit N`, command
     # and output tail below under one rule.
     ctx = ToolRenderContext(
         name="run_bash",
@@ -248,7 +249,8 @@ def test_run_bash_result_places_exit_code_on_the_command_head(recording_console)
     )
     out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
     head_line = next(line for line in out.splitlines() if "RunBash" in line)
-    assert "RunBash · build  timeout=600s · exit 0" in head_line
+    assert "RunBash · build · exit 0" in head_line
+    assert "timeout=" not in out
     lines = out.splitlines()
     head_index = lines.index(head_line)
     body = "\n".join(lines[head_index + 1 :])
@@ -257,6 +259,21 @@ def test_run_bash_result_places_exit_code_on_the_command_head(recording_console)
     # Output follows the command inside the same block, exit only on the head.
     assert body.index("make") < body.index("done")
     assert "exit 0" not in body
+
+
+@pytest.mark.parametrize("name", ["bash", "run_bash", "shell"])
+def test_background_start_does_not_display_startup_as_command_duration(recording_console, name):
+    ctx = ToolRenderContext(
+        name=name,
+        status="ok",
+        result_text="[started background task 'task-1']",
+        arguments={"command": "server", "timeout": 300, "run_in_background": True},
+    )
+    rendered = get_renderer(name).render_merged_result(ctx, duration_ms=912)
+    out = _render_to_text(recording_console, rendered)
+    assert "912ms" not in out
+    assert "timeout=" not in out
+    assert "started background task" in out
 
 
 def test_bash_output_companion_caps_head_lines_keeping_status(recording_console):

@@ -155,10 +155,6 @@ def test_block_grammar_is_built_only_by_the_block_constructors():
 #: 时长格式化的单一策略（D16）住在 `layout/counting.py`；`layout` 门面再导出。
 _DURATION_OWNERS = (f"{_PREFIX}.layout", f"{_PREFIX}.layout.counting")
 
-#: `timeout={n}s` 渲染的是**超时参数**不是已耗时长——`format_duration` 会把
-#: `120` 变成 `2m 0s`，那是另一个概念的格式。具名豁免而不是路由过去。
-_DURATION_EXEMPT_MODULES = (f"{_PREFIX}.tools.renderers.execution",)
-
 #: 「一个数字紧跟时间单位」的 f-string 形状。目录条目（`restarting in {delay}s`）
 #: 不在渲染层，`render_modules()` 已经把 messages 包摘出去了。
 _INLINE_DURATION = re.compile(r"\{\}\s*(?:ms|s)\b")
@@ -170,7 +166,7 @@ def test_duration_is_formatted_only_by_the_counting_module():
     # 份随时可以再长出来。
     offenders = []
     for module, (_path, tree) in render_modules().items():
-        if module in _DURATION_OWNERS or module in _DURATION_EXEMPT_MODULES:
+        if module in _DURATION_OWNERS:
             continue
         skip = documentation_strings(tree) | raised_strings(tree)
         for node in ast.walk(tree):

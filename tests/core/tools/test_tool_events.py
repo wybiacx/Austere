@@ -41,6 +41,26 @@ async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
     assert completed[-1].payload["display_arguments"] == {"command": "hello"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["ok", "error"])
+async def test_completed_event_preserves_provider_duration(status):
+    provider = LocalToolProvider()
+    provider.register(
+        "measured",
+        "Return a measured result.",
+        {"type": "object", "properties": {}},
+        lambda: ToolResult(status=status, text="result", duration_ms=912),
+    )
+    events = []
+    await ToolExecutor(provider).execute(
+        ToolInvocation(tool_name="measured", arguments={}, run_id="duration", node_id="tools"),
+        audit=events.append,
+    )
+    completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED)
+    assert completed.payload["duration_ms"] == 912
+    assert completed.payload["status"] == status
+
+
 def test_executor_display_arguments_maps_paths_without_mutating(tmp_path):
     original = {"file_path": str(tmp_path / "out.txt"), "content": "body"}
     executor = ToolExecutor(

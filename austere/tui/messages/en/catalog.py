@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
+    "console.terminal_title": "Austere",
     # ── adapter：选单标题与单行通知 ────────────────────────────────────
     "adapter.kill_failed": "kill failed: {error}",
     "adapter.select.checkpoint.title": "select rollback point",

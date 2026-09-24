@@ -40,9 +40,6 @@ class RunBashRenderer(ToolRenderer):
         if suffix:
             head.append(LABEL_SEP, style="muted")
             head.append(suffix, style="label.tool")
-        timeout = ctx.arguments.get("timeout")
-        if timeout is not None:
-            head.append(f"  timeout={timeout}s", style="muted")
         return head
 
     def execution_command_body(self, ctx: ToolRenderContext) -> RenderableType:
@@ -70,7 +67,7 @@ class RunBashRenderer(ToolRenderer):
         note: Text | None = None,
         duration_ms: int | None = None,
     ) -> tuple[Text, bool]:
-        """Merged-block head: `Bash · <suffix>  timeout=Ns [· note] [· status] · exit N [· Nms]`.
+        """Merged-block head: `Bash · <suffix> [· note] [· status] · exit N [· duration]`.
 
         The status word only shows on failure (danger, never swallowed); a
         clean run stays silent of it like the rest of the transcript.
@@ -89,7 +86,8 @@ class RunBashRenderer(ToolRenderer):
         if exit_code is not None:
             head.append(sep, style="muted")
             head.append(messages.text("tools.result.exit_code", code=exit_code), style="muted")
-        if duration_ms is not None:
+        # A background invocation measures startup, not the command's lifetime.
+        if duration_ms is not None and not ctx.arguments.get("run_in_background"):
             head.append(sep, style="muted")
             head.append(format_duration(duration_ms), style="muted")
         return head, ok

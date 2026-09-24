@@ -111,7 +111,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | 事件 | payload 关键字段 | 持久化 | 前端 |
 | --- | --- | --- | --- |
 | `tool_call_started` | `name`、`arguments`、`display_arguments` | 进程内（回放可从 history/journal 合成） | 必需：工具块开头 |
-| `tool_call_completed` | `name`、`tool_call_id`、`invocation_id`、`status`、`text`，可选 `output`、`filesystem_effect`、`termination`、`provider_metadata`、`display_diff`、`display_metadata` | 进程内（同上） | 必需：工具块结局；`display_*` 是 UI-only 通道 |
+| `tool_call_completed` | `name`、`tool_call_id`、`invocation_id`、`status`、`text`、`duration_ms`（provider 执行耗时，含启动与收尾，不含审批等待；旧事件可缺省），可选 `output`、`filesystem_effect`、`termination`、`provider_metadata`、`display_diff`、`display_metadata` | 进程内（同上） | 必需：工具块结局；`display_*` 是 UI-only 通道 |
 | `tool_denied` | 同上（`status=="denied"`） | 进程内 | 必需 |
 | `tool_output_delta` | `name`、`invocation_id`、`stream`（stdout/stderr/combined）、`text`、`sequence` | live-only | 必需：长任务实时输出 |
 | `policy_decided` | `decision`、`reason`、`rule`、`auto_approved`、`approval_mode`、`pending_safety_review` | 进程内 | 建议：审批面板 |

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.runtime.event import EventKind
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.flow.audit_events import ToolAuditEventFactory
 from austere.tui import display as v2_display
 from austere.tui.stream import get_event_stream_state, on_event_v2
 from austere.tui.stream import tool_output as tool_output_module
@@ -178,6 +183,57 @@ def test_tool_output_delta_marks_stderr(recording_console):
     assert out == ""
     window = get_event_stream_state().tool_output_windows["invocation:invocation_1"]
     assert window.lines == ["warning"]
+
+
+@pytest.mark.parametrize("name,label", [("bash", "Bash"), ("run_bash", "RunBash"), ("shell", "Shell")])
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize("status,exit_code", [("ok", 0), ("error", 1)])
+def test_execution_duration_reaches_tui_from_completed_event(
+    recording_console, name, label, streamed, status, exit_code
+):
+    invocation = ToolInvocation(
+        tool_name=name,
+        arguments={"command": "test-command", "explanation": "check", "timeout": 300},
+        run_id="duration",
+        node_id="tools",
+        tool_call_id="duration-call",
+    )
+    factory = ToolAuditEventFactory(lambda _name, arguments: arguments)
+    result = ToolResult(status=status, text=f"done\n[exit code: {exit_code}]", duration_ms=912)
+    completed = factory.completed(invocation, result, invocation_id="duration-invocation")
+    if streamed:
+        on_event_v2(
+            _event(
+                EventKind.TOOL_OUTPUT_DELTA,
+                name=name,
+                invocation_id="duration-invocation",
+                tool_call_id="duration-call",
+                stream="stdout",
+                text="done\n",
+                sequence=1,
+            )
+        )
+    on_event_v2(_event(EventKind.TOOL_CALL_COMPLETED, **completed.payload))
+    out = recording_console.export_text()
+    failure = " · error" if status == "error" else ""
+    assert f"{label} · check{failure} · exit {exit_code} · 912ms" in out
+    assert out.count("912ms") == 1
+    assert "timeout=" not in out
+    assert out.count("done") == 1
+
+
+@pytest.mark.parametrize("duration", [None, 0, -1])
+def test_execution_without_positive_duration_does_not_invent_one(recording_console, duration):
+    payload = dict(
+        name="bash",
+        arguments={"command": "true", "timeout": 300},
+        status="ok",
+        text="[exit code: 0]",
+    )
+    if duration is not None:
+        payload["duration_ms"] = duration
+    on_event_v2(_event(EventKind.TOOL_CALL_COMPLETED, **payload))
+    assert recording_console.export_text().strip().splitlines()[0] == "● Bash · exit 0"
 
 
 def test_streamed_tool_completion_does_not_repeat_full_output(recording_console):

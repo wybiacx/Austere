@@ -57,6 +57,7 @@ from austere.core.tools.implementations.user_question import (
 from austere.tui import messages, selection
 from austere.tui import screens as static_renderer
 from austere.tui.approval import request_tool_approval
+from austere.tui.console import terminal_title
 from austere.tui.controls import (
     PROMPT_STYLE,
     PanelNavState,
@@ -531,9 +532,8 @@ class TerminalAdapter(TerminalScreens):
             request_kill=self._request_kill,
         )
         get_display().set_redraw_hook(self._controller.invalidate)
-        # raw=True: Rich already emits its own ANSI (force_terminal). With
-        # raw=False the proxy would re-encode those escapes as literal text.
-        with patch_stdout(raw=True):
+        # Keep title controls outside the proxy; raw=True preserves Rich's ANSI.
+        with terminal_title(), patch_stdout(raw=True):
             self._controller.start()
             try:
                 yield
