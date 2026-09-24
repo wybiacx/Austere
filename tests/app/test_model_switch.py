@@ -446,7 +446,6 @@ async def test_subagent_selection_is_read_at_each_spawn_unless_pinned(tmp_path, 
         parent_model="initial",
         parent_selection=lambda: tuple(parent),
         workspaces=[str(tmp_path)],
-        read_settings=False,
     )
     request = SubagentRequest(task="answer briefly", expected_output="one sentence")
     assert (await execute(request)).status == "completed"
@@ -566,7 +565,6 @@ async def test_running_subagent_keeps_its_model_while_later_spawn_uses_new_selec
         parent_model="initial",
         parent_selection=lambda: tuple(parent),
         workspaces=[str(tmp_path)],
-        read_settings=False,
     )
     request = SubagentRequest(task="answer briefly", expected_output="one sentence")
     old_task = asyncio.create_task(execute(request))

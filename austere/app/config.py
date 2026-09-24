@@ -11,6 +11,7 @@ from typing import Any
 
 from austere.app.provider_presets import BUILTIN_PROVIDER_PRESETS
 from austere.app.settings_file import ProviderEntry, Settings, resolve_api_key
+from austere.core.context.compaction import validate_compact_threshold
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.prompts.catalog import ROLE_PROMPT
 from austere.core.prompts.model import PromptProfile
@@ -236,9 +237,10 @@ def _defaults_threshold(defaults: dict, alias: str) -> float | None:
     value = defaults.get("compact_threshold")
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= float(value) <= 1.0:
-        raise ValueError(f"compact_threshold for provider '{alias}' must be a number between 0 and 1")
-    return float(value)
+    try:
+        return validate_compact_threshold(value)
+    except ValueError as exc:
+        raise ValueError(f"{exc} (for provider '{alias}')") from exc
 
 
 def _defaults_delays(defaults: dict, alias: str) -> tuple[float, ...] | None:
@@ -301,7 +303,7 @@ def resolve_runtime_settings(
     selection = _resolve_selection(provider, model, settings)
     resolved_budget = resolve_token_budget(provider, token_budget, settings, model)
     if compact_threshold is not None:
-        resolved_threshold = compact_threshold
+        resolved_threshold = validate_compact_threshold(compact_threshold)
     elif selection.compact_threshold is not None:
         resolved_threshold = selection.compact_threshold
     else:

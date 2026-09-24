@@ -285,7 +285,7 @@ async def test_executor_runaway_loop_is_bounded_by_timeout(monkeypatch, tmp_path
     settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 2}}), encoding="utf-8")
     settings = load_settings(settings_path)
 
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     outcome = await execute(_request())
 
@@ -322,7 +322,7 @@ async def test_executor_inherits_generic_max_steps_knob_and_refluxes_partial(mon
     )
     settings = load_settings(settings_path)
 
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     outcome = await execute(_request())
 
@@ -344,7 +344,7 @@ async def test_executor_timeout_returns_timeout(monkeypatch, tmp_path):
     settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
     settings = load_settings(settings_path)
 
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
     outcome = await execute(_request())
 
     assert outcome.status == "timeout"
@@ -364,7 +364,7 @@ async def test_timeout_swallowed_cancellation_still_reports_timeout(monkeypatch,
     settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
     settings = load_settings(settings_path)
 
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
     outcome = await execute(_request())
 
     assert outcome.status == "timeout"
@@ -385,7 +385,7 @@ async def test_timeout_exception_replacement_still_reports_timeout(monkeypatch, 
     settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
     settings = load_settings(settings_path)
 
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
     outcome = await execute(_request())
 
     assert outcome.status == "timeout"
@@ -436,13 +436,13 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
 
     import austere.app.factory as factory_module
 
-    real_build = factory_module.build_headless_runtime
+    real_build = factory_module._build_headless_runtime
 
-    def capturing_build(config):
+    def capturing_build(config, *, settings):
         captured_configs.append(config)
-        return real_build(config)
+        return real_build(config, settings=settings)
 
-    monkeypatch.setattr(factory_module, "build_headless_runtime", capturing_build)
+    monkeypatch.setattr(factory_module, "_build_headless_runtime", capturing_build)
 
     settings_path = tmp_path / "setting.json"
     settings_path.write_text(
@@ -467,7 +467,6 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
         settings=settings,
         parent_model="some-parent-alias",
         workspaces=[str(tmp_path)],
-        settings_file=settings_path,
     )
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
     await execute(_request())

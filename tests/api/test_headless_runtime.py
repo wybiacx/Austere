@@ -78,6 +78,14 @@ def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_p
     assert explicit_budget.token_budget == 32_000
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [0, -1, 2, float("nan"), float("inf"), -float("inf"), True, False, "0.5"])
+async def test_client_rejects_invalid_compact_threshold_as_configuration_error(value):
+    client = austere.Client(provider="deepseek", compact_threshold=value, read_settings=False)
+    with pytest.raises(AustereConfigurationError, match="compact_threshold"):
+        await client.start()
+
+
 def test_headless_runtime_threads_explicit_retry_delays(monkeypatch, tmp_path):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 

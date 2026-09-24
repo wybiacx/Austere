@@ -444,6 +444,97 @@ def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
     monkeypatch.setattr(cli_mod, "AgentRuntimeV2", _capture_runtime)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["0", "-1", "2", "nan", "inf", "-inf"])
+async def test_run_rejects_invalid_compact_threshold_before_runtime(monkeypatch, tmp_path, value):
+    _patch_run_assembly(monkeypatch, tmp_path, {})
+    args = build_parser().parse_args(["--tool-mode", "host", f"--compact-threshold={value}"])
+    with pytest.raises(ValueError, match="compact_threshold"):
+        await _run(args, workspace=[str(tmp_path)], env_allow=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fixed", [False, True])
+async def test_run_keeps_cli_knobs_on_main_and_spawns_from_model_settings(monkeypatch, tmp_path, fixed):
+    from austere.app import factory
+    from austere.core.llm import StreamChunk
+    from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
+    from austere.core.tools.implementations.subagent import SubagentRequest
+
+    settings_data = {
+        "providers": {
+            "deepseek": {
+                "type": "chat_completions",
+                "base_url": "https://example.invalid/v1",
+                "api_key_env": "DEEPSEEK_API_KEY",
+                "defaults": {"max_steps": 30, "compact_threshold": 0.75},
+                "models": {
+                    "main": {
+                        "model_name": "main-model",
+                        "token_budget": 250_000,
+                        "capabilities": {"context_window": 200_000},
+                    },
+                    "small": {
+                        "model_name": "small-model",
+                        "token_budget": 180_000,
+                        "capabilities": {"context_window": 120_000},
+                    },
+                },
+            }
+        },
+        "subagent": {"provider": "deepseek", "model": "small"} if fixed else {},
+    }
+    _patch_run_assembly(monkeypatch, tmp_path, settings_data)
+    args = build_parser().parse_args(
+        [
+            "--tool-mode",
+            "host",
+            "--model",
+            "main",
+            "--token-budget",
+            "80000",
+            "--compact-threshold",
+            "0.5",
+            "--max-steps",
+            "9",
+        ]
+    )
+    with pytest.raises(_RuntimeCaptured) as captured:
+        await _run(args, workspace=[str(tmp_path)], env_allow=None)
+    main_config = captured.value.kwargs
+    assert main_config["llm_config"]["model_name"] == "main-model"
+    assert (main_config["token_budget"], main_config["compact_threshold"], main_config["max_auto_steps"]) == (
+        80_000,
+        0.5,
+        9,
+    )
+
+    children = []
+    assemble = factory._build_headless_runtime
+
+    def capture_child(config, *, settings):
+        child = assemble(config, settings=settings)
+        children.append(child)
+        return child
+
+    async def generate(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text="done")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    monkeypatch.setattr(factory, "_build_headless_runtime", capture_child)
+    monkeypatch.setattr(ChatCompletionsCompatibleLLM, "generate_stream", generate)
+    result = await main_config["subagent_executor"](
+        SubagentRequest(task="check configuration", expected_output="one sentence")
+    )
+    assert result.status == "completed"
+    [child] = children
+    assert child.llm_config["provider"] == "chat_completions"
+    assert child.llm_config["model_name"] == ("small-model" if fixed else "main-model")
+    assert child.token_budget == (120_000 if fixed else 200_000)
+    assert child.compact_threshold == 0.75
+    assert child.max_auto_steps == 30
+
+
 async def _captured_prompt_profile(argv, tmp_path):
     args = build_parser().parse_args(["--tool-mode", "host", "--run-store", "memory", *argv])
     with pytest.raises(_RuntimeCaptured) as excinfo:

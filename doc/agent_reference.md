@@ -198,7 +198,11 @@ adapts to task complexity with deduplication, not a fixed output-token target.
   context estimate exceeds the trigger computed by `compact_trigger_tokens`.
   For effective window B (the configured `token_budget`, capped by a positive
   declared model `context_window`), reserve `max(40_000, B × (1 - compact_threshold))`.
-  The trigger is `max(0, B - reserve)`. The ratio defaults to 0.9: 200k / 500k / 1M
+  The trigger is `max(0, B - reserve)`. CLI/SDK explicit values, model fields,
+  and provider defaults require a finite numeric `0 < compact_threshold <= 1`,
+  rejecting booleans and zero; use `token_budget <= 0` to disable automatic
+  compaction instead of the formerly accepted zero threshold.
+  The ratio defaults to 0.9: 200k / 500k / 1M
   windows trigger above 160k / 450k / 900k. A non-positive budget still disables
   automatic compaction. Startup and model switching reject a positive effective
   budget at or below 40k after model-window capping, before tools start or the
@@ -742,7 +746,19 @@ is never registered there). Model/budget overrides live in the setting.json
 1200s, `max_concurrent` 8). There is no spawn-specific step cap — the wall
 clock is the only spawn-level budget, and sub-runs inherit the generic
 `max_steps` runtime knob resolved for their own provider/model (unset by
-default). Both bounds are still hard kills, but no longer blind ones
+default). Main CLI/SDK explicit runtime knobs do not propagate to sub-runs,
+including when they follow the main model: budgets, thresholds, step caps and
+retry delays resolve from the child's own model/provider settings. Each child
+caps its budget against its own declared `context_window`; `token_budget` is a
+working-context budget, not a cumulative token-spend limit.
+The executor deep-copies the parent runtime's settings at construction and
+assembles every child directly from that snapshot, without reloading settings
+or dotenv. `None` stays no-settings even if a file appears later. Disk edits,
+removal, and malformed replacements only affect newly constructed runtimes;
+`/model` changes the inherited selection, not the snapshot used to resolve it.
+Headless `read_settings=False` and custom settings paths retain their semantics
+at the parent entry point; API keys are still resolved lazily from the environment.
+Both bounds are still hard kills, but no longer blind ones
 (`issues/012-subagent-budget-wind-down.md`): a per-spawn budget reminder
 provider (`build_subagent_budget_reminder_provider`) injects two escalating
 one-shot runtime reminders — wind down at 75% of the wall clock, 75% of the

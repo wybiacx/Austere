@@ -18,7 +18,7 @@ from austere.app.config import (
     resolve_web_fetch_llm_config,
 )
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.settings_file import load_settings
+from austere.app.settings_file import Settings, load_settings
 from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
 from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import require_graph_metadata
@@ -276,6 +276,11 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
 
     settings = load_settings(config.settings_file) if config.read_settings else None
+    return _build_headless_runtime(config, settings=settings)
+
+
+def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings | None) -> AgentRuntimeV2:
+    """Assemble from an already-loaded snapshot; None means no settings, not reload."""
     # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(config.provider, config.model, settings)
     # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
@@ -335,8 +340,6 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
             parent_provider=provider,
             parent_model=model,
             workspaces=[str(path) for path in workspaces],
-            read_settings=config.read_settings,
-            settings_file=config.settings_file,
         )
         if config.subagent_tool
         else None

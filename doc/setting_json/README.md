@@ -256,7 +256,7 @@ compact 请求保留当前 system、工具和历史前缀，仅末尾追加任�
 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays`。
 
 - 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
-- `compact_threshold` ∈ [0, 1];缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。有效窗口 B 为已受模型 `context_window` 限制的 `token_budget`，预留量为 `max(40_000, B × (1 - compact_threshold))`，校准后的已用上下文超过 `max(0, B - 预留量)` 时触发。默认比例下，200k / 500k / 1M 窗口分别在超过 160k / 450k / 900k 时压缩。`token_budget <= 0` 仍禁用自动触发；启动及模型切换时，会在模型窗口裁剪后明确拒绝 `0 < B <= 40_000`，不会进入零水位反复压缩；切换失败保持原模型和历史不变。不增加预留量配置项，CLI/SDK 与文件配置共用该规则。压缩保留主请求前缀并追加任务，无分批或小窗口兜底；真实超限时报错且不改历史。
+- `compact_threshold` 必须为有限数值且满足 `0 < compact_threshold <= 1`;缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。CLI/SDK 显式值、模型字段与 provider defaults 统一拒绝布尔值、0、负数、超过 1、NaN 和无穷值。旧配置的 `compact_threshold: 0` 不再有效；若要禁用自动压缩，请使用 `token_budget <= 0`，不要将阈值设置为 0。有效窗口 B 为已受模型 `context_window` 限制的 `token_budget`，预留量为 `max(40_000, B × (1 - compact_threshold))`，校准后的已用上下文超过 `max(0, B - 预留量)` 时触发。默认比例下，200k / 500k / 1M 窗口分别在超过 160k / 450k / 900k 时压缩。`token_budget <= 0` 仍禁用自动触发；启动及模型切换时，会在模型窗口裁剪后明确拒绝 `0 < B <= 40_000`，不会进入零水位反复压缩；切换失败保持原模型和历史不变。不增加预留量配置项，CLI/SDK 与文件配置共用该规则。压缩保留主请求前缀并追加任务，无分批或小窗口兜底；真实超限时报错且不改历史。
 - `token_budget` 缺省查 `DEFAULT_TOKEN_BUDGETS`,查找键是 `preset or type`——写了 `preset` 的
   alias 按 **preset 名**取(`preset: "deepseek"` → 1M),只写 `type` 的按 **adapter kind** 取
   (`chat_completions` → 200K);`max_steps` 缺省 `None`。
@@ -417,6 +417,8 @@ runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 
   与 `safety_review` 不同,可以只配预算字段不配模型。设置了 `provider` 则选择整体替换,
   **不**沿用主会话的 model 别名(别名只在其 provider 内有意义)。探索型任务 token 消耗大
   但对模型能力要求相对低,配置一个便宜模型可显著降低委托成本。
+- **主子代理运行参数隔离**:CLI 的 `--token-budget`、`--compact-threshold`、`--max-steps` 仅影响主代理；SDK/headless 显式运行参数同样不传给子代理。无论子代理跟随主模型还是使用独立模型，它的 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays` 都按自己的 model > provider defaults > 内置默认解析，启动时再按自身 `capabilities.context_window` 收窄预算。不提供 `subagent.token_budget` 等独立覆盖字段。`token_budget` 是工作上下文预算，不是整个任务累计消耗的 token 上限。
+- **会话配置快照**:子代理的模型定义、运行参数与 timeout 始终来自主 runtime 构建时的 settings 快照，派生时不重读磁盘。运行中修改、删除配置文件，或在原来没有文件时新增文件，均不影响已有会话；新建 runtime 才读取新配置。`/model` 可改变未独立配置的后续子代理选择，但新选择仍在原快照中解析；运行中的子代理不变。SDK 的 `read_settings=False` 和自定义 `settings_file` 遵守相同规则。快照不冻结环境变量，API key 仍在派生时解析。
 - **key 缺失不阻断启动**:子 agent 的配置解析懒化到第一次派生时才发生;key 未设置时只有
   真正调用 `explore` 才报错(以工具错误回流给模型)。文件结构错误(别名不存在、
   `timeout_seconds`/`max_concurrent` 非正数、model 无 provider)在启动时报错。

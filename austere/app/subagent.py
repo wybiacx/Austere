@@ -33,7 +33,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from copy import deepcopy
 
 from austere.app.interactions import DENY_CONTINUE_USER_INTERACTION_PORT
 from austere.app.settings_file import Settings
@@ -127,8 +127,6 @@ def build_subagent_spawn_executor(
     parent_provider: str,
     parent_model: str | None,
     workspaces: Sequence[str],
-    read_settings: bool = True,
-    settings_file: str | Path | None = None,
     parent_selection: Callable[[], tuple[str, str | None]] | None = None,
 ) -> SubagentExecutor:
     """Build the spawn executor closure for one parent runtime.
@@ -138,6 +136,8 @@ def build_subagent_spawn_executor(
     blocks parent-runtime construction (same deferral as the safety-review
     config in app.factory) and surfaces as an error tool result instead.
     """
+    # Settings dataclasses contain mutable mappings; isolate the whole session snapshot.
+    settings = deepcopy(settings)
     workspace_list = [str(path) for path in workspaces]
 
     async def execute(
@@ -148,7 +148,7 @@ def build_subagent_spawn_executor(
         # Deferred import: factory imports this module to wire the executor
         # into runtimes, so a top-level import would be a module cycle.
         from austere.app.config import resolve_subagent_selection
-        from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+        from austere.app.factory import HeadlessRuntimeConfig, _build_headless_runtime
 
         selected_provider, selected_model = (
             parent_selection() if parent_selection is not None else (parent_provider, parent_model)
@@ -164,15 +164,13 @@ def build_subagent_spawn_executor(
         )
 
         started = time.monotonic()
-        runtime = build_headless_runtime(
+        runtime = _build_headless_runtime(
             HeadlessRuntimeConfig(
                 provider=provider,
                 model=model,
                 workspace=workspace_list,
                 tool_selection=SUBAGENT_TOOL_SELECTION,
                 run_store="memory",
-                # env_file stays unset: load_dotenv(override=True) would leak
-                # into the parent's process environment.
                 subagent_tool=False,
                 # The explorer resident profile owns the sub-run's identity,
                 # boundaries, and reporting rules; the per-spawn message
@@ -193,9 +191,8 @@ def build_subagent_spawn_executor(
                 # own memory store and could never reach the parent's context,
                 # so read_file degrades to image metadata text here.
                 tool_vision=False,
-                read_settings=read_settings,
-                settings_file=settings_file,
-            )
+            ),
+            settings=settings,
         )
         try:
             await runtime.start(approval_callback=DENY_CONTINUE_USER_INTERACTION_PORT.request_tool_approval)

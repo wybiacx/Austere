@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.calibration import CalibrationAnchor
-from austere.core.context.compaction import compact_trigger_tokens
+from austere.core.context.compaction import compact_trigger_tokens, validate_compact_threshold
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION
 from austere.core.orchestration.context import PolicyContextBuilder
@@ -27,6 +27,19 @@ from austere.core.orchestration.context import PolicyContextBuilder
 )
 def test_compaction_trigger_reserves_at_least_40k(budget, threshold, expected):
     assert compact_trigger_tokens(budget, threshold) == expected
+
+
+@pytest.mark.parametrize("value", [0, -1, 2, float("nan"), float("inf"), -float("inf"), True, False, "0.9", None])
+def test_invalid_threshold_rejected_with_disable_hint(value):
+    with pytest.raises(ValueError, match="compact_threshold.*token_budget <= 0"):
+        validate_compact_threshold(value)
+
+
+@pytest.mark.parametrize("value", [0.001, 0.9, 1])
+def test_valid_threshold_normalized(value):
+    result = validate_compact_threshold(value)
+    assert isinstance(result, float)
+    assert result == value
 
 
 class FixedCounter:

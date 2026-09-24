@@ -174,6 +174,8 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   executor is injected app→core via `FirstPartyToolConfig.subagent_executor`,
   nesting is capped structurally (sub-runtimes get `subagent_tool=False`),
   and failure/timeout must flow back as partial results, never a bare raise.
+  Spawns use the parent session's settings snapshot without rereading disk;
+  main CLI/SDK runtime overrides never propagate to the child's model budget.
   Approval-requiring calls are auto-denied via the deny-continue port and
   flow back as observations — the sub-run continues, never dies over one
   denial.

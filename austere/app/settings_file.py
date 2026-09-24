@@ -65,6 +65,7 @@ from pathlib import Path
 
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
 from austere.app.reasoning import parse_reasoning_options
+from austere.core.context.compaction import validate_compact_threshold
 from austere.core.prompts.presets import BUILTIN_PROMPT_PRESETS
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
 
@@ -594,11 +595,10 @@ def _opt_delays(value: object, where: str, settings_path: Path) -> tuple[float, 
 def _opt_threshold(value: object, where: str, settings_path: Path) -> float | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise SettingsError(f"'{where}' in {settings_path} must be a number between 0 and 1")
-    if not 0.0 <= float(value) <= 1.0:
-        raise SettingsError(f"'{where}' in {settings_path} must be between 0 and 1")
-    return float(value)
+    try:
+        return validate_compact_threshold(value)
+    except ValueError as exc:
+        raise SettingsError(f"'{where}' in {settings_path}: {exc}") from exc
 
 
 # Capability field name -> accepted JSON value type, derived from ModelCapabilities.

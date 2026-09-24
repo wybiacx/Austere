@@ -132,19 +132,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--token-budget",
         type=int,
         default=None,
-        help="Context token budget before compact triggers (default: provider-specific)",
+        help="Main-agent context token budget before compact triggers (default: provider-specific)",
     )
     parser.add_argument(
         "--compact-threshold",
         type=float,
         default=None,
-        help="Compact ratio (0.0-1.0), reserving at least 40k tokens; default setting.json or 0.9",
+        help="Main-agent compact ratio (0 < ratio <= 1), reserving at least 40k tokens; default setting.json or 0.9",
     )
     parser.add_argument(
         "--max-steps",
         type=int,
         default=None,
-        help="Optional debug cap for automatic node steps per turn before pause/stop/completion",
+        help="Optional main-agent debug cap for automatic node steps per turn before pause/stop/completion",
     )
     parser.add_argument(
         "--minimal-env",
