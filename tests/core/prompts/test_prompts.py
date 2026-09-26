@@ -500,6 +500,44 @@ def test_compact_task_is_self_contained_and_does_not_require_a_system_profile():
     assert "following your system prompt" not in COMPACT_TASK_MESSAGE
 
 
+def test_compact_task_leads_with_current_task_and_delivery_status_without_repetition():
+    assert "1. Goals and boundaries: start with a brief statement of the current task and delivery status" in (
+        COMPACT_TASK_MESSAGE
+    )
+    assert "without repeating status across sections" in COMPACT_TASK_MESSAGE
+    assert "when no work remains; do not invent a next task" in COMPACT_TASK_MESSAGE
+
+
+def test_compact_task_sizes_summary_for_continuation_and_preserves_unfinished_work():
+    assert "Scale length to remaining work and the information needed for the next action or answer" in (
+        COMPACT_TASK_MESSAGE
+    )
+    assert "For unfinished work, retain enough detail to reproduce problems, resume execution, or make decisions" in (
+        COMPACT_TASK_MESSAGE
+    )
+    assert "Preserve uncommitted changes, pending edits, unresolved failures" in COMPACT_TASK_MESSAGE
+    assert "verification or delivery still owed" in COMPACT_TASK_MESSAGE
+    assert "Scale length to task complexity" not in COMPACT_TASK_MESSAGE
+
+
+def test_compact_task_condenses_completed_and_delivered_work_including_tool_work():
+    assert "For completed and delivered work of any kind, including code and tool work" in COMPACT_TASK_MESSAGE
+    assert "verification scope and limitations, and useful retrieval references" in COMPACT_TASK_MESSAGE
+    assert (
+        "file lists, execution steps, and test breakdowns only when they could change a subsequent action or answer"
+        in COMPACT_TASK_MESSAGE
+    )
+    assert "completed non-tool work" not in COMPACT_TASK_MESSAGE
+
+
+def test_compact_task_keeps_inline_state_without_assuming_resource_backups():
+    assert "Keep goals, authorization, key conclusions, and next actions inline" in COMPACT_TASK_MESSAGE
+    assert "do not assume every historical" in COMPACT_TASK_MESSAGE
+    assert "detail has a resource backup" in COMPACT_TASK_MESSAGE
+    assert "Retain known unread, failed, or" in COMPACT_TASK_MESSAGE
+    assert "unavailable states and enough inline context to continue" in COMPACT_TASK_MESSAGE
+
+
 def test_shell_execution_instruction_names_the_current_platform_tools():
     content = shell_execution_instruction().content
 

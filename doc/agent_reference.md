@@ -179,11 +179,12 @@ The task and corrective instructions never enter persisted history.
 
 The task requests a continuation state organized as goals/boundaries,
 progress/evidence, pending work/blockers, and optional reference materials,
-in the actual user's language. Goals, constraints, and authorization take
-priority over incidental detail; per-item completion and verification remain
-distinct. Recompaction merges previous summaries with subsequent evidence and
-corrections without dropping still-valid constraints or promoting proposals,
-quoted instructions, or hypotheses into authorization or verified facts.
+in the actual user's language. The first section opens with the current task
+and delivery status, without repeating status across sections. Goals, constraints,
+and authorization take priority over incidental detail; per-item completion and
+verification remain distinct. Recompaction merges previous summaries with subsequent
+evidence and corrections without dropping still-valid constraints or promoting
+proposals, quoted instructions, or hypotheses into authorization or verified facts.
 Feedback retains its scope rather than becoming an inferred permanent preference.
 
 Relevant existing `austere://` references may replace long logs or reports with
@@ -192,7 +193,14 @@ conclusions, and next actions stay inline. A reference alone does not establish
 that its contents were read, verified, or remain accessible. Compaction does not
 create resources, invent locators, or assume unavailable retrieval tools; resource
 access continues to use the existing resolver and tool guidance. Summary length
-adapts to task complexity with deduplication, not a fixed output-token target.
+adapts to remaining work and continuation needs, not the original task's complexity
+or a fixed output-token target. Unfinished work retains enough detail to reproduce
+problems, resume execution, or make decisions, including uncommitted changes,
+unresolved failures, and verification or delivery still owed. Completed and delivered
+work, including code and tool work, normally shrinks to outcomes, still-relevant key
+decisions, verification scope and limitations, and useful retrieval references;
+exhaustive file lists, execution steps, and test breakdowns remain only when they
+could change a subsequent action or answer.
 
 - Automatic compaction routes from `gate` to `SummarizeNode` when the calibrated
   context estimate exceeds the trigger computed by `compact_trigger_tokens`.
