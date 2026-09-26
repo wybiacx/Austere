@@ -136,6 +136,30 @@ def _read_only_batch_2b():
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
 
+@scenario("read-only-batch-skills", "transcript")
+def _read_only_batch_skills():
+    calls = [
+        ("git_status", {}),
+        ("git_show", {"ref": "HEAD"}),
+        ("skill", {"name": "code-review"}),
+        ("skill", {"name": "karpathy-guidelines"}),
+        ("read_file", {"file_path": "src/main.py"}),
+    ]
+    for name, arguments in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text="hidden body",
+            )
+        )
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+
 @scenario("read-only-batch-failed-read", "transcript")
 def _read_only_batch_failed_read():
     ok_args = {"file_path": "src/main.py"}

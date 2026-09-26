@@ -71,6 +71,43 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     assert "assistant\n  bench done" not in output
 
 
+def test_event_replay_batches_skills_and_keeps_spawn_marker_muted(recording_console):
+    from austere.app.views import ReplayEvent, ReplayView
+    from austere.tui.theme import PALETTE
+    from tests.helpers.tui_events import _bullet_triplet, _event
+
+    events = []
+    for name, arguments in (
+        ("skill", {"name": "code-review"}),
+        ("read_file", {"file_path": "src/main.py"}),
+        ("skill", {"name": "karpathy-guidelines"}),
+        ("explore", {"task_summary": "Check paths"}),
+    ):
+        events.append(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        events.append(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text="hidden body",
+                display_metadata={"subagent_background": {"task_id": "task_1"}} if name == "explore" else {},
+            )
+        )
+    events.append(_event(EventKind.RUN_PAUSED))
+
+    print_run_replay(ReplayView(entries=tuple(ReplayEvent(event) for event in events), event_backed=True))
+
+    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
+    out = recording_console.export_text()
+    assert "Loaded 2 skills · Read 1 file" in out
+    assert "Explore · Check paths · task task_1 · background" in out
+    assert out.index("Loaded 2 skills") < out.index("Explore")
+    for hidden in ("code-review", "karpathy-guidelines", "hidden body"):
+        assert hidden not in out
+
+
 def test_run_replay_renders_turn_finished_marker_exactly_once(recording_console):
     # 语义回放路径（只剩 durable 事件）：turn 完成标记恰好渲染一行。
     history = HistoryStore()

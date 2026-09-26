@@ -216,8 +216,8 @@ class RegexMatchRenderer(ToolRenderer):
 
 
 class SkillRenderer(ToolRenderer):
-    """Loading a skill is a notable event, but its manual body belongs to the
-    model's context, not the transcript — one line in, one line out."""
+    """Skill details for errors and unbatched calls; successful loads join the
+    read-only tally. The manual body belongs to the model, not the transcript."""
 
     name = "skill"
 
@@ -225,7 +225,7 @@ class SkillRenderer(ToolRenderer):
         return tool_head("skill", str(ctx.arguments.get("name", "") or "?"))
 
     def render_result(self, ctx):
-        # Loading a skill succeeds silently — the call block already named it,
+        # Success is recorded by the read-only tally (or an unbatched call head),
         # and its manual body belongs to the model's context, not the transcript.
         if is_error_result(ctx):
             return safe_error_block("skill", ctx)

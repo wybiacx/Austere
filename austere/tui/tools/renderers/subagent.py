@@ -126,12 +126,12 @@ class ExploreRenderer(ToolRenderer):
         # the background completion notice both get one from the events layer);
         # without this the background spawn confirmation — the DEFAULT path in
         # the tty CLI — would be the one explore block sitting 2 columns left of
-        # its neighbors. A spawn has only STARTED, so it takes the machine-view
-        # tool hue: green would claim the exploration already finished well.
+        # its neighbors. The committed spawn is a neutral historical record;
+        # the live panel owns running state, and completion owns the outcome.
         if not self.execution_ok(ctx):
             return "danger"
         if isinstance(ctx.display_metadata.get("subagent_background"), dict):
-            return "tool"
+            return "muted"
         return "success"
 
     def _head(self, ctx: ToolRenderContext) -> Text:

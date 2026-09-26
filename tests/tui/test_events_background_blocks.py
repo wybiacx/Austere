@@ -293,6 +293,7 @@ def test_live_tool_count_is_gated_on_the_renderers_marker(recording_console):
 
 def test_background_explore_spawn_commits_small_block_not_merged(recording_console):
     from austere.tui.display import get_display
+    from austere.tui.theme import PALETTE
 
     # Background spawn (the default): the omitted run_in_background key is
     # ambiguous at hold time — the renderer cannot see whether the wiring has
@@ -330,6 +331,7 @@ def test_background_explore_spawn_commits_small_block_not_merged(recording_conso
     # known to hold one spawn. The tool node completing seals it a beat later.
     assert recording_console.export_text() == ""
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 摸清路径处理 · task ab12cd34ef56 · background" in out
@@ -355,6 +357,8 @@ def _spawn_events(summary: str, task_id: str) -> list:
 
 
 def test_same_batch_explore_spawns_fold_into_one_block(recording_console):
+    from austere.tui.theme import PALETTE
+
     # A batch of parallel delegations is a single act; one head line per spawn
     # turns it into a wall of near-identical lines. The head counts them, each
     # delegation hangs under its own ⎿ with the summary and task id.
@@ -362,6 +366,7 @@ def test_same_batch_explore_spawns_fold_into_one_block(recording_console):
         on_event_v2(event)
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
+    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 2 explorations · background" in out

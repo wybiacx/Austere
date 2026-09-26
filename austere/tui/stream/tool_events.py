@@ -299,9 +299,8 @@ def _flush_explore_spawn_batch() -> None:
         renderer = get_renderer(ctx.name)
         print_tool_renderable(renderer.render_result(ctx), bullet_style=renderer.result_bullet_style(ctx))
         return
-    # A spawn confirmation is in flight, not finished: the machine-view tool hue,
-    # the same one a lone spawn's head takes.
-    print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="tool")
+    # Like a lone spawn, this is a historical confirmation, not live status.
+    print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="muted")
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:

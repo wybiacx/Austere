@@ -227,9 +227,9 @@ def test_explore_background_spawn_is_a_single_head_line(recording_console):
     assert "started in background" not in out
 
 
-def test_explore_background_spawn_carries_a_bullet_in_the_tool_hue():
+def test_explore_background_spawn_carries_a_muted_bullet():
     renderer = get_renderer("explore")
-    assert renderer.result_bullet_style(_spawn_ctx()) == "tool"
+    assert renderer.result_bullet_style(_spawn_ctx()) == "muted"
     assert renderer.result_bullet_style(_spawn_ctx(status="error")) == "danger"
     assert renderer.result_bullet_style(_explore_ctx()) == "success"
     assert renderer.result_bullet_style(_explore_ctx(status="timeout")) == "danger"

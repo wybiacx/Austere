@@ -39,6 +39,91 @@ def test_read_only_tool_batch_is_summarized_as_2b(recording_console):
     assert "│" not in out
 
 
+def test_skills_join_mixed_read_batch_and_keep_names_only_in_live_detail(recording_console):
+    from austere.tui.display import get_display
+
+    calls = [
+        ("git_status", {}),
+        ("skill", {"name": "code-review"}),
+        ("read_file", {"file_path": "src/main.py"}),
+        ("skill", {"name": "karpathy-guidelines"}),
+    ]
+    for name, arguments in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text="private manual body",
+            )
+        )
+        on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert view.summary == (("GitStatus", 1), ("Skill", 2), ("Read", 1))
+    assert len(view.recent) == 2
+    assert view.recent[-1] == "Loading · karpathy-guidelines"
+    assert view.overflow == 2
+    assert recording_console.export_text() == ""
+
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+    assert get_display().read_batch_view() is None
+    out = recording_console.export_text()
+    assert out.strip() == "Ran GitStatus 1 command · Loaded 2 skills · Read 1 file"
+    for hidden in ("code-review", "karpathy-guidelines", "src/main.py", "private manual body"):
+        assert hidden not in out
+
+
+def test_single_skill_uses_singular_tally_and_non_read_tool_seals_it(recording_console):
+    arguments = {"name": "code-review"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="skill", arguments=arguments))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="skill",
+            arguments=arguments,
+            status="ok",
+            text="manual body",
+        )
+    )
+    assert recording_console.export_text() == ""
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments={"command": "pwd"}))
+    assert recording_console.export_text().strip() == "Loaded 1 skill"
+
+
+def test_failed_skill_leaves_batch_and_keeps_name_error_and_hint(recording_console):
+    from austere.tui.display import get_display
+
+    for name, status in (("code-review", "ok"), ("missing-skill", "error")):
+        arguments = {"name": name}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="skill", arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="skill",
+                arguments=arguments,
+                status=status,
+                text=(
+                    "manual body" if status == "ok" else "unknown skill 'missing-skill'.\nHint: check available skills"
+                ),
+            )
+        )
+
+    assert get_display().read_batch_view() is None
+    out = recording_console.export_text()
+    assert "Loaded 1 skill" in out
+    assert "Loaded 2 skills" not in out
+    assert out.index("Loaded 1 skill") < out.index("Skill · missing-skill")
+    assert "unknown skill" in out and "Hint: check available skills" in out
+    assert "manual body" not in out
+
+
 def test_single_read_only_call_uses_same_2b_line(recording_console):
     """紧凑观感不依赖模型的调用节奏:单次调用也走同样的 2b 语法 `Search 1`。"""
     args = {"path": "austere/tui", "pattern": "safety_review"}

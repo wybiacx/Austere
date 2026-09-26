@@ -71,6 +71,7 @@ _READ_ONLY_TALLY = {
     "List": ("list", "dir"),
     "Find": ("find", "glob"),
     "Search": ("search", "pattern"),
+    "Skill": ("load", "skill"),
 }
 
 #: git_* subcommands keep their distinct display label and take the generic run

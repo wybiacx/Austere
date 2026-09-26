@@ -250,6 +250,76 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     assert "quiet content" not in output
 
 
+@pytest.mark.parametrize("last_status", ["ok", "error"])
+def test_semantic_run_replay_batches_skills_but_preserves_errors(recording_console, last_status):
+    history = HistoryStore()
+    calls = [
+        ("git_status", {}, "ok"),
+        ("skill", {"name": "code-review"}, "ok"),
+        ("read_file", {"file_path": "src/main.py"}, "ok"),
+        ("skill", {"name": "second-skill"}, last_status),
+    ]
+    for index, (name, arguments, status) in enumerate(calls):
+        history.append_tool_observation(
+            ToolObservation(
+                tool_call_id=f"call_{index}",
+                tool_name=name,
+                arguments=arguments,
+                result=ToolResult(status=status, text="hidden body" if status == "ok" else "unknown skill"),
+            ),
+            metadata=node_metadata("run_1", "tools", f"step_{index}"),
+        )
+    run = Run(id="run_1", history=history)
+    run.events.append(Event(run_id="run_1", step_id="", node_id="", kind=EventKind.RUN_PAUSED, payload={}))
+
+    print_run_replay(build_replay_view(run))
+
+    out = recording_console.export_text()
+    if last_status == "ok":
+        assert "Ran GitStatus 1 command · Loaded 2 skills · Read 1 file" in out
+        assert "second-skill" not in out
+    else:
+        assert "Ran GitStatus 1 command · Loaded 1 skill · Read 1 file" in out
+        assert "Skill · second-skill" in out
+        assert "unknown skill" in out
+    assert "code-review" not in out
+    assert "hidden body" not in out
+
+
+@pytest.mark.parametrize("spawn_count", [1, 2])
+def test_semantic_run_replay_keeps_spawn_markers_muted(recording_console, spawn_count):
+    from austere.tui.theme import PALETTE
+    from tests.helpers.tui_events import _bullet_triplet
+
+    history = HistoryStore()
+    for index in range(spawn_count):
+        history.append_tool_observation(
+            ToolObservation(
+                tool_call_id=f"call_{index}",
+                tool_name="explore",
+                arguments={"task_summary": f"Inspect {index}"},
+                result=ToolResult(
+                    status="ok",
+                    text="hidden spawn instructions",
+                    display_metadata={"subagent_background": {"task_id": f"task_{index}"}},
+                ),
+            ),
+            metadata=node_metadata("run_1", "tools", "step_tools"),
+        )
+    run = Run(id="run_1", history=history)
+    run.events.append(Event(run_id="run_1", step_id="", node_id="", kind=EventKind.RUN_PAUSED, payload={}))
+
+    print_run_replay(build_replay_view(run))
+
+    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
+    out = recording_console.export_text()
+    assert out.count("Explore") == 1
+    assert "background" in out
+    assert "hidden spawn instructions" not in out
+    for index in range(spawn_count):
+        assert f"Inspect {index}" in out
+
+
 def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_console):
     history = HistoryStore()
     history.append_tool_observation(

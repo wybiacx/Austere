@@ -1,6 +1,6 @@
 """只读批次：折叠、2b 摘要行、live 浮层，以及子代理动作行的同语法。
 
-连续的只读调用（读文件、搜索、git 查询）折成一行 `Read 6 files · Searched 3
+连续的只读调用（读文件、搜索、git 查询、加载技能）折成一行 `Read 6 files · Searched 3
 patterns`。折叠期间明细只出现在 live 浮层里；提交进 transcript 的只有 tally——
 一串长读取塌成一行。
 """
@@ -38,6 +38,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "rg",
         "find_files",
         "file_info",
+        "skill",
         "git_status",
         "git_log",
         "git_diff",
@@ -212,6 +213,8 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
     if entry.name in _PATH_GROUP_TOOLS:
         parent, leaf = _split_display_path(path)
         return _ReadOnlyTreeItem(root=_tree_root(parent or "."), name=entry.name, detail=leaf or path)
+    if entry.name == "skill":
+        return _ReadOnlyTreeItem(root="", name=entry.name, detail=str(arguments.get("name", "") or "?"))
     if entry.name == "list_directory":
         depth = arguments.get("depth", 1)
         detail = messages.text("stream.read_batch.depth", depth=depth) if depth != 1 else ""

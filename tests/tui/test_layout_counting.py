@@ -72,6 +72,11 @@ def test_omitted_notes_run_through_the_same_formatter():
 
 
 def test_read_only_tally_routes_labels_to_actions_and_nouns():
+    assert read_only_tally_noun_key("Skill") == "skill"
+    assert read_only_tally_verb("Skill", past=False) == "Loading"
+    assert read_only_tally_verb("Skill", past=True) == "Loaded"
+    assert count_phrase(1, "skill") == "1 skill"
+    assert count_phrase(2, "skill") == "2 skills"
     assert read_only_tally_noun_key("Read") == "file"
     assert read_only_tally_noun_key("GitLog") == "command"
     assert read_only_tally_noun_key("SomeMcpTool") is None
