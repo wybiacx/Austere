@@ -194,5 +194,5 @@ def test_canceled_sync_explore_commits_a_loud_block_not_a_bare_head(recording_co
     out = recording_console.export_text()
     head = next(line for line in out.splitlines() if "Explore" in line)
     assert head.startswith("● ")
-    assert "摸清路径处理" in head and "error" in head
-    assert "interrupted after it may have started" in out
+    assert "摸清路径处理" in head and "failed" not in head
+    assert "⎿ failed · Tool execution was interrupted after it may have started" in out

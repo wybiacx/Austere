@@ -430,9 +430,9 @@ Reporting:
 - Your reader is another agent: be compact, skip narration of your process,
   and return only factual findings and evidence in the requested shape, within
   your fact-finding role. Do not add evaluations or recommendations.
-- Lead with a factual summary: your FIRST paragraph must be self-contained —
-  it is what your requester sees in the completion notification preview.
-  Details and evidence follow it; do not turn the preview into a verdict.
+- Follow the OUTPUT CONTRACT directly, putting important findings first.
+  Do not add a separate summary or repeat findings unless the contract asks
+  for it.
 - Answer in the main language of the TASK text; keep code, paths,
   identifiers, and literal quoted source text unchanged."""
 

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from rich.console import Group, RenderableType
-from rich.padding import Padding
 from rich.text import Text
 
 from austere.app.views import SubagentNoticeTask
@@ -17,37 +16,38 @@ from austere.core.tools.implementations.subagent import (
     TASK_BRIEF_LIMIT,
 )
 from austere.tui import messages
-from austere.tui.blocks import ClampedOutput, ClampedRenderable, branch_row
+from austere.tui.blocks import ClampedRenderable, block, branch_row
 from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, count_phrase, format_turn_duration
-from austere.tui.markdown import CompactMarkdown
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, tool_head
 from austere.tui.tools.registry import get_renderer, register
 from austere.tui.tools.renderers.execution import BackgroundTaskCompanionRenderer
 
-# Exploration subagent merged-block conclusion preview, matched to the live
-# progress box's budget so the block keeps the same footprint before and after
-# it lands. A delegation's whole point is that its raw material never enters the
-# transcript; the conclusion is a summary already, and the full text stays in
-# the tool journal and the model's context.
-_EXPLORE_RESULT_PREVIEW_LINES = 5
+_EXPLORE_ERROR_PREVIEW_LINES = 2
+
+
+def _completion_body(status: str, meta: object, text: str) -> RenderableType:
+    if status == "completed":
+        return Text(messages.text("tools.subagent.completed"), style="muted")
+    status_key = {
+        "partial": "tools.subagent.partial",
+        "timeout": "tools.subagent.timed_out",
+    }.get(status, "tools.subagent.failed")
+    body = Text(messages.text(status_key), style="danger")
+    reason = meta.get("failure_reason") if isinstance(meta, dict) else None
+    if not isinstance(reason, str) or not reason.strip():
+        # Older recordings lead with the failure reason, then partial findings.
+        reason = next((line for line in text.splitlines() if line.strip()), "")
+    if reason.strip():
+        body.append(LABEL_SEP, style="muted")
+        body.append(reason, style="body")
+    return ClampedRenderable(body, max_lines=_EXPLORE_ERROR_PREVIEW_LINES)
 
 
 class ExploreRenderer(ToolRenderer):
-    """派生只读探索子 agent —— 一次调用一个合并块,与 bash 同语法。
+    """一次委托一个完成块：任务标签、调用数与耗时，异常另附简短原因。
 
-    explore 本来就是「跑很久、流进度、产出一段文本」的工具:`task_summary` 占 bash
-    的 explanation 位(头行、紧跟工具名),结论挂 ⎿,子 run 成本
-    (model/steps/tools/tokens/cache/时长,来自 display_metadata["subagent"])占头部的
-    exit/耗时位——委托成本必须对用户可见
-    (doc/notes/implemented/2026-07-24-subagent_design.md §9 结论 2 的计量
-    失真教训),失败与超时的部分回流同样带价签。进度行只是运行期表面,结论由这个
-    块承载。
-
-    `task` 原文不占展示位:它是写给子 agent 的规格文(路径、约束、什么不在范围
-    内),截成一行后只剩残片。它留在工具日志与审批面板里,人面上由摘要代表。
-
-    结论正文按 markdown 渲染:它是子 agent 写给人看的散文(带 file:line 锚点、
-    Open questions 小节),与正文流、exit_plan_mode 的计划书同族,而不是机器输出。
+    调查正文、答案 URI 和完整计量留在模型结果与持久化记录中；运行中进度仍由
+    live 面展示。`task_summary` 是人类可读标签，不是子代理的结果摘要。
     """
 
     name = "explore"
@@ -152,9 +152,8 @@ class ExploreRenderer(ToolRenderer):
     def render_result(self, ctx):
         spawn = ctx.display_metadata.get("subagent_background")
         if isinstance(spawn, dict) and (ctx.status == "ok" or ctx.status == ""):
-            # Background spawn confirmation: one head line. The promise prose in
-            # the result text is model-facing; the reader gets the conclusion
-            # later as the completion-notice block.
+            # Background spawn confirmation: one head line. The result prose is
+            # model-facing; the completion notice later reports status and cost.
             head = self._head(ctx)
             sep = LABEL_SEP
             task_id = str(spawn.get("task_id", "") or "")
@@ -175,48 +174,25 @@ class ExploreRenderer(ToolRenderer):
         note: Text | None = None,
         duration_ms: int | None = None,
     ) -> RenderableType:
-        """One block for the whole delegation: head (summary + cost folded in)
-        and the conclusion. The single completion path — live and replay alike."""
+        """The same compact completion record for live output and replay."""
         ok = self.execution_ok(ctx)
+        meta = ctx.display_metadata.get("subagent")
         head = self._head(ctx)
         sep = LABEL_SEP
         if note is not None and note.plain:
             head.append(sep, style="muted")
             head.append_text(note)
+        status = "completed"
         if not ok:
-            # Failure stays loud even folded into the merged head.
-            head.append(sep, style="muted")
-            head.append(ctx.status if ctx.status not in ("", "ok") else "error", style="danger")
+            status = meta.get("status") if isinstance(meta, dict) else None
+            if status not in ("partial", "timeout", "error"):
+                status = ctx.status if ctx.status not in ("", "ok") else "error"
         cost = self._cost_summary(ctx, duration_ms=duration_ms)
         if cost:
             head.append(sep, style="muted")
             head.append(cost, style="muted")
-
-        rows: list[RenderableType] = [head]
-        body = self._conclusion_body(ctx, ok=ok)
-        if body is not None:
-            glyph_style = "left_rule.tool" if ok else "left_rule.danger"
-            rows.append(branch_row(body, rule_style=glyph_style))
-        # 同步落盘的答案 URI(austere://subagent/…)——与后台完成通知的 URI 行
-        # 同款式;replay 经持久化的 display_metadata 自动生效。
-        meta = ctx.display_metadata.get("subagent")
-        uri = str(meta.get("uri", "") or "") if isinstance(meta, dict) else ""
-        if uri:
-            rows.append(Padding(Text(uri, style="muted"), (0, 0, 0, 4)))
-        return Group(*rows)
-
-    @staticmethod
-    def _conclusion_body(ctx: ToolRenderContext, *, ok: bool) -> RenderableType | None:
-        text = ctx.result_text or ""
-        if not any(line.strip() for line in text.splitlines()):
-            return None
-        if not ok:
-            # Head-first, never tail: a partial/timeout reflux LEADS with its
-            # reason ("[subagent did not finish: …]"), the opposite of a failed
-            # command's trailing traceback. The body stays `body`-colored (D28);
-            # the head and the `left_rule.danger` rail carry the failure.
-            return ClampedOutput(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
-        return ClampedRenderable(CompactMarkdown(text), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
+        body = _completion_body(status, meta, ctx.result_text)
+        return block(head, body, rule_style="left_rule.tool" if ok else "left_rule.danger")
 
     @staticmethod
     def _cost_summary(ctx: ToolRenderContext, *, duration_ms: int | None = None) -> str:
@@ -281,8 +257,7 @@ def render_explore_spawn_batch(contexts: list[ToolRenderContext]) -> RenderableT
 
 
 def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
-    """后台子代理完成通知块:与同步合并块同语法(头行摘要 + 成本条 +
-    ⎿ 结论摘要),外加一行 austere://subagent/ URI 指向全文。"""
+    """后台完成通知与同步完成块共享字段预算，不重复展示调查正文。"""
     ok = task.status == "completed"
     head = tool_head("explore")
     sep = LABEL_SEP
@@ -291,31 +266,12 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
         # spawn 时算好的 brief(现在即 task_summary),不是委托原文。
         head.append(sep, style="muted")
         head.append(task.task, style="label.tool")
-    if task.task_id:
-        head.append(sep, style="muted")
-        head.append(messages.text("tools.subagent.task_id", task_id=task.task_id), style="muted")
-    if not ok:
-        head.append(sep, style="muted")
-        head.append(task.status or "error", style="danger")
     cost = subagent_cost_summary(task.cost)
     if cost:
         head.append(sep, style="muted")
         head.append(cost, style="muted")
-    rows: list[RenderableType] = [head]
-    summary = task.summary.strip()
-    if summary:
-        glyph_style = "left_rule.tool" if ok else "left_rule.danger"
-        body: RenderableType = (
-            ClampedRenderable(CompactMarkdown(summary), max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
-            if ok
-            # 失败摘要以 reason 开头,head-first 与同步路径一致;正文恒 body
-            # (D28),失败由头行与 `left_rule.danger` 轨道承载。
-            else ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
-        )
-        rows.append(branch_row(body, rule_style=glyph_style))
-    if task.uri:
-        rows.append(Padding(Text(task.uri, style="muted"), (0, 0, 0, 4)))
-    return Group(*rows)
+    body = _completion_body(task.status, task.cost, task.summary)
+    return block(head, body, rule_style="left_rule.tool" if ok else "left_rule.danger")
 
 
 def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = None) -> str:
@@ -324,23 +280,9 @@ def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = No
     if not isinstance(meta, dict):
         meta = {}
     parts: list[str] = []
-    model = str(meta.get("model") or "")
-    if model:
-        parts.append(model)
-    steps = meta.get("steps")
-    if isinstance(steps, int) and steps > 0:
-        parts.append(count_phrase(steps, "step"))
     tool_calls = meta.get("tool_calls")
-    if isinstance(tool_calls, int) and tool_calls > 0:
+    if isinstance(tool_calls, int) and tool_calls >= 0:
         parts.append(count_phrase(tool_calls, "tool"))
-    usage = meta.get("usage")
-    if isinstance(usage, dict):
-        total = usage.get("total_tokens")
-        if isinstance(total, int) and total > 0:
-            parts.append(count_phrase(total, "token", grouped=True))
-        rate = usage.get("cache_hit_rate")
-        if isinstance(rate, (int, float)):
-            parts.append(messages.text("tools.subagent.cache_hit", rate=rate))
     # A sub-run is turn-scale, so it feeds format_duration whole seconds
     # (`41s` / `1m 27s`) like the turn marker does (D16) — the millisecond
     # tier belongs to the execution tools' footers. The

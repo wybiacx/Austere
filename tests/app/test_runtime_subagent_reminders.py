@@ -128,6 +128,8 @@ def test_failed_outcomes_render_status_and_reason(tmp_path, monkeypatch):
     assert "subagent task 'ddddeeeeffff' (recon b) finished: status=timeout" in reminder_text
     assert "[subagent timed out: wall-clock limit 300s]" in reminder_text
     assert "half done" in reminder_text
+    tasks = _subagent_notified_events(runtime.run)[-1].payload["tasks"]
+    assert [task["cost"]["failure_reason"] for task in tasks] == ["RuntimeError: boom", "wall-clock limit 300s"]
 
 
 def test_subagent_answer_defused_not_truncated(tmp_path, monkeypatch):

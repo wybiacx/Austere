@@ -400,13 +400,13 @@ def test_explorer_method_distinguishes_evidence_claims_and_search_gaps():
     assert "without speculative explanations, candidate root causes, or suggestions" in method
 
 
-def test_explorer_reporting_leads_with_facts_not_a_verdict():
+def test_explorer_reporting_follows_output_contract_without_mandatory_summary():
     reporting = " ".join(EXPLORER_REPORTING_PROMPT.split())
     assert "Do not add evaluations or recommendations" in reporting
-    assert "Lead with a factual summary" in reporting
-    assert "FIRST paragraph must be self-contained" in reporting
-    assert "completion notification preview" in reporting
-    assert "do not turn the preview into a verdict" in reporting
+    assert "Follow the OUTPUT CONTRACT directly, putting important findings first" in reporting
+    assert "Do not add a separate summary or repeat findings unless the contract asks for it" in reporting
+    assert "FIRST paragraph must be self-contained" not in reporting
+    assert "completion notification preview" not in reporting
     assert "Lead with the conclusion" not in reporting
     assert "verifiable conclusions" not in reporting
 

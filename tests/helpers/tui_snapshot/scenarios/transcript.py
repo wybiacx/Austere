@@ -441,11 +441,16 @@ def _subagent_task_notified():
                 },
                 {
                     "task_id": "d5f227760746",
-                    "status": "failed",
+                    "status": "timeout",
                     "uri": "austere://subagent/d5f227760746.md",
                     "task": "梳理配置来源",
                     "summary": "[subagent did not finish: timeout after 300s]\n部分结论：配置有两处来源。",
-                    "cost": {"steps": 2, "duration_ms": 300000},
+                    "cost": {
+                        "steps": 2,
+                        "tool_calls": 1,
+                        "duration_ms": 300000,
+                        "failure_reason": "wall-clock limit 300s",
+                    },
                 },
             ],
         )

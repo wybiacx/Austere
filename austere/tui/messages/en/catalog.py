@@ -392,8 +392,11 @@ MESSAGES: dict[str, str] = {
     "tools.plan.ready_for_review": "plan ready for review",
     "tools.plan.review": "plan review",
     # ── tools / subagent ───────────────────────────────────────────────
+    "tools.subagent.completed": "completed",
+    "tools.subagent.partial": "partial",
+    "tools.subagent.failed": "failed",
+    "tools.subagent.timed_out": "timed out",
     "tools.subagent.background": "background",
-    "tools.subagent.cache_hit": "cache {rate:.0%}",
     "tools.subagent.task_id": "task {task_id}",
     # ── tools / utility ────────────────────────────────────────────────
     "tools.utility.date.diff_days": "{start} to {end} = {days}",

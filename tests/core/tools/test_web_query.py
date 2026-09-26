@@ -22,6 +22,37 @@ def _service(tmp_path, *, factory=None, store=None, run="run_a", timeout=180):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure, status, text, reason",
+    [
+        (
+            RuntimeError("connection refused"),
+            "error",
+            "Error: web_fetch failed: connection refused",
+            "connection refused",
+        ),
+        (TimeoutError(), "timeout", "Error: web_fetch reached its time limit.", "web_fetch timeout"),
+    ],
+)
+async def test_acquisition_failure_preserves_text_and_adds_display_metadata(
+    tmp_path, monkeypatch, failure, status, text, reason
+):
+    def fail(*args):
+        raise failure
+
+    monkeypatch.setattr(WebFetchService, "_acquire", fail)
+    result = await _service(tmp_path).web_fetch("Read", "https://example.com/")
+    assert result.status == status
+    assert result.text == text
+    assert result.error == reason
+    assert "web_fetch" not in result.display_metadata
+    meta = result.display_metadata["web_fetch_error"]
+    assert meta["url"] == "https://example.com/"
+    assert meta["reason"] == reason
+    assert meta["duration_ms"] >= 0
+
+
+@pytest.mark.asyncio
 async def test_cached_questions_resume_isolation_and_materials(tmp_path, monkeypatch):
     requests = []
     readers = []

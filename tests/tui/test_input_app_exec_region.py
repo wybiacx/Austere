@@ -200,9 +200,8 @@ def test_live_and_committed_command_wrap_identically(recording_console):
 
 def test_explore_has_no_identifier_line_live_or_committed(recording_console):
     # The subagent satisfies the same invariant by having nothing to reflow: its
-    # summary rides the head and the task has no display slot, so the conclusion
-    # hangs straight off the head in both faces. A live-only identifier line
-    # would simply vanish on the handoff.
+    # summary rides the head and the task has no display slot. Completion hides
+    # both progress and the answer; a live-only identifier would be redundant.
     from austere.tui.display import ToolTail
     from austere.tui.live.tool_tail import _tool_tail_rows
     from austere.tui.tools import ToolRenderContext, get_renderer
@@ -220,7 +219,9 @@ def test_explore_has_no_identifier_line_live_or_committed(recording_console):
     recording_console.print(renderer.render_merged_result(ctx))
     rows = [line.rstrip() for line in recording_console.export_text().splitlines() if line.strip()]
     assert "Explore · 摸清路径处理" in rows[0]
-    assert "⎿ paths.py:88" in rows[1]
+    assert len(rows) == 2
+    assert rows[1].strip() == "⎿ completed"
+    assert "paths.py:88" not in "\n".join(rows)
 
 
 def _tail_command_text(rows) -> str:

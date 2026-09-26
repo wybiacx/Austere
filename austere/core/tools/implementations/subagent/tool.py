@@ -293,6 +293,7 @@ def outcome_cost_metadata(outcome: SubagentOutcome) -> dict:
     return {
         "run_id": outcome.run_id,
         "status": outcome.status,
+        "failure_reason": outcome.failure_reason,
         "model": outcome.model,
         "steps": outcome.steps,
         "tool_calls": outcome.tool_call_count,

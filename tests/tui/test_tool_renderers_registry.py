@@ -143,7 +143,11 @@ def test_safe_renderer_error_paths_use_error_blocks(recording_console):
     for name, result_text in cases:
         rendered = get_renderer(name).render_result(ToolRenderContext(name=name, status="ok", result_text=result_text))
         out = _render_to_text(recording_console, rendered)
-        assert f"{display_tool_name(name)} · error" in out
+        if name == "web_fetch":
+            assert out.splitlines()[0].strip() == "WebFetch"
+            assert out.splitlines()[1].strip().startswith("⎿ failed · ")
+        else:
+            assert f"{display_tool_name(name)} · error" in out
         assert "Error:" in out
         # web tools hang the error under a ⎿ branch (like bash); the other safe
         # tools keep the │ rail.

@@ -20,6 +20,10 @@
 from __future__ import annotations
 
 MESSAGES: dict[str, str] = {
+    "tools.subagent.completed": "已完成",
+    "tools.subagent.partial": "部分完成",
+    "tools.subagent.failed": "失败",
+    "tools.subagent.timed_out": "超时",
     "tools.web.fetch.completed": "已完成",
     "tools.web.fetch.partial": "读取不完整",
     "tools.web.fetch.failed": "失败",

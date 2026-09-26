@@ -137,7 +137,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | --- | --- | --- | --- |
 | `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
 | `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
-| `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md` |
+| `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md`。TUI 头行显示任务标签、调用数、耗时，所有状态另起 `⎿` 行，异常原因接在状态之后；`cost.failure_reason` 为可选字段，旧记录回退摘要首个非空行。完整摘要、URI 和计量仍保留在事件中 |
 | `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
 | `subagent_progress` | `task_id`、`phase`（spawned/tool_call/denied/node_failed/killing/finished/killed）、`action` | live-only，且**绝不进 `run.events`** | 可选：后台子代理实时面板；无 listener 时直接丢弃 |
 
@@ -227,7 +227,11 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 不附 Evidence、内部行号、资源保存通知或成功诊断报告。
 完成事件及回放中的 `display_metadata.web_fetch` 保留 query、最终 URL、抓取时间、cache_hit、source_uri、
 answer_uri、partial、limitation、model、calls、usage、duration_ms；答案不再在 metadata 中重复保存。
-默认成功块只显示来源域名、耗时、完成状态、阅读模型及 token 数；缓存命中加简短标记。
-实际限制或失败仍明确显示。时间戳、完整 URL 和资源入口保留在记录中，不默认展示。
+头行显示来源域名、耗时，缓存命中加简短标记；阅读模型及 token 数留在 metadata 中。
+成功、部分读取、失败和超时均在独立的 `⎿` 行显示状态，头行不重复状态；
+实际限制或错误原因接在状态之后，额外保存失败另起说明行，各自保留短预览。
+抓取阶段异常另带 `display_metadata.web_fetch_error`（`url`、`duration_ms`、`reason`），
+不使用会触发答案持久化的 `web_fetch` 字段；原始模型文本和错误状态不变。
+时间戳、完整 URL 和资源入口保留在记录中，不默认展示。
 `calls` 是包含重试的实际请求次数，usage 只累计 provider 已报告的用量；不将其作为主会话上下文校准依据。
 旧记录没有这一 metadata 时保留原 Markdown 抓取结果展示。

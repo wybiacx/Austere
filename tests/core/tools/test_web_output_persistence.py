@@ -33,6 +33,34 @@ def _prepare_answer(store, *, chars, invocation_id="query_1"):
     return result, context, journal
 
 
+@pytest.mark.parametrize("status", ["error", "timeout"])
+def test_web_acquisition_error_metadata_does_not_trigger_answer_storage(tmp_path, monkeypatch, status):
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("acquisition errors must not be saved as answers")
+
+    monkeypatch.setattr(ToolOutputStore, "write_text", unexpected_write)
+    result = ToolResult(
+        status=status,
+        text="Error: original diagnostic",
+        error="original diagnostic",
+        display_metadata={
+            "web_fetch_error": {"url": "https://example.com/", "reason": "original diagnostic", "duration_ms": 1}
+        },
+    )
+    invocation = ToolInvocation(
+        tool_name="web_fetch",
+        arguments={"query": "Read", "url": "https://example.com/"},
+        run_id="run_web_output",
+        node_id="tools",
+        output_handling=ToolOutputHandling(OutputPersistenceKind.WEB_FETCH),
+    )
+    context, journal = ToolResultPreparer(ToolOutputStore(tmp_path)).prepare(
+        invocation, result, invocation_id="failure_1"
+    )
+    assert context == journal == result
+    assert context.output.persisted is None
+
+
 @pytest.mark.parametrize("chars", [100, 50_000, 50_001, 150_000])
 def test_web_answer_preserves_full_output_but_bounds_context_and_journal(tmp_path, chars):
     original, context, journal = _prepare_answer(ToolOutputStore(tmp_path), chars=chars)

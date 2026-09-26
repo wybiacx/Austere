@@ -151,7 +151,7 @@ class SubagentNoticeTask:
     uri: str
     task: str
     summary: str
-    # ``outcome_cost_metadata`` 形状(model/steps/tool_calls/duration_ms/usage)。
+    # ``outcome_cost_metadata`` 形状，包含完整计量及可选 failure_reason。
     cost: dict
 
 

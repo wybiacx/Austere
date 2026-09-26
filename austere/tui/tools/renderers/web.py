@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
-from rich.console import RenderableType
+from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.tui import messages
-from austere.tui.blocks import block, result_block
+from austere.tui.blocks import ClampedOutput, ClampedRenderable, block, result_block
 from austere.tui.layout import (
     LABEL_SEP,
     compact,
@@ -111,7 +111,7 @@ class WebFetchRenderer(ToolRenderer):
     approval_detail_ruled = False
 
     def result_bullet_style(self, ctx):
-        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+        return "danger" if is_error_result(ctx) else "success"
 
     def approval_title_suffix(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
@@ -135,8 +135,11 @@ class WebFetchRenderer(ToolRenderer):
         metadata = ctx.display_metadata.get("web_fetch")
         if isinstance(metadata, dict):
             return self._render_answer(ctx, metadata)
+        failure = ctx.display_metadata.get("web_fetch_error")
+        if isinstance(failure, dict):
+            return self._render_answer(ctx, failure)
         if is_error_result(ctx):
-            return safe_error_block("web_fetch", ctx, branch=True)
+            return self._render_answer(ctx, {"reason": ctx.result_text})
         summary = _parse_web_fetch_result(ctx.result_text)
         if summary is None:
             return result_block("web_fetch", "ok", ctx.result_text, kind="ok", branch=True)
@@ -179,36 +182,36 @@ class WebFetchRenderer(ToolRenderer):
         return head
 
     def _render_answer(self, ctx, metadata):
-        source = str(metadata.get("final_url") or ctx.arguments.get("url") or "")
-        extra = [compact(urlparse(source).netloc or source, 70)]
-        if metadata.get("cache_hit"):
-            extra.append(messages.text("tools.web.fetch.cache_hit"))
-        duration_ms = metadata.get("duration_ms")
-        if isinstance(duration_ms, (int, float)) and duration_ms > 0:
-            extra.append(format_turn_duration(duration_ms / 1000))
-        head = info_line("web_fetch", extra=LABEL_SEP.join(part for part in extra if part))
+        source = str(metadata.get("final_url") or metadata.get("url") or ctx.arguments.get("url") or "")
+        try:
+            domain = urlparse(source).netloc or source
+        except ValueError:
+            # Validation errors retain the invalid URL as their display source.
+            domain = source
+        head = info_line("web_fetch", extra=compact(domain, 70))
+        failed = is_error_result(ctx)
+        status_key = "tools.web.fetch.completed"
         if ctx.status == "timeout":
             status_key = "tools.web.fetch.timed_out"
-        elif is_error_result(ctx):
+        elif failed:
             status_key = "tools.web.fetch.failed"
         elif metadata.get("partial"):
             status_key = "tools.web.fetch.partial"
-        else:
-            status_key = "tools.web.fetch.completed"
-        summary = [messages.text(status_key)]
-        model = metadata.get("model")
-        if model:
-            summary.append(str(model))
-        usage = metadata.get("usage")
-        if isinstance(usage, dict) and usage.get("total_tokens") is not None:
-            summary.append(count_phrase(usage["total_tokens"], "token"))
-        body = Text(LABEL_SEP.join(summary), style="muted", overflow="fold")
-        for field in ("limitation", "persist_error"):
-            value = metadata.get(field)
-            if value:
-                body.append("\n")
-                body.append(str(value), style="body")
-        return block(head, body)
+        if metadata.get("cache_hit"):
+            head.append(LABEL_SEP + messages.text("tools.web.fetch.cache_hit"), style="muted")
+        duration_ms = metadata.get("duration_ms")
+        if isinstance(duration_ms, (int, float)) and duration_ms >= 0:
+            head.append(LABEL_SEP + format_turn_duration(duration_ms / 1000), style="muted")
+        summary = Text(messages.text(status_key), style="danger" if failed else "muted")
+        details = [str(metadata[field]) for field in ("reason", "limitation", "persist_error") if metadata.get(field)]
+        if details:
+            summary.append(LABEL_SEP, style="muted")
+            summary.append(details[0], style="body")
+        body = Group(
+            ClampedRenderable(summary, max_lines=2),
+            *(ClampedOutput(detail, max_lines=2) for detail in details[1:]),
+        )
+        return block(head, body, rule_style="left_rule.danger" if failed else "left_rule.tool")
 
 
 def _parse_web_search_result(text: str) -> tuple[str, list[tuple[str, str]]] | None:

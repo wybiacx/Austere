@@ -74,10 +74,11 @@ def test_missing_parameter_stays_visible_instead_of_raising():
     assert messages.text("adapter.kill_failed") == "kill failed: {error}"
 
 
-def test_missing_parameter_with_a_format_spec_also_stays_visible():
+def test_missing_parameter_with_a_format_spec_also_stays_visible(monkeypatch):
     # `format_map` 把 spec 交给值自己的 `__format__`，所以占位符不能是普通 str
     # ——对 str 施加 `%` 会抛 ValueError，正好在最该容错的那条路上崩掉。
-    assert messages.text("tools.subagent.cache_hit") == "cache {rate:.0%}"
+    monkeypatch.setitem(en.MESSAGES, "zz.percent", "cache {rate:.0%}")
+    assert messages.text("zz.percent") == "cache {rate:.0%}"
 
 
 def test_every_catalog_template_renders():
@@ -150,9 +151,10 @@ def test_extra_parameters_are_ignored():
     assert messages.text("live.status.plan", unused="x") == "plan"
 
 
-def test_format_spec_in_the_catalog_is_honored():
+def test_format_spec_in_the_catalog_is_honored(monkeypatch):
     # 数字的呈现随 locale 变（百分号的位置、千分位），所以格式说明符也归目录。
-    assert messages.text("tools.subagent.cache_hit", rate=0.5) == "cache 50%"
+    monkeypatch.setitem(en.MESSAGES, "zz.percent", "cache {rate:.0%}")
+    assert messages.text("zz.percent", rate=0.5) == "cache 50%"
 
 
 def test_key_is_positional_only():

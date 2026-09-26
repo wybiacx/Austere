@@ -243,10 +243,12 @@ def test_explore_streams_progress_live_and_commits_one_merged_block(recording_co
     assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
-    assert "Explore · 摸清路径处理 · mini-model · 9 steps" in out
+    assert "Explore · 摸清路径处理" in out
+    assert "mini-model" not in out and "9 steps" not in out
+    assert get_display().tool_tail() is None
     assert "map every path-validation site" not in out
-    assert "⎿ paths.py:88" in out
-    # The progress stream never reaches scrollback — the conclusion block owns it.
+    assert "paths.py:88" not in out
+    # Neither the progress stream nor the answer reaches scrollback.
     assert "read_file" not in out
 
 
@@ -507,7 +509,7 @@ def test_pre_background_run_replay_keeps_merged_block_and_bullet(recording_conso
     assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
-    assert "⎿ paths.py:88" in out
+    assert "paths.py:88" not in out
 
 
 def test_interrupted_call_commits_below_the_spawns_that_preceded_it(recording_console):

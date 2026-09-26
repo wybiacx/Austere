@@ -192,6 +192,8 @@ async def test_spawn_partial_maps_to_error_with_trail():
 
     assert result.status == "error"
     assert result.error == "graph exceeded max_auto_steps=6"
+    assert result.display_metadata["subagent"]["failure_reason"] == outcome.failure_reason
+    assert result.display_metadata["subagent"]["status"] == "partial"
     assert result.text.startswith("[subagent did not finish: graph exceeded max_auto_steps=6]")
     assert "draft: paths resolved in core/paths.py" in result.text
     assert "Explored so far (6 tool calls):" in result.text
@@ -212,6 +214,7 @@ async def test_spawn_timeout_maps_to_timeout_status():
 
     assert result.status == "timeout"
     assert result.error is None
+    assert result.display_metadata["subagent"]["failure_reason"] == outcome.failure_reason
     assert result.text.startswith("[subagent timed out: wall-clock limit 600s]")
     assert "(no draft answer was produced)" in result.text
 

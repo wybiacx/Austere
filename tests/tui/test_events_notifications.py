@@ -153,9 +153,11 @@ def test_subagent_task_notified_renders_completion_blocks(recording_console):
     # The label rides the head, in the same slot and order as the sync merged
     # block — `task` here is the registry's brief (the model's task_summary),
     # never the delegated task text.
-    assert "Explore · 摸清路径处理 · task ab12cd34ef56 · mini · 9 steps · 3 tools · 41s" in lines[0]
-    assert "⎿ paths.py:88" in out
-    assert "austere://subagent/ab12cd34ef56.md" in out
+    assert len(lines) == 2
+    assert "Explore · 摸清路径处理 · 3 tools · 41s" in lines[0]
+    assert lines[1].strip() == "⎿ completed"
+    for hidden in ("paths.py:88", "austere://", "ab12cd34ef56", "mini", "steps"):
+        assert hidden not in out
 
 
 def test_subagent_task_notified_failure_is_loud_and_malformed_entries_skip(recording_console):
@@ -181,5 +183,5 @@ def test_subagent_task_notified_failure_is_loud_and_malformed_entries_skip(recor
 
     assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
     out = recording_console.export_text()
-    assert "timeout" in out
-    assert "[subagent timed out" in out
+    assert "timed out" not in out.splitlines()[0]
+    assert "⎿ timed out · [subagent timed out" in out

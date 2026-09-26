@@ -112,10 +112,32 @@ class WebFetchService:
         except (TimeoutError, httpx.TimeoutException, fetch._TotalDeadlineExceeded):
             canceled.set()
             return ToolResult(
-                status="timeout", text="Error: web_fetch reached its time limit.", error="web_fetch timeout"
+                status="timeout",
+                text="Error: web_fetch reached its time limit.",
+                error="web_fetch timeout",
+                display_metadata={
+                    "web_fetch_error": {
+                        "url": url,
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                        "reason": "web_fetch timeout",
+                    }
+                },
             )
         except Exception as exc:
-            return ToolResult(status="error", text=f"Error: web_fetch failed: {exc}", error=str(exc))
+            # Keep acquisition failures separate: web_fetch metadata triggers
+            # answer persistence, which does not apply to these errors.
+            return ToolResult(
+                status="error",
+                text=f"Error: web_fetch failed: {exc}",
+                error=str(exc),
+                display_metadata={
+                    "web_fetch_error": {
+                        "url": url,
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                        "reason": str(exc),
+                    }
+                },
+            )
         finally:
             if llm is not None:
                 close = getattr(llm, "close", None)

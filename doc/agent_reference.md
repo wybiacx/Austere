@@ -719,8 +719,9 @@ must survive a denial it can adjust to. The sub-runtime's prompt surface is the
 resident `explorer` profile (`prompt_profile="explorer"`; layers in
 `core/prompts/catalog.py`/`profiles.py`): fact-finding identity, read-only and
 facts-only boundaries, method (real-read anchors, attributed source claims,
-scoped no-match reports, Open questions), reporting rules (lead with a factual
-summary, answer in the TASK's language), and the shared secrets/prompt-
+scoped no-match reports, Open questions), reporting rules (follow OUTPUT CONTRACT
+directly, important findings first, no separate summary unless requested, answer
+in the TASK's language), and the shared secrets/prompt-
 disclosure red lines — the per-spawn message carries only TASK + OUTPUT
 CONTRACT (`subagent/prompts.py`). The parent delegation instruction and both
 sync/background tool descriptions restrict tasks to locating evidence and
@@ -798,8 +799,15 @@ replaying runs saved before the argument existed.
 Both live surfaces carry the same running `N tools`: the background group
 pulls it from the registry, and the sync tail counts `SUBAGENT_TOOL_CALL_MARKER`
 lines off the tool's own output stream (its only channel to a frontend).
-Graph steps are a settlement-time number — they appear in the completion
-block's cost line, never live.
+Completion block heads retain only the task label, tool-call count and duration.
+Every completion has a separate branch line for status (`completed`, `partial`,
+`failed` or `timed out`), followed by a short reason on failures. Answer text, URI, task id, model,
+graph steps, tokens and cache rate do not appear in completion blocks, but remain
+in model results and/or persisted metadata as before. Spawn confirmations still
+carry task ids. `outcome_cost_metadata` includes `failure_reason` for both sync
+`display_metadata.subagent` and background completion `cost` payloads; old
+recordings fall back to the first nonempty error-text line. Model-facing answer
+previews and full-answer persistence are unchanged.
 
 ### Background Chips
 
@@ -1090,9 +1098,15 @@ contract and are not promoted to cache entries.
 `display_metadata["web_fetch"]` retains model, reported usage, request-attempt count,
 duration, question, URLs, fetch time, cache status, resource URIs and reading
 limitations in the journal. It does not duplicate the answer or carry line ranges.
-The default successful TUI block shows only the source domain, duration, completion
-status, reader model and tokens (plus a cache marker on hits). Actual limitations
-remain visible; the answer is presented by the main agent. Reader usage does not
+The TUI head shows source domain and duration, plus a cache marker on hits.
+Every result puts its status on a separate branch line, including success;
+actual limitations or failure reasons follow the status, with additional save
+failures on their own line. Diagnostic previews remain bounded. Model
+and token usage stay in metadata; the answer is presented by the main agent.
+Acquisition failures carry separate `display_metadata["web_fetch_error"]`
+(`url`, `duration_ms`, `reason`) so adding display detail does not trigger the
+answer-persistence path gated on `web_fetch` metadata. Their model-facing text,
+status and error fields retain their original form. Reader usage does not
 enter the main model's context calibration. Shared history counting also treats
 special-token spellings as ordinary data, so quoted source literals can return to
 the main conversation without a tokenizer error. Its estimator version is 2;

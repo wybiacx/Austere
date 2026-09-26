@@ -246,7 +246,8 @@ async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, 
     assert "Do not provide reviews, correctness verdicts" in rules
     assert "complete only the separable fact-finding portion" in rules
     assert "Static reading is not runtime verification" in rules
-    assert "Lead with a factual summary" in rules
+    assert "Follow the OUTPUT CONTRACT directly, putting important findings first" in rules
+    assert "Lead with a factual summary" not in rules
     # Minimal instruction band: environment facts + project AGENTS.md +
     # read-surface tool guidance.
     assert "current workspace:" in system_text

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.app.views import build_replay_view
 from austere.core.context.history_metadata import node_metadata
 from austere.core.context.history_store import HistoryStore
@@ -33,6 +35,96 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
     output = recording_console.export_text()
     assert "quiet content" not in output
     assert "read_file" not in output
+
+
+@pytest.mark.parametrize(
+    "name, status, metadata, expected",
+    [
+        (
+            "explore",
+            "ok",
+            {
+                "subagent": {
+                    "tool_calls": 3,
+                    "duration_ms": 41000,
+                    "model": "hidden-reader",
+                    "uri": "austere://subagent/abc.md",
+                }
+            },
+            "Explore · paths · 3 tools · 41s",
+        ),
+        (
+            "explore",
+            "error",
+            {"subagent": {"status": "partial", "failure_reason": "budget exhausted"}},
+            "Explore · paths",
+        ),
+        (
+            "web_fetch",
+            "ok",
+            {
+                "web_fetch": {
+                    "final_url": "https://example.com/",
+                    "duration_ms": 12000,
+                    "model": "hidden-reader",
+                    "usage": {"total_tokens": 999},
+                }
+            },
+            "WebFetch · example.com · 12s",
+        ),
+        (
+            "web_fetch",
+            "timeout",
+            {"web_fetch_error": {"url": "https://example.com/", "duration_ms": 1000, "reason": "budget exhausted"}},
+            "WebFetch · example.com · 1s",
+        ),
+    ],
+)
+def test_replay_keeps_compact_explore_and_web_fetch_results(recording_console, name, status, metadata, expected):
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name=name,
+            arguments={"task_summary": "paths", "url": "https://example.com/"},
+            result=ToolResult(status=status, text="hidden answer body", display_metadata=metadata),
+        )
+    )
+    print_run_replay(build_replay_view(history))
+    out = recording_console.export_text()
+    lines = [line.strip() for line in out.splitlines()]
+    head = lines.index(expected)
+    label = {"ok": "completed", "error": "partial", "timeout": "timed out"}[status]
+    assert lines[head + 1].startswith(f"⎿ {label}")
+    assert label not in lines[head]
+    assert ("budget exhausted" in out) == (status != "ok")
+    for hidden in ("hidden answer body", "hidden-reader", "austere://", "999"):
+        assert hidden not in out
+
+
+@pytest.mark.parametrize("with_metadata", [True, False])
+def test_replay_continues_after_web_fetch_invalid_url_error(recording_console, with_metadata):
+    url = "https://[broken"
+    metadata = {"web_fetch_error": {"url": url, "reason": "Invalid IPv6 URL"}} if with_metadata else {}
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="invalid_url",
+            tool_name="web_fetch",
+            arguments={"url": url},
+            result=ToolResult(
+                status="error", text="Error: web_fetch failed: Invalid IPv6 URL", display_metadata=metadata
+            ),
+        )
+    )
+    history.append_message(llm_from_dict({"role": "assistant", "content": "Replay continues after the error."}))
+    print_run_replay(build_replay_view(history))
+    out = recording_console.export_text()
+    lines = [line.strip() for line in out.splitlines()]
+    head = lines.index(f"WebFetch · {url}")
+    assert lines[head + 1].startswith("⎿ failed · ")
+    assert "Invalid IPv6 URL" in out
+    assert out.index("Invalid IPv6 URL") < out.index("Replay continues after the error.")
 
 
 def test_history_replay_renders_update_file_display_diff(recording_console):

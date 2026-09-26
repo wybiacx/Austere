@@ -606,3 +606,50 @@ def _web_query_completed() -> None:
 
 
 register(Scenario(name="special-web-query-completed", family="tools", run=_web_query_completed))
+
+
+def _web_query_failed() -> None:
+    for status, metadata in (
+        (
+            "error",
+            {
+                "web_fetch_error": {
+                    "url": "https://example.com/docs",
+                    "duration_ms": 2000,
+                    "reason": "Connection refused.",
+                }
+            },
+        ),
+        (
+            "timeout",
+            {
+                "web_fetch_error": {
+                    "url": "https://example.com/docs",
+                    "duration_ms": 180000,
+                    "reason": "web_fetch timeout",
+                }
+            },
+        ),
+        (
+            "error",
+            {
+                "web_fetch": {
+                    "final_url": "https://example.com/docs",
+                    "duration_ms": 3000,
+                    "limitation": "Web reading did not finish: reader unavailable.",
+                    "persist_error": "output store unavailable",
+                }
+            },
+        ),
+    ):
+        ctx = _result_ctx(
+            "web_fetch",
+            {"url": "https://example.com/docs", "query": "Read"},
+            status=status,
+            result_text="No answer was produced.",
+            display_metadata=metadata,
+        )
+        print_renderable(get_renderer("web_fetch").render_result(ctx))
+
+
+register(Scenario(name="special-web-query-failed", family="tools", run=_web_query_failed))
