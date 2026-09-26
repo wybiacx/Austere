@@ -164,8 +164,50 @@ def test_context_status_prefers_calibrated_tokens(tmp_path):
     assert stats.calibration_ratio == 1.7
 
 
+def test_post_summary_usage_supersedes_old_steps_and_yields_to_new_gate(tmp_path):
+    from austere.core.context.window import ContextUsageSnapshot
+
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step("llm", "llm", ContextWindow(estimated_tokens=1000), StepOutput(), Usage(prompt_tokens=1500))
+    )
+    runtime.run.state.steps.append(
+        Step(
+            "compact",
+            "compact",
+            ContextWindow(estimated_tokens=1100),
+            StepOutput(post_summary_context=ContextUsageSnapshot(100, 170, 10, 1.7)),
+            Usage(prompt_tokens=2000),
+        )
+    )
+    runtime.run.state.steps.append(Step("human", "human", ContextWindow(), StepOutput(), Usage()))
+
+    context = build_context_status_view(runtime)
+    stats = build_stats_view(runtime)
+    assert context.context_tokens == stats.context_tokens == 170
+    assert context.context_overflow_tokens == stats.context_overflow_tokens == 17
+    assert stats.calibration_ratio == 1.7
+    assert stats.last_reported_prompt_tokens == 1500
+    assert stats.last_prompt_estimated_tokens == 1000
+
+    runtime.run.state.steps.append(Step("new-gate", "gate", ContextWindow(estimated_tokens=200), StepOutput(), Usage()))
+    assert build_context_status_view(runtime).context_tokens == 200
+    assert build_stats_view(runtime).calibration_ratio is None
+
+
+def test_old_compact_without_snapshot_keeps_existing_fallback(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.extend(
+        [
+            Step("llm", "llm", ContextWindow(estimated_tokens=1000), StepOutput(), Usage()),
+            Step("compact", "compact", ContextWindow(estimated_tokens=1100), StepOutput(), Usage()),
+        ]
+    )
+    assert build_context_status_view(runtime).context_tokens == 1000
+
+
 def test_context_status_view_falls_back_when_no_gate_or_llm_step_exists(tmp_path):
-    # Graphs without a gate/llm node (e.g. manual compaction) still have to
+    # Legacy records without a gate/llm node or post-summary snapshot still
     # report a usable estimate — that is what the second scan in
     # _latest_context_step is for.
     runtime = _runtime(tmp_path)

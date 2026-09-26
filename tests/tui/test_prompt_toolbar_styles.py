@@ -3,6 +3,7 @@ from __future__ import annotations
 from os import terminal_size
 from types import SimpleNamespace
 
+import pytest
 from prompt_toolkit.utils import get_cwidth
 
 from austere.app.session import SessionStatus
@@ -310,6 +311,46 @@ def test_context_status_levels_are_three_distinct_colors_and_avoid_the_mode_gree
     # budget that drifts.
     assert PALETTE["success"] not in rules["toolbar.ctx.calm"]
     assert PALETTE["success"] in rules["toolbar.mode.manual"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manual", [True, False])
+async def test_toolbar_updates_on_compact_completion_without_another_node(tmp_path, monkeypatch, manual):
+    from austere.app.runners import run_manual_compact_v2, run_react_v2
+    from austere.app.session import AgentSession
+    from austere.core.runtime.event import EventKind
+    from austere.core.runtime.step import Step, StepOutput, Usage
+    from tests.helpers.llm_messages import llm_from_dict
+    from tests.helpers.repl_commands import CompactOnlyLLM, _install_compact_llm, _runtime
+
+    monkeypatch.setattr("austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((120, 24)))
+    runtime = _runtime(tmp_path)
+    _install_compact_llm(runtime, CompactOnlyLLM("short summary"))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "long history " * 4000}))
+    _, builder = runtime.build_context_builders()
+    before = await builder.build(runtime.history, node_id="gate")
+    runtime.run.state.steps.append(Step("old", "gate", before, StepOutput(), Usage()))
+    frontend = TerminalAdapter(PolicySet())
+    frontend.bind_session(AgentSession(runtime))
+    before_text = "".join(text for _, text in frontend._bottom_toolbar())
+    rendered = []
+
+    def on_event(event):
+        if event.node_id == "compact" and event.kind is EventKind.NODE_COMPLETED:
+            expected = builder.build_window(runtime.history, node_id="compact")
+            expected_text = "".join(text for _, text in _context_status_fragments(expected.estimated_tokens, 160_000))
+            text = "".join(text for _, text in frontend._bottom_toolbar())
+            assert expected_text in text
+            assert text != before_text
+            assert runtime.run.state.steps[-1].node_id == "compact"
+            rendered.append(text)
+
+    if manual:
+        await run_manual_compact_v2(runtime, on_event=on_event)
+    else:
+        runtime.force_compact = True
+        await run_react_v2(runtime, "continue", on_event=on_event)
+    assert len(rendered) == 1
 
 
 def test_bottom_toolbar_reads_context_live_from_the_bound_session(monkeypatch):

@@ -207,6 +207,7 @@ async def _run_current_react(
         max_auto_steps=runtime.max_auto_steps,
         tool_reminder_provider=runtime.collect_tool_reminders,
         summary_reminder_provider=runtime.collect_summary_reminders,
+        summary_context_provider=lambda: compact_context.build_window(run.history, node_id="compact", run_id=run.id),
     )
     await engine.run(
         graph,
@@ -231,6 +232,7 @@ async def _run_manual_compact(
     engine = GraphEngine(
         max_auto_steps=runtime.max_auto_steps,
         summary_reminder_provider=runtime.collect_summary_reminders,
+        summary_context_provider=lambda: compact_context.build_window(run.history, node_id="compact", run_id=run.id),
     )
     checkpoint = None
     if runtime.autosave:

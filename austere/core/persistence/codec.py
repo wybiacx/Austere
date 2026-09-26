@@ -14,7 +14,7 @@ from austere.core.artifacts import (
 )
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
-from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.context.window import ContextUsageSnapshot, ContextWindow, TruncationReport
 from austere.core.llm.messages import (
     ContentBlock,
     ImageBlock,
@@ -377,7 +377,7 @@ def _decode_step(data: dict[str, Any]) -> Step:
 
 
 def _encode_step_output(output: StepOutput) -> dict[str, Any]:
-    return {
+    data = {
         "reasoning": output.reasoning,
         "text": output.text,
         "error": output.error,
@@ -386,9 +386,21 @@ def _encode_step_output(output: StepOutput) -> dict[str, Any]:
         "tool_observations": [_encode_tool_observation(observation) for observation in output.tool_observations],
         "outcome": output.outcome,
     }
+    if output.post_summary_context is not None:
+        context = output.post_summary_context
+        data["post_summary_context"] = {
+            "estimated_tokens": context.estimated_tokens,
+            "calibrated_tokens": context.calibrated_tokens,
+            "overflow_tokens": context.overflow_tokens,
+            "calibration_ratio": context.calibration_ratio,
+            "estimator_version": context.estimator_version,
+            "model_source": context.model_source,
+        }
+    return data
 
 
 def _decode_step_output(data: dict[str, Any]) -> StepOutput:
+    context = data.get("post_summary_context")
     return StepOutput(
         reasoning=str(data.get("reasoning", "")),
         text=str(data.get("text", "")),
@@ -399,6 +411,18 @@ def _decode_step_output(data: dict[str, Any]) -> StepOutput:
             _decode_tool_observation(observation_data) for observation_data in data.get("tool_observations", [])
         ],
         outcome=str(data.get("outcome", "")),
+        post_summary_context=(
+            ContextUsageSnapshot(
+                estimated_tokens=int(context.get("estimated_tokens", 0)),
+                calibrated_tokens=context.get("calibrated_tokens"),
+                overflow_tokens=int(context.get("overflow_tokens", 0)),
+                calibration_ratio=context.get("calibration_ratio"),
+                estimator_version=int(context.get("estimator_version", 0)),
+                model_source=str(context.get("model_source", "")),
+            )
+            if context is not None
+            else None
+        ),
     )
 
 

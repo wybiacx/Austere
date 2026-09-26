@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from austere.core.context.window import ContextWindow
+from austere.core.context.window import ContextUsageSnapshot, ContextWindow
 from austere.core.runtime.event import Event
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.observation import ToolObservation
@@ -144,6 +144,7 @@ class StepOutput:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_observations: list[ToolObservation] = field(default_factory=list)
     outcome: str = ""
+    post_summary_context: ContextUsageSnapshot | None = None
 
 
 @dataclass

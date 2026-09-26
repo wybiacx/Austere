@@ -60,6 +60,20 @@ async def _local_tokens(store: HistoryStore) -> int:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("anchor", [None, CalibrationAnchor(200, 100)])
+async def test_sync_projection_matches_async_builder_after_summary(anchor):
+    store = _store()
+    store.append_summary("short summary")
+    store.append_message(llm_from_dict({"role": "user", "content": "retained reminder"}))
+    builder = _builder(50_000, anchor=anchor)
+
+    synchronous = builder.build_window(store, node_id="compact", run_id="r1")
+    asynchronous = await builder.build(store, node_id="compact", run_id="r1")
+
+    assert synchronous == asynchronous
+
+
+@pytest.mark.asyncio
 async def test_no_anchor_keeps_pure_local_behavior():
     store = _store()
     window = await _builder(50_000).build(store, node_id="llm", run_id="r1")

@@ -15,6 +15,28 @@ class TruncationReport:
     calibration_ratio: float | None = None
 
 
+@dataclass(frozen=True)
+class ContextUsageSnapshot:
+    estimated_tokens: int = 0
+    calibrated_tokens: int | None = None
+    overflow_tokens: int = 0
+    calibration_ratio: float | None = None
+    estimator_version: int = 0
+    model_source: str = ""
+
+    @classmethod
+    def from_window(cls, window: ContextWindow) -> ContextUsageSnapshot:
+        report = window.truncation_report
+        return cls(
+            estimated_tokens=window.estimated_tokens,
+            calibrated_tokens=window.calibrated_tokens,
+            overflow_tokens=report.overflow_tokens if report is not None else 0,
+            calibration_ratio=report.calibration_ratio if report is not None else None,
+            estimator_version=window.estimator_version,
+            model_source=window.model_source,
+        )
+
+
 @dataclass
 class ContextWindow:
     llm_messages: list[LLMMessage] = field(default_factory=list)

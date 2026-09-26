@@ -217,6 +217,15 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
+        return self.build_window(history, node_id=node_id, run_id=run_id)
+
+    def build_window(
+        self,
+        history: HistoryStore,
+        *,
+        node_id: str,
+        run_id: str | None = None,
+    ) -> ContextWindow:
         messages = self._prompt_messages()
 
         latest = history.latest_summary()

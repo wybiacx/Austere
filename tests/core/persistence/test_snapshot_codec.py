@@ -167,6 +167,33 @@ def test_m5_snapshot_drops_transient_user_stop_but_keeps_cancel_reason():
     assert restored.state.data[InterruptStateKey.CANCEL_REASON.value] == "user requested to stop the current turn"
 
 
+def test_post_summary_context_round_trips_without_changing_inputs_or_legacy_output():
+    from austere.core.context.window import ContextUsageSnapshot
+
+    run = _make_run()
+    original = snapshot_run(run, graph_name="react", graph_version=1)
+    assert "post_summary_context" not in original.steps[0]["output"]
+    assert restore_run(original).state.steps[0].output.post_summary_context is None
+    usage = ContextUsageSnapshot(100, 170, 5, 1.7, 1, "provider:model")
+    run.state.steps[0].output.post_summary_context = usage
+
+    snapshot = snapshot_run(run, graph_name="react", graph_version=1)
+    encoded = snapshot_to_dict(snapshot)
+    restored = restore_run(snapshot_from_dict(json.loads(json.dumps(encoded))))
+
+    assert restored.state.steps[0].output.post_summary_context == usage
+    assert snapshot.steps[0]["inputs"] == original.steps[0]["inputs"]
+    assert snapshot.steps[0]["usage"] == original.steps[0]["usage"]
+    assert set(snapshot.steps[0]["output"]["post_summary_context"]) == {
+        "estimated_tokens",
+        "calibrated_tokens",
+        "overflow_tokens",
+        "calibration_ratio",
+        "estimator_version",
+        "model_source",
+    }
+
+
 def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     run = _make_run()
 

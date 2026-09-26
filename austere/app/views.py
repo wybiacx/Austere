@@ -16,6 +16,7 @@ from austere.app.attachments import user_prompt_text
 from austere.core.context.compaction import compact_trigger_tokens
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
+from austere.core.context.window import ContextUsageSnapshot
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.persistence import RunCheckpoint, RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
@@ -621,18 +622,15 @@ def build_context_status_view(runtime: AgentRuntimeV2) -> ContextStatusView:
     numbers for the same run.
     """
     context_step = _latest_context_step(runtime.run.state.steps)
-    inputs = context_step.inputs if context_step is not None else None
-    report = inputs.truncation_report if inputs is not None else None
-    ratio = report.calibration_ratio if report is not None else None
-    overflow = report.overflow_tokens if report is not None else 0
-    if inputs is None:
-        context_tokens = 0
-    elif inputs.calibrated_tokens is not None:
+    usage = _context_usage(context_step)
+    ratio = usage.calibration_ratio
+    overflow = usage.overflow_tokens
+    if usage.calibrated_tokens is not None:
         # usage 锚定校准值(provider 口径)优先:与 compact_at_tokens 同口径,
         # gauge 的 100% 才真正对应触发线。本地原始值仍在 step 上。
-        context_tokens = inputs.calibrated_tokens
+        context_tokens = usage.calibrated_tokens
     else:
-        context_tokens = inputs.estimated_tokens
+        context_tokens = usage.estimated_tokens
     return ContextStatusView(
         context_tokens=context_tokens,
         compact_at_tokens=compact_trigger_tokens(runtime.token_budget, runtime.compact_threshold),
@@ -649,7 +647,7 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         steps_by_node[step.node_id] = steps_by_node.get(step.node_id, 0) + 1
     context = build_context_status_view(runtime)
     context_step = _latest_context_step(steps)
-    context_report = context_step.inputs.truncation_report if context_step is not None else None
+    context_usage = _context_usage(context_step)
     usage_step = _latest_usage_step(steps)
     cache_hit_tokens = sum((step.usage.cache_hit_tokens if step.usage else 0) for step in steps)
     cache_miss_tokens = sum((step.usage.cache_miss_tokens if step.usage else 0) for step in steps)
@@ -663,7 +661,7 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
         last_reported_prompt_tokens=usage_step.usage.prompt_tokens if usage_step is not None else None,
         last_prompt_estimated_tokens=(usage_step.inputs.estimated_tokens or None) if usage_step is not None else None,
-        calibration_ratio=context_report.calibration_ratio if context_report is not None else None,
+        calibration_ratio=context_usage.calibration_ratio,
         cache_hit_tokens=cache_hit_tokens,
         cache_miss_tokens=cache_miss_tokens,
         cache_write_tokens=sum((step.usage.cache_write_tokens if step.usage else 0) for step in steps),
@@ -700,19 +698,25 @@ def _aggregate_node_timings(steps) -> tuple[NodeTimingRow, ...]:
 
 
 def _latest_context_step(steps) -> Any | None:
-    # The first loop is effectively O(1) on the react graph: every cycle
-    # re-enters `gate`, so the hit is within a step or two of the tail. That
-    # matters because the status row calls this on every repaint. The second
-    # loop is the fallback for graphs with no gate/llm node at all (e.g. the
-    # manual-compact graph) — keep it, but a new gate-less graph would turn
-    # this into a full scan on the render path.
+    # Compact publishes its post-summary usage before the next gate exists.
+    # Prefer whichever measurement is newest; never mistake compact's request
+    # inputs for its resulting context. The second scan preserves the fallback
+    # for old records and graphs without gate/llm or post-summary measurements.
     for step in reversed(steps):
-        if step.node_id in {"gate", "llm"}:
+        if step.output.post_summary_context is not None or step.node_id in {"gate", "llm"}:
             return step
     for step in reversed(steps):
         if step.inputs.estimated_tokens:
             return step
     return None
+
+
+def _context_usage(step) -> ContextUsageSnapshot:
+    if step is None:
+        return ContextUsageSnapshot()
+    if step.output.post_summary_context is not None:
+        return step.output.post_summary_context
+    return ContextUsageSnapshot.from_window(step.inputs)
 
 
 def _latest_usage_step(steps) -> Any | None:

@@ -175,6 +175,80 @@ async def test_null_context_builder_returns_empty_window():
 
 
 @pytest.mark.asyncio
+async def test_completed_observer_sees_recorded_step_and_its_completion_event():
+    run = Run(id="completed", history=HistoryStore())
+    graph = Graph(nodes={"start": TextNode("start", "go")}, entry="start", edges=[])
+    seen = []
+
+    def on_event(event):
+        if event.kind is EventKind.NODE_COMPLETED:
+            assert run.state.steps[-1].id == event.step_id
+            assert event in run.state.steps[-1].events
+            seen.append(event)
+
+    await GraphEngine().run(graph, run, on_event=on_event)
+    assert len(seen) == 1
+    assert run.state.steps[-1].events.count(seen[0]) == 1
+
+
+@pytest.mark.asyncio
+async def test_post_summary_estimation_failure_preserves_committed_result(caplog):
+    class SummaryNode:
+        id = "compact"
+
+        async def run(self, ctx):
+            return NodeResult(summary="summary", output_text="summary")
+
+    run = Run(id="estimate-failure", history=HistoryStore())
+    graph = Graph(nodes={"compact": SummaryNode()}, entry="compact", edges=[])
+    calls = []
+
+    def estimate():
+        assert run.history.latest_summary().content == "summary"
+        calls.append(True)
+        raise ValueError("cannot estimate")
+
+    await GraphEngine(summary_context_provider=estimate).run(graph, run)
+
+    assert calls == [True]
+    assert run.state.done is True
+    assert run.state.current_node is None
+    assert run.state.steps[-1].output.error is None
+    assert run.state.steps[-1].output.post_summary_context is None
+    assert "post-summary context estimation failed" in caplog.text
+    assert any(event.kind is EventKind.NODE_COMPLETED for event in run.state.steps[-1].events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_failed_or_cancelled_summary_never_estimates_context(cancel):
+    import asyncio
+
+    error = asyncio.CancelledError if cancel else ValueError
+
+    class SummaryNode:
+        id = "compact"
+
+        async def run(self, ctx):
+            from austere.core.runtime.step import Usage
+
+            exc = error("stopped")
+            exc.usage = Usage(total_tokens=1)
+            raise exc
+
+    def estimate():
+        pytest.fail("failed summary must not refresh context")
+
+    run = Run(id="summary-failure", history=HistoryStore())
+    graph = Graph(nodes={"compact": SummaryNode()}, entry="compact", edges=[])
+    with pytest.raises(error):
+        await GraphEngine(summary_context_provider=estimate).run(graph, run)
+    assert run.history.latest_summary() is None
+    assert run.state.current_node == "compact"
+    assert run.state.steps[-1].output.post_summary_context is None
+
+
+@pytest.mark.asyncio
 async def test_node_completed_event_carries_timing_payload():
     run = Run(id="run_timing", history=HistoryStore())
     graph = Graph(nodes={"start": TextNode("start", "go")}, entry="start", edges=[])

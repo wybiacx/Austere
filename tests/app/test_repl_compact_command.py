@@ -26,6 +26,106 @@ from tests.helpers.repl_commands import (
 )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manual", [True, False], ids=["manual", "automatic"])
+@pytest.mark.parametrize("calibrated", [False, True], ids=["local", "calibrated"])
+async def test_compact_completion_immediately_updates_context_status(tmp_path, manual, calibrated):
+    from austere.app.runners import run_manual_compact_v2 as compact_runner
+    from austere.app.runners import run_react_v2
+    from austere.core.context.history_store import HistoryStore
+    from austere.core.runtime.event import EventKind
+    from austere.core.runtime.step import Step, StepOutput, Usage
+
+    runtime = _runtime(tmp_path)
+    _install_compact_llm(runtime, CompactOnlyLLM("short summary"))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "long history " * 4000}))
+    _, builder = runtime.build_context_builders()
+    before = await builder.build(runtime.history, node_id="gate", run_id=runtime.run.id)
+    runtime.run.state.steps.append(
+        Step(
+            "old",
+            "llm" if calibrated else "gate",
+            before,
+            StepOutput(),
+            Usage(prompt_tokens=before.estimated_tokens * 2 if calibrated else 0),
+        )
+    )
+    session = _session(runtime)
+    observations = []
+
+    def on_event(event):
+        if event.node_id == "compact" and event.kind is EventKind.NODE_COMPLETED:
+            history = HistoryStore()
+            for item in runtime.history.items():
+                history.append(item)
+            observations.append(
+                (session.context_status(), session.stats_view(), history, list(runtime.run.state.steps))
+            )
+
+    if manual:
+        await compact_runner(runtime, on_event=on_event)
+    else:
+        runtime.force_compact = True
+        await run_react_v2(runtime, "continue", on_event=on_event)
+
+    assert len(observations) == 1
+    status, stats, history, steps = observations[0]
+    expected = await builder.build(history, node_id="compact", run_id=runtime.run.id)
+    assert expected.estimated_tokens < before.estimated_tokens
+    assert status.context_tokens == (expected.calibrated_tokens if calibrated else expected.estimated_tokens)
+    assert stats.calibration_ratio == (2.0 if calibrated else None)
+    assert stats.context_tokens == status.context_tokens
+    assert steps[-1].node_id == "compact"
+    assert steps[-1].inputs.estimated_tokens > expected.estimated_tokens
+    assert [step.node_id for step in steps[1:]] == (["compact"] if manual else ["gate", "compact"])
+
+
+@pytest.mark.asyncio
+async def test_compact_usage_survives_sqlite_load_rollback_and_repeated_compaction(tmp_path):
+    from austere.app.runners import run_manual_compact_v2 as compact_runner
+    from austere.core.runtime.step import Step, StepOutput, Usage
+
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    llm = CompactOnlyLLM("short summary")
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "history " * 4000}))
+    _, builder = runtime.build_context_builders()
+    before = await builder.build(runtime.history, node_id="gate")
+    runtime.run.state.steps.append(Step("before", "gate", before, StepOutput(), Usage()))
+    session = _session(runtime)
+    before_checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+
+    await compact_runner(runtime)
+    first_status = session.context_status()
+    first_snapshot = runtime.run.state.steps[-2].output.post_summary_context
+    first_checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert first_snapshot is not None
+    assert first_status.context_tokens < before.estimated_tokens
+
+    # A larger second summary must report its real size, not force a decrease.
+    llm.summary = "larger summary " * 500
+    await compact_runner(runtime)
+    second_status = session.context_status()
+    assert second_status.context_tokens > first_status.context_tokens
+    runtime.save_run()
+    runtime.load_run(runtime.run.id)
+    assert session.context_status() == second_status
+    assert runtime.run.state.steps[-2].inputs.llm_messages == []
+
+    assert runtime.rollback(first_checkpoint.checkpoint_id, restore_workspace=False).applied
+    assert session.context_status() == first_status
+    assert runtime.run.state.steps[-2].output.post_summary_context == first_snapshot
+    runtime.load_run(runtime.run.id)
+    assert session.context_status() == first_status
+
+    assert runtime.rollback(before_checkpoint.checkpoint_id, restore_workspace=False).applied
+    assert session.context_status().context_tokens == before.estimated_tokens
+    assert all(step.output.post_summary_context is None for step in runtime.run.state.steps)
+    runtime.clear_history()
+    assert session.context_status().context_tokens == 0
+
+
 class BlockingCompactLLM:
     def __init__(self):
         self.started = asyncio.Event()

@@ -18,7 +18,7 @@ from austere.core.context.runtime_reminders import (
     carried_reminder_messages,
     runtime_reminder_message,
 )
-from austere.core.context.window import ContextWindow
+from austere.core.context.window import ContextUsageSnapshot, ContextWindow
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
@@ -119,6 +119,7 @@ class GraphEngine:
         max_auto_steps: int | None = None,
         tool_reminder_provider: Callable[[ToolObservation], Sequence[RuntimeReminder]] | None = None,
         summary_reminder_provider: Callable[[], Sequence[RuntimeReminder]] | None = None,
+        summary_context_provider: Callable[[], ContextWindow] | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
@@ -135,6 +136,9 @@ class GraphEngine:
         # deliberately overridden to no-carry on append; do not register
         # providers whose reminders are meant to be carried.
         self.summary_reminder_provider = summary_reminder_provider
+        # Synchronous: no new cancellation point between summary commit and
+        # advancing the graph's durable resume position.
+        self.summary_context_provider = summary_context_provider
 
     async def run(
         self,
@@ -255,11 +259,19 @@ class GraphEngine:
         duration_ms = int((time.monotonic() - started) * 1000)
         self._persist_result(result, run, node_id, step_id, emit=emit)
         self._update_pending_tools(result, run.state)
+        post_summary_context = None
+        if result.summary and self.summary_context_provider is not None:
+            try:
+                post_summary_context = ContextUsageSnapshot.from_window(self.summary_context_provider())
+            except Exception:
+                # The summary is already committed; a display estimate must
+                # not turn it into a failed/retried compaction.
+                logger.exception("post-summary context estimation failed")
+        self._record_step(result, run, step_id, node_id, window, events, duration_ms, post_summary_context)
         emit(
             EventKind.NODE_COMPLETED,
             {"stop": result.stop, "duration_ms": duration_ms, "context_build_ms": context_build_ms},
         )
-        self._record_step(result, run, step_id, node_id, window, events, duration_ms)
         return result
 
     def _record_failure(
@@ -387,6 +399,7 @@ class GraphEngine:
         window: ContextWindow,
         events: list[Event],
         duration_ms: int,
+        post_summary_context: ContextUsageSnapshot | None = None,
     ) -> None:
         run.state.steps.append(
             Step(
@@ -400,6 +413,7 @@ class GraphEngine:
                     tool_calls=result.tool_calls,
                     tool_observations=result.tool_observations,
                     outcome=result.outcome,
+                    post_summary_context=post_summary_context,
                 ),
                 usage=result.usage,
                 duration_ms=duration_ms,

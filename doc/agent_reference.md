@@ -215,6 +215,14 @@ adapts to task complexity with deduplication, not a fixed output-token target.
 - A successful summary appends `HistoryItemKind.SUMMARY`. Subsequent context
   windows use the latest summary plus its tail; raw history, journal, replay,
   and rollback retain the original data.
+- Before compact's `NODE_COMPLETED` notification, app runners synchronously
+  re-project the committed summary plus carried/regenerated reminders through
+  the shared context builder. The scalar-only `StepOutput.post_summary_context`
+  snapshot drives the status gauge and `/stats` immediately, without waiting for
+  another gate. A newer gate/llm input measurement supersedes it. It persists
+  with step outputs, never replaces request inputs/usage or becomes a calibration
+  anchor; missing fields in older supported snapshots remain optional. A failed
+  display estimate is logged without failing or retrying a committed summary.
 - If the summary cannot bring context below the trigger, the next gate proceeds
   to the main model instead of repeatedly summarizing without progress. The
   completion guard is set only on success and cleared on new input.
