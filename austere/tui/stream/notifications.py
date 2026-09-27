@@ -1,6 +1,6 @@
-"""后台任务 / 子代理 / 用户 kill 三个通知气泡。
+"""后台任务、子代理、用户 kill 与定时提醒通知。
 
-三者共享同一条纪律：事件由注入方在通知进入模型历史之后发射，所以气泡回答的是
+通知共享同一条纪律：事件由注入方在通知进入模型历史之后发射，所以气泡回答的是
 「模型何时得知」；payload 防御性解析——事件可能来自旧库或异构 scope，畸形条目
 跳过、绝不抛。live 与回放共用同一个 handler。
 """
@@ -17,7 +17,7 @@ from austere.tui.layout import LABEL_SEP, display_tool_name
 from austere.tui.screens import print_info, print_wake_notice
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.read_batch import _flush_read_only_batch
-from austere.tui.tools import render_subagent_notice
+from austere.tui.tools import render_reminder_notice, render_subagent_notice
 
 
 def _on_reminder_notified(event: Event) -> None:
@@ -26,28 +26,24 @@ def _on_reminder_notified(event: Event) -> None:
         return
     get_display().hide()
     _flush_read_only_batch()
+    # Replay turn markers can leave a text tail that the tool-block outlet does not settle.
     get_display().flush_transcript_gap(include_text=True)
-    key = (
-        "stream.notify.reminder_invalidated"
-        if event.kind == EventKind.REMINDER_INVALIDATED
-        else "stream.notify.reminder_due"
-    )
+    invalidated = event.kind == EventKind.REMINDER_INVALIDATED
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("message"), str):
+            continue
+        if any(type(row.get(key, 0)) not in (int, str) for key in ("notifications_delivered", "max_notifications")):
             continue
         try:
             delivered = int(row.get("notifications_delivered", 0))
             limit = int(row.get("max_notifications", 1))
         except (TypeError, ValueError, OverflowError):
             continue
-        print_info(
-            messages.text(
-                key,
-                id=str(row.get("id", "")),
-                delivered=delivered,
-                limit=limit,
-                message=row["message"],
-            )
+        if delivered < 0 or limit < 1:
+            continue
+        print_tool_renderable(
+            render_reminder_notice(row, delivered=delivered, limit=limit, invalidated=invalidated),
+            bullet_style="warning" if invalidated else "success",
         )
 
 

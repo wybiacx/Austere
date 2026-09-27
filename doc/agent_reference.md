@@ -854,8 +854,12 @@ it is not the time the model finishes responding or performs the follow-up.
 The model is explicitly told that a final notification will not recur.
 Model history and durable event payloads carry the same values; replay preserves
 them rather than sampling time again. Invalidation notices do not carry these
-due-only fields, and older event payloads remain renderable. The TUI layout is
-unchanged and still displays counts.
+due-only fields, and older event payloads remain renderable. The TUI renders each
+notice as a separate block with counts and literal, unabridged message text. Due
+notices display the saved delivery time (date, seconds and UTC offset), not the
+scheduled time, and label the final notification. Older events omit unavailable
+times and infer finality from valid counts only when the explicit flag is absent.
+Invalidation blocks instead show the reason and that no further notices will arrive.
 
 The CLI enables the runtime's `reminder_tools` capability only for tty input with
 auto-wake enabled. `--no-auto-wake`, piped input, headless/SDK and explorer runtimes
@@ -888,7 +892,14 @@ never automatically replay an interrupted create invocation.
 
 `REMINDER_DUE` and `REMINDER_INVALIDATED` are durable events emitted after model
 notification, for live rendering and semantic replay. There is no reminder chip
-or dedicated panel; the three tools use the generic tool renderer. Reminder text
+or dedicated panel. The three tools use dedicated renderers with one completed
+result block: ID, actual state, interval, counts and next due time remain outside
+the message preview's visual-line cap (three lines, or two per list entry). Lists
+show the first five records in provider order plus an exact omitted-record count;
+pending records are labeled as awaiting delivery. Cancel displays the returned
+state, including already-completed or invalidated records. Renderers parse the
+existing result text and fall back visibly for unrecognized data; neither the
+model-facing result nor event schema changes. Reminder text
 is data inside the runtime envelope, not a way to override the latest user input,
 permissions or plan state, and invalidation never asks the agent to blindly recreate
 a task.

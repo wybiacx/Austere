@@ -26,10 +26,12 @@ from austere.tui.tools.renderers import (  # noqa: F401  (导入即注册)
     git,
     interaction,
     plan,
+    reminder,
     subagent,
     utility,
     web,
 )
+from austere.tui.tools.renderers.reminder import render_reminder_notice
 from austere.tui.tools.renderers.subagent import (
     is_explore_background_spawn,
     render_explore_spawn_batch,
@@ -44,6 +46,7 @@ __all__ = [
     "is_explore_background_spawn",
     "register",
     "render_explore_spawn_batch",
+    "render_reminder_notice",
     "render_subagent_notice",
     "strip_exit_code",
     "subagent_cost_summary",

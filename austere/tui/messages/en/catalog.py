@@ -333,10 +333,6 @@ MESSAGES: dict[str, str] = {
     "stream.notify.killed_by_user": "Killed by user",
     "stream.notify.output_saved_at": "output saved at",
     "stream.notify.subagent_finished": "background subagent task finished",
-    "stream.notify.reminder_due": "Reminder {id} ({delivered}/{limit}): {message}",
-    "stream.notify.reminder_invalidated": (
-        "Reminder {id} is no longer active ({delivered}/{limit} delivered): {message}"
-    ),
     # ── stream / 只读批次与工具输出窗口 ────────────────────────────────
     "stream.read_batch.depth": "depth {depth}",
     "stream.tool_output.empty": "(no output yet)",
@@ -362,6 +358,25 @@ MESSAGES: dict[str, str] = {
     # ── tools：跨域共用 ─────────────────────────────────────────────────
     "tools.approval.no_arguments": "(no arguments)",
     "tools.result.exit_code": "exit {code}",
+    # ── tools / reminders ──────────────────────────────────────────────
+    "tools.reminder.notice_title": "Reminder {id}",
+    "tools.reminder.delivered_at": "Delivered: {time}",
+    "tools.reminder.final": "final notification",
+    "tools.reminder.no_further": "No further notifications.",
+    "tools.reminder.reason_restart": "Session restored; no further notifications.",
+    "tools.reminder.reason_rollback": "Session rolled back; no further notifications.",
+    "tools.reminder.active": "active",
+    "tools.reminder.canceled": "canceled",
+    "tools.reminder.completed": "completed",
+    "tools.reminder.invalidated": "no longer active",
+    "tools.reminder.created": "created",
+    "tools.reminder.pending": "due, awaiting delivery",
+    "tools.reminder.counts": "{delivered}/{limit} delivered",
+    "tools.reminder.interval": "interval {interval}",
+    "tools.reminder.next_due": "Next due: {time}",
+    "tools.reminder.session_only": "this session only",
+    "tools.reminder.empty": "No active reminders.",
+    "tools.reminder.unavailable": "Result details unavailable.",
     # ── tools / execution ──────────────────────────────────────────────
     "tools.execution.in_sandbox": "in sandbox",
     "tools.execution.missing_command": "missing argument: command",

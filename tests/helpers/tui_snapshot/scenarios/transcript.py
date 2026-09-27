@@ -423,6 +423,9 @@ def _reminder_due():
                     "message": "Check the deployment health and recent error logs.",
                     "notifications_delivered": 1,
                     "max_notifications": 3,
+                    "scheduled_due_at": "2026-09-27T16:01:00+08:00",
+                    "delivered_at": "2026-09-27T16:01:05+08:00",
+                    "is_final": False,
                 }
             ],
         )
@@ -445,6 +448,38 @@ def _reminder_invalidated():
             ],
         )
     )
+
+
+@scenario("reminder-transitions-40", "transcript", width=40)
+@scenario("reminder-transitions-80", "transcript", width=80)
+@scenario("reminder-transitions-120", "transcript", width=120)
+def _reminder_transitions():
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="等待定时检查结果。\n\n"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+    on_event_v2(
+        _event(
+            EventKind.REMINDER_DUE,
+            reminders=[
+                {
+                    "id": "reminder-final",
+                    "message": "检查部署 [pending]，本次为最后一次。\n" + "检查完整日志。" * 20,
+                    "notifications_delivered": 3,
+                    "max_notifications": 3,
+                    "delivered_at": "2026-09-27T16:03:05+08:00",
+                    "is_final": True,
+                },
+                {
+                    "id": "reminder-old",
+                    "message": "Older event without timestamps.",
+                    "notifications_delivered": 1,
+                    "max_notifications": 1,
+                },
+            ],
+        )
+    )
+    _reminder_invalidated()
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="收到通知，开始核对。\n\n"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
 
 @scenario("background-task-notified-single", "transcript", covers=("kind:BACKGROUND_TASK_NOTIFIED",))

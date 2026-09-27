@@ -35,6 +35,7 @@ PLURALS: dict[str, dict[str, str]] = {
     "match": {"one": "match", "other": "matches"},
     "occurrence": {"one": "occurrence", "other": "occurrences"},
     "pattern": {"one": "pattern", "other": "patterns"},
+    "reminder": {"one": "reminder", "other": "reminders"},
     "result": {"one": "result", "other": "results"},
     "shell": {"one": "shell", "other": "shells"},
     "skill": {"one": "skill", "other": "skills"},

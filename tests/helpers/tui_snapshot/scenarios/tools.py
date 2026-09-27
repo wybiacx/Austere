@@ -70,6 +70,59 @@ FIXTURES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     "shell_output": ({"task_id": "b8bb766dc4b2"}, {"text": "status: completed\nexit code: 0"}),
     "bash_kill": ({"task_id": "b8bb766dc4b2"}, {"text": "killed task 'b8bb766dc4b2'"}),
     "shell_kill": ({"task_id": "b8bb766dc4b2"}, {"text": "killed task 'b8bb766dc4b2'"}),
+    # session reminders
+    "reminder_create": (
+        {"message": "Check deploy [pending]", "delay_seconds": 60, "max_notifications": 3},
+        {
+            "text": "Reminder created. This session only.\n"
+            + json.dumps(
+                {
+                    "id": "abc123",
+                    "message": "Check deploy [pending]",
+                    "delay_seconds": 60,
+                    "max_notifications": 3,
+                    "notifications_delivered": 0,
+                    "status": "active",
+                    "next_due_at": "2026-09-27T16:01:00+08:00",
+                }
+            )
+        },
+    ),
+    "reminder_list": (
+        {},
+        {
+            "text": json.dumps(
+                [
+                    {
+                        "id": "abc123",
+                        "message": "Check deploy [pending]",
+                        "delay_seconds": 60,
+                        "max_notifications": 3,
+                        "notifications_delivered": 1,
+                        "status": "active",
+                        "next_due_at": "2026-09-27T16:02:00+08:00",
+                        "pending": True,
+                    }
+                ]
+            )
+        },
+    ),
+    "reminder_cancel": (
+        {"reminder_id": "abc123"},
+        {
+            "text": json.dumps(
+                {
+                    "id": "abc123",
+                    "message": "Check deploy [pending]",
+                    "delay_seconds": 60,
+                    "max_notifications": 3,
+                    "notifications_delivered": 1,
+                    "status": "canceled",
+                    "next_due_at": None,
+                }
+            )
+        },
+    ),
     # safe utilities
     "calculator": ({"expression": "1+2*3"}, {"text": "7"}),
     "calculate": ({"expression": "sqrt(144)"}, {"text": "12.0"}),
@@ -467,6 +520,29 @@ def _regex_one_match_and_one_more() -> None:
 
 
 register(Scenario(name="special-plural-regex-match-counts", family="tools", run=_regex_one_match_and_one_more))
+
+
+def _reminder_long_list() -> None:
+    template = json.loads(FIXTURES["reminder_list"][1]["text"])[0]
+    records = [
+        {
+            **template,
+            "id": f"reminder-{index}",
+            "pending": index == 0,
+            "message": "检查 [pending] 部署日志并核对服务健康。" * 12,
+        }
+        for index in range(6)
+    ]
+    ctx = _ok_ctx("reminder_list", {}, json.dumps(records, ensure_ascii=False))
+    print_renderable(get_renderer("reminder_list").render_result(ctx))
+
+
+for _reminder_width in (40, 80, 120):
+    register(
+        Scenario(
+            name=f"reminder-long-list-{_reminder_width}", family="tools", width=_reminder_width, run=_reminder_long_list
+        )
+    )
 
 
 def _web_search_singular_counts() -> None:
