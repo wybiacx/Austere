@@ -889,6 +889,8 @@ def _build_semantic_event_replay_view(
             EventKind.BACKGROUND_TASK_NOTIFIED,
             EventKind.SUBAGENT_TASK_NOTIFIED,
             EventKind.BACKGROUND_TASK_KILLED,
+            EventKind.REMINDER_DUE,
+            EventKind.REMINDER_INVALIDATED,
         ):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1

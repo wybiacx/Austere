@@ -8,6 +8,7 @@ from austere.core.tools.implementations.filesystem import (
     filesystem_write_instruction,
 )
 from austere.core.tools.implementations.git import git_tools_instruction
+from austere.core.tools.implementations.reminder import REMINDER_TOOL_NAMES, reminder_tools_instruction
 from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.tasks import task_tools_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
@@ -70,4 +71,6 @@ def first_party_tool_instruction_sources(
         sources.append(web_tools_instruction())
     if names & TASK_TOOL_NAMES:
         sources.append(task_tools_instruction())
+    if names & REMINDER_TOOL_NAMES:
+        sources.append(reminder_tools_instruction(names))
     return tuple(sources)

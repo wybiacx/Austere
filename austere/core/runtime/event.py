@@ -68,6 +68,14 @@ class EventKind(StrEnum):
     # None——消费方不得把它当作真实退出码。
     BACKGROUND_TASK_KILLED = "background_task_killed"
 
+    # Session reminder delivery (run or tool-step scope), persisted for replay.
+    # payload: {"reminders": [{"id", "message", "notifications_delivered",
+    # "max_notifications", ...}]}; due rows also carry scheduled_due_at and
+    # delivered_at (local-offset ISO 8601), plus is_final: bool. Invalidations
+    # carry reason instead. Older events may omit the added due fields.
+    REMINDER_DUE = "reminder_due"
+    REMINDER_INVALIDATED = "reminder_invalidated"
+
     # Non-streaming fallback
     CONTENT = "content"
 

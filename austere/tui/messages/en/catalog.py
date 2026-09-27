@@ -333,6 +333,10 @@ MESSAGES: dict[str, str] = {
     "stream.notify.killed_by_user": "Killed by user",
     "stream.notify.output_saved_at": "output saved at",
     "stream.notify.subagent_finished": "background subagent task finished",
+    "stream.notify.reminder_due": "Reminder {id} ({delivered}/{limit}): {message}",
+    "stream.notify.reminder_invalidated": (
+        "Reminder {id} is no longer active ({delivered}/{limit} delivered): {message}"
+    ),
     # ── stream / 只读批次与工具输出窗口 ────────────────────────────────
     "stream.read_batch.depth": "depth {depth}",
     "stream.tool_output.empty": "(no output yet)",

@@ -825,6 +825,74 @@ carry task ids. `outcome_cost_metadata` includes `failure_reason` for both sync
 recordings fall back to the first nonempty error-text line. Model-facing answer
 previews and full-answer persistence are unchanged.
 
+### Session Reminders
+
+`reminder_create(message, delay_seconds, max_notifications=1)` registers a
+session-local notification, not an executable command or new authorization.
+One notification is the default; explicitly set a finite count above one to
+repeat. Each next interval starts when the previous notice reaches model history,
+so a busy session has at most one pending notice per reminder, with no catch-up.
+`reminder_list` is a pure peek of active/pending reminders and counts;
+`reminder_cancel(reminder_id)` cancels the timer and any undelivered notice.
+Intervals/counts must be positive integers; messages are nonempty, at most 2,000
+characters, and a runtime allows at most 50 active reminders. Due times are
+estimates, not exact execution guarantees; timers use the loop's monotonic clock,
+while tools return `created_at` and `next_due_at` as second-precision ISO 8601
+strings with the machine's local UTC offset (for example,
+`2026-09-27T15:30:00+08:00`). The offset is resolved for the target instant,
+including daylight saving changes. Absent next times remain `null`; the internal
+ledger retains numeric timestamps. A create request whose times cannot fit the
+ISO datetime range is rejected before registering a timer.
+
+Each due notification adds `scheduled_due_at` (this occurrence's original due
+time, captured before advancing the schedule), `delivered_at` (one wall-clock
+sample for the batch at the synchronous history-injection boundary), and
+`is_final` (true when this delivery reaches the notification limit, including
+one-shot reminders). Both times use the same ISO format. `delivered_at` is sampled
+after a wake checkpoint succeeds, not when the timer fires or the UI renders;
+it is not the time the model finishes responding or performs the follow-up.
+The model is explicitly told that a final notification will not recur.
+Model history and durable event payloads carry the same values; replay preserves
+them rather than sampling time again. Invalidation notices do not carry these
+due-only fields, and older event payloads remain renderable. The TUI layout is
+unchanged and still displays counts.
+
+The CLI enables the runtime's `reminder_tools` capability only for tty input with
+auto-wake enabled. `--no-auto-wake`, piped input, headless/SDK and explorer runtimes
+omit the tool family; there is no new public SDK option. The constructor rejects
+explorer runtimes that explicitly enable it. Tool instructions follow the listed
+surface, and all three tools are SAFE/BUILTIN, without a tool-selection exemption.
+Any later commands still go through the usual executor, sandbox and approval.
+
+`ReminderRegistry` is per-runtime, with event-loop-local `call_later` handles in a
+clean context. Due callbacks only mark pending and ring the existing session
+wake doorbell; they never call the LLM, start a new session, or mutate history.
+One builder/drain feeds begin_turn, post-tool-batch and idle-wake delivery, including
+plan mode. A wake checkpoint must succeed before a notice is consumed. A normal
+user stop leaves reminders alive; close, clear, load and rollback cancel all timer
+handles and pending due notices, including same-process reloads.
+
+Only the audit ledger under `RunState.data['reminders']` is persisted, never timer
+handles, listeners or deadlines used for scheduling. Loading does not reconstruct
+timers: formerly active records become invalidated with a pending explanation.
+The explanation names their IDs, messages and counts and says that no further
+notification will arrive. Completed/canceled records are not reported as lost.
+The explanation remains serializable until injected, so saving before delivery
+does not lose it. After delivery and save, another resume does not report it again.
+Direct resume injects before the graph when the batch is closed, or after the
+outstanding tool batch otherwise. This also works when reminder tools are absent.
+Rollback cancels all timers and invalidates surviving active ledger records;
+reminders created in the rolled-away future disappear. No old timer is restarted.
+Crash-time unsaved state has no stronger recovery guarantee than the run snapshot;
+never automatically replay an interrupted create invocation.
+
+`REMINDER_DUE` and `REMINDER_INVALIDATED` are durable events emitted after model
+notification, for live rendering and semantic replay. There is no reminder chip
+or dedicated panel; the three tools use the generic tool renderer. Reminder text
+is data inside the runtime envelope, not a way to override the latest user input,
+permissions or plan state, and invalidation never asks the agent to blindly recreate
+a task.
+
 ### Background Chips
 
 Both kinds of background work — `run_in_background` bash tasks and background

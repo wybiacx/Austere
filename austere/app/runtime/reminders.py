@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING
 
+from austere.app.runtime.scheduled_reminders import scheduled_reminders, scheduled_tool_reminders
 from austere.app.runtime.shared import _approved_file_from_result
 from austere.app.runtime.task_control import UserKillNotice
 from austere.core.context import (
@@ -71,6 +72,7 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
     rt.register_tool_reminder_provider(partial(background_completion_tool_reminders, rt))
     rt.register_tool_reminder_provider(partial(subagent_completion_tool_reminders, rt))
     rt.register_tool_reminder_provider(partial(user_kill_tool_reminders, rt))
+    rt.register_tool_reminder_provider(partial(scheduled_tool_reminders, rt))
     # Task snapshot refresh behind an approved plan exit (no-op via dedup
     # unless a compaction dropped the previous snapshot).
     rt.register_tool_reminder_provider(partial(plan_exit_task_reminders, rt))
@@ -86,6 +88,7 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
     rt.register_runtime_reminder_provider(partial(background_completion_reminders, rt))
     rt.register_runtime_reminder_provider(partial(subagent_completion_reminders, rt))
     rt.register_runtime_reminder_provider(partial(user_kill_reminders, rt))
+    rt.register_runtime_reminder_provider(partial(scheduled_reminders, rt))
     rt.register_runtime_reminder_provider(partial(plan_state_reminders, rt))
     rt.register_runtime_reminder_provider(partial(task_reminders, rt))
     # The task snapshot is a regenerable projection (carry=False):

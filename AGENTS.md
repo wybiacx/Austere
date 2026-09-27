@@ -235,6 +235,10 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   or set `exit_notified`, or glancing at a task would swallow the model's
   notification; the ONLY frontend mutation is the explicit user kill below.
   See `doc/agent_reference.md` § Background Chips.
+- Session reminders use the existing notification/wake drain; timers never persist.
+  The persisted ledger only supports audit and resume/rollback invalidation notices.
+  Stop preserves timers; close/clear/load/rollback cancel them. The tool surface is
+  tty + auto-wake gated. See `doc/agent_reference.md` § Session Reminders.
 - User-initiated kills (the panel's `x`×2) go through
   `AgentSession.kill_background_task` → `app/runtime/task_control` — the TUI
   never touches a registry. Model-side kills suppress notification (the

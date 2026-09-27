@@ -10,7 +10,7 @@ from __future__ import annotations
 from rich.text import Text
 
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
-from austere.core.runtime.event import Event
+from austere.core.runtime.event import Event, EventKind
 from austere.tui import messages
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, display_tool_name
@@ -18,6 +18,37 @@ from austere.tui.screens import print_info, print_wake_notice
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.read_batch import _flush_read_only_batch
 from austere.tui.tools import render_subagent_notice
+
+
+def _on_reminder_notified(event: Event) -> None:
+    rows = event.payload.get("reminders")
+    if not isinstance(rows, list):
+        return
+    get_display().hide()
+    _flush_read_only_batch()
+    get_display().flush_transcript_gap(include_text=True)
+    key = (
+        "stream.notify.reminder_invalidated"
+        if event.kind == EventKind.REMINDER_INVALIDATED
+        else "stream.notify.reminder_due"
+    )
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("message"), str):
+            continue
+        try:
+            delivered = int(row.get("notifications_delivered", 0))
+            limit = int(row.get("max_notifications", 1))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        print_info(
+            messages.text(
+                key,
+                id=str(row.get("id", "")),
+                delivered=delivered,
+                limit=limit,
+                message=row["message"],
+            )
+        )
 
 
 def _on_background_task_notified(event: Event) -> None:

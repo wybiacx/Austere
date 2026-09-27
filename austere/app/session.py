@@ -25,6 +25,7 @@ from austere.app.runners import (
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2
 from austere.app.runtime.assembly import close_llm_client
 from austere.app.runtime.model_switch import ModelSwitchRejected, commit_model, prepare_model
+from austere.app.runtime.scheduled_reminders import has_pending_scheduled_reminders
 from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
@@ -355,6 +356,8 @@ class AgentSession:
             # the event loop (asyncio task completion path), so no
             # call_soon_threadsafe hop is needed.
             registry.set_completion_listener(lambda _completion: self.notify_wake())
+        if self.runtime.reminder_registry is not None:
+            self.runtime.reminder_registry.set_listener(self.notify_wake)
         self._background_wake_enabled = True
 
     def notify_wake(self) -> None:
@@ -372,6 +375,7 @@ class AgentSession:
         subagent_pending = self._subagent_completions_pending()
         return (
             subagent_pending
+            or has_pending_scheduled_reminders(self.runtime)
             or user_kill_pending
             or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
         )

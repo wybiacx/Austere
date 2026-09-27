@@ -41,6 +41,11 @@ from austere.app.runtime.reminders import (
 from austere.app.runtime.reminders import (
     register_builtin_providers as register_builtin_reminder_providers,
 )
+from austere.app.runtime.scheduled_reminders import (
+    has_pending_scheduled_reminders,
+    mark_scheduled_reminders,
+    peek_scheduled_reminders,
+)
 from austere.app.runtime.shared import (
     _LEGACY_ACTIVE_GRAPH_KEY,
     REMOVED_PLAN_NODES,
@@ -117,6 +122,8 @@ from austere.core.tools.flow.policy import PolicySet, build_default_tool_policy
 from austere.core.tools.flow.safety_review import (
     CommandSafetyReviewer,
 )
+from austere.core.tools.implementations.reminder import ReminderRegistry
+from austere.core.tools.implementations.reminder.registry import REMINDER_STATE_KEY, invalidate_reminders
 from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
@@ -221,6 +228,8 @@ class AgentRuntimeV2:
     # caller's await chain and the tool surface carries no background
     # promise.
     subagent_background: bool = False
+    # Only enabled by a frontend that consumes idle reminder wakeups.
+    reminder_tools: bool = False
     # Concurrency cap for background spawns; a spawn over the cap returns an
     # error tool result (no queueing). Overridable via setting.json subagent
     # section (see app/subagent.py defaults).
@@ -254,6 +263,7 @@ class AgentRuntimeV2:
     plan_file_store: PlanFileStore = field(init=False)
     subagent_output_store: SubagentOutputStore = field(init=False)
     subagent_registry: SubagentTaskRegistry | None = field(init=False, default=None)
+    reminder_registry: ReminderRegistry | None = field(init=False, default=None)
     resource_resolver: AustereResourceResolver = field(init=False)
     skill_registry: SkillRegistry = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
@@ -339,6 +349,8 @@ class AgentRuntimeV2:
             self.tool_journal = build_tool_journal(self)
         self.run = self._new_run()
         self.history = self.run.history
+        if self.reminder_tools:
+            self.reminder_registry = ReminderRegistry(lambda: self.run.state.data)
         self.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=self.tool_output_store,
             web_page_store=self.web_page_store,
@@ -390,6 +402,8 @@ class AgentRuntimeV2:
         self._user_kill_notices.clear()
 
     def clear_history(self) -> None:
+        if self.reminder_registry is not None:
+            self.reminder_registry.reset()
         self.run = self._new_run()
         if self.subagent_registry is not None:
             # Run switch: tasks owned by the old run can never deliver to the
@@ -465,7 +479,12 @@ class AgentRuntimeV2:
             if self.subagent_registry is not None
             else ()
         )
-        if not bash_pending and not subagent_pending and not self._user_kill_notices:
+        if (
+            not bash_pending
+            and not subagent_pending
+            and not self._user_kill_notices
+            and not has_pending_scheduled_reminders(self)
+        ):
             return None
         self._cancel_pending_tool_calls_before_new_input()
         self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
@@ -477,7 +496,9 @@ class AgentRuntimeV2:
             reminders += build_background_completion_reminder(bash_pending)
         if subagent_pending:
             reminders += build_subagent_completion_reminder(self, subagent_pending)
+        reminders += peek_scheduled_reminders(self)
         append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
+        mark_scheduled_reminders(self)
         if bash_pending:
             shell_background.mark_exit_notified([entry.task_id for entry in bash_pending])
         if subagent_pending:
@@ -739,6 +760,12 @@ class AgentRuntimeV2:
         # AGENTS.md reflects the restored workspace files.
         self.refresh_runtime_instructions()
         self.run = restore_run(rollback_snapshot)
+        if self.reminder_registry is not None:
+            self.reminder_registry.reset()
+        invalidate_reminders(self.run.state.data, reason="rollback")
+        if REMINDER_STATE_KEY in self.run.state.data:
+            # Preserve unrelated snapshot fields, but persist the invalidated ledger.
+            rollback_snapshot = replace(rollback_snapshot, state=self.snapshot().state)
         self.history = self.run.history
         self._reset_turn_notices()
         if self.subagent_registry is not None:
@@ -774,6 +801,9 @@ class AgentRuntimeV2:
         # host mode). The persisted bundle stays in the snapshot for audit.
         self.refresh_runtime_instructions()
         self.run = restore_run(snapshot)
+        if self.reminder_registry is not None:
+            self.reminder_registry.reset()
+        invalidate_reminders(self.run.state.data, reason="restart")
         self._reset_turn_notices()
         # Legacy snapshots may carry an active plan-review-loop state the
         # collapsed runtime cannot resume; clear it instead of trusting it.
@@ -907,6 +937,8 @@ class AgentRuntimeV2:
             problems.append("no subagent_executor (nesting stays structurally capped)")
         if self.tool_vision:
             problems.append("tool_vision=False (image artifacts cannot reach the parent's context)")
+        if self.reminder_tools:
+            problems.append("reminder_tools=False (explorers cannot schedule reminders)")
         if problems:
             raise ValueError(
                 "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)

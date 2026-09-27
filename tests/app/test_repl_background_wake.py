@@ -90,6 +90,32 @@ class WakeCapableSubmissionReplUI(SubmissionReplUI):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("user_submission", [False, True])
+async def test_repl_reminder_wake_respects_user_submission(tmp_path, monkeypatch, user_submission):
+    from austere.core.tools.implementations.reminder import ReminderRegistry
+    from tests.helpers.reminders import ReminderClock
+
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    clock = ReminderClock()
+    registry = ReminderRegistry(lambda: runtime.run.state.data, clock=clock.time, call_later=clock.call_later)
+    runtime.reminder_registry = registry
+    registry.create("check deployment", 1)
+    clock.advance(1)
+    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    frontend = WakeCapableSubmissionReplUI([PromptSubmission(text="/exit")]) if user_submission else WakeCapableReplUI()
+    try:
+        await asyncio.wait_for(repl_module.repl_v2(AgentSession(runtime, background_wake=True), frontend), timeout=10)
+        assert frontend.wake_begins == (0 if user_submission else 1)
+        notices = [event for event in runtime.run.events if event.kind == EventKind.REMINDER_DUE]
+        assert len(notices) == (0 if user_submission else 1)
+        assert bool(registry.peek_due()) == user_submission
+    finally:
+        registry.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("planning", [False, True])
 async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monkeypatch, planning):
     runtime = _runtime(tmp_path)

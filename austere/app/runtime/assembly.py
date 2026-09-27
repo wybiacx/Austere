@@ -69,6 +69,7 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
             # resolve_runtime_instructions / reload_skills.
             skill_registry=rt.skill_registry if rt.skills_enabled else None,
             task_state_provider=lambda: rt.run.state.data,
+            reminder_registry=rt.reminder_registry,
             plan_state_provider=(lambda: rt.run.state.data) if rt.prompt_profile != "explorer" else None,
             plan_file_store=rt.plan_file_store,
             current_run_id=lambda: rt.run.id,
@@ -184,6 +185,8 @@ async def close_llm_client(llm: object) -> bool:
 
 
 async def close(rt: AgentRuntimeV2) -> None:
+    if rt.reminder_registry is not None:
+        rt.reminder_registry.close()
     # Subagent tasks first, while the loop is fully healthy: each cancel
     # propagates into a sub-run whose own close() needs the loop.
     registry = getattr(rt, "subagent_registry", None)

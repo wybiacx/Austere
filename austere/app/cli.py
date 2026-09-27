@@ -372,6 +372,7 @@ async def _run(
         # spawn still running in the final line's turn — sync explore keeps
         # the results in the pipe output instead (headless discipline).
         subagent_background=sys.stdin.isatty(),
+        reminder_tools=sys.stdin.isatty() and not args.no_auto_wake,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix

@@ -11,6 +11,8 @@ _DURABLE_EVENT_KINDS = {
     EventKind.NODE_FAILED.value,
     EventKind.PHASE_TRANSITION.value,
     EventKind.RUN_PAUSED.value,
+    EventKind.REMINDER_DUE.value,
+    EventKind.REMINDER_INVALIDATED.value,
     EventKind.RUN_COMPLETED.value,
     EventKind.SUBAGENT_TASK_NOTIFIED.value,
     EventKind.TOOL_INVOCATION_UNKNOWN.value,

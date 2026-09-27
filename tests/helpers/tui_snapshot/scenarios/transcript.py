@@ -412,6 +412,41 @@ def _streamed_window_live_only():
     )
 
 
+@scenario("reminder-due", "transcript", covers=("kind:REMINDER_DUE",))
+def _reminder_due():
+    on_event_v2(
+        _event(
+            EventKind.REMINDER_DUE,
+            reminders=[
+                {
+                    "id": "reminder-1",
+                    "message": "Check the deployment health and recent error logs.",
+                    "notifications_delivered": 1,
+                    "max_notifications": 3,
+                }
+            ],
+        )
+    )
+
+
+@scenario("reminder-invalidated", "transcript", covers=("kind:REMINDER_INVALIDATED",))
+def _reminder_invalidated():
+    on_event_v2(
+        _event(
+            EventKind.REMINDER_INVALIDATED,
+            reminders=[
+                {
+                    "id": "reminder-2",
+                    "message": "检查 CI [pending]，恢复会话后不会继续计时。",
+                    "notifications_delivered": 2,
+                    "max_notifications": 5,
+                    "reason": "restart",
+                }
+            ],
+        )
+    )
+
+
 @scenario("background-task-notified-single", "transcript", covers=("kind:BACKGROUND_TASK_NOTIFIED",))
 def _background_task_notified_single():
     on_event_v2(

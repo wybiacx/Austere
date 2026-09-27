@@ -12,6 +12,7 @@ from austere.core.tools.contracts.provider import ToolProvider
 from austere.core.tools.implementations.filesystem import build_filesystem_provider
 from austere.core.tools.implementations.git import build_git_provider
 from austere.core.tools.implementations.plan_mode import build_plan_mode_provider
+from austere.core.tools.implementations.reminder import ReminderRegistry, build_reminder_provider
 from austere.core.tools.implementations.shell import build_execution_provider
 from austere.core.tools.implementations.subagent import (
     SubagentExecutor,
@@ -37,6 +38,7 @@ class FirstPartyToolConfig:
     resource_resolver: AustereResourceResolver | None = None
     skill_registry: SkillRegistry | None = None
     task_state_provider: Callable[[], dict[str, Any]] | None = None
+    reminder_registry: ReminderRegistry | None = None
     plan_state_provider: Callable[[], dict[str, Any]] | None = None
     # Required alongside plan_state_provider: plan documents live in per-run
     # named plan files (austere://plans/<name>.md), so a plan mode without
@@ -100,6 +102,8 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
                 output_store=config.subagent_output_store,
             )
         )
+    if config.reminder_registry is not None:
+        providers.append(build_reminder_provider(config.reminder_registry))
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:

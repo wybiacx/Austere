@@ -535,6 +535,22 @@ async def test_run_keeps_cli_knobs_on_main_and_spawns_from_model_settings(monkey
     assert child.max_auto_steps == 30
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tty,no_wake,enabled", [(True, False, True), (True, True, False), (False, False, False)])
+async def test_run_gates_reminder_tools_on_tty_and_auto_wake(monkeypatch, tmp_path, tty, no_wake, enabled):
+    import sys
+    from types import SimpleNamespace
+
+    _patch_run_assembly(monkeypatch, tmp_path, {})
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: tty))
+    argv = ["--tool-mode", "host", "--run-store", "memory"]
+    if no_wake:
+        argv.append("--no-auto-wake")
+    with pytest.raises(_RuntimeCaptured) as captured:
+        await _run(build_parser().parse_args(argv), workspace=[str(tmp_path)], env_allow=None)
+    assert captured.value.kwargs["reminder_tools"] is enabled
+
+
 async def _captured_prompt_profile(argv, tmp_path):
     args = build_parser().parse_args(["--tool-mode", "host", "--run-store", "memory", *argv])
     with pytest.raises(_RuntimeCaptured) as excinfo:

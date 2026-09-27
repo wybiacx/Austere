@@ -26,6 +26,7 @@ from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.notifications import (
     _on_background_task_killed,
     _on_background_task_notified,
+    _on_reminder_notified,
     _on_subagent_task_notified,
 )
 from austere.tui.stream.read_batch import _flush_read_only_batch
@@ -255,4 +256,6 @@ _HANDLERS = {
     EventKind.BACKGROUND_TASK_NOTIFIED: _on_background_task_notified,
     EventKind.SUBAGENT_TASK_NOTIFIED: _on_subagent_task_notified,
     EventKind.BACKGROUND_TASK_KILLED: _on_background_task_killed,
+    EventKind.REMINDER_DUE: _on_reminder_notified,
+    EventKind.REMINDER_INVALIDATED: _on_reminder_notified,
 }
