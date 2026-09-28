@@ -109,6 +109,40 @@ def test_summary_channel_coerces_carry_to_no_carry():
     assert regen.metadata.runtime_reminder_no_carry is True
 
 
+@pytest.mark.parametrize("pending", [False, True])
+def test_failure_settlement_drains_reminders_only_when_batch_is_complete(pending):
+    from austere.core.context.window import ContextWindow
+    from austere.core.orchestration.node import ToolBatchProgress
+    from austere.core.runtime.run import Run
+    from austere.core.tools.contracts.call import ToolCall
+
+    collected = []
+
+    def provider(observation):
+        collected.append(observation.tool_call_id)
+        return [RuntimeReminder(name="notice", content="completed")]
+
+    run = Run(id="partial-reminders", history=HistoryStore())
+    remaining = [ToolCall(id="tail", name="echo", arguments="{}")] if pending else []
+    error = RuntimeError("batch interrupted")
+    error.tool_batch_progress = ToolBatchProgress(observations=[_observation()], pending_tool_calls=remaining)
+    GraphEngine(tool_reminder_provider=provider)._record_failure(
+        run,
+        "step",
+        "tools",
+        ContextWindow(),
+        [],
+        _noop_emit,
+        error,
+        0,
+        0,
+    )
+    assert len(list(run.history.items(kind=HistoryItemKind.TOOL_RESULT))) == 1
+    assert run.state.pending_tool_calls == remaining
+    assert collected == ([] if pending else ["call_1"])
+    assert sum(item.metadata.runtime_reminder for item in run.history.items()) == (0 if pending else 1)
+
+
 def test_engine_splits_tool_batch_reminders_by_carry():
     from austere.core.orchestration.node import NodeResult
     from austere.core.runtime.run import Run

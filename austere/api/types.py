@@ -3,7 +3,25 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-SDKStatus = Literal["completed", "paused", "stopped", "error"]
+TurnStatus = Literal["completed", "paused", "stopped", "error"]
+FinishReason = Literal[
+    "final_answer",
+    "graph_completed",
+    "user_stop",
+    "timeout",
+    "approval_denied",
+    "approval_canceled",
+    "question_unanswered",
+    "step_limit",
+    "awaiting_input",
+    "paused",
+    "stream_interrupted",
+    "execution_error",
+    "consumer_closed",
+    "client_closed",
+    "event_buffer_overflow",
+    "interaction_error",
+]
 
 
 @dataclass(frozen=True)
@@ -11,28 +29,9 @@ class SDKUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    # Prompt-cache breakdown of prompt_tokens; providers that report no cache
-    # data leave these at 0, so nominal totals stay meaningful either way.
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
     cache_write_tokens: int = 0
-
-
-@dataclass(frozen=True)
-class SDKMessage:
-    role: Literal["user", "assistant"]
-    content: str
-
-
-@dataclass(frozen=True)
-class SDKToolCall:
-    id: str
-    name: str
-    arguments: dict[str, Any]
-    status: str = ""
-    result_text: str = ""
-    error: str | None = None
-    node_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -46,11 +45,81 @@ class SDKArtifact:
 
 
 @dataclass(frozen=True)
-class AskResult:
+class SDKMessage:
+    role: Literal["user", "assistant"]
+    content: str
+    id: str = ""
+    attachments: tuple[SDKArtifact, ...] = ()
+    partial: bool = False
+
+
+@dataclass(frozen=True)
+class SDKTermination:
+    kind: str
+    reason: str = ""
+    canceled_by: str = ""
+
+
+@dataclass(frozen=True)
+class SDKFilesystemEffect:
+    kind: str
+    path: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class SDKToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    status: str = ""
+    result_text: str = ""
+    error: str | None = None
+    node_id: str = ""
+    invocation_id: str = ""
+    termination: SDKTermination | None = None
+    filesystem_effect: SDKFilesystemEffect | None = None
+
+
+@dataclass(frozen=True)
+class SDKError:
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class TurnResult:
     answer: str
     run_id: str
-    status: SDKStatus
+    status: TurnStatus
     messages: list[SDKMessage]
     tool_calls: list[SDKToolCall]
     artifacts: list[SDKArtifact]
     usage: SDKUsage
+    turn_id: str = ""
+    finish_reason: FinishReason = "paused"
+    duration_ms: int = 0
+    can_resume: bool = False
+    error: SDKError | None = None
+
+
+@dataclass(frozen=True)
+class HistorySnapshot:
+    run_id: str
+    messages: list[SDKMessage]
+    artifacts: list[SDKArtifact]
+    usage: SDKUsage
+
+
+@dataclass(frozen=True)
+class RecoveryWarning:
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    run_id: str
+    state: Literal["waiting", "resumable", "done", "incomplete"]
+    can_resume: bool
+    warnings: tuple[RecoveryWarning, ...] = ()

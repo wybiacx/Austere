@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
@@ -20,6 +21,7 @@ from austere.core.tools.contracts.provider import (
 from austere.core.tools.contracts.result import ToolResult
 
 E = TypeVar("E", bound=BaseException)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -248,8 +250,11 @@ class MCPToolProvider(ToolProvider):
                     await session.initialize()
                 self._sessions[config.name] = session
                 await self._discover_tools(config, session)
-        except Exception:
-            await self.close()
+        except BaseException:
+            try:
+                await self.close()
+            except BaseException:
+                logger.warning("failed to close MCP connection after initialization failure", exc_info=True)
             raise
 
     async def close(self) -> None:

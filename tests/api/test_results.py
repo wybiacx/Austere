@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.api.results import result_from_run
+from austere.api.results import ResultCursor, result_from_run
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
@@ -21,7 +21,7 @@ def test_result_extraction_filters_plan_internal_messages():
     )
     run.history.append_message(llm_from_dict({"role": "assistant", "content": "shown"}))
 
-    result = result_from_run(run)
+    result = result_from_run(run, cursor=ResultCursor())
 
     assert result.answer == "shown"
     assert [message.content for message in result.messages] == ["visible", "shown"]
@@ -88,7 +88,7 @@ def test_result_extraction_matches_reused_tool_call_ids_by_order():
         ]
     )
 
-    result = result_from_run(run)
+    result = result_from_run(run, cursor=ResultCursor())
 
     assert [(call.id, call.arguments, call.result_text) for call in result.tool_calls] == [
         ("call_1", {"command": "first"}, "first result"),

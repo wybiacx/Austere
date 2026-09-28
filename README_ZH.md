@@ -4,6 +4,8 @@
 
 Austere 是一个跑在终端里的 LLM agent，也是一个 runtime-first 的 agent 框架：
 同一套核心既驱动 CLI REPL，也能通过 Python SDK headless 嵌入。
+公共 SDK 支持 `ClientConfig`、多轮与流式输出、异步审批／问答、停止／超时和存档恢复；
+用法见独立的 [SDK 使用示例](doc/sdk_examples.md)，接口契约见 [SDK API](doc/agent_reference.md#sdk-api)。
 
 [English → README.md](README.md)
 

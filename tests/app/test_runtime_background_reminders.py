@@ -24,6 +24,95 @@ from tests.helpers.runtime_reminder_tools import _tool_call_chunks
 from tests.helpers.runtime_reminders import _runtime
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reload_run", [False, True])
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_partial_batch_defers_background_notice_until_resume_completes(
+    tmp_path,
+    monkeypatch,
+    reload_run,
+    failures,
+):
+    from austere.core.artifacts import Artifact
+    from austere.core.context.history_store import HistoryItemKind
+    from austere.core.llm.messages import serialize_llm_messages_to_openai_chat
+    from austere.core.tools.implementations.user_question import AskUserQuestionResult
+    from austere.core.tools.implementations.user_question.provider import build_user_question_provider
+
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [])
+    artifact = Artifact(name="completed-result", content=b"completed")
+    effects = []
+    attempts = 0
+    requests = []
+
+    def background_tool():
+        effects.append("started")
+        fake.entries.append(_task_exit())
+        return ToolResult(status="ok", text="started", artifacts=[artifact])
+
+    async def answer(invocation):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= failures:
+            raise RuntimeError("question UI unavailable")
+        return AskUserQuestionResult(answered=True, answers={"q1": {"text": "A"}})
+
+    class BatchLLM:
+        calls = 0
+
+        async def generate_stream(self, messages, tools=None, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                for chunk in _tool_call_chunks("a", "background", {}, index=0):
+                    yield chunk
+                for chunk in _tool_call_chunks(
+                    "b",
+                    "ask_user_question",
+                    {"questions": [{"text": "Which?", "choices": ["A", "B"]}]},
+                    index=1,
+                ):
+                    yield chunk
+            else:
+                requests.append(serialize_llm_messages_to_openai_chat(messages))
+                yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done")
+
+    provider = build_user_question_provider()
+    provider.register("background", "test background completion", {"type": "object"}, background_tool)
+    runtime.executor = ToolExecutor(provider, user_question_callback=answer, journal=runtime.tool_journal)
+    graph = build_react_graph(SingleModelRouter(BatchLLM()), runtime.executor)
+    engine = GraphEngine(tool_reminder_provider=runtime.collect_tool_reminders)
+    runtime.begin_turn("start a task and ask")
+    for _ in range(failures):
+        with pytest.raises(RuntimeError, match="question UI unavailable"):
+            await engine.run(graph, runtime.run)
+        assert [call.id for call in runtime.run.state.pending_tool_calls] == ["b"]
+        assert len(list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))) == 1
+        assert runtime.run.artifacts.get(artifact.id).content == b"completed"
+        assert fake.marked == []
+        assert _notified_events(runtime.run) == []
+        assert not any(
+            "task 'abc123'" in llm_text(item.content) for item in runtime.history.items(kind=HistoryItemKind.MESSAGE)
+        )
+        if reload_run:
+            runtime.save_run()
+            runtime.load_run(runtime.run.id)
+    await engine.run(graph, runtime.run)
+
+    assert effects == ["started"]
+    assert fake.marked == ["abc123"]
+    assert len(_notified_events(runtime.run)) == 1
+    [wire] = requests
+    start = next(i for i, message in enumerate(wire) if message.get("tool_calls"))
+    assert [message["role"] for message in wire[start : start + 4]] == ["assistant", "tool", "tool", "user"]
+    assert [message["tool_call_id"] for message in wire[start + 1 : start + 3]] == ["a", "b"]
+    assert "task 'abc123'" in wire[start + 3]["content"]
+    runtime.begin_turn("continue")
+    assert fake.marked == ["abc123"]
+    assert len(_notified_events(runtime.run)) == 1
+
+
 def test_begin_wake_turn_returns_none_without_pending(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])

@@ -16,7 +16,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from austere.api.results import result_from_run
+from austere.api.results import ResultCursor, result_from_run
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.app.interactions import DenyContinueUserInteractionPort
 from austere.app.runners import run_react_v2
@@ -385,7 +385,7 @@ async def run_case(output, name, setup, ledger, settings_file=None):
         run = await asyncio.wait_for(
             run_react_v2(runtime, prompt, on_event=lambda event: None, interactions=port), timeout=900
         )
-        result = result_from_run(run)
+        result = result_from_run(run, cursor=ResultCursor())
         report.update(status=result.status, answer=result.answer)
         report["automated_checks"] = assess(workspace, graph_id, name, initial_computation, trace)
     except Exception as exc:

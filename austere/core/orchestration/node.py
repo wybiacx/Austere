@@ -44,6 +44,14 @@ class NodeResult:
     summary: str = ""
 
 
+@dataclass
+class ToolBatchProgress:
+    observations: list[ToolObservation] = field(default_factory=list)
+    pending_tool_calls: list[ToolCall] = field(default_factory=list)
+    stop: bool = False
+    stop_after_batch: bool = False
+
+
 class Node(Protocol):
     id: str
 

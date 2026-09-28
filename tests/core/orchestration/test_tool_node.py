@@ -147,6 +147,9 @@ async def test_tool_node_user_stop_emits_a_completion_for_the_running_call():
     assert terminal[0]["termination"]["reason"] == InterruptReason.USER_STOP.value
     # 事件正文与模型看到的 observation 同源,不是另写一份说辞。
     assert terminal[0]["text"] == result.tool_observations[0].result.text
+    assert terminal[0]["invocation_id"] == result.tool_observations[0].invocation_id
+    assert result.tool_observations[0].invocation_id
+    assert result.tool_observations[1].invocation_id == ""
 
 
 @pytest.mark.asyncio
@@ -196,6 +199,8 @@ async def test_tool_node_user_stop_before_start_ends_the_call_as_denied():
     denied = [payload for kind, payload in events if kind is EventKind.TOOL_DENIED]
     assert [payload["name"] for payload in denied] == ["slow"]
     assert denied[0]["text"] == result.tool_observations[0].result.text
+    assert denied[0]["invocation_id"] == result.tool_observations[0].invocation_id
+    assert result.tool_observations[0].invocation_id
     assert InterruptReason.USER_STOP.value in denied[0]["text"]
 
 

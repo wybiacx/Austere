@@ -350,7 +350,7 @@ class ToolExecutor:
                 continue_batch=decision.continue_batch,
                 continue_graph=decision.continue_graph,
             )
-            self._record(events, audit, self.audit_events.denied(invocation, result))
+            self._record(events, audit, self.audit_events.denied(invocation, result, invocation_id=invocation_id))
             return ToolExecutionOutcome(
                 invocation=invocation,
                 policy=decision,
@@ -375,8 +375,14 @@ class ToolExecutor:
                     continue_batch=True,
                     continue_graph=True,
                 )
-                self._record(events, audit, self.audit_events.invocation_finished(enriched_invocation, result))
-                self._record(events, audit, self.audit_events.completed(enriched_invocation, result))
+                self._record(
+                    events,
+                    audit,
+                    self.audit_events.invocation_finished(enriched_invocation, result, invocation_id=invocation_id),
+                )
+                self._record(
+                    events, audit, self.audit_events.completed(enriched_invocation, result, invocation_id=invocation_id)
+                )
                 return ToolExecutionOutcome(
                     invocation=invocation,
                     policy=decision,
@@ -451,7 +457,7 @@ class ToolExecutor:
                     continue_batch=approved.continue_batch,
                     continue_graph=approved.continue_graph,
                 )
-                self._record(events, audit, self.audit_events.denied(invocation, result))
+                self._record(events, audit, self.audit_events.denied(invocation, result, invocation_id=invocation_id))
                 return ToolExecutionOutcome(
                     invocation=invocation,
                     policy=decision,
@@ -519,7 +525,7 @@ class ToolExecutor:
                 continue_batch=False,
                 continue_graph=False,
             )
-            events = [self.audit_events.denied(invocation, result)]
+            events = [self.audit_events.denied(invocation, result, invocation_id=invocation_id)]
             if audit:
                 audit(events[0])
             return ToolExecutionOutcome(
@@ -553,7 +559,7 @@ class ToolExecutor:
                 continue_batch=False,
                 continue_graph=answer.continue_graph,
             )
-            events = [self.audit_events.denied(invocation, result)]
+            events = [self.audit_events.denied(invocation, result, invocation_id=invocation_id)]
             if audit:
                 audit(events[0])
             return ToolExecutionOutcome(

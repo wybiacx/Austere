@@ -11,7 +11,7 @@ from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
 from austere.app.runtime.reminders import ensure_plan_state_reminder
 from austere.app.runtime.scheduled_reminders import ensure_reminder_invalidations
 from austere.core.agents import build_manual_compact_graph, build_react_graph
-from austere.core.orchestration.engine import GraphEngine
+from austere.core.orchestration.engine import GraphEngine, StepLimitExceeded
 from austere.core.runtime.event import Event
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
@@ -162,7 +162,7 @@ async def _execute_with_reason_capture(
         _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except RuntimeError as exc:
-        if "max_auto_steps" in str(exc):
+        if isinstance(exc, StepLimitExceeded):
             run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
                 f"reached the max_auto_steps limit ({runtime.max_auto_steps}) "
                 "before the run paused, stopped, or completed"

@@ -404,10 +404,10 @@ def _outcome_from_run(runtime, *, status: str, failure: str, started: float) -> 
     # Deferred import: keeps the app→api edge out of module import time
     # (austere.__init__ → api.client → app.factory → app.subagent would
     # otherwise touch api.results during partial initialization).
-    from austere.api.results import result_from_run
+    from austere.api.results import ResultCursor, result_from_run
 
     run = runtime.run
-    sdk = result_from_run(run)
+    sdk = result_from_run(run, cursor=ResultCursor())
     if status == "completed" and (sdk.status != "completed" or not sdk.answer):
         # A run that stopped without a final answer (e.g. a denied call ended
         # the graph) must not flow back as an empty success.

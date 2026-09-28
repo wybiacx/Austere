@@ -81,7 +81,9 @@ def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_p
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [0, -1, 2, float("nan"), float("inf"), -float("inf"), True, False, "0.5"])
 async def test_client_rejects_invalid_compact_threshold_as_configuration_error(value):
-    client = austere.Client(provider="deepseek", compact_threshold=value, read_settings=False)
+    client = austere.Client(
+        config=austere.ClientConfig(provider="deepseek", compact_threshold=value, read_settings=False)
+    )
     with pytest.raises(AustereConfigurationError, match="compact_threshold"):
         await client.start()
 
@@ -364,7 +366,9 @@ async def test_missing_api_key_raises_configuration_error(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
 
     with pytest.raises(AustereConfigurationError) as exc:
-        await austere.ask("hello", provider="deepseek", run_store="memory", read_settings=False)
+        await austere.ask(
+            "hello", config=austere.ClientConfig(provider="deepseek", run_store="memory", read_settings=False)
+        )
 
     assert "DEEPSEEK_API_KEY not found in environment" in str(exc.value)
 

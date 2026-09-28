@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any, Literal
+
+from austere.app.factory import ApprovalSetting, HeadlessRuntimeConfig, RunStoreSetting, ToolMode
+from austere.core.tools.providers import ToolSelection
+
+
+@dataclass(frozen=True)
+class ClientConfig:
+    workspace: str | Path | Sequence[str | Path] | None = None
+    provider: str | None = None
+    model: str | None = None
+    system_prompt: str | None = None
+    tool_mode: ToolMode = "host"
+    approval: ApprovalSetting = "manual"
+    on_denied: Literal["stop", "continue"] = "stop"
+    max_steps: int | None = None
+    token_budget: int | None = None
+    compact_threshold: float | None = None
+    retry_delays: Sequence[float] | None = None
+    minimal_env: bool = False
+    env_allow: Sequence[str] | None = None
+    sandbox_writable: Sequence[str] | None = None
+    mcp_config: str | Path | None = None
+    tool_selection: ToolSelection | None = None
+    run_store: RunStoreSetting = "sqlite"
+    run_store_path: str | Path | None = None
+    memory_enabled: bool = True
+    autosave: bool = True
+    env_file: str | Path | None = None
+    llm_options: dict[str, Any] | None = None
+    read_settings: bool = True
+    settings_file: str | Path | None = None
+
+    def to_runtime_config(self) -> HeadlessRuntimeConfig:
+        if self.on_denied not in {"stop", "continue"}:
+            raise ValueError("on_denied must be 'stop' or 'continue'")
+        if self.max_steps is not None and (type(self.max_steps) is not int or self.max_steps <= 0):
+            raise ValueError("max_steps must be a positive integer")
+        return HeadlessRuntimeConfig(**{f.name: getattr(self, f.name) for f in fields(self) if f.name != "on_denied"})

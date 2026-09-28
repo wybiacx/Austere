@@ -156,10 +156,18 @@ def _current_pending_recovered_records(
     persisted_step_ids = {step.id for step in rt.run.state.steps}
     pending_node_id = rt._pending_tool_node_id()
     pending = list(rt.run.state.pending_tool_calls)
+    failed_batch_step_ids = set()
+    # A failed step may have been checkpointed without its observations. Only
+    # the trailing failures belong to this pending batch; an intervening LLM
+    # step starts a new batch even when it reuses call ids and arguments.
+    for step in reversed(rt.run.state.steps):
+        if step.node_id != pending_node_id or not step.output.error:
+            break
+        failed_batch_step_ids.add(step.id)
     return [
         record
         for record in recovered_records
-        if record.step_id not in persisted_step_ids
+        if (record.step_id not in persisted_step_ids or record.step_id in failed_batch_step_ids)
         and record.node_id == pending_node_id
         and any(_record_matches_pending_tool_call(record, call) for call in pending)
     ]

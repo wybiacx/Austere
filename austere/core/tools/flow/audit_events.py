@@ -109,11 +109,19 @@ class ToolAuditEventFactory:
             },
         )
 
-    def denied(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
+    def denied(
+        self,
+        invocation: ToolInvocation,
+        result: ToolResult,
+        *,
+        invocation_id: str | None = None,
+    ) -> ToolAuditEvent:
         display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
         return ToolAuditEvent(
             ToolAuditKind.TOOL_DENIED,
             {
+                "tool_call_id": invocation.tool_call_id,
+                "invocation_id": invocation_id,
                 "name": invocation.tool_name,
                 "arguments": invocation.arguments,
                 "display_arguments": display_arguments,
@@ -140,6 +148,7 @@ class ToolAuditEventFactory:
             "display_arguments": display_arguments,
             "status": result.status,
             "text": result.text,
+            "error": result.error,
             "duration_ms": result.duration_ms,
             **_result_payload(result),
         }

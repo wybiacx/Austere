@@ -845,24 +845,37 @@ class AgentSession:
             logger.warning("failed to checkpoint run after user stop", exc_info=True)
 
     def _resume_warnings(self, snapshot) -> list[str]:
-        warnings: list[str] = []
+        return [message for _, message in self.recovery_warnings(snapshot)]
+
+    def recovery_warnings(self, snapshot) -> list[tuple[str, str]]:
+        warnings: list[tuple[str, str]] = []
         supported_graphs = {"plannable_react", MANUAL_COMPACT_GRAPH}
         if snapshot.graph.name and snapshot.graph.name not in supported_graphs:
             warnings.append(
-                f"snapshot graph is {snapshot.graph.name!r}; current supported graphs are "
-                f"{', '.join(sorted(supported_graphs))}"
+                (
+                    "unsupported_graph",
+                    f"snapshot graph is {snapshot.graph.name!r}; current supported graphs are "
+                    f"{', '.join(sorted(supported_graphs))}",
+                )
             )
         current_node = snapshot.state.get("current_node")
         if current_node in REMOVED_PLAN_NODES:
             warnings.append(
-                f"snapshot paused inside the removed plan-mode subgraph (node={current_node}); "
-                "it cannot be resumed — send a new message to continue from its history"
+                (
+                    "removed_plan_node",
+                    f"snapshot paused inside the removed plan-mode subgraph (node={current_node}); "
+                    "it cannot be resumed — send a new message to continue from its history",
+                )
             )
         if snapshot.graph.version != 1:
-            warnings.append(f"snapshot graph version is {snapshot.graph.version}; current graph version is 1")
+            warnings.append(
+                ("graph_version", f"snapshot graph version is {snapshot.graph.version}; current graph version is 1")
+            )
         missing_tools = self._missing_pending_tools()
         if missing_tools:
-            warnings.append(f"pending tool call(s) reference unavailable tool(s): {', '.join(missing_tools)}")
+            warnings.append(
+                ("missing_tools", f"pending tool call(s) reference unavailable tool(s): {', '.join(missing_tools)}")
+            )
         return warnings
 
     def _missing_pending_tools(self) -> list[str]:

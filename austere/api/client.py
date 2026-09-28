@@ -1,138 +1,65 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 from collections.abc import Sequence
-from pathlib import Path
-from typing import Any
+from copy import deepcopy
 
-from austere.api.errors import AustereConfigurationError, AustereExecutionError
-from austere.api.results import result_from_run
-from austere.api.types import AskResult
-from austere.app.attachments import AttachmentInput
-from austere.app.factory import (
-    ApprovalSetting,
-    HeadlessRuntimeConfig,
-    RunStoreSetting,
-    ToolMode,
-    build_headless_runtime,
+from austere.api.config import ClientConfig
+from austere.api.errors import (
+    AustereConfigurationError,
+    AusterePersistenceError,
+    AustereRunNotFoundError,
+    AustereStateError,
 )
-from austere.app.interactions import DENY_USER_INTERACTION_PORT
-from austere.app.runners import run_react_v2
+from austere.api.interactions import ApprovalCallback, CallbackInteractions, QuestionCallback
+from austere.api.results import history_from_run
+from austere.api.stream import TurnStream
+from austere.api.turn import TurnExecution, await_cleanup
+from austere.api.types import HistorySnapshot, RecoveryWarning, SessionInfo, TurnResult
+from austere.app.attachments import AttachmentInput
+from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
+from austere.app.factory import build_headless_runtime
 from austere.app.runtime import AgentRuntimeV2
-from austere.core.tools.providers import ToolSelection
+from austere.app.session import AgentSession
+from austere.core.runtime.human import is_waiting_for_human
+
+logger = logging.getLogger(__name__)
 
 
 async def ask(
     prompt: str,
     *,
+    config: ClientConfig | None = None,
     attachments: Sequence[AttachmentInput] | None = None,
-    workspace: str | Path | Sequence[str | Path] | None = None,
-    provider: str | None = None,
-    model: str | None = None,
-    system_prompt: str | None = None,
-    tool_mode: ToolMode = "host",
-    approval: ApprovalSetting = "manual",
-    max_steps: int | None = None,
-    token_budget: int | None = None,
-    compact_threshold: float | None = None,
-    retry_delays: Sequence[float] | None = None,
-    minimal_env: bool = False,
-    env_allow: Sequence[str] | None = None,
-    sandbox_writable: Sequence[str] | None = None,
-    mcp_config: str | Path | None = None,
-    tool_selection: ToolSelection | None = None,
-    run_store: RunStoreSetting = "sqlite",
-    run_store_path: str | Path | None = None,
-    memory_enabled: bool = True,
-    autosave: bool = True,
-    env_file: str | Path | None = None,
-    llm_options: dict[str, Any] | None = None,
-    read_settings: bool = True,
-    settings_file: str | Path | None = None,
-) -> AskResult:
-    async with Client(
-        workspace=workspace,
-        provider=provider,
-        model=model,
-        system_prompt=system_prompt,
-        tool_mode=tool_mode,
-        approval=approval,
-        max_steps=max_steps,
-        token_budget=token_budget,
-        compact_threshold=compact_threshold,
-        retry_delays=retry_delays,
-        minimal_env=minimal_env,
-        env_allow=env_allow,
-        sandbox_writable=sandbox_writable,
-        mcp_config=mcp_config,
-        tool_selection=tool_selection,
-        run_store=run_store,
-        run_store_path=run_store_path,
-        memory_enabled=memory_enabled,
-        autosave=autosave,
-        env_file=env_file,
-        llm_options=llm_options,
-        read_settings=read_settings,
-        settings_file=settings_file,
-    ) as client:
-        return await client.ask(prompt, attachments=attachments)
+    timeout: float | None = None,
+    on_approval: ApprovalCallback | None = None,
+    on_question: QuestionCallback | None = None,
+) -> TurnResult:
+    async with Client(config, on_approval=on_approval, on_question=on_question) as client:
+        return await client.ask(prompt, attachments=attachments, timeout=timeout)
 
 
 class Client:
     def __init__(
         self,
+        config: ClientConfig | None = None,
         *,
-        workspace: str | Path | Sequence[str | Path] | None = None,
-        provider: str | None = None,
-        model: str | None = None,
-        system_prompt: str | None = None,
-        tool_mode: ToolMode = "host",
-        approval: ApprovalSetting = "manual",
-        max_steps: int | None = None,
-        token_budget: int | None = None,
-        compact_threshold: float | None = None,
-        retry_delays: Sequence[float] | None = None,
-        minimal_env: bool = False,
-        env_allow: Sequence[str] | None = None,
-        sandbox_writable: Sequence[str] | None = None,
-        mcp_config: str | Path | None = None,
-        tool_selection: ToolSelection | None = None,
-        run_store: RunStoreSetting = "sqlite",
-        run_store_path: str | Path | None = None,
-        memory_enabled: bool = True,
-        autosave: bool = True,
-        env_file: str | Path | None = None,
-        llm_options: dict[str, Any] | None = None,
-        read_settings: bool = True,
-        settings_file: str | Path | None = None,
+        on_approval: ApprovalCallback | None = None,
+        on_question: QuestionCallback | None = None,
     ) -> None:
-        self._config = HeadlessRuntimeConfig(
-            workspace=workspace,
-            provider=provider,
-            model=model,
-            system_prompt=system_prompt,
-            tool_mode=tool_mode,
-            approval=approval,
-            max_steps=max_steps,
-            token_budget=token_budget,
-            compact_threshold=compact_threshold,
-            retry_delays=retry_delays,
-            minimal_env=minimal_env,
-            env_allow=env_allow,
-            sandbox_writable=sandbox_writable,
-            mcp_config=mcp_config,
-            tool_selection=tool_selection,
-            run_store=run_store,
-            run_store_path=run_store_path,
-            memory_enabled=memory_enabled,
-            autosave=autosave,
-            env_file=env_file,
-            llm_options=llm_options,
-            read_settings=read_settings,
-            settings_file=settings_file,
-        )
+        self._config = deepcopy(config or ClientConfig())
+        self._interactions = CallbackInteractions(on_approval, on_question, self._config.on_denied)
         self._runtime: AgentRuntimeV2 | None = None
+        self._session: AgentSession | None = None
+        self._active: TurnExecution | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._busy = False
         self._closed = False
+        self._dirty = False
+        self._lifecycle_task: asyncio.Task[None] | None = None
+        self._close_requested: asyncio.Event | None = None
 
     @property
     def run_id(self) -> str | None:
@@ -145,58 +72,243 @@ class Client:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         await self.close()
 
+    def _check_loop(self) -> None:
+        loop = asyncio.get_running_loop()
+        if self._loop is not None and self._loop is not loop:
+            raise AustereStateError("A Client belongs to a single asyncio event loop")
+        self._loop = loop
+
     async def start(self) -> None:
+        self._check_loop()
+        if self._closed:
+            raise AustereStateError("A closed Client cannot be restarted")
+        if self._busy:
+            raise AustereStateError("A Client operation is already active")
         if self._runtime is not None:
             return
-        try:
-            runtime = build_headless_runtime(self._config)
-        except (RuntimeError, ValueError, OSError) as exc:
-            raise AustereConfigurationError(str(exc)) from exc
-        try:
-            await runtime.start(approval_callback=DENY_USER_INTERACTION_PORT.request_tool_approval)
-        except (RuntimeError, ValueError, OSError) as exc:
-            await self._safely_close_runtime(runtime)
-            raise AustereConfigurationError(str(exc)) from exc
-        self._runtime = runtime
-        self._closed = False
+        self._busy = True
+        ready = asyncio.Event()
+        closing = asyncio.Event()
+        self._close_requested = closing
+        task = asyncio.create_task(self._run_lifecycle(ready, closing))
+        self._lifecycle_task = task
 
-    @staticmethod
-    async def _safely_close_runtime(runtime: AgentRuntimeV2) -> None:
+        def finished(owner: asyncio.Task[None]) -> None:
+            ready.set()
+            if not owner.cancelled():
+                owner.exception()
+
+        task.add_done_callback(finished)
         try:
-            await runtime.close()
-        except Exception:
-            pass
+            await ready.wait()
+            if self._runtime is None or task.done():
+                await await_cleanup(task)
+                raise AustereStateError("Client closed before startup completed")
+        except asyncio.CancelledError:
+            if not task.done():
+                if ready.is_set():
+                    closing.set()
+                else:
+                    task.cancel()
+            try:
+                await await_cleanup(task)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.warning("failed to close canceled SDK startup", exc_info=True)
+            raise
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise AustereConfigurationError(str(exc)) from exc
+        finally:
+            if task.done() and self._runtime is None:
+                self._lifecycle_task = None
+                self._close_requested = None
+            self._busy = False
 
     async def close(self) -> None:
-        if self._runtime is None or self._closed:
-            return
-        try:
-            await self._runtime.close()
-        finally:
-            self._closed = True
-            self._runtime = None
+        self._check_loop()
+        if self._busy:
+            raise AustereStateError("Cannot close while another Client operation is active")
+        self._closed = True
+        if self._lifecycle_task is not None:
+            assert self._close_requested is not None
+            self._close_requested.set()
+            await await_cleanup(self._lifecycle_task)
 
-    async def ask(self, prompt: str, *, attachments: Sequence[AttachmentInput] | None = None) -> AskResult:
-        runtime = self._require_runtime()
-        start_step = len(runtime.run.state.steps)
+    async def _run_lifecycle(self, ready: asyncio.Event, closing: asyncio.Event) -> None:
+        # MCP transports retain AnyIO cancel scopes across start/close. Both
+        # must run here, not in whichever task calls the public methods.
+        runtime = None
+        failure: BaseException | None = None
         try:
-            run = await run_react_v2(
-                runtime,
-                prompt,
-                interactions=DENY_USER_INTERACTION_PORT,
-                attachments=attachments,
+            runtime = build_headless_runtime(self._config.to_runtime_config())
+            await runtime.start(
+                approval_callback=self._interactions.request_tool_approval,
+                user_question_callback=self._interactions.request_user_questions,
             )
-        except (KeyboardInterrupt, asyncio.CancelledError):
+            session = AgentSession(runtime, interactions=self._interactions)
+            self._runtime = runtime
+            self._session = session
+            ready.set()
+            await closing.wait()
+        except BaseException as exc:
+            failure = exc
             raise
-        except Exception as exc:
-            run_id = runtime.run.id
-            raise AustereExecutionError(
-                f"Austere SDK run {run_id} failed: {type(exc).__name__}: {exc}",
-                run_id=run_id,
-            ) from exc
-        return result_from_run(run, start_step_index=start_step)
+        finally:
+            if not self._busy:
+                self._closed = True
+            try:
+                try:
+                    if self._active is not None:
+                        active = self._active
+                        active.request_stop("SDK Client closed", finish_reason="client_closed")
+                        if active.task is not None:
+                            await asyncio.shield(active.task)
+                finally:
+                    if runtime is not None:
+                        if failure is None:
+                            await runtime.close()
+                        else:
+                            try:
+                                await runtime.close()
+                            except BaseException:
+                                logger.warning(
+                                    "failed to close SDK runtime after startup or lifecycle failure", exc_info=True
+                                )
+            finally:
+                self._runtime = None
+                self._session = None
 
-    def _require_runtime(self) -> AgentRuntimeV2:
-        if self._runtime is None:
-            raise AustereConfigurationError("Austere Client is not started; use 'async with Client(...)'.")
+    def _require_runtime(self, *, idle: bool = False) -> AgentRuntimeV2:
+        self._check_loop()
+        if self._closed or self._runtime is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        if self._busy or (idle and self._active is not None):
+            raise AustereStateError("A Client operation is already active")
         return self._runtime
+
+    def _begin(
+        self,
+        prompt: str | None,
+        *,
+        attachments: Sequence[AttachmentInput] | None = None,
+        timeout: float | None = None,
+        events: RunEventSink = NULL_RUN_EVENT_SINK,
+    ) -> TurnExecution:
+        runtime = self._require_runtime(idle=True)
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise AustereConfigurationError("timeout must be finite and positive")
+        bounded_steps = type(runtime.max_auto_steps) is int and runtime.max_auto_steps > 0
+        if self._config.on_denied == "continue" and timeout is None and not bounded_steps:
+            raise AustereConfigurationError("on_denied='continue' requires timeout or max_steps")
+        if prompt is None and not runtime.can_resume():
+            raise AustereStateError("This run cannot resume; send a new message instead")
+        session = self._session
+        assert session is not None
+        session.events = events
+        factory = (
+            session.resume_current
+            if prompt is None
+            else lambda: session.submit_message(prompt, attachments=attachments)
+        )
+        self._interactions.stop_reason = None
+        execution = TurnExecution(
+            session,
+            factory,
+            timeout=timeout,
+            on_done=self._turn_done,
+            decision_reason=lambda: self._interactions.stop_reason,
+        )
+        self._active = execution
+        self._dirty = True
+        execution.start()
+        return execution
+
+    def _turn_done(self) -> None:
+        self._active = None
+        if self._session is not None:
+            self._session.events = NULL_RUN_EVENT_SINK
+
+    async def ask(
+        self,
+        prompt: str,
+        *,
+        attachments: Sequence[AttachmentInput] | None = None,
+        timeout: float | None = None,
+    ) -> TurnResult:
+        if not isinstance(prompt, str):
+            raise AustereConfigurationError("prompt must be a string")
+        return await self._begin(prompt, attachments=attachments, timeout=timeout).wait()
+
+    def stream(
+        self,
+        prompt: str,
+        *,
+        attachments: Sequence[AttachmentInput] | None = None,
+        timeout: float | None = None,
+    ) -> TurnStream:
+        if not isinstance(prompt, str):
+            raise AustereConfigurationError("prompt must be a string")
+        return TurnStream(self, prompt, attachments=attachments, timeout=timeout)
+
+    def resume_stream(self, *, timeout: float | None = None) -> TurnStream:
+        return TurnStream(self, None, timeout=timeout)
+
+    async def resume(self, *, timeout: float | None = None) -> TurnResult:
+        return await self._begin(None, timeout=timeout).wait()
+
+    def request_stop(self, reason: str = "SDK user requested stop") -> bool:
+        self._check_loop()
+        return self._active.request_stop(reason) if self._active is not None else False
+
+    def history(self) -> HistorySnapshot:
+        return history_from_run(self._require_runtime(idle=True).run)
+
+    def _info(self, warnings: tuple[RecoveryWarning, ...] = ()) -> SessionInfo:
+        runtime = self._require_runtime()
+        resumable = runtime.can_resume()
+        state = (
+            "done"
+            if runtime.run.state.done
+            else ("waiting" if is_waiting_for_human(runtime.run.state) else "resumable" if resumable else "incomplete")
+        )
+        return SessionInfo(runtime.run.id, state, resumable, warnings)
+
+    async def save_run(self) -> SessionInfo:
+        runtime = self._require_runtime(idle=True)
+        try:
+            runtime.save_run()
+        except Exception as exc:
+            raise AusterePersistenceError(str(exc)) from exc
+        self._dirty = False
+        return self._info()
+
+    async def load_run(self, run_id: str) -> SessionInfo:
+        runtime = self._require_runtime(idle=True)
+        if run_id == "latest":
+            raise AustereStateError("load_run requires an explicit run_id")
+        if self._dirty:
+            await self.save_run()
+        try:
+            snapshot = runtime.load_run(run_id)
+        except FileNotFoundError as exc:
+            raise AustereRunNotFoundError(f"Saved run not found: {run_id}") from exc
+        except Exception as exc:
+            raise AusterePersistenceError(str(exc)) from exc
+        self._dirty = False
+        assert self._session is not None
+        warnings = tuple(RecoveryWarning(code, text) for code, text in self._session.recovery_warnings(snapshot))
+        return self._info(warnings)
+
+    async def new_run(self, *, discard_unsaved: bool = False) -> SessionInfo:
+        runtime = self._require_runtime(idle=True)
+        if self._dirty and not discard_unsaved:
+            await self.save_run()
+        runtime.clear_history()
+        self._dirty = False
+        return self._info()

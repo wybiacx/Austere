@@ -430,7 +430,7 @@ runtime,工具面收窄为只读,事实与证据回流;评价与决策由主 age
   **本段曾有 `max_steps` 字段,现已移除**:旧配置里残留的 `subagent.max_steps` 不报错也
   不再生效(本段不校验未知键),需要步数闸请改用上述通用旋钮。
 - `max_concurrent` 只对**后台派生**生效:它是后台任务 registry 的并发闸,而 registry
-  只在前端能消费完成通知时才建(交互式 tty CLI,或 SDK 显式开
+  只在前端能消费完成通知时才建(交互式 tty CLI,或底层 headless 装配显式开
   `subagent_background`)。同时在跑的后台子 agent 达到上限时,新的 `explore` 调用返回错误
   结果并提示模型等到完成通知后再派,不排队也不阻塞。同步派生(无 registry 的表面)串在调用链
   上,不受本项约束。
@@ -460,7 +460,7 @@ runtime,工具面收窄为只读,事实与证据回流;评价与决策由主 age
   (父目录落在 workspace 或 scratch 区 `/tmp`、`/var/tmp`、Darwin temp/cache 之内——可写父目录
   允许命令 `rm root && ln -s / root`,下条命令的 realpath 跟随符号链接即突破沙箱)。任一条目
   非法即启动报错,绝不半应用。本文件只做形状校验(`writable` 必须是非空字符串列表)。
-- **SDK**:`HeadlessRuntimeConfig` / `ask` / `Client` 的 `sandbox_writable`(`None` 跟随本文件,
+- **SDK**:`HeadlessRuntimeConfig` / `ClientConfig` 的 `sandbox_writable`(`None` 跟随本文件,
   显式序列整体覆盖;非 sandbox 模式下丢弃,与 CLI 一致)。
 
 ## `prompts` —— 内置与自定义主表面 system prompt preset
@@ -581,7 +581,10 @@ communication、delivery、engineering workflow **以及 safety 层**;同时保�
 
 ## SDK
 
-SDK(`austere.ask` / `austere.Client` / `build_headless_runtime`)默认与 CLI 一样读取 `setting.json`。
+公共 SDK 通过 `ClientConfig` 配置，再传入 `austere.ask(..., config=config)` 或
+`austere.Client(config)`；默认与 CLI 一样读取 `setting.json`。
+下列字段均属于 `ClientConfig`，不再是 ask／Client 的扁平关键字参数。
+底层 `build_headless_runtime` 继续接收 `HeadlessRuntimeConfig`。
 
 - `read_settings=False`:完全忽略文件,纯显式配置嵌入。
 - `settings_file=<路径>`:指向自定义文件(测试常用,保证 hermetic)。

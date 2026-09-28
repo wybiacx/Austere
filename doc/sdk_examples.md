@@ -1,0 +1,162 @@
+# SDK 使用示例
+
+本文集中提供公共 Python SDK 的调用示例。接口、状态和生命周期契约见
+[SDK API 参考](agent_reference.md#sdk-api)。
+
+运行前需要安装 Austere，并通过环境变量或 `setting.json` 配置所用模型的凭据。
+下面每个 Python 代码块都可以独立保存为脚本运行；如果已经处于异步环境中，直接
+`await main()`，不要再次调用 `asyncio.run()`。示例中的工作区 `.` 指当前目录。
+
+## 一次性调用
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    result = await austere.ask("分析项目", config=config, timeout=120)
+    print(result.answer)
+    print(result.status, result.finish_reason)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`austere.ask()` 负责启动和关闭资源。需要连续对话时使用下面的 `Client`。
+
+## 多轮对话与流式输出
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        first = await client.ask("分析项目结构", timeout=120)
+        texts = {}
+        async with client.stream("检查测试覆盖", timeout=120) as turn:
+            async for event in turn:
+                if event.type == "text_delta":
+                    texts[event.message_id] = texts.get(event.message_id, "") + event.text
+                elif event.type == "text_reset":
+                    texts[event.message_id] = ""
+                elif event.type == "message_completed":
+                    texts[event.message_id] = event.message.content
+            second = await turn.result()
+
+        assert first.run_id == second.run_id
+        print(second.answer)
+        print("本轮消息数：", len(second.messages))
+        print("会话消息数：", len(client.history().messages))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`texts` 可以绑定到宿主应用的界面。中途重试会发送 `text_reset`，应清除对应消息的临时文本；
+`message_completed` 是完整替换值，不应再追加一次。流上下文提前退出时会停止并等待当前回合收尾。
+
+## 接入审批与问答
+
+```python
+import asyncio
+
+import austere
+
+
+async def approve(request: austere.ApprovalRequest) -> austere.ApprovalDecision:
+    # 将这里替换为实际 UI 的审批等待逻辑；预览位于 request.preview。
+    return austere.ApprovalDecision("deny", feedback="本示例仅允许分析")
+
+
+async def answer(request: austere.QuestionRequest) -> austere.QuestionResponse:
+    # 将这里替换为实际 UI 的答案收集逻辑；题目位于 request.questions。
+    return austere.QuestionResponse(canceled=True)
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config, on_approval=approve, on_question=answer) as client:
+        result = await client.ask("检查项目", timeout=120)
+        print(result.answer, result.finish_reason)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+这是安全默认的接入骨架，不会自动批准工具或代替用户回答。实际审批回调返回
+`ApprovalDecision("approve" | "deny" | "cancel")`；问答回调返回
+`QuestionResponse(answers={题目 ID: QuestionAnswer(selected=(选项 ID,), custom="...")})`。
+回调应异步等待用户响应，不阻塞事件循环。
+
+一次性 `austere.ask()` 同样接受 `on_approval` 和 `on_question`。
+
+## 保存与恢复
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        result = await client.ask("检查项目", timeout=120)
+        saved = await client.save_run()
+        print(result.finish_reason, saved.run_id)
+
+    async with austere.Client(config) as client:
+        info = await client.load_run(saved.run_id)
+        if info.can_resume:
+            result = await client.resume(timeout=120)
+        else:
+            result = await client.ask("继续检查其他模块", timeout=120)
+        print(result.answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`load_run()` 只加载，不自动执行。只有存在可恢复节点时才调用 `resume()`；
+正常回答后等待新输入的会话，通过 `ask()` 继续。默认使用持久化存储，
+需要跨 Client 或进程加载时不要改为 `run_store="memory"`。
+
+## 无人值守时筛选工具
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(
+        workspace=".",
+        provider="deepseek",
+        tool_selection=austere.ToolSelection(
+            allow_risks=frozenset({austere.RiskLevel.SAFE, austere.RiskLevel.READS_FS}),
+            deny_names=frozenset({"ask_user_question"}),
+        ),
+    )
+    result = await austere.ask("只读分析项目", config=config, timeout=120)
+    print(result.answer, result.finish_reason)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+工具筛选限制模型能看到的工具，不会放宽执行时的策略检查。默认遇到需要审批的调用仍会拒绝并停止；
+如需拒绝后继续，可显式设置 `ClientConfig.on_denied="continue"`，并提供有限的步数或执行时限。
+停止或超时不等于回滚已经发生的副作用。

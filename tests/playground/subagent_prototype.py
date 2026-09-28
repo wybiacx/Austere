@@ -32,8 +32,8 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from dotenv import load_dotenv  # noqa: E402
 
-from austere import ask  # noqa: E402
-from austere.api.results import result_from_run  # noqa: E402
+from austere import ClientConfig, ask  # noqa: E402
+from austere.api.results import ResultCursor, result_from_run  # noqa: E402
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime  # noqa: E402
 from austere.app.runners import run_react_v2  # noqa: E402
 from austere.app.views import StatsView, build_stats_view  # noqa: E402
@@ -150,13 +150,15 @@ def make_spawn_explorer_provider(args, records: list[SubAgentRecord]) -> LocalTo
         try:
             result = await ask(
                 EXPLORER_SPEC + task,
-                workspace=REPO_ROOT,
-                provider=sub_provider,
-                model=sub_model,
-                tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})),
-                run_store="memory",
-                approval="manual",
-                max_steps=args.sub_max_steps,
+                config=ClientConfig(
+                    workspace=REPO_ROOT,
+                    provider=sub_provider,
+                    model=sub_model,
+                    tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})),
+                    run_store="memory",
+                    approval="manual",
+                    max_steps=args.sub_max_steps,
+                ),
             )
         except Exception as exc:
             records.append(SubAgentRecord("error", 0, 0, 0, 0, 0, time.perf_counter() - t0))
@@ -232,7 +234,7 @@ async def run_once(label: str, prompt: str, args, *, inject: bool) -> RunReport:
     t0 = time.perf_counter()
     try:
         run = await run_react_v2(runtime, prompt, on_event=make_event_printer(label), interactions=port)
-        sdk = result_from_run(run)
+        sdk = result_from_run(run, cursor=ResultCursor())
         status, answer = sdk.status, sdk.answer
         tool_counts = dict(Counter(call.name for call in sdk.tool_calls))
     except Exception as exc:

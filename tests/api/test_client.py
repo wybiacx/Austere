@@ -71,9 +71,9 @@ class _AnswerThenWriteToolLLM:
 async def test_ask_returns_structured_result(monkeypatch):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _FinalOnlyLLM()))
 
-    result = await austere.ask("hello", provider="deepseek", run_store="memory")
+    result = await austere.ask("hello", config=austere.ClientConfig(provider="deepseek", run_store="memory"))
 
-    assert isinstance(result, austere.AskResult)
+    assert isinstance(result, austere.TurnResult)
     assert result.answer == "ok"
     assert result.status == "completed"
     assert result.usage.total_tokens == 3
@@ -99,7 +99,7 @@ async def test_ask_usage_includes_cache_breakdown(monkeypatch):
 
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _CachedUsageLLM()))
 
-    result = await austere.ask("hello", provider="deepseek", run_store="memory")
+    result = await austere.ask("hello", config=austere.ClientConfig(provider="deepseek", run_store="memory"))
 
     assert result.usage.prompt_tokens == 100
     assert result.usage.cache_hit_tokens == 80
@@ -112,14 +112,14 @@ async def test_client_reuses_run_and_memory(monkeypatch):
     llm = _CountingLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
 
-    async with austere.Client(provider="deepseek", run_store="memory") as client:
+    async with austere.Client(config=austere.ClientConfig(provider="deepseek", run_store="memory")) as client:
         first = await client.ask("first")
         second = await client.ask("second")
 
     assert first.run_id == second.run_id
     assert first.answer == "ok-1"
     assert second.answer == "ok-2"
-    assert [message.content for message in second.messages] == ["first", "ok-1", "second", "ok-2"]
+    assert [message.content for message in second.messages] == ["second", "ok-2"]
 
 
 @pytest.mark.asyncio
@@ -130,7 +130,7 @@ async def test_client_ask_with_image_attachment_pipeline(monkeypatch, tmp_path):
     llm = _CaptureMessagesLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
 
-    async with austere.Client(provider="deepseek", run_store="memory") as client:
+    async with austere.Client(config=austere.ClientConfig(provider="deepseek", run_store="memory")) as client:
         result = await client.ask("describe", attachments=[image_path])
         runtime = client._runtime
         assert runtime is not None
@@ -160,7 +160,7 @@ async def test_client_ask_rejects_non_image_attachment(monkeypatch, tmp_path):
     document_path.write_text("hello", encoding="utf-8")
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _CaptureMessagesLLM()))
 
-    async with austere.Client(provider="deepseek", run_store="memory") as client:
+    async with austere.Client(config=austere.ClientConfig(provider="deepseek", run_store="memory")) as client:
         with pytest.raises(AustereExecutionError, match="only image attachments are supported"):
             await client.ask("read this", attachments=[document_path])
 
@@ -184,7 +184,7 @@ async def test_client_start_failure_closes_runtime(monkeypatch):
         lambda config: _FailingRuntime(),
     )
 
-    client = austere.Client(provider="deepseek", run_store="memory")
+    client = austere.Client(config=austere.ClientConfig(provider="deepseek", run_store="memory"))
     with pytest.raises(AustereConfigurationError, match="boom"):
         await client.start()
 
@@ -253,7 +253,9 @@ async def test_delegate_end_to_end(monkeypatch, tmp_path):
     llms = [_ParentLLM(), _ChildLLM()]
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llms.pop(0)))
 
-    result = await austere.ask("map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory")
+    result = await austere.ask(
+        "map the workspace", config=austere.ClientConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    )
 
     assert result.status == "completed"
     assert result.answer == "delegated result received"
@@ -266,7 +268,9 @@ async def test_delegate_end_to_end(monkeypatch, tmp_path):
 async def test_default_approval_denies_risky_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
 
-    result = await austere.ask("write a file", provider="deepseek", workspace=tmp_path, run_store="memory")
+    result = await austere.ask(
+        "write a file", config=austere.ClientConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    )
 
     assert result.status == "stopped"
     assert result.tool_calls[0].name == "write_file"
@@ -279,10 +283,12 @@ async def test_tool_selection_filters_listed_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
 
     async with austere.Client(
-        provider="deepseek",
-        workspace=tmp_path,
-        run_store="memory",
-        tool_selection=austere.ToolSelection(deny_names=frozenset({"ask_user_question"})),
+        config=austere.ClientConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            tool_selection=austere.ToolSelection(deny_names=frozenset({"ask_user_question"})),
+        )
     ) as client:
         names = {d.name for d in client._runtime.executor.provider.list()}
 
@@ -296,7 +302,9 @@ async def test_tool_selection_filters_listed_tools(monkeypatch, tmp_path):
 async def test_no_tool_selection_keeps_full_surface(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
 
-    async with austere.Client(provider="deepseek", workspace=tmp_path, run_store="memory") as client:
+    async with austere.Client(
+        config=austere.ClientConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    ) as client:
         names = {d.name for d in client._runtime.executor.provider.list()}
 
     # default (no selection) leaves the interactive tool in place.
@@ -308,7 +316,9 @@ async def test_client_turn_with_denied_tool_does_not_reuse_previous_answer(monke
     llm = _AnswerThenWriteToolLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
 
-    async with austere.Client(provider="deepseek", workspace=tmp_path, run_store="memory") as client:
+    async with austere.Client(
+        config=austere.ClientConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    ) as client:
         first = await client.ask("first")
         second = await client.ask("write a file")
 
@@ -332,10 +342,9 @@ async def test_sdk_ask_passes_llm_options(monkeypatch, tmp_path):
 
     await austere.ask(
         "hello",
-        provider="deepseek",
-        workspace=tmp_path,
-        run_store="memory",
-        llm_options={"reasoning_effort": "medium"},
+        config=austere.ClientConfig(
+            provider="deepseek", workspace=tmp_path, run_store="memory", llm_options={"reasoning_effort": "medium"}
+        ),
     )
 
     assert captured["reasoning_effort"] == "medium"
@@ -378,7 +387,9 @@ async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path)
     llms = [_ParentLLM(), _ChildLLM()]
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llms.pop(0)))
 
-    result = await austere.ask("map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory")
+    result = await austere.ask(
+        "map the workspace", config=austere.ClientConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    )
 
     assert result.status == "completed"
     [explore_call] = [call for call in result.tool_calls if call.name == "explore"]
@@ -404,10 +415,12 @@ async def test_sdk_ask_system_prompt_reaches_the_llm(monkeypatch, tmp_path):
 
     result = await austere.ask(
         "hello",
-        provider="deepseek",
-        workspace=tmp_path,
-        run_store="memory",
-        system_prompt="You are a careful technical writer.",
+        config=austere.ClientConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            system_prompt="You are a careful technical writer.",
+        ),
     )
 
     assert result.answer == "ok"
@@ -418,7 +431,9 @@ async def test_sdk_ask_system_prompt_reaches_the_llm(monkeypatch, tmp_path):
 
 def test_client_threads_system_prompt_into_config(tmp_path):
     client = austere.Client(
-        provider="deepseek", workspace=tmp_path, run_store="memory", system_prompt="You are a writer."
+        config=austere.ClientConfig(
+            provider="deepseek", workspace=tmp_path, run_store="memory", system_prompt="You are a writer."
+        )
     )
 
     assert client._config.system_prompt == "You are a writer."

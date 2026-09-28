@@ -22,7 +22,7 @@ from austere.core.context.window import ContextUsageSnapshot, ContextWindow
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
-from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.orchestration.node import NodeContext, NodeResult, ToolBatchProgress
 from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.event import Event, EventKind
@@ -31,6 +31,10 @@ from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 
 logger = logging.getLogger(__name__)
+
+
+class StepLimitExceeded(RuntimeError):
+    """The graph paused at its configured execution-step limit."""
 
 
 def store_observation_artifacts(
@@ -190,7 +194,7 @@ class GraphEngine:
             current = next_node
             run.state.current_node = current
             self._checkpoint(run, checkpoint)
-        raise RuntimeError(
+        raise StepLimitExceeded(
             f"graph exceeded max_auto_steps={self.max_auto_steps} before it paused, stopped, or completed. "
             "Send a new prompt to redirect, or type /resume to keep running "
             "from where it stopped."
@@ -286,12 +290,29 @@ class GraphEngine:
         duration_ms: int,
         context_build_ms: int,
     ) -> None:
+        progress = getattr(exc, "tool_batch_progress", None)
+        partial = NodeResult()
+        if isinstance(progress, ToolBatchProgress):
+            partial.tool_observations = progress.observations
+            self._persist_result(
+                partial,
+                run,
+                node_id,
+                step_id,
+                emit=emit,
+                tool_batch_complete=not progress.pending_tool_calls,
+            )
+            run.state.pending_tool_calls = list(progress.pending_tool_calls)
+            run.state.done = progress.stop
+            if progress.stop:
+                run.state.current_node = None
+        else:
+            run.state.done = False
         error_text = f"{type(exc).__name__}: {exc}"
         emit(
             EventKind.NODE_FAILED,
             {"error": error_text, "duration_ms": duration_ms, "context_build_ms": context_build_ms},
         )
-        run.state.done = False
         # A node exception may carry the token usage its failed LLM calls
         # consumed (e.g. SummaryComplianceError); record it so /stats and
         # SDK accounting still cover failed attempts.
@@ -303,7 +324,7 @@ class GraphEngine:
                 id=step_id,
                 node_id=node_id,
                 inputs=window,
-                output=StepOutput(error=error_text),
+                output=StepOutput(error=error_text, tool_observations=partial.tool_observations),
                 usage=usage,
                 duration_ms=duration_ms,
                 events=events,
@@ -317,6 +338,8 @@ class GraphEngine:
         node_id: str,
         step_id: str,
         emit: Callable[[EventKind, dict], None],
+        *,
+        tool_batch_complete: bool = True,
     ) -> None:
         meta = node_metadata(run.id, node_id, step_id)
         if result.summary:
@@ -359,7 +382,9 @@ class GraphEngine:
         result.tool_observations = processed
         for observation in processed:
             run.history.append_tool_observation(observation, metadata=meta)
-        if processed and self.tool_reminder_provider is not None:
+        # Reminder providers consume notifications. A partial commit must not
+        # drain them or insert a user message into an unfinished tool batch.
+        if tool_batch_complete and processed and self.tool_reminder_provider is not None:
             reminders = [reminder for observation in processed for reminder in self.tool_reminder_provider(observation)]
             append_split_reminders(run.history, reminders, meta)
             # 提醒携带的显示事件在注入完成后发射(step-scoped,随 emit 闭包

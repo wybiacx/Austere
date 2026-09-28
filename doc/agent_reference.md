@@ -463,7 +463,7 @@ see `views._drop_discarded_stream_deltas`; otherwise live-process and
 restored replays tell different stories.
 
 The backoff schedule resolves as explicit `retry_delays`
-(SDK/`HeadlessRuntimeConfig`/`ask`/`Client` keyword — no CLI flag) >
+(`ClientConfig` / `HeadlessRuntimeConfig` field — no CLI flag) >
 setting.json runtime knob (model > provider `defaults`) > built-in
 `1,2,5,5,15,15,15,30,30`; the array length IS the retry budget and every
 entry must be a positive finite number (1e309 parses as +inf and NaN passes
@@ -477,53 +477,97 @@ approval, and a long backoff there would block the approval flow.
 
 ## SDK API
 
-External embedding should prefer `austere.ask` / `austere.Client` over direct
-`AgentRuntimeV2` / runner / `AgentSession` assembly:
+外部应用使用 `austere.ask` / `austere.Client`。SDK 通过 `build_headless_runtime`
+装配，经 `AgentSession` 执行，不要求调用方导入 app/core 或 TUI。
+本版为破坏性更新：运行配置统一放入 `ClientConfig`，结果改为 `TurnResult`，不保留旧签名或别名。
+本节只记录接口与运行时契约；调用示例集中在独立的 [SDK 使用示例](sdk_examples.md)。
 
-```python
-import austere
+### 调用与生命周期
 
-# One-shot
-result = await austere.ask("analyze this project", workspace="./my-project")
-print(result.answer, result.status, result.tool_calls)
+`ask`、`stream` 均支持 `attachments=[path_or_AttachmentSpec]` 与 `timeout`；恢复版本为
+`resume` / `resume_stream`，不追加用户消息。`Client` 一次仅运行一个操作，属于一个 asyncio
+loop；并发任务使用不同 Client。忙碌、未启动、关闭后重启或不能恢复时抛 `AustereStateError`。
+`start()` / `close()` 可显式使用，close 幂等，先停止当前回合再释放资源。
+同一 event loop 中可以由不同调用方 task 顺序调用 start／close；SDK 内部由单个生命周期 task
+成对执行 runtime.start 和 runtime.close，保证 MCP 的 AnyIO cancel scopes 在创建它们的 task 中逆序退出。
+取消 close 的等待者不会中断资源释放，收尾完成后才传播取消；真实释放错误仍会抛出。
+启动失败或启动取消也在该生命周期 task 内清理，清理结束后可以重试 start；显式 close 后不可重启。
 
-# Multi-turn
-async with austere.Client(workspace="./my-project", provider="deepseek") as client:
-    first = await client.ask("analyze the structure")
-    second = await client.ask("now check test coverage")
-    print(first.run_id == second.run_id)  # True: same underlying run
-```
+### 本轮结果与累计历史
 
-`austere.api.types` defines frozen dataclasses: `AskResult`, `SDKMessage`,
-`SDKToolCall`, `SDKArtifact`, and `SDKUsage`. `austere.api.errors` defines
-`AustereAPIError`, `AustereConfigurationError`, and `AustereExecutionError`.
-The SDK layer uses `austere.app.factory.build_headless_runtime()` for assembly
-and must not leak CLI/TUI concepts.
+`TurnResult` 包含 `run_id`、`turn_id`、`status`、`finish_reason`、`answer`、`messages`、
+`tool_calls`、`artifacts`、`usage`、`duration_ms`、`can_resume` 和可选 `error`。
+消息、工具、产物、用量都是本次执行的增量；`history()` 返回 `HistorySnapshot` 的累计
+可见消息、产物和用量。消息保留附件引用和 partial 标记，不公开图片字节或内部提示。
+工具记录保留 termination 和 filesystem_effect，未知执行结果不等于未执行。
 
-`ask` / `Client` accept an optional `system_prompt` — direct custom persona
-text for the main surface (see "Prompt And Instructions": it keeps Austere's
-fixed identity, replaces the react role+safety layers, keeps the other
-framework contracts, wins over `setting.json` `prompts.active`, and cannot
-combine with `prompt_profile="explorer"`).
+| 情况 | status / finish_reason |
+|---|---|
+| 正常回答／图完成 | completed / final_answer 或 graph_completed |
+| 用户停止／执行超时 | stopped / user_stop 或 timeout |
+| 审批拒绝／取消／问答未完成 | stopped / approval_denied、approval_canceled、question_unanswered |
+| 步数上限／其他暂停 | paused / step_limit、awaiting_input、paused |
+| 流消费者退出／关闭 Client | stopped / consumer_closed 或 client_closed |
+| 模型流中断／执行失败／交互回调错误／缓冲超限 | error / stream_interrupted、execution_error、interaction_error、event_buffer_overflow |
 
-`ask` / `Client` accept an optional `tool_selection` to restrict the agent's
-tool surface (top-level exports `ToolSelection`, `RiskLevel`, `FilteredToolProvider`):
+completed 表示本轮完成，不等同于整个会话 done；`can_resume` 独立反映是否可续跑节点。
+正常控制结束返回结果；执行失败抛 `AustereExecutionError`，带 `code`、run/turn ID、
+`partial_result` 和原始 cause。流先交付错误终态，随后迭代抛错；`turn.result()` 抛同一个错误。
+另外有 `AustereConfigurationError`、`AustereRunNotFoundError`、`AusterePersistenceError`；
+SDK 不自动重试整个回合。宿主 `CancelledError` 在必要收尾后原样传播。
+模型流中断时，`error.code` 保持 `stream_interrupted`，异常文本与 `partial_result.error.message`
+保留本轮中断事件的具体 reason；事件没有原因时回退到同次中断的消息元数据，最后才使用错误码文本，
+不会取上一轮的错误原因。
 
-```python
-from austere import ask, ToolSelection, RiskLevel
+### 审批与问答
 
-# Drop interactive tools for an unattended run (name deny-list):
-await ask(task, tool_selection=ToolSelection(deny_names=frozenset({"ask_user_question"})))
-# Read-only surface (risk allow-list):
-await ask(task, tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})))
-```
+一次性 `austere.ask` 也接受两个回调。审批 action 为 approve/deny/cancel，反馈是字符串；
+默认无人审批即拒绝并停止。`ClientConfig(on_denied="continue")` 允许拒绝后寻找替代方案，
+但必须配置有效有限的 `max_steps` 或为本次调用提供 `timeout`，并不提高工具权限。
+cancel 始终停止；未回答问题也停止，不受 approval=auto 或 on_denied=continue 影响。
+回调抛错／返回非法数据不会放行工具，而是带 partial_result 的 interaction_error。
+审批预览是临时数据，不写入 SDK 事件或历史。回调应遵守 asyncio 取消协议，不阻塞事件循环。
 
-`ToolSelection` filters by tool name (`allow_names` / `deny_names`) and by static
-risk (`allow_risks` / `deny_risks`); `deny` wins over `allow`, and an unset `allow_*`
-means "no whitelist on that axis". See "Tools / MCP Details" for the
-`FilteredToolProvider` listing-layer mechanism, why this (not a policy deny)
-is the correct way to drop `ask_user_question` for unattended runs, and the
-plan drafting/exit tools' filtering exemption.
+### 保存、恢复与后台任务
+
+`load_run` 只接受明确 ID，不自动执行或回退到全局 latest；`SessionInfo.warnings` 为结构化恢复提示。
+`save_run` 在 autosave=False 时也保存，失败明确抛错；autosave 仍沿用底层 best-effort 契约。
+`load_run` 或 `new_run` 切走本 Client 尚未显式保存的执行时会先保存；new_run 可显式
+`discard_unsaved=True` 放弃这一步，但不会删除已有存档。
+恢复复用 journal 对账，不自动重试 started/unknown 工具调用。临时回调、事件迭代器不跨进程恢复。
+同批工具部分完成后若审批／问答回调异常，异常仍返回调用方，但引擎会先保存已完成的观察和产物，
+并从 pending 中排除这些调用。显式 `resume()`／`resume_stream()` 只重新请求尚未执行的交互，
+然后继续未执行尾部；已开始但没有可靠结果的调用结算为不确定结果，不自动重试。
+内部工具批次进度通过原异常上的类型化 `ToolBatchProgress` 交给 GraphEngine，原异常及 cause 不替换。
+已分配 invocation_id 的观察、journal 和 SDK 完成事件使用同一个真实 ID；未建立 invocation 的
+非法参数调用及从未开始的跳过调用不伪造 ID。
+
+`request_stop(reason)` 返回是否请求停止了当前执行；timeout 包含人工交互等待，不含 Client
+启动时间。流上下文提前退出、关闭 Client 和宿主取消都会收尾当前回合。
+停止不是回滚，不承诺撤销文件／外部系统操作，也不承诺杀死已独立启动的后台进程。
+本版不开放后台子 agent 自动唤醒、跨进程审批服务、存档删除或文件回滚 API。
+
+### 事件契约与配置
+
+`TurnStream` 必须通过 async with 使用，只允许一个消费者。仅需要结果时调用 ask；流式调用
+应持续消费，不能先无限等待 result 而放任事件积压。事件类型均从 `austere` 导出：
+TurnStarted、TextDelta、TextReset、MessageCompleted、ToolStarted、ToolOutputDelta、
+ToolCompleted、Retrying、TurnFinished（联合类型 TurnEvent）。共有 run_id、turn_id、sequence、ts。
+turn_id 对每次 SDK 执行唯一，resume 生成新值；sequence 仅在本流中递增，不是持久化重放游标。
+
+- text_reset 撤销同一 message 的失败尝试，message_completed 是完整替换值，不应重复追加。
+- tool_started 表示进入工具处理，不代表已批准或产生副作用；按 tool_call_id 和 step_id 关联。
+- SDK 不透传原始 Event、系统提示、内部摘要、私有推理或任意 provider metadata。
+- 缓冲上限 1024 条／8 MiB；任一超限即停止并报告 event_buffer_overflow，不静默丢事件。
+  最终 TurnResult 走独立完成通道，不受队列容量限制；消费者仍能取得部分结果。
+- sink flush 与任务完成负责收尾，SDK 终态只有一条；不依赖 core 的 RUN_COMPLETED 判定成功。
+- 工具参数和输出可能含业务敏感信息，SDK 不是授权／脱敏代理，Web 层必须自行控制可见性。
+
+`ClientConfig.system_prompt` 继续支持自定义 persona（详见 Prompt And Instructions）；
+`tool_selection=ToolSelection(...)` 在 listing 层筛选工具，而不是仅在执行时拒绝。
+`deny` 优先于 `allow`，未指定 allow 表示该维度不设白名单；具体筛选用法见独立示例文档。
+provider/model、MCP、tool_mode、approval、settings、环境和记忆等配置仍遵守既有默认；
+`read_settings=False` 可隔离用户设置。计划工具在 headless 中仍默认关闭。
 
 ## Agent Session Protocol
 
@@ -2197,7 +2241,7 @@ make them unwritable). URI access is read-only even for project skills.
 
 Memory is a durable Markdown store the model can read and write across runs. It
 is enabled by default (`memory_enabled=True`) and disabled per run with the CLI
-`--no-memory` flag or the SDK `memory_enabled=False` argument; disabling turns
+`--no-memory` flag or SDK `ClientConfig(memory_enabled=False)`; disabling turns
 off both the `austere://memory` resources and the memory instruction injection.
 
 The store lives under `memory_root`, defaulting to `~/.austere/memory/`. On
