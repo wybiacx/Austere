@@ -155,7 +155,10 @@ class InMemoryRunStore(IncrementalRunStore):
         )
 
     def load(self, run_id: str) -> RunSnapshot:
-        return self._snapshots[run_id]
+        try:
+            return self._snapshots[run_id]
+        except KeyError as exc:
+            raise FileNotFoundError(run_id) from exc
 
     def list(self) -> list[RunSnapshot]:
         return list(self._snapshots.values())

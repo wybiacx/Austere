@@ -8,8 +8,7 @@ import austere
 import austere.api
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.llm import LLMFactory, StreamChunk
-from tests.api.test_interactions import ToolThenAnswer
-from tests.helpers.sdk_api import _FinalOnlyLLM
+from tests.helpers.sdk_api import ToolThenAnswer, _FinalOnlyLLM
 
 
 def config(tmp_path, **kwargs):

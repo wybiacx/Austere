@@ -1,34 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 import pytest
 
 import austere
-from austere.core.llm import LLMFactory, StreamChunk
-
-
-class ToolThenAnswer:
-    def __init__(self, name, arguments):
-        self.name, self.arguments = name, arguments
-        self.count = 0
-        self.messages = []
-
-    async def generate_stream(self, messages, tools=None):
-        self.messages = messages
-        self.count += 1
-        if self.count == 1:
-            yield StreamChunk(
-                delta_type="tool_call",
-                tool_index=0,
-                tool_id="call-1",
-                tool_name=self.name,
-                tool_args=json.dumps(self.arguments),
-            )
-        else:
-            yield StreamChunk(delta_type="text", text="alternative answer")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+from austere.core.llm import LLMFactory
+from tests.helpers.sdk_api import ToolThenAnswer
 
 
 def config(tmp_path, **kw):

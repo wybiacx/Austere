@@ -69,6 +69,8 @@ class SDKFilesystemEffect:
 
 @dataclass(frozen=True)
 class SDKToolCall:
+    """A call's node_id identifies its processing node, or is empty before processing."""
+
     id: str
     name: str
     arguments: dict[str, Any]

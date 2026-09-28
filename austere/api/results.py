@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from collections.abc import Iterator
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from itertools import islice
 from typing import Any
 
@@ -159,60 +158,83 @@ def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
 
 
 def _tool_calls(steps: list[Step]) -> list[SDKToolCall]:
-    observations: dict[str, deque[tuple[int, Step, ToolObservation]]] = {}
-    for index, step, observation in _iter_observations(steps):
-        observations.setdefault(observation.tool_call_id, deque()).append((index, step, observation))
-    used: set[int] = set()
-    calls = []
+    pending: dict[str, deque[int]] = {}
+    calls: list[SDKToolCall] = []
     for step in steps:
+        if step.output.tool_calls:
+            # Call IDs can be reused by a later batch, but observations cannot.
+            pending.clear()
         for call in step.output.tool_calls:
-            queue = observations.get(call.id)
-            match = queue.popleft() if queue else None
-            if match is not None:
-                index, _, observation = match
-                used.add(index)
-                calls.append(_observed_call(observation, step.node_id))
+            pending.setdefault(call.id, deque()).append(len(calls))
+            calls.append(SDKToolCall(id=call.id, name=call.name, arguments=_decode_arguments(call.arguments)))
+        started_positions = {call_id: iter(tuple(positions)) for call_id, positions in pending.items()}
+        for event in step.events:
+            if event.kind == EventKind.TOOL_CALL_STARTED:
+                call_id = str(event.payload.get("tool_call_id", ""))
+                positions = started_positions.get(call_id)
+                index = next(positions, None) if positions is not None else None
+                if index is not None:
+                    calls[index] = replace(calls[index], node_id=event.node_id)
+                else:
+                    # A resumed approval can fail before producing an observation;
+                    # keep its start and let a later observation complete this slot.
+                    pending.setdefault(call_id, deque()).append(len(calls))
+                    calls.append(_tool_call_from_payload({**event.payload, "status": ""}, node_id=event.node_id))
+        for observation in step.output.tool_observations:
+            projected = _observed_call(observation, step.node_id)
+            positions = pending.get(observation.tool_call_id)
+            if positions:
+                calls[positions.popleft()] = projected
             else:
-                calls.append(
-                    SDKToolCall(
-                        id=call.id,
-                        name=call.name,
-                        arguments=_decode_arguments(call.arguments),
-                        node_id=step.node_id,
-                    )
-                )
-    for index, step, observation in _iter_observations(steps):
-        if index not in used:
-            calls.append(_observed_call(observation, step.node_id))
+                # A resumed turn may start with observations whose declarations
+                # precede its cursor. Never give them to a future declaration.
+                calls.append(projected)
     return calls
 
 
 def _observed_call(observation: ToolObservation, node_id: str) -> SDKToolCall:
     result = observation.result
-    termination = result.termination
-    effect = result.filesystem_effect
-    return SDKToolCall(
-        id=observation.tool_call_id,
-        name=observation.tool_name,
-        arguments=deepcopy(observation.arguments),
-        status=result.status,
-        result_text=result.text,
-        error=result.error,
+    return _tool_call_from_payload(
+        {
+            "tool_call_id": observation.tool_call_id,
+            "name": observation.tool_name,
+            "arguments": observation.arguments,
+            "status": result.status,
+            "text": result.text,
+            "error": result.error,
+            "invocation_id": observation.invocation_id,
+            "termination": asdict(result.termination) if result.termination else None,
+            "filesystem_effect": asdict(result.filesystem_effect) if result.filesystem_effect else None,
+        },
         node_id=node_id,
-        invocation_id=observation.invocation_id,
-        termination=SDKTermination(termination.kind.value, termination.reason, termination.canceled_by)
-        if termination
-        else None,
-        filesystem_effect=SDKFilesystemEffect(effect.kind.value, effect.path, effect.reason) if effect else None,
     )
 
 
-def _iter_observations(steps: list[Step]) -> Iterator[tuple[int, Step, ToolObservation]]:
-    index = 0
-    for step in steps:
-        for observation in step.output.tool_observations:
-            yield index, step, observation
-            index += 1
+def _tool_call_from_payload(payload: dict[str, Any], *, node_id: str) -> SDKToolCall:
+    termination = payload.get("termination")
+    effect = payload.get("filesystem_effect")
+    return SDKToolCall(
+        id=str(payload.get("tool_call_id", "")),
+        name=payload["name"],
+        arguments=deepcopy(payload.get("arguments", {})),
+        status=payload["status"],
+        result_text=payload.get("text", ""),
+        error=payload.get("error"),
+        invocation_id=payload.get("invocation_id") or "",
+        node_id=node_id,
+        termination=SDKTermination(
+            kind=str(termination["kind"]),
+            reason=termination.get("reason", ""),
+            canceled_by=termination.get("canceled_by", ""),
+        )
+        if termination
+        else None,
+        filesystem_effect=SDKFilesystemEffect(
+            kind=str(effect["kind"]), path=effect.get("path", ""), reason=effect.get("reason", "")
+        )
+        if effect
+        else None,
+    )
 
 
 def _decode_arguments(arguments: str) -> dict[str, Any]:

@@ -500,6 +500,10 @@ loop；并发任务使用不同 Client。忙碌、未启动、关闭后重启或
 消息、工具、产物、用量都是本次执行的增量；`history()` 返回 `HistorySnapshot` 的累计
 可见消息、产物和用量。消息保留附件引用和 partial 标记，不公开图片字节或内部提示。
 工具记录保留 termination 和 filesystem_effect，未知执行结果不等于未执行。
+`SDKToolCall.node_id` 表示工具处理节点，而非发出调用声明的 LLM 节点；尚未进入处理流程时为空，
+已有处理事件或观察时使用其实际节点。节点归属不表示工具副作用已经执行，流完成事件与最终结果
+遵循相同语义。调用 ID 可在不同批次复用，结果按批次和步骤时序关联观察；本次恢复先完成的遗留
+调用与随后声明的同 ID 调用保留为独立记录，不把旧结果配给新调用。
 
 | 情况 | status / finish_reason |
 |---|---|
@@ -531,6 +535,8 @@ cancel 始终停止；未回答问题也停止，不受 approval=auto 或 on_den
 ### 保存、恢复与后台任务
 
 `load_run` 只接受明确 ID，不自动执行或回退到全局 latest；`SessionInfo.warnings` 为结构化恢复提示。
+memory 与 sqlite 后端加载不存在的 ID 均抛 `AustereRunNotFoundError`；存储层 `RunStore.load`
+统一以 `FileNotFoundError` 表示缺失，其他加载错误仍映射为 `AusterePersistenceError`。
 `save_run` 在 autosave=False 时也保存，失败明确抛错；autosave 仍沿用底层 best-effort 契约。
 `load_run` 或 `new_run` 切走本 Client 尚未显式保存的执行时会先保存；new_run 可显式
 `discard_unsaved=True` 放弃这一步，但不会删除已有存档。

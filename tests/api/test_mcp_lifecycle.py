@@ -271,7 +271,7 @@ async def test_second_server_failure_closes_both_real_processes(monkeypatch, mcp
 
 @pytest.mark.asyncio
 async def test_real_mcp_close_stops_active_turn(monkeypatch, mcp_environment):
-    from tests.api.test_lifecycle import BlockingLLM
+    from tests.helpers.sdk_api import BlockingLLM
 
     config, processes, entered, exited = mcp_environment
     llm = BlockingLLM()

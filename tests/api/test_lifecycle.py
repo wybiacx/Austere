@@ -4,23 +4,18 @@ import asyncio
 
 import pytest
 
-from austere import AustereExecutionError, AustereRunNotFoundError, AustereStateError, Client, ClientConfig
-from austere.core.llm import LLMFactory, StreamChunk
-from tests.helpers.sdk_api import _FinalOnlyLLM
-
-
-class BlockingLLM:
-    def __init__(self):
-        self.entered = asyncio.Event()
-        self.exited = asyncio.Event()
-
-    async def generate_stream(self, messages, tools=None):
-        try:
-            yield StreamChunk(delta_type="text", text="partial")
-            self.entered.set()
-            await asyncio.Event().wait()
-        finally:
-            self.exited.set()
+from austere import (
+    AustereExecutionError,
+    AusterePersistenceError,
+    AustereRunNotFoundError,
+    AustereStateError,
+    Client,
+    ClientConfig,
+)
+from austere.app.factory import InMemoryRunStore
+from austere.core.llm import LLMFactory
+from austere.core.persistence import SQLiteRunStore
+from tests.helpers.sdk_api import BlockingLLM, _FinalOnlyLLM
 
 
 def config(tmp_path, **kwargs):
@@ -130,3 +125,41 @@ async def test_errors_carry_partial_result(monkeypatch, tmp_path):
         assert caught.value.partial_result.status == "error"
         assert caught.value.partial_result.messages[0].content == "hello"
         assert caught.value.run_id == client.run_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+async def test_load_missing_run_has_the_same_sdk_error(monkeypatch, tmp_path, backend):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: _FinalOnlyLLM()))
+    cfg = ClientConfig(provider="deepseek", workspace=tmp_path, run_store=backend, run_store_path=tmp_path / "runs")
+    async with Client(cfg) as client:
+        original_run_id = client.run_id
+        with pytest.raises(AustereRunNotFoundError) as caught:
+            await client.load_run("missing")
+        assert isinstance(caught.value.__cause__, FileNotFoundError)
+        assert client.run_id == original_run_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+async def test_non_missing_storage_key_error_is_not_run_not_found(monkeypatch, tmp_path, backend):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: _FinalOnlyLLM()))
+    failure = KeyError("malformed snapshot field")
+
+    def broken_load(self, run_id):
+        raise failure
+
+    store_type = InMemoryRunStore if backend == "memory" else SQLiteRunStore
+    monkeypatch.setattr(store_type, "load", broken_load)
+    cfg = ClientConfig(provider="deepseek", workspace=tmp_path, run_store=backend, run_store_path=tmp_path / "runs")
+    async with Client(cfg) as client:
+        with pytest.raises(AusterePersistenceError) as caught:
+            await client.load_run("broken")
+        assert caught.value.__cause__ is failure
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_run_store_missing_id_raises_file_not_found(tmp_path, backend):
+    store = InMemoryRunStore() if backend == "memory" else SQLiteRunStore(tmp_path / "runs")
+    with pytest.raises(FileNotFoundError, match="missing"):
+        store.load("missing")

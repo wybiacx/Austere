@@ -131,7 +131,7 @@ async def test_buffer_overflow_is_explicit_and_cannot_block_terminal(monkeypatch
 
 @pytest.mark.asyncio
 async def test_tool_lifecycle_has_matching_call_ids(monkeypatch, tmp_path):
-    from tests.api.test_interactions import ToolThenAnswer
+    from tests.helpers.sdk_api import ToolThenAnswer
 
     llm = ToolThenAnswer("read_file", {"file_path": "notes.txt"})
     (tmp_path / "notes.txt").write_text("hello")
@@ -149,7 +149,7 @@ async def test_tool_lifecycle_has_matching_call_ids(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_stream_consumer_cancellation_cleans_up(monkeypatch, tmp_path):
-    from tests.api.test_lifecycle import BlockingLLM
+    from tests.helpers.sdk_api import BlockingLLM
 
     llm = BlockingLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: llm))

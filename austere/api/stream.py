@@ -22,9 +22,9 @@ from austere.api.events import (
     TurnFinished,
     TurnStarted,
 )
-from austere.api.results import _messages
+from austere.api.results import _messages, _tool_call_from_payload
 from austere.api.turn import await_cleanup
-from austere.api.types import SDKFilesystemEffect, SDKTermination, SDKToolCall, TurnResult
+from austere.api.types import TurnResult
 from austere.app.attachments import AttachmentInput
 from austere.core.runtime.event import Event, EventKind
 
@@ -217,26 +217,8 @@ class TurnStream:
                 text=p["text"],
             )
         elif event.kind in {EventKind.TOOL_CALL_COMPLETED, EventKind.TOOL_DENIED}:
-            termination = p.get("termination")
-            effect = p.get("filesystem_effect")
-            call = SDKToolCall(
-                id=str(p.get("tool_call_id", "")),
-                name=p["name"],
-                arguments=deepcopy(p.get("arguments", {})),
-                status=p["status"],
-                result_text=p.get("text", ""),
-                error=p.get("error"),
-                invocation_id=p.get("invocation_id") or "",
-                node_id=event.node_id,
-                termination=SDKTermination(
-                    **{k: termination[k] for k in ("kind", "reason", "canceled_by") if k in termination}
-                )
-                if termination
-                else None,
-                filesystem_effect=SDKFilesystemEffect(
-                    **{k: effect[k] for k in ("kind", "path", "reason") if k in effect}
-                )
-                if effect
-                else None,
+            self._emit(
+                ToolCompleted,
+                step_id=event.step_id,
+                tool_call=_tool_call_from_payload(p, node_id=event.node_id),
             )
-            self._emit(ToolCompleted, step_id=event.step_id, tool_call=call)
