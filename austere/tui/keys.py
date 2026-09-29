@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+from austere.tui.theme import GLYPHS
+
 #: 「这几个键任选其一」的连接符（`Alt+V / Ctrl+V`、`1-5 / Enter`）。是排版约定
 #: 不是词条，和 `LABEL_SEP` 同性质——但它归这里而不是 `layout/text.py`，因为它
 #: 只连接键位写法。
@@ -51,8 +53,8 @@ KEY_NAMES: dict[str, str] = {
     "ctrl_home": "ctrl+home",
     "ctrl_end": "ctrl+end",
     "alt_v": "alt+v",
-    "down": "↓",
-    "up_down": "↑↓",
+    "down": GLYPHS["arrow_down"],
+    "up_down": f"↑{GLYPHS['arrow_down']}",
     "left_right": "←→",
     # 面板里杀掉选中任务的字母键。
     "kill": "x",

@@ -48,6 +48,7 @@ from prompt_toolkit.layout.containers import (
     FloatContainer,
     HSplit,
     Window,
+    WindowAlign,
 )
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
@@ -589,9 +590,12 @@ class ReplInputController:
                 Window(TranscriptControl(self.viewport), wrap_lines=False, height=Dimension(min=0, weight=1)),
                 ConditionalContainer(
                     Window(
-                        FormattedTextControl(lambda: messages.hint("controls.input.unread")),
+                        FormattedTextControl(
+                            lambda: messages.hint("controls.input.unread", arrow=GLYPHS["arrow_down"])
+                        ),
                         height=1,
-                        style="class:bottom-toolbar",
+                        align=WindowAlign.CENTER,
+                        style="class:muted",
                     ),
                     filter=Condition(lambda: self.viewport.unread),
                 ),

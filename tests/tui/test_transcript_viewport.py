@@ -1,6 +1,7 @@
 import pytest
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.utils import get_cwidth
 
 from austere.tui.controls.transcript import TranscriptControl
 from austere.tui.transcript.model import TranscriptStore
@@ -132,6 +133,28 @@ async def test_fullscreen_keys_keep_draft_and_grid_reserves_input():
     _press(controller, "c-home")
     assert "message 0" in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
     _press(controller, "c-end")
+    assert controller.viewport.following
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("columns", [40, 80, 81])
+async def test_unread_hint_is_centered_and_hides_after_returning_to_bottom(columns):
+    controller = _controller()
+    controller._app.output = SizedDummyOutput(columns, 24)
+    for index in range(100):
+        controller.transcript.append((f"message {index}",), {})
+    render_app_grid(controller._app, columns=columns, rows=24)
+    _press(controller, "pageup")
+    assert not controller.viewport.unread
+    controller.transcript.append(("new message",), {})
+    hint = "ctrl+end to bottom ↓"
+    grid = render_app_grid(controller._app, columns=columns, rows=24)
+    [line] = [line for line in grid if hint in line]
+    assert line.strip() == hint
+    assert line.index(hint) == (columns - get_cwidth(hint)) // 2
+    _press(controller, "c-end")
+    grid = render_app_grid(controller._app, columns=columns, rows=24)
+    assert hint not in "\n".join(grid)
     assert controller.viewport.following
 
 

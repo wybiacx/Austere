@@ -163,6 +163,7 @@ GLYPHS = {
     "gauge_empty": "─",
     "prompt_prefix": "›",
     "menu_cursor": "›",
+    "arrow_down": "↓",
     "response_prefix": "●",
     "label_sep": "·",
     "ellipsis": "…",

@@ -149,7 +149,7 @@ MESSAGES: dict[str, str] = {
     "controls.input.clipboard_empty": "clipboard has no image, file, or text",
     "controls.input.clipboard_too_large": "clipboard image exceeds maximum size of {limit}",
     "controls.input.exit_confirm": "press {ctrl_c} again to exit",
-    "controls.input.unread": "new content below; {ctrl_end} to follow",
+    "controls.input.unread": "{ctrl_end} to bottom {arrow}",
     "screens.help.key.chat_scroll": (
         "scroll chat; mouse wheel also scrolls (use your terminal's selection modifier to copy)"
     ),
