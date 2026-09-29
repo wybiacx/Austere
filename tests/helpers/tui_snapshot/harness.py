@@ -81,13 +81,14 @@ def pinned_tui_environment():
         home.mkdir()
 
         saved_cwd = os.getcwd()
-        env_keys = ("HOME", "USERPROFILE", "COLUMNS", "LINES", "TZ", "NO_COLOR", "FORCE_COLOR")
+        env_keys = ("HOME", "USERPROFILE", "COLUMNS", "LINES", "TERM", "TZ", "NO_COLOR", "FORCE_COLOR")
         saved_env = {key: os.environ.get(key) for key in env_keys}
         os.chdir(workspace)
         os.environ["HOME"] = str(home)
         os.environ["USERPROFILE"] = str(home)
         os.environ["COLUMNS"] = "100"
         os.environ["LINES"] = "40"
+        os.environ["TERM"] = "xterm-256color"
         os.environ["TZ"] = "UTC"
         os.environ.pop("NO_COLOR", None)
         os.environ.pop("FORCE_COLOR", None)

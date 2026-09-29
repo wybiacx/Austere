@@ -50,12 +50,14 @@ _TUI_CONSUMER_PACKAGES = (
     "austere/tui/stream",
     "austere/tui/live",
     "austere/tui/controls",
+    "austere/tui/transcript",
 )
 
 
 def _tui_consumer_modules() -> tuple[str, ...]:
     modules = [
         "austere/tui/adapter.py",
+        "austere/tui/session.py",
         "austere/tui/approval.py",
         "austere/tui/rollback.py",
         "austere/tui/selection.py",

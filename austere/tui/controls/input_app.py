@@ -1,10 +1,9 @@
 """ReplInputController — the single persistent prompt_toolkit input owner.
 
-The whole TTY session keeps ONE Application alive so the input box stays visible
-while the agent executes. Agent output is printed above it via `patch_stdout()`
-(entered by `TerminalAdapter.interactive_session`).
+The TTY session keeps ONE full-screen Application alive. A retained transcript
+viewport owns history scrolling; input and execution status stay below it.
 
-Layout (pinned at the bottom, output scrolls above it)::
+Layout::
 
     <spinner / streaming tool-output tail>   ← live region, only while executing
     ──────────────────────────────────────   ← top rule
@@ -24,8 +23,8 @@ Lifecycle
   disappears. `read_prompt()` drains that queue (lines typed during execution
   simply queue for the next turn — type-ahead).
 - `stop_event` is set by Esc; `wait_for_stop_signal()` awaits it.
-- Modal dialogs cannot run a second Application concurrently, so `pause()` exits
-  the app (the Buffer keeps its text) and `resume()` re-runs it.
+- Modal dialogs swap the active container and resolve a Future in this same
+  Application; closing one restores the input buffer without restarting stdin.
 """
 
 from __future__ import annotations
@@ -40,8 +39,16 @@ from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import AnyFormattedText
+from prompt_toolkit.key_binding import ConditionalKeyBindings, DynamicKeyBindings, merge_key_bindings
 from prompt_toolkit.layout import Layout
-from prompt_toolkit.layout.containers import ConditionalContainer, Float, FloatContainer, HSplit, Window
+from prompt_toolkit.layout.containers import (
+    ConditionalContainer,
+    DynamicContainer,
+    Float,
+    FloatContainer,
+    HSplit,
+    Window,
+)
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
@@ -53,9 +60,13 @@ from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
 from austere.tui.controls.completion import V2CommandCompleter
 from austere.tui.controls.history import create_input_history
 from austere.tui.controls.input_keys import build_input_key_bindings
+from austere.tui.controls.modal import ModalHost, ModalPanel
 from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.controls.transcript import TranscriptControl, execution_cursor
 from austere.tui.layout import count_phrase
 from austere.tui.theme import GLYPHS
+from austere.tui.transcript.model import TranscriptStore
+from austere.tui.transcript.viewport import TranscriptViewport
 
 # Idle Ctrl+C is a two-step exit: the first press clears the line and arms this
 # confirmation, which takes the status row over; the second press interrupts for
@@ -89,7 +100,7 @@ class PanelNavState:
 
 
 class _PauseSignal(BaseException):
-    """Raised via app.exit() to suspend the app while a modal Application runs."""
+    """Private shutdown signal that never escapes into the REPL."""
 
 
 class ReplInputController:
@@ -106,6 +117,8 @@ class ReplInputController:
         nav_chips: Callable[[], tuple[str, ...]] | None = None,
         panel_task_ids: Callable[[str], tuple[str, ...]] | None = None,
         request_kill: Callable[[str, str], None] | None = None,
+        transcript: TranscriptStore | None = None,
+        on_first_render: Callable[[], None] | None = None,
     ) -> None:
         # Pending type-ahead submissions awaiting the next turn. A plain list
         # (not a Queue) so the box can display them and Esc can retract the
@@ -171,12 +184,30 @@ class ReplInputController:
             accept_handler=self._accept,
             on_text_changed=lambda _buffer: self._on_text_changed(),
         )
+        self.transcript = transcript if transcript is not None else TranscriptStore()
+        self.viewport = TranscriptViewport(self.transcript)
+        self.modal = ModalHost()
         self._app: Application = self._build_app()
+        if on_first_render is not None:
+
+            def first_render(_app: Application) -> None:
+                nonlocal on_first_render
+                # Event iterates its live handler list; removing ourselves here
+                # would skip the next subscriber on this same frame.
+                if on_first_render is not None:
+                    callback, on_first_render = on_first_render, None
+                    callback()
+
+            self._app.after_render += first_render
+        self.transcript.on_change = self.invalidate
         self._loop_task: asyncio.Task[None] | None = None
         self._active = asyncio.Event()
         self._active.set()
         self._interrupt: BaseException | None = None
         self._closed = False
+
+    async def show_modal(self, panel: ModalPanel):
+        return await self.modal.show(self._app, panel)
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
@@ -188,12 +219,8 @@ class ReplInputController:
         self._loop_task = asyncio.create_task(self._run_loop())
 
     async def stop(self) -> None:
-        """Fully tear down the app + loop (used at shutdown and around modals).
-
-        Awaiting the loop task guarantees prompt_toolkit has restored the
-        terminal and detached stdin before the caller runs a modal Application,
-        so there is never a second reader competing for input.
-        """
+        """Release terminal ownership at shutdown, including any pending modal."""
+        self.modal.cancel()
         self._closed = True
         self._active.set()
         self._exit_app()
@@ -201,15 +228,6 @@ class ReplInputController:
             with suppress(asyncio.CancelledError):
                 await self._loop_task
         self._loop_task = None
-
-    def _pause_signal(self) -> BaseException:
-        """The exception `app.exit()` raises to suspend this app (see _run_loop).
-
-        Handed out rather than imported: the key bindings need it too, and the
-        import edge runs `input_app → input_keys`, so the signal cannot be
-        imported back the other way without a cycle.
-        """
-        return _PauseSignal()
 
     def _exit_app(self) -> None:
         if self._app.is_running:
@@ -449,17 +467,22 @@ class ReplInputController:
             if self._closed:
                 break
             try:
-                await self._app.run_async()
+                await self._app.run_async(set_exception_handler=False)
             except _PauseSignal:
                 continue
             except (EOFError, KeyboardInterrupt) as exc:
                 self._signal_interrupt(exc)
             except asyncio.CancelledError:
                 break
+            except Exception as exc:
+                self.modal.cancel()
+                self._signal_interrupt(exc)
+                break
 
     def _accept(self, buff: Buffer) -> bool:
         # Ignore empty / whitespace-only input: Enter on a blank box is a no-op.
         if buff.text.strip():
+            self.viewport.end()
             self._buffer_epoch += 1  # this draft is done; in-flight pastes miss it
             self._submit(self._build_submission(buff.text))
         return False  # clear the buffer after accepting
@@ -510,7 +533,7 @@ class ReplInputController:
             get_line_prefix=self._line_prefix,
             wrap_lines=True,
             dont_extend_height=True,
-            height=Dimension(min=1),
+            height=lambda: Dimension(min=1, max=max(1, self._app.output.get_size().rows // 4)),
             # Chip navigation is our own state layer, not a focusable control:
             # prompt_toolkit's focus never leaves the buffer, so the caret would
             # keep blinking in the box while ↑↓←→/Enter belong to the status
@@ -519,26 +542,32 @@ class ReplInputController:
             # its anchor.
             always_hide_cursor=Condition(self._chip_focused),
         )
-        exec_visible = Condition(lambda: bool(self._exec_region()))
+        roomy = Condition(lambda: self._app.output.get_size().rows >= 10)
+        exec_visible = Condition(lambda: bool(self._exec_region()) and (roomy() or self._panel_open()))
         exec_window = ConditionalContainer(
             Window(
-                FormattedTextControl(self._exec_region),
+                FormattedTextControl(
+                    self._exec_region, get_cursor_position=lambda: execution_cursor(self._exec_region())
+                ),
+                always_hide_cursor=True,
+                height=lambda: Dimension(max=max(1, self._app.output.get_size().rows // 3)),
                 dont_extend_height=True,
                 style="class:bottom-toolbar",
             ),
             filter=exec_visible,
         )
         # One blank line between the spinner/exec region and the input box.
-        exec_spacer = ConditionalContainer(Window(height=1), filter=exec_visible)
+        exec_spacer = ConditionalContainer(Window(height=1), filter=exec_visible & roomy)
         pending_window = ConditionalContainer(
             Window(
                 FormattedTextControl(self._pending_fragments),
+                height=Dimension(max=2),
                 dont_extend_height=True,
                 style="class:bottom-toolbar",
             ),
-            filter=Condition(lambda: bool(self._pending)),
+            filter=Condition(lambda: bool(self._pending)) & roomy,
         )
-        rule = Window(height=1, char=GLYPHS["section_rule"], style="class:rule")
+        rule = ConditionalContainer(Window(height=1, char=GLYPHS["section_rule"], style="class:rule"), roomy)
         # The expanded task panel is modal: one function at a time, so the
         # whole input sandwich (rules included) yields its rows to the panel
         # and comes back the moment the panel closes — the filter reads the
@@ -554,9 +583,18 @@ class ReplInputController:
             style="class:bottom-toolbar",
         )
         # Status row sits just below the input box, then one blank line.
-        bottom_spacer = Window(height=1)
+        bottom_spacer = ConditionalContainer(Window(height=1), roomy)
         body = HSplit(
             [
+                Window(TranscriptControl(self.viewport), wrap_lines=False, height=Dimension(min=0, weight=1)),
+                ConditionalContainer(
+                    Window(
+                        FormattedTextControl(lambda: messages.hint("controls.input.unread")),
+                        height=1,
+                        style="class:bottom-toolbar",
+                    ),
+                    filter=Condition(lambda: self.viewport.unread),
+                ),
                 exec_window,
                 exec_spacer,
                 pending_window,
@@ -565,15 +603,32 @@ class ReplInputController:
                 bottom_spacer,
             ]
         )
+        modal_body = HSplit([DynamicContainer(self.modal.container), status_window])
+        normal_input = Condition(lambda: not self.modal.active)
         root = FloatContainer(
-            content=body,
-            floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=8, scroll_offset=1))],
+            content=DynamicContainer(lambda: modal_body if self.modal.active else body),
+            floats=[
+                Float(
+                    xcursor=True,
+                    ycursor=True,
+                    content=ConditionalContainer(
+                        CompletionsMenu(max_height=8, scroll_offset=1),
+                        normal_input,
+                    ),
+                )
+            ],
         )
         app = Application(
             layout=Layout(root, focused_element=input_window),
-            key_bindings=build_input_key_bindings(self),
+            key_bindings=merge_key_bindings(
+                [
+                    ConditionalKeyBindings(build_input_key_bindings(self), normal_input),
+                    DynamicKeyBindings(self.modal.key_bindings),
+                ]
+            ),
             style=PROMPT_STYLE,
-            full_screen=False,
+            full_screen=True,
+            mouse_support=True,
             erase_when_done=True,
         )
         # A lone Esc (stop / retract a pending line / cancel the exit

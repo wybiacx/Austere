@@ -1,0 +1,141 @@
+"""Dialogs embedded in the REPL's sole Application and input reader."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from prompt_toolkit.application import Application
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Layout
+from prompt_toolkit.layout.containers import Container, HSplit, Window
+from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIControl
+from prompt_toolkit.layout.dimension import Dimension
+
+from austere.tui.controls.style import PROMPT_STYLE
+
+
+@dataclass
+class ModalPanel:
+    container: Container
+    focus: UIControl
+    key_bindings: KeyBindings
+    on_result: Callable[[Any], None] | None = None
+    on_close: Callable[[], None] | None = None
+
+    def complete(self, event, result: Any) -> None:
+        if self.on_result is not None:
+            self.on_result(result)
+        else:
+            event.app.exit(result=result)
+
+    def standalone(self, *, input=None, output=None, erase_when_done=True) -> Application:
+        """Small harness for isolated controls; the REPL never runs this."""
+        app = Application(
+            layout=Layout(self.container, focused_element=self.focus),
+            key_bindings=self.key_bindings,
+            style=PROMPT_STYLE,
+            full_screen=False,
+            erase_when_done=erase_when_done,
+            input=input,
+            output=output,
+        )
+        app.ttimeoutlen = 0.05
+        app.timeoutlen = 0.1
+        return app
+
+
+class ModalHost:
+    def __init__(self) -> None:
+        self.panel: ModalPanel | None = None
+        self.future: asyncio.Future | None = None
+        self.empty = Window()
+        self.empty_keys = KeyBindings()
+
+    @property
+    def active(self) -> bool:
+        return self.panel is not None
+
+    def container(self) -> Container:
+        return self.panel.container if self.panel is not None else self.empty
+
+    def key_bindings(self) -> KeyBindings:
+        return self.panel.key_bindings if self.panel is not None else self.empty_keys
+
+    async def show(self, app: Application, panel: ModalPanel):
+        if self.active:
+            raise RuntimeError("a modal interaction is already active")
+        future = asyncio.get_running_loop().create_future()
+        previous_focus = app.layout.current_control
+        self.panel, self.future = panel, future
+
+        def finish(result) -> None:
+            if not future.done():
+                future.set_result(result)
+
+        panel.on_result = finish
+        app.layout.focus(panel.focus)
+        app.invalidate()
+        try:
+            return await future
+        finally:
+            if panel.on_close is not None:
+                panel.on_close()
+            panel.on_result = None
+            self.panel, self.future = None, None
+            app.layout.focus(previous_focus)
+            app.invalidate()
+
+    def cancel(self) -> None:
+        if self.future is not None and not self.future.done():
+            self.future.cancel()
+
+
+def input_panel(label: str, *, allow_rollback_shortcut: bool, cycle_approval_mode: Callable) -> ModalPanel:
+    keys = KeyBindings()
+    buffer = Buffer(multiline=False, accept_handler=lambda _buffer: True)
+    control = BufferControl(buffer=buffer)
+    panel = ModalPanel(
+        HSplit(
+            [
+                Window(FormattedTextControl(label), dont_extend_height=True, wrap_lines=True),
+                Window(control, wrap_lines=True, height=Dimension(min=1)),
+            ]
+        ),
+        control,
+        keys,
+    )
+
+    @keys.add("enter")
+    def accept(event):
+        panel.complete(event, buffer.text)
+
+    @keys.add("escape")
+    @keys.add("c-c")
+    @keys.add("c-d")
+    def cancel(event):
+        panel.complete(event, None)
+
+    @keys.add("c-j")
+    def newline(event):
+        buffer.insert_text("\n")
+
+    @keys.add("c-l")
+    def clear(event):
+        buffer.reset()
+
+    @keys.add("s-tab")
+    def cycle(event):
+        cycle_approval_mode()
+        event.app.invalidate()
+
+    if allow_rollback_shortcut:
+
+        @keys.add("escape", "escape")
+        def rollback(event):
+            panel.complete(event, "/rollback")
+
+    return panel

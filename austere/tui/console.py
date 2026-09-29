@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -17,6 +18,7 @@ from rich.segment import Segment
 
 from austere.tui import messages
 from austere.tui.theme import ATELIER_THEME
+from austere.tui.transcript.model import TranscriptStore
 
 OUTPUT_MARGIN_COLUMNS = 2
 
@@ -31,6 +33,27 @@ class AustereConsole(Console):
     """
 
     output_margin_columns = OUTPUT_MARGIN_COLUMNS
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.transcript: TranscriptStore | None = None
+        self._capture_depth = 0
+
+    def begin_capture(self) -> None:
+        self._capture_depth += 1
+        super().begin_capture()
+
+    def end_capture(self) -> str:
+        try:
+            return super().end_capture()
+        finally:
+            self._capture_depth -= 1
+
+    def _publish(self, objects: tuple[Any, ...], options: dict[str, Any]) -> None:
+        if self.transcript is not None and not self._capture_depth:
+            self.transcript.append(objects, options)
+        else:
+            super().print(*objects, **options)
 
     def print(
         self,
@@ -51,19 +74,14 @@ class AustereConsole(Console):
                 raise ValueError("marker requires exactly one renderable")
             if isinstance(objects[0], (Control, OutputMargin)):
                 raise ValueError("marker requires an unwrapped renderable")
-            super().print(
-                OutputMargin(
-                    objects[0],
-                    self.output_margin_columns,
-                    marker=marker,
-                    marker_style=marker_style,
-                ),
-                **kwargs,
+            self._publish(
+                (OutputMargin(objects[0], self.output_margin_columns, marker=marker, marker_style=marker_style),),
+                kwargs,
             )
             return
         if margin and self._should_indent(objects):
             objects = tuple(OutputMargin(renderable, self.output_margin_columns) for renderable in objects)
-        super().print(*objects, **kwargs)
+        self._publish(objects, kwargs)
 
     def _should_indent(self, objects: tuple[Any, ...]) -> bool:
         return (
@@ -120,12 +138,9 @@ _console: AustereConsole | None = None
 def get_console() -> AustereConsole:
     global _console
     if _console is None:
-        # Pass no file so Rich resolves sys.stdout dynamically on every write.
-        # This is load-bearing: prompt_toolkit's patch_stdout() swaps sys.stdout
-        # for a proxy that draws above the persistent prompt. A Console pinned to
-        # the original sys.stdout would bypass the proxy and print below the
-        # prompt. force_terminal is set from the *real* terminal (the proxy
-        # reports isatty()=False) so colors still render through the proxy.
+        # Keep stdout resolution dynamic across the session's output routing.
+        # Full-screen publication is handled before rendering; plain output and
+        # terminal controls still use the currently owned stream.
         _console = create_console(force_terminal=_real_stdout_is_tty())
     return _console
 
@@ -156,6 +171,10 @@ def terminal_title() -> Iterator[None]:
             with suppress(OSError, ValueError):
                 stream.write("\x1b[23;0t")
                 stream.flush()
+
+
+def interactive_terminal() -> bool:
+    return bool(sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") != "dumb")
 
 
 def _real_stdout_is_tty() -> bool:

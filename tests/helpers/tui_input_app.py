@@ -18,11 +18,12 @@ def _controller(
     nav_chips=None,
     panel_task_ids=None,
     request_kill=None,
+    exec_region=None,
 ) -> ReplInputController:
     with create_app_session(input=DummyInput(), output=DummyOutput()):
         return ReplInputController(
             status_row=status_row or (lambda: []),
-            exec_region=lambda: [],
+            exec_region=exec_region or (lambda: []),
             cycle_approval_mode=lambda: None,
             notify=notify,
             nav_chips=nav_chips,

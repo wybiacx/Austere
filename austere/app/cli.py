@@ -287,7 +287,13 @@ async def _run(
     # diverging on which PolicySet is "live".
     policy = build_default_tool_policy()
     adapter = TerminalAdapter(policy)
+    with adapter.output_session():
+        await _run_configured(
+            args, adapter, policy, workspace=workspace, env_allow=env_allow, sandbox_writable=sandbox_writable
+        )
 
+
+async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbox_writable) -> None:
     settings = load_settings()
     # Selection precedence: --provider/--model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(args.provider, args.model, settings)
@@ -371,8 +377,8 @@ async def _run(
         # stdin has no wake consumer and EOF-then-close would cancel any
         # spawn still running in the final line's turn — sync explore keeps
         # the results in the pipe output instead (headless discipline).
-        subagent_background=sys.stdin.isatty(),
-        reminder_tools=sys.stdin.isatty() and not args.no_auto_wake,
+        subagent_background=adapter.interactive,
+        reminder_tools=adapter.interactive and not args.no_auto_wake,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
@@ -405,9 +411,8 @@ async def _run(
             approval_callback=adapter.request_tool_approval,
             user_question_callback=adapter.request_user_questions,
         )
-        # The persistent input box + status bar live inside interactive_session:
-        # it enters patch_stdout and starts the always-on prompt so output streams
-        # above the prompt during execution. Non-TTY runs make this a no-op.
+        # One full-screen application owns interactive output and input;
+        # non-TTY runs keep plain text output without terminal control codes.
         async with adapter.interactive_session(session):
             # interactive_session() binds the session, which already pushes the
             # initial status to the toolbar — no need to recompute it here.

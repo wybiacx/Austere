@@ -1,0 +1,232 @@
+"""Terminal ownership, output routing and presentation replacement."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shlex
+import subprocess
+import sys
+import threading
+from contextlib import asynccontextmanager, contextmanager
+from io import TextIOBase
+
+from rich.text import Text
+
+from austere.app.views import ReplayView, ResumeHintView
+from austere.tui import messages
+from austere.tui.console import get_console, interactive_terminal, terminal_title
+from austere.tui.controls.input_app import ReplInputController
+from austere.tui.display import get_display
+from austere.tui.screens.notices import print_info
+from austere.tui.stream import print_run_replay, reset_event_stream_v2
+from austere.tui.transcript.model import TranscriptBlock, TranscriptStore
+
+
+class TranscriptOutput(TextIOBase):
+    """Serialize incidental stdout/stderr writes onto the UI event loop."""
+
+    def __init__(self, stream, loop: asyncio.AbstractEventLoop, store: TranscriptStore) -> None:
+        self.stream, self.loop, self.store = stream, loop, store
+        self._lock = threading.Lock()
+        self._pending = ""
+        self._ready: list[str] = []
+        self._routing = True
+
+    def close(self) -> None:
+        self._routing = False
+        super().close()
+
+    def isatty(self) -> bool:
+        return self.stream.isatty()
+
+    @property
+    def encoding(self):
+        return getattr(self.stream, "encoding", "utf-8")
+
+    def fileno(self) -> int:
+        return self.stream.fileno()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        if not self._routing:
+            return self.stream.write(text)
+        with self._lock:
+            self._pending += text
+            lines = self._pending.split("\n")
+            self._pending = lines.pop()
+            self._ready.extend(lines)
+        self.loop.call_soon_threadsafe(self.drain)
+        return len(text)
+
+    def flush(self) -> None:
+        if not self._routing:
+            return
+        with self._lock:
+            if self._pending:
+                self._ready.append(self._pending)
+                self._pending = ""
+        self.loop.call_soon_threadsafe(self.drain)
+
+    def drain(self) -> None:
+        with self._lock:
+            ready, self._ready = self._ready, []
+        for line in ready:
+            self.store.append((Text.from_ansi(line),), {})
+
+
+@contextmanager
+def routed_output(store: TranscriptStore):
+    stdout, stderr = sys.stdout, sys.stderr
+    loop = asyncio.get_running_loop()
+    out, err = TranscriptOutput(stdout, loop, store), TranscriptOutput(stderr, loop, store)
+    handlers = []
+    loggers = [logging.getLogger(), *logging.Logger.manager.loggerDict.values()]
+    for logger in loggers:
+        if not isinstance(logger, logging.Logger):
+            continue
+        for handler in logger.handlers:
+            if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                stream = handler.stream
+                if stream is stdout or stream is stderr:
+                    handlers.append((handler, stream))
+                    handler.setStream(out if stream is stdout else err)
+    sys.stdout, sys.stderr = out, err
+    try:
+        yield
+    finally:
+        sys.stdout, sys.stderr = stdout, stderr
+        for handler, stream in handlers:
+            handler.setStream(stream)
+        out.flush()
+        err.flush()
+        out.drain()
+        err.drain()
+        out.close()
+        err.close()
+
+
+class TerminalPresentation:
+    def __init__(self) -> None:
+        self.store = TranscriptStore()
+        self.active = False
+        self.opened = False
+        self.exit_hint: ResumeHintView | None = None
+        self._bootstrap_blocks: tuple[TranscriptBlock, ...] = ()
+
+    def preserve_bootstrap(self) -> None:
+        # Startup replay can replace the transcript before the UI gets a frame.
+        # Capture only pre-UI notices, not the banner or ordinary chat history.
+        self._bootstrap_blocks = tuple(self.store.blocks)
+
+    def finish_bootstrap(self) -> None:
+        self._bootstrap_blocks = ()
+
+    @contextmanager
+    def output_session(self):
+        """Capture bootstrap notices before the alternate screen exists."""
+        if not interactive_terminal():
+            yield
+            return
+        console = get_console()
+        previous = console.transcript
+        console.transcript = self.store
+        try:
+            yield
+        finally:
+            console.transcript = previous
+            if not self.opened:
+                for block in self.store.blocks:
+                    console.print(*block.objects, margin=False, **block.options)
+
+    def replace(self, view: ReplayView | None) -> None:
+        console = get_console()
+        if console.transcript is None:
+            if view is not None:
+                print_run_replay(view)
+            return
+        get_display().reset()
+        reset_event_stream_v2()
+        original = console.transcript
+        replacement = TranscriptStore()
+        console.transcript = replacement
+        try:
+            if view is not None:
+                print_run_replay(view)
+                for block in self._bootstrap_blocks:
+                    replacement.append(block.objects, block.options)
+            else:
+                self.finish_bootstrap()
+        finally:
+            console.transcript = original
+        original.replace(replacement)
+
+    def print_exit_hint(self, view: ResumeHintView) -> None:
+        if self.active:
+            self.exit_hint = view
+        else:
+            print_exit_hint(view)
+
+
+def print_exit_hint(view: ResumeHintView) -> None:
+    if not view.resumable:
+        print_info(messages.text("screens.exit.memory_only", run_id=view.run_id))
+        return
+    command = subprocess.list2cmdline(list(view.command_argv)) if os.name == "nt" else shlex.join(view.command_argv)
+    print_info(messages.text("screens.exit.resume"))
+    print_info(command)
+
+
+@asynccontextmanager
+async def interactive_session(ui, session=None):
+    if session is not None:
+        ui.bind_session(session)
+    if not interactive_terminal():
+        yield
+        return
+    presentation = ui.presentation
+    console = get_console()
+    previous = console.transcript
+    console.transcript = presentation.store
+    presentation.preserve_bootstrap()
+    controller = None
+    try:
+        controller = ReplInputController(
+            transcript=presentation.store,
+            on_first_render=presentation.finish_bootstrap,
+            status_row=ui._bottom_toolbar,
+            exec_region=ui._exec_region,
+            cycle_approval_mode=ui.cycle_approval_mode,
+            is_turn_active=lambda: ui._turn_active,
+            notify=ui._notify_paste,
+            nav_chips=ui._nav_chips,
+            panel_task_ids=ui._panel_task_ids,
+            request_kill=ui._request_kill,
+        )
+        ui._controller = controller
+        get_display().set_redraw_hook(controller.invalidate)
+        with terminal_title(), routed_output(presentation.store):
+            try:
+                controller.start()
+                presentation.active = presentation.opened = True
+                yield
+            finally:
+                try:
+                    ui._end_turn()
+                finally:
+                    ui._stop_live_ticker()
+                    await controller.stop()
+    finally:
+        presentation.active = False
+        get_display().set_redraw_hook(None)
+        ui._controller = None
+        presentation.store.on_change = None
+        # After leaving the alternate screen, shutdown diagnostics are ordinary
+        # terminal output, not invisible additions to a closed viewport.
+        console.transcript = None if previous is presentation.store else previous
+    if presentation.exit_hint is not None:
+        view, presentation.exit_hint = presentation.exit_hint, None
+        print_exit_hint(view)

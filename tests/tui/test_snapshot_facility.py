@@ -17,6 +17,7 @@ import pytest
 from austere.tui.stream.dispatch import _HANDLERS
 from austere.tui.tools.registry import _REGISTRY
 from tests.helpers.tui_snapshot import all_scenarios, run_all
+from tests.helpers.tui_snapshot.harness import pinned_tui_environment
 from tests.helpers.tui_snapshot.scenarios.tools import FIXTURES
 
 # 基线仅 POSIX 有效：展示路径分隔符依赖 os.sep（events._display_path_separators）。
@@ -66,6 +67,26 @@ def test_every_registered_renderer_has_fixture():
 def test_primitive_sheets_present():
     missing = _REQUIRED_SHEETS - _covered_tags()
     assert not missing, f"原语对照表场景缺失: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("caller_term", ["dumb", "vt100", None])
+def test_snapshot_environment_pins_and_restores_terminal(monkeypatch, caller_term):
+    if caller_term is None:
+        monkeypatch.delenv("TERM", raising=False)
+    else:
+        monkeypatch.setenv("TERM", caller_term)
+    with pinned_tui_environment():
+        assert os.environ["TERM"] == "xterm-256color"
+    assert os.environ.get("TERM") == caller_term
+
+
+def test_approval_snapshots_do_not_depend_on_callers_terminal(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    expected = run_all(only="approval")
+    assert expected
+    monkeypatch.setenv("TERM", "dumb")
+    assert run_all(only="approval") == expected
+    assert os.environ["TERM"] == "dumb"
 
 
 def test_double_run_is_byte_identical():

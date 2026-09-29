@@ -1,31 +1,20 @@
-"""TerminalAdapter — Rich + prompt_toolkit adapter for AgentSession.
+"""TerminalAdapter — full-screen prompt_toolkit frontend for AgentSession.
 
-Owns the per-session UI state that used to live in module-level globals:
-- `PromptSession` (previously `tui.prompt._session`)
-- Status fields shown in the bottom toolbar (previously `tui.state.UI_STATUS_V2`)
-- Approval-mode display and shortcuts, routed through AgentSession when bound.
-
-The Rich `Console`, the `DisplayManager` and the event stream's
-`EventStreamState` remain TUI-internal singletons, each owned by its own module
-behind an accessor: Rich requires a single Live owner per console, and the
-stream's batches must survive across the handlers that read them. That limit is
-unrelated to the app/tui decoupling and stays out of the app protocol.
+Owns presentation, interaction and turn lifecycle; runtime access crosses typed
+views and ports. Non-interactive callers retain the Rich text output path.
 """
 
 from __future__ import annotations
 
 import asyncio
-import sys
 import time
 from collections.abc import Callable
-from contextlib import asynccontextmanager
 from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.patch_stdout import patch_stdout
 
 from austere.app.attachments import PromptSubmission
 from austere.app.session import AgentSession, SessionStatus, StopSignal
@@ -37,6 +26,7 @@ from austere.app.views import (
     ModelSwitchView,
     ReasoningOptionsView,
     ReplayView,
+    ResumeHintView,
     RollbackPreviewView,
     RollbackScope,
     RunsView,
@@ -57,7 +47,6 @@ from austere.core.tools.implementations.user_question import (
 from austere.tui import messages, selection
 from austere.tui import screens as static_renderer
 from austere.tui.approval import request_tool_approval
-from austere.tui.console import terminal_title
 from austere.tui.controls import (
     PROMPT_STYLE,
     PanelNavState,
@@ -69,6 +58,9 @@ from austere.tui.controls import (
     question_wizard_view,
     run_question_wizard_fallback,
 )
+from austere.tui.controls.modal import input_panel
+from austere.tui.controls.select import build_select_panel
+from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.display import get_display
 from austere.tui.live import (
     LiveRegionView,
@@ -80,6 +72,7 @@ from austere.tui.live import (
 )
 from austere.tui.rollback import request_rollback_scope
 from austere.tui.screens.adapter import TerminalScreens
+from austere.tui.session import TerminalPresentation, interactive_session, interactive_terminal
 from austere.tui.stream import (
     flush_event_stream_v2,
     on_event_v2,
@@ -126,6 +119,7 @@ class TerminalAdapter(TerminalScreens):
         display_path_mapper: DisplayPathMapper | None = None,
     ):
         self.policy = policy
+        self.presentation = TerminalPresentation()
         self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
@@ -231,7 +225,7 @@ class TerminalAdapter(TerminalScreens):
         attachments); every other path (non-tty, modal one-shot) degrades to a
         plain-text submission with no attachments.
         """
-        if sys.stdin.isatty() and self._controller is not None and self._controller.running:
+        if self.interactive and self._controller is not None:
             # Awaiting input means the previous turn finished — stop its timer.
             self._end_turn()
             submission = await self._controller.next_submission()
@@ -251,18 +245,26 @@ class TerminalAdapter(TerminalScreens):
             self._controller.set_draft(text)
 
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = "") -> str:
-        if not sys.stdin.isatty():
+        if not self.interactive:
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
             return await asyncio.to_thread(input, prefix)
 
         # The primary turn prompt (no label) is served by the persistent input
         # owner so it stays visible during execution. Labeled sub-prompts
         # (feedback / clarify / your view) are modal one-shots.
-        if not label and self._controller is not None and self._controller.running:
+        if not label and self._controller is not None:
             return (await self.read_submission(allow_rollback_shortcut=allow_rollback_shortcut)).text
 
-        async with self._modal():
-            return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut, hint=hint)
+        if self._controller is not None:
+            panel = input_panel(
+                label, allow_rollback_shortcut=allow_rollback_shortcut, cycle_approval_mode=self.cycle_approval_mode
+            )
+            text = await self._controller.show_modal(panel)
+            if text is None:
+                raise EOFError
+            static_renderer.print_user_message(text, label=label)
+            return text
+        return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut, hint=hint)
 
     async def _one_shot_prompt(self, label: str, *, allow_rollback_shortcut: bool, hint: str = "") -> str:
         # 一次性子输入（feedback / your view）统一走历史消息观感：
@@ -291,7 +293,7 @@ class TerminalAdapter(TerminalScreens):
         return text
 
     async def wait_for_stop_signal(self) -> StopSignal:
-        if not sys.stdin.isatty() or self._controller is None:
+        if not self.interactive or self._controller is None:
             await asyncio.Future()
 
         controller = self._controller
@@ -371,7 +373,7 @@ class TerminalAdapter(TerminalScreens):
             multiple = str(question.get("mode") or "single") == "multiple"
             specs.append({"question": question, "options": options, "multiple": multiple})
 
-        if sys.stdin.isatty():
+        if self.interactive:
             outcome = await self._run_question_wizard(specs)
         else:
             outcome = await run_question_wizard_fallback(specs, self.read_prompt)
@@ -386,9 +388,10 @@ class TerminalAdapter(TerminalScreens):
 
     async def _run_question_wizard(self, specs: list[dict[str, object]]) -> list[tuple[list[str], str]] | None:
         """Drive every question in one live wizard; nothing reaches scrollback."""
-        app = build_question_wizard_app(question_wizard_view(specs))
-        async with self._modal():
-            return await app.run_async()
+        view = question_wizard_view(specs)
+        if self._controller is not None:
+            return await self._controller.show_modal(build_question_wizard_panel(view))
+        return await build_question_wizard_app(view).run_async()
 
     def _switch_approval_mode_to_auto_edits(self) -> None:
         if self.session is not None:
@@ -508,62 +511,23 @@ class TerminalAdapter(TerminalScreens):
                 display_arguments[key] = display_value
         return display_arguments
 
-    @asynccontextmanager
-    async def interactive_session(self, session: AgentSession | None = None):
-        """Own the terminal for the REPL: persistent prompt + patch_stdout.
+    @property
+    def interactive(self) -> bool:
+        return interactive_terminal()
 
-        Non-TTY callers get a no-op so headless/piped runs keep using input().
-        """
-        if not sys.stdin.isatty():
-            if session is not None:
-                self.bind_session(session)
-            yield
-            return
-        if session is not None:
-            self.bind_session(session)
-        self._controller = ReplInputController(
-            status_row=self._bottom_toolbar,
-            exec_region=self._exec_region,
-            cycle_approval_mode=self.cycle_approval_mode,
-            is_turn_active=lambda: self._turn_active,
-            notify=self._notify_paste,
-            nav_chips=self._nav_chips,
-            panel_task_ids=self._panel_task_ids,
-            request_kill=self._request_kill,
-        )
-        get_display().set_redraw_hook(self._controller.invalidate)
-        # Keep title controls outside the proxy; raw=True preserves Rich's ANSI.
-        with terminal_title(), patch_stdout(raw=True):
-            self._controller.start()
-            try:
-                yield
-            finally:
-                self._end_turn()
-                # _end_turn leaves the ticker alive for still-running subagents;
-                # the terminal is going away, so stop it unconditionally here.
-                self._stop_live_ticker()
-                await self._controller.stop()
-                get_display().set_redraw_hook(None)
-                self._controller = None
+    def output_session(self):
+        return self.presentation.output_session()
 
-    @asynccontextmanager
-    async def _modal(self):
-        """Fully stop the persistent prompt so a modal Application owns input.
+    def interactive_session(self, session: AgentSession | None = None):
+        return interactive_session(self, session)
 
-        Stopping (not merely pausing) awaits the prompt's teardown, so the modal
-        is the sole stdin reader — otherwise a half-detached prompt steals keys
-        (arrow keys stop working). The Buffer persists, so type-ahead survives.
-        Re-entrant: a nested modal sees the prompt already stopped and no-ops.
-        """
-        controller = self._controller
-        if controller is not None and controller.running:
-            await controller.stop()
-            try:
-                yield
-            finally:
-                controller.start()
-        else:
-            yield
+    def replace_transcript(self, view: ReplayView | None) -> None:
+        self.presentation.replace(view)
+        if self._controller is not None:
+            self._controller.viewport.reset()
+
+    def print_exit_hint(self, view: ResumeHintView) -> None:
+        self.presentation.print_exit_hint(view)
 
     def _begin_turn(self) -> None:
         self._turn_active = True
@@ -888,27 +852,30 @@ class TerminalAdapter(TerminalScreens):
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
 
-        if not sys.stdin.isatty():
+        if not self.interactive:
             return await self._select_fallback(title, choices)
 
-        app = build_select_app(
-            title,
-            choices,
-            default_index,
+        options = dict(
             on_cycle_approval_mode=approval_mode_callback
             if approval_mode_callback is not None
             else self._cycle_approval_mode_for_menu
             if allow_approval_mode_cycle
             else None,
-            erase_when_done=erase_when_done,
             show_hint=show_hint,
             cancel_hint=cancel_hint,
             leading_blank=leading_blank,
             header=header,
             page_size=page_size,
         )
-        async with self._modal():
-            return await app.run_async()
+        if self._controller is not None:
+            return await self._controller.show_modal(build_select_panel(title, choices, default_index, **options))
+        return await build_select_app(
+            title,
+            choices,
+            default_index,
+            erase_when_done=erase_when_done,
+            **options,
+        ).run_async()
 
     async def _select_fallback(self, title: str, choices: list[tuple[str, str]]) -> str | None:
         labels = " ".join(f"[{value if value.isdecimal() else value[0]}]{label}" for value, label in choices)

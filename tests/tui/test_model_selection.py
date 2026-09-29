@@ -66,7 +66,7 @@ async def test_reasoning_menu_marks_current_option_and_default_means_config(reco
 
 @pytest.mark.asyncio
 async def test_non_tty_can_choose_model_with_shared_alias_and_multi_digit_index(recording_console, monkeypatch):
-    monkeypatch.setattr(adapter_module.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
     ui = _frontend()
     prompts = []
 
@@ -84,7 +84,8 @@ async def test_non_tty_can_choose_model_with_shared_alias_and_multi_digit_index(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("keys,expected", [("\x1b[A\r", "one"), ("\x1b", None)])
 async def test_actual_model_menu_keyboard_selection_and_escape(recording_console, monkeypatch, keys, expected):
-    monkeypatch.setattr(adapter_module.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     with create_pipe_input() as pipe:
 
         def build(title, choices, default_index=0, **kwargs):
@@ -98,7 +99,8 @@ async def test_actual_model_menu_keyboard_selection_and_escape(recording_console
 
 @pytest.mark.asyncio
 async def test_actual_reasoning_menu_pages_and_confirmation_can_cancel(recording_console, monkeypatch):
-    monkeypatch.setattr(adapter_module.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     with create_pipe_input() as pipe:
 
         def build(title, choices, default_index=0, **kwargs):
@@ -161,7 +163,8 @@ def test_model_command_is_in_help_and_completion(recording_console):
 async def test_standalone_reasoning_menu_hides_display_and_handles_keyboard(
     recording_console, monkeypatch, keys, expected
 ):
-    monkeypatch.setattr(adapter_module.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     hidden = []
     monkeypatch.setattr(selection.get_display(), "hide", lambda: hidden.append(True))
     with create_pipe_input() as pipe:
@@ -179,7 +182,7 @@ async def test_standalone_reasoning_menu_hides_display_and_handles_keyboard(
 
 @pytest.mark.asyncio
 async def test_standalone_reasoning_menu_non_tty_preserves_custom_names(recording_console, monkeypatch):
-    monkeypatch.setattr(adapter_module.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
     ui = _frontend()
     prompts = []
 

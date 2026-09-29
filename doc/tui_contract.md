@@ -7,10 +7,30 @@
 「附录：裁决表」里——源码与测试注释按 `D<n>` 编号引用它。统一重构的阶段台账
 （原 `doc/tui_unification.md`）在重构收尾后已删除，过程记录留在 git history。
 
+## 全屏会话与历史视口
+
+交互入口要求 stdin、stdout 均为 TTY，且 `TERM` 不是 `dumb`；否则使用普通文本输出。
+TTY 只有一个全屏 prompt_toolkit Application，聊天、输入、执行状态、审批与问答都在
+备用屏幕中。`PageUp/PageDown` 翻页，`Ctrl+Home/Ctrl+End` 到首条/恢复跟随，滚轮
+滚动聊天。上翻后新内容只产生提示，不抢阅读位置；输入草稿和附件不受滚动影响。
+复制依赖终端原生选择，鼠标接管时使用终端自身的选择修饰键；不提供跨屏选区。
+
+- `AustereConsole.print` 是展示提交入口：有 `transcript` 时保存可重新布局的打印操作，
+  没有时继续 Rich 文本输出。`capture()` 是离屏操作，绝不提交聊天内容。
+- `transcript/model.py` 保存会话内展示源；`viewport.py` 以块 ID 和行偏移定位，只布局
+  视口附近及当前变化块。布局缓存有界，淘汰缓存不删除源内容；内存仍随会话长度增长。
+- `DisplayManager` 在全屏中保留稳定 Markdown 块并更新未稳定尾部，结束不再追加副本。
+  失败重试撤回该尝试的块，不删除其间独立通知；文本模式继续保留不可撤回的打印提示。
+- `controls/modal.py` 承载模态控件和结果 Future，不停止主应用，也不创建第二个输入读取者。
+  审批预览独立滚动，选项始终有自己的区域；后台面板高度受限时跟随所选任务。
+- `session.py` 拥有启动通知、stdout/stderr 与已绑定日志 handler 的路由和恢复。
+  `ReplUI.replace_transcript` 用现有 `ReplayView` 原子替换恢复/回滚历史，清空用 None。
+  退出提示使用 `ResumeHintView`，在终端恢复后才打印，聊天记录不重新转储到 scrollback。
+- 展示模型不是运行历史，不进入快照、journal 或模型上下文；渲染不消费后台通知。
+
 ## 分层与依赖方向
 
-75 个源文件、约 13.6k 行，八个包加七个根文件。依赖严格自上而下，同层之间可以
-互相 import 但不得成环。
+依赖严格自上而下，同层之间可以互相 import 但不得成环。
 
 ```text
 austere/tui/
@@ -26,7 +46,8 @@ austere/tui/
 ├── tools/                ③ 工具块语法：base / registry / renderers/<域>
 ├── screens/              ③ 静态屏与回放条目：banner / listings / replay / notices
 │         ↓
-├── stream/               ④ 事件 → 块的编排（12 个模块）
+├── stream/               ④ 事件 → 块的编排
+├── transcript/           ④ 展示源、离屏渲染、分块布局与流式尾部
 │         ↓
 ├── live/                 ⑤ live region 渲染（9 个模块）
 ├── controls/             ⑤ prompt_toolkit 控件（9 个模块）
@@ -36,12 +57,13 @@ austere/tui/
 │         ↓
 ├── approval.py           ⑥ 审批面板、选单分支与决策记录
 ├── rollback.py           ⑥ /rollback 范围选单：预览作为瞬态 header
+├── session.py            ⑥ 终端接管、输出路由与展示替换
 └── adapter.py            ⑥ TerminalAdapter：协议实现与 turn 生命周期编排
 ```
 
 ### `console.py` 与 `display.py` 是跨层服务，不在编号里
 
-两者是**单例服务**而不是某一层的成员：`get_console()` 是唯一的 Rich Console，
+两者是**单例服务**而不是某一层的成员：`get_console()` 是主展示 Rich Console（离屏布局另建不提交内容的 console），
 `get_display()` 是流式状态协调器。`screens/`、`stream/`、`live/`、`menu_header.py`、
 `approval.py`、`rollback.py`、`adapter.py` 都直接消费它们——按编号排会把箭头画反，
 所以它们不参与编号。
@@ -68,7 +90,7 @@ agent）应该只读那一个文件，而不是把整个 renderer 注册表连�
 `test_the_line_budget_exemptions_are_still_needed` 反向守住豁免本身，缩到阈值
 以下后那条豁免必须删掉。
 
-当前唯一豁免：`adapter.py`（993 行）。它是协议门面——`RunEventSink` /
+当前唯一豁免：`adapter.py`（895 行）。它是协议门面——`RunEventSink` /
 `PromptIO` / `ApprovalUI` 三套协议实现加 turn 生命周期编排；渲染职责已下沉到
 `live/` 与 `controls/`，审批分支下沉到 `approval.py`。再长只能拆类。
 
@@ -219,10 +241,9 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
   用正文色。品牌橙只留给横幅及交互状态；Markdown、语法、diff 和输出自带颜色不变。
 - **margin 是 `print` 的一等参数**：`margin=False` 顶格，`marker=` 在首行
   左 gutter 放块头字形。没有逃逸上下文管理器。
-- **选单 header 装不下就退回 scrollback**：`menu_header.capture_menu_header` 是
-  「有没有动态区、连同菜单还装不装得下」的唯一判定点（审批面板与回滚预览共用），
-  返回 None 时调用方必须改为打印——prompt_toolkit 的非全屏渲染按
-  `min(preferred_height, size.rows)` 截屏，被砍掉的是 header 下面的选项。
+- **全屏选单 header 独立滚动**：`menu_header.capture_menu_header` 在全屏中返回按宽度
+  缓存的离屏预览，不因过高而提交到聊天；`PageUp/PageDown` 和预览区域滚轮可翻阅。
+  非 TTY 仍打印完整预览。独立控件测试用的非全屏宿主保留高度回退，正式 REPL 不运行该宿主。
 
 ## 验收：改 TUI 之后跑什么
 
@@ -241,12 +262,17 @@ uv run python -m tests.helpers.tui_snapshot --out /tmp/b
 diff -r /tmp/a /tmp/b
 ```
 
-176 个场景 / 346 份产物，覆盖 transcript 块、slash 屏、审批面板、live region、
-markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守恒：新增一个
+场景及产物数量见生成的 manifest；覆盖 transcript 块、slash 屏、审批面板、live region、
+markdown、原语表及全屏聊天/未读/窄屏/长审批预览。`tests/tui/test_snapshot_facility.py` 守住覆盖面守恒：新增一个
 事件 handler 或一个 tool renderer 而没有对应场景，会当场报红。
 
 纯重构要求 `diff -r` 零输出；有意的外观变更要能逐条对应到下面裁决表里的一条
 决策（或一条当场做出并补进表里的新裁决），对应不上的差异按缺陷处理。
+
+`test_transcript*.py` 覆盖展示、流式、滚动与替换；`test_modal_host.py` 使用真实按键解析，
+`test_fullscreen_pty.py` 使用系统 PTY 验证单次备用屏幕、正常/异常退出及鼠标/光标恢复。
+PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单独申请相应测试执行权限，
+不能删除断言或静默跳过以取得绿灯。原生终端选择复制和不同终端模拟器仍需人工验收。
 
 ## 附录：裁决表
 
@@ -306,6 +332,8 @@ markdown 与原语表。`tests/tui/test_snapshot_facility.py` 守住覆盖面守
 | D39 | 完成状态独立分支行（2026-09-26），修订 D38 的单行布局：Explore 同步／后台完成与 WebFetch 新格式均保留信息头，所有完成状态显式换行显示为 `⎿ completed/partial/partially read/failed/timed out`，必要原因接在状态之后。头行不重复状态；不依赖终端宽度自动折行。原有答案隐藏、计量保留、异常预览预算、URL 解析失败回退及后台启动／运行中展示不变。宽／窄终端、通知与回放测试共同守住换行。 |
 
 | D40 | Skill 聚合与 Explore 启动记录中性化（2026-09-26）：成功的 `skill` 与相邻文件／搜索／Git 只读调用共用批次，实时汇总使用 `Loading N skills`、最近明细保留技能名，历史仅记 `Loaded N skills`（按成功调用次数计数，单次同规则）；说明正文不入展示，失败仍独立保留名称、错误和提示。Explore 单条／批量后台启动确认圆点统一为 `muted`，它记录已发生的启动，不表示当前仍在运行；实时进行中色和脉动、成功绿／异常红不变，块间距不变。运行回放复用同一事件链，无运行元数据的内存回放降级规则不变。由批次、词形、Explore 事件最终色值、回放测试及 transcript 快照覆盖。 |
+
+| D41 | 单应用全屏聊天（2026-09-30）：交互式 TTY 直接采用备用屏幕，聊天由会话内展示模型保留并按视口布局，非 TTY 保留文本输出。审批、问答和子输入共享主应用，长预览独立滚动，替代 D35 中 TTY 超高面板退回 scrollback 的约定。上翻停止跟随，显式回到底部或发送新消息恢复；resume/rollback 替换展示、clear 清空，退出只留恢复提示。Markdown 未稳定尾部可更新，重试可撤回失败尝试；文本路径仍遵守不可撤回语义。保留现有颜色、工具摘要、隐藏推理、审批与持久化契约；不新增历史数据库、跨会话浏览器或应用内跨屏复制。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

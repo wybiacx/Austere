@@ -66,6 +66,8 @@ _KEY_ROWS = (
     (("enter",), "send"),
     (("ctrl_j",), "newline"),
     (("ctrl_l",), "clear_input"),
+    (("page_up", "page_down"), "chat_scroll"),
+    (("ctrl_home", "ctrl_end"), "chat_edges"),
     (("alt_v", "ctrl_v"), "paste"),
     (("shift_tab",), "approval"),
     (("esc",), "stop"),

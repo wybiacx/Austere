@@ -46,6 +46,13 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip_input)
 
 
+@pytest.fixture(autouse=True)
+def terminal_environment(monkeypatch):
+    # Individual capability tests may override this, but ordinary TUI tests must
+    # not inherit the invoking shell's terminal (e.g. TERM=dumb in CI).
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+
 @pytest.fixture
 def recording_console() -> v2_console.AustereConsole:
     """Install a recording Console as the v2 singleton; reset on teardown."""

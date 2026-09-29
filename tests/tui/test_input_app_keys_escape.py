@@ -148,7 +148,8 @@ class _TtyStdin:
 @pytest.mark.asyncio
 async def test_esc_after_begin_turn_is_honored(monkeypatch):
     # An Esc landing between _begin_turn() and wait_for_stop_signal() must stop.
-    monkeypatch.setattr("austere.tui.adapter.sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     frontend = TerminalAdapter(PolicySet())
     frontend._controller = _controller()
     frontend._begin_turn()
@@ -164,7 +165,8 @@ async def test_esc_after_begin_turn_is_honored(monkeypatch):
 @pytest.mark.asyncio
 async def test_idle_esc_is_discarded_at_turn_start(monkeypatch):
     # An Esc pressed while idle (before the turn) must NOT auto-stop the next turn.
-    monkeypatch.setattr("austere.tui.adapter.sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     frontend = TerminalAdapter(PolicySet())
     frontend._controller = _controller()
     frontend._controller.stop_event.set()  # stale idle Esc

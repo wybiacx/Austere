@@ -1,0 +1,157 @@
+import pytest
+from prompt_toolkit.data_structures import Point
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+
+from austere.tui.controls.transcript import TranscriptControl
+from austere.tui.transcript.model import TranscriptStore
+from austere.tui.transcript.viewport import TranscriptViewport
+from tests.helpers.tui_input_app import _controller, _press
+from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
+
+
+def _store(count=100):
+    store = TranscriptStore()
+    for index in range(count):
+        store.append((f"line {index}",), {})
+    return store
+
+
+def _lines(viewport, width=80, height=10):
+    return ["".join(text for _style, text in row) for row in viewport.visible(width, height)]
+
+
+def test_bottom_follow_and_detached_history():
+    store = _store()
+    viewport = TranscriptViewport(store)
+    assert _lines(viewport) == [f"line {index}" for index in range(90, 100)]
+    viewport.scroll(-9)
+    before = _lines(viewport)
+    store.append(("new",), {})
+    assert _lines(viewport) == before
+    assert viewport.unread
+    viewport.end()
+    assert _lines(viewport)[-1] == "new"
+    assert not viewport.unread
+
+
+def test_scroll_edges_clamp_and_down_to_bottom_resumes_follow():
+    viewport = TranscriptViewport(_store())
+    _lines(viewport)
+    viewport.scroll(-1000)
+    assert _lines(viewport)[0] == "line 0"
+    viewport.scroll(1000)
+    assert viewport.following
+    assert _lines(viewport)[-1] == "line 99"
+
+
+def test_resize_retains_block_anchor():
+    store = TranscriptStore()
+    for index in range(100):
+        store.append((f"message {index} " + "text " * 20,), {})
+    viewport = TranscriptViewport(store)
+    _lines(viewport)
+    viewport.scroll(-15)
+    _lines(viewport)
+    anchor_id = viewport.anchor[0]
+    _lines(viewport, width=30)
+    assert viewport.anchor[0] == anchor_id
+    assert not viewport.following
+
+
+def test_large_history_does_not_render_outside_viewport_on_tick_or_update():
+    calls = []
+
+    def render(block, width):
+        calls.append((block.id, block.version, width))
+        return [[("", str(block.objects[0]))]]
+
+    store = _store(10_000)
+    viewport = TranscriptViewport(store, render)
+    _lines(viewport)
+    assert len(calls) == 10
+    for _ in range(20):
+        _lines(viewport)
+    assert len(calls) == 10
+    store.update(store.blocks[-1].id, ("delta",), {})
+    _lines(viewport)
+    assert len(calls) == 11
+    viewport.home()
+    assert _lines(viewport)[0] == "line 0"
+    assert len(calls) == 21
+
+
+def test_cache_eviction_does_not_discard_history():
+    viewport = TranscriptViewport(_store(500))
+    _lines(viewport)
+    for _ in range(60):
+        viewport.scroll(-9)
+        _lines(viewport)
+    assert len(viewport._cache) <= 256
+    viewport.end()
+    assert _lines(viewport)[-1] == "line 499"
+    viewport.home()
+    assert _lines(viewport)[0] == "line 0"
+    assert len(viewport.store.blocks) == 500
+
+
+def test_clear_and_retry_removal_leave_valid_anchor():
+    store = _store()
+    viewport = TranscriptViewport(store)
+    _lines(viewport)
+    viewport.scroll(-9)
+    store.remove_from(store.blocks[50].id)
+    assert _lines(viewport)[-1] == "line 49"
+    store.clear()
+    assert _lines(viewport) == []
+
+
+def test_wheel_does_not_claim_clicks_or_input_focus():
+    viewport = TranscriptViewport(_store())
+    _lines(viewport)
+    control = TranscriptControl(viewport)
+    event = MouseEvent(Point(0, 0), MouseEventType.SCROLL_UP, MouseButton.NONE, frozenset())
+    assert control.mouse_handler(event) is None
+    assert not viewport.following
+    assert not control.is_focusable()
+
+
+@pytest.mark.asyncio
+async def test_fullscreen_keys_keep_draft_and_grid_reserves_input():
+    controller = _controller()
+    for index in range(100):
+        controller.transcript.append((f"message {index}",), {})
+    controller._buffer.text = "draft"
+    grid = render_app_grid(controller._app, columns=80, rows=24)
+    assert controller._app.full_screen
+    assert controller._app.mouse_support()
+    assert "message 99" in "\n".join(grid)
+    assert "draft" in "\n".join(grid)
+    _press(controller, "pageup")
+    assert not controller.viewport.following
+    assert controller._buffer.text == "draft"
+    _press(controller, "c-home")
+    assert "message 0" in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+    _press(controller, "c-end")
+    assert controller.viewport.following
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("columns,rows", [(80, 24), (40, 8), (20, 4)])
+async def test_small_terminal_preserves_editable_input(columns, rows):
+    controller = _controller(exec_region=lambda: [("", "tool output\n" * 30)])
+    controller._app.output = SizedDummyOutput(columns, rows)
+    controller._buffer.text = "draft"
+    grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+    assert "draft" in grid
+    assert "Window too small" not in grid
+
+
+@pytest.mark.asyncio
+async def test_clipped_execution_panel_keeps_selected_task_visible():
+    fragments = []
+    for index in range(30):
+        fragments.append(("class:toolbar.cursor" if index == 29 else "", f"task {index}\n"))
+    controller = _controller(exec_region=lambda: fragments)
+    controller._app.output = SizedDummyOutput(80, 24)
+    grid = "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+    assert "task 29" in grid

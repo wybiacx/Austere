@@ -16,7 +16,8 @@ async def test_tty_approval_panel_moves_to_menu_header_not_scrollback(recording_
         return "cancel_to_human"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     await _frontend().request_tool_approval(_invocation())
     out = recording_console.export_text()
     # The panel lives in the dynamic region (menu header), scrollback keeps
@@ -32,7 +33,8 @@ async def test_tty_write_approve_commits_reviewed_panel_after_decision(recording
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     invocation = ToolInvocation(
         tool_name="write_file",
         arguments={"file_path": "dfs.c", "content": "int main(void) { return 0; }"},
@@ -56,7 +58,8 @@ async def test_tty_write_cancel_does_not_commit_panel(recording_console, monkeyp
         return "cancel_to_human"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     invocation = ToolInvocation(
         tool_name="write_file",
         arguments={"file_path": "dfs.c", "content": "int main(void) { return 0; }"},
@@ -78,7 +81,8 @@ async def test_tty_oversized_panel_falls_back_to_scrollback(recording_console, m
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     content = "\n".join(f"line {index}" for index in range(120))
     invocation = ToolInvocation(
         tool_name="write_file",
@@ -103,7 +107,8 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
     args = {"command": "pwd && ls", "explanation": "验证工作目录"}
     for kind, payload in (
@@ -157,7 +162,8 @@ async def test_approved_write_shows_reviewed_panel_without_duplicate_path(record
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
     args = {"file_path": "x.py", "content": "print('hi')"}
 

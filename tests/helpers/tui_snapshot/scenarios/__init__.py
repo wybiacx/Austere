@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from tests.helpers.tui_snapshot.scenarios import (  # noqa: F401  导入即注册
     approval,
+    fullscreen,
     live,
     markdown,
     replay,

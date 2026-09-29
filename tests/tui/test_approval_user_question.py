@@ -15,7 +15,8 @@ async def test_user_question_single_choice_returns_structured_answer(recording_c
         return [(["low"], "")]
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -56,7 +57,8 @@ async def test_user_question_compact_single_choice_returns_structured_answer(mon
         return [(["1"], "")]
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -76,7 +78,8 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
         return [(["unit"], "also run smoke tests")]
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -109,7 +112,8 @@ async def test_user_question_answers_are_keyed_by_question_id(monkeypatch):
         return [(["a"], ""), (["b"], "")]
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -143,7 +147,7 @@ async def test_user_question_non_tty_uses_line_fallback(monkeypatch):
         def isatty(self) -> bool:
             return False
 
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _NoTty())
+    monkeypatch.setattr("sys.stdin", _NoTty())
     replies = iter(["2", "1"])
 
     async def fake_read(self, label="", **kwargs):
@@ -183,7 +187,7 @@ async def test_user_question_non_tty_single_select_custom_excludes_option(monkey
         def isatty(self) -> bool:
             return False
 
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _NoTty())
+    monkeypatch.setattr("sys.stdin", _NoTty())
     # "1 3" = preset option 1 AND the custom row (index 3); then the custom text.
     replies = iter(["1 3", "my own view"])
 
@@ -221,7 +225,8 @@ async def test_user_question_cancel_returns_unanswered(monkeypatch):
         return None
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",

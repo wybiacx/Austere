@@ -149,6 +149,13 @@ MESSAGES: dict[str, str] = {
     "controls.input.clipboard_empty": "clipboard has no image, file, or text",
     "controls.input.clipboard_too_large": "clipboard image exceeds maximum size of {limit}",
     "controls.input.exit_confirm": "press {ctrl_c} again to exit",
+    "controls.input.unread": "new content below; {ctrl_end} to follow",
+    "screens.help.key.chat_scroll": (
+        "scroll chat; mouse wheel also scrolls (use your terminal's selection modifier to copy)"
+    ),
+    "screens.help.key.chat_edges": "go to the first message / follow the latest content",
+    "screens.exit.resume": "Goodbye. You can resume this run with:",
+    "screens.exit.memory_only": "Goodbye. Run {run_id} is memory-only and cannot be resumed.",
     "controls.input.paste_discarded": (
         "clipboard paste discarded — input changed while reading; press {alt_v} or {ctrl_v} again"
     ),

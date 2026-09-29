@@ -70,7 +70,8 @@ async def test_canceled_approval_silences_following_denied_event(recording_conso
         return "cancel_to_human"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
     args = {"file_path": "big.py", "content": "x = 1"}
 

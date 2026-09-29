@@ -66,7 +66,8 @@ async def test_read_prompt_one_shot_echoes_without_rules(recording_console, monk
     frontend = TerminalAdapter(PolicySet())
     # With no persistent controller, read_prompt falls to the modal one-shot path,
     # which constructs a PromptSession; stub it so no real TTY is touched.
-    monkeypatch.setattr(v2_adapter.sys, "stdin", TtyStdin())
+    monkeypatch.setattr("sys.stdin", TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     monkeypatch.setattr(v2_adapter, "PromptSession", FakeSession)
 
     assert await frontend.read_prompt() == "hello"

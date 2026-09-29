@@ -22,6 +22,7 @@ from austere.app.views import (
     ModelSwitchView,
     ReasoningOptionsView,
     ReplayView,
+    ResumeHintView,
     RollbackDraft,
     RollbackPreviewView,
     RollbackScope,
@@ -61,6 +62,9 @@ class ReplUI(Protocol):
     def print_runs(self, view: RunsView) -> None: ...
     def print_summary(self, view: SummaryView) -> None: ...
     def print_run_replay(self, view: ReplayView) -> None: ...
+    # Optional retained-presentation surfaces; simple text frontends may omit them.
+    def replace_transcript(self, view: ReplayView | None) -> None: ...
+    def print_exit_hint(self, view: ResumeHintView) -> None: ...
     def apply_status(self, status: SessionStatus) -> None: ...
     def print_info(self, message: str) -> None: ...
     def print_error(self, message: str) -> None: ...
@@ -188,6 +192,8 @@ async def _handle_command(
         return None
     if cmd == "/clear":
         result = session.clear_conversation()
+        if result.status == "ok":
+            _replace_transcript(None, repl_ui)
         if pending_attachments is not None:
             pending_attachments.clear()
         _print_command_result(result, repl_ui)
@@ -545,17 +551,13 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
     # 必须在 rollback 之前取。
     draft = session.rollback_draft(preview.checkpoint)
     result = session.rollback(checkpoint_id, restore_workspace=scope == "all", force=force)
-    # 选单擦除后 scrollback 的结尾还是回滚前的最后一条消息；先把前导空行结清，
-    # 后面无论打的是失败原因、遗留提示还是重放，都不会贴上去。
+    if result.status == "ok":
+        _replace_transcript(session.replay_view(), repl_ui)
     repl_ui.print_blank()
-    # 纯对话回滚成功时 message 为空（`_print_command_result` 自然不打）——只有
-    # 失败原因、还原了几个文件、丢失的 kill 通知这类重打 transcript 说不出的事
-    # 才会留在 scrollback 里。
+    # Replacement comes first: file-restore and invalidated-task notices must
+    # survive in the new authoritative presentation.
     _print_command_result(result, repl_ui)
     if result.status == "ok":
-        # 回滚后 scrollback 里仍留着已回滚的轮次；像 resume 一样重打一份
-        # 回滚后状态的完整 transcript，作为当前会话的权威视图。
-        repl_ui.print_run_replay(session.replay_view())
         _prefill_rollback_draft(draft, repl_ui)
         repl_ui.print_blank()
 
@@ -622,8 +624,8 @@ async def _load_for_resume(session: AgentSession, run_id: str, repl_ui: ReplUI) 
     if result.status in {"not_found", "error"}:
         repl_ui.print_error(result.message)
         return result
+    _replace_transcript(session.replay_view(), repl_ui)
     _print_lines(result.message, repl_ui)
-    repl_ui.print_run_replay(session.replay_view())
     repl_ui.print_blank()
     return result
 
@@ -642,8 +644,20 @@ async def _load_and_maybe_resume(session: AgentSession, run_id: str, repl_ui: Re
         repl_ui.print_error(_format_repl_error(exc))
 
 
+def _replace_transcript(view: ReplayView | None, repl_ui: ReplUI) -> None:
+    replace = getattr(repl_ui, "replace_transcript", None)
+    if callable(replace):
+        replace(view)
+    elif view is not None:
+        repl_ui.print_run_replay(view)
+
+
 def _print_exit_resume_hint(session: AgentSession, repl_ui: ReplUI) -> None:
     hint = session.resume_hint()
+    print_hint = getattr(repl_ui, "print_exit_hint", None)
+    if callable(print_hint):
+        print_hint(hint)
+        return
     if not hint.resumable:
         repl_ui.print_info(f"Goodbye. Run {hint.run_id} is memory-only and cannot be resumed.")
         return

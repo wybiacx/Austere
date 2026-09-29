@@ -55,6 +55,9 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   cross the boundary as dataclasses from `austere.app.views`.
 - TUI renderers consume typed events and view models, never `runtime.*` /
   `history.items()` / `executor.provider` / saved-run listings.
+- 交互式 TTY 使用单一全屏 Application；`tui/transcript/` 只保存展示状态，
+  模态交互不重启输入读取者，非 TTY 保留文本输出。生命周期与回放替换契约见
+  `doc/agent_reference.md` 的「全屏终端会话」及 `doc/tui_contract.md`。
 - `austere/tui/` has a token layer of three peers — `theme.py` (colors,
   glyphs, separators), `keys.py` (key spellings + their bindings), and
   `messages/` (copy) — each the single definition point for its kind;

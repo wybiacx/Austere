@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from austere.core.tools.flow.policy import PolicySet
-from austere.tui import adapter as adapter_module
 from austere.tui import console as console_module
+from austere.tui import session as session_module
 from austere.tui.adapter import TerminalAdapter
 
 
@@ -86,13 +86,14 @@ def test_title_io_failure_does_not_mask_session_exception(title_stream, monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_at", [None, "start", "body", "stop", "cancel"])
-async def test_interactive_session_owns_title_outside_stdout_patch(title_stream, monkeypatch, failure_at):
-    monkeypatch.setattr(adapter_module.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+async def test_interactive_session_restores_terminal_and_output(title_stream, monkeypatch, failure_at):
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     lifecycle = []
 
     @contextmanager
-    def stdout_patch(*, raw):
-        assert raw
+    def output_route(store):
+        assert store is console_module.get_console().transcript
         assert title_stream.getvalue().endswith("\x1b]0;Austere\x07")
         lifecycle.append("patch")
         try:
@@ -118,8 +119,8 @@ async def test_interactive_session_owns_title_outside_stdout_patch(title_stream,
             if failure_at == "stop":
                 raise RuntimeError("stop")
 
-    monkeypatch.setattr(adapter_module, "patch_stdout", stdout_patch)
-    monkeypatch.setattr(adapter_module, "ReplInputController", Controller)
+    monkeypatch.setattr(session_module, "routed_output", output_route)
+    monkeypatch.setattr(session_module, "ReplInputController", Controller)
     frontend = TerminalAdapter(PolicySet())
     monkeypatch.setattr(frontend, "_end_turn", lambda: None)
     monkeypatch.setattr(frontend, "_stop_live_ticker", lambda: None)
@@ -141,12 +142,15 @@ async def test_interactive_session_owns_title_outside_stdout_patch(title_stream,
         assert frontend._controller is None
         assert lifecycle == ["patch", "start", "body", "stop", "unpatch"]
     assert lifecycle[-1] == "unpatch"
+    assert frontend._controller is None
+    assert not frontend.presentation.active
+    assert console_module.get_console().transcript is None
     assert title_stream.getvalue().endswith("\x1b[23;0t")
 
 
 @pytest.mark.asyncio
 async def test_noninteractive_session_never_sets_title(title_stream, monkeypatch):
-    monkeypatch.setattr(adapter_module.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr(session_module.sys, "stdin", SimpleNamespace(isatty=lambda: False))
     async with TerminalAdapter(PolicySet()).interactive_session():
         assert title_stream.getvalue() == ""
     assert title_stream.getvalue() == ""

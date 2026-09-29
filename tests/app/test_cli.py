@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import sys
+from contextlib import nullcontext
 
 import pytest
 
@@ -416,6 +418,13 @@ class _RuntimeCaptured(Exception):
 
 
 class _NullAdapter:
+    @property
+    def interactive(self):
+        return sys.stdin.isatty() and sys.stdout.isatty()
+
+    def output_session(self):
+        return nullcontext()
+
     def __init__(self, _policy):
         self.infos = []
 
@@ -536,13 +545,22 @@ async def test_run_keeps_cli_knobs_on_main_and_spawns_from_model_settings(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tty,no_wake,enabled", [(True, False, True), (True, True, False), (False, False, False)])
-async def test_run_gates_reminder_tools_on_tty_and_auto_wake(monkeypatch, tmp_path, tty, no_wake, enabled):
+@pytest.mark.parametrize(
+    "tty,output_tty,no_wake,enabled",
+    [
+        (True, True, False, True),
+        (True, True, True, False),
+        (False, True, False, False),
+        (True, False, False, False),
+    ],
+)
+async def test_run_gates_reminder_tools_on_tty_and_auto_wake(monkeypatch, tmp_path, tty, output_tty, no_wake, enabled):
     import sys
     from types import SimpleNamespace
 
     _patch_run_assembly(monkeypatch, tmp_path, {})
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: tty))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: output_tty)
     argv = ["--tool-mode", "host", "--run-store", "memory"]
     if no_wake:
         argv.append("--no-auto-wake")

@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable
+from functools import lru_cache
+from io import StringIO
 
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 
-from austere.tui.console import AustereConsole, get_console
+from austere.tui.console import AustereConsole, create_console, get_console, interactive_terminal
+from austere.tui.transcript.render import ansi_rows
 
 #: 选单在 header 下方要占的行数（标题、选项、提示与它们之间的空行）加一点余量。
 #: header 高过这条线就会把选项挤出视口——prompt_toolkit 的非全屏渲染按
@@ -29,9 +31,24 @@ def capture_menu_header(render: Callable[[AustereConsole], None]) -> AnyFormatte
     情形下调用方都该把它打进 scrollback——那里可以滚动回看，而被截掉的
     header 谁也看不见。
     """
-    if not sys.stdin.isatty():
+    if not interactive_terminal():
         return None
     console = get_console()
+    if console.transcript is not None:
+
+        @lru_cache(maxsize=1)
+        def at_width(width: int):
+            offscreen = create_console(file=StringIO(), width=width, force_terminal=True)
+            with offscreen.capture() as captured:
+                render(offscreen)
+            fragments = []
+            for row in ansi_rows(captured.get()):
+                if fragments:
+                    fragments.append(("", "\n"))
+                fragments.extend(row)
+            return fragments
+
+        return lambda: at_width(console.width)
     with console.capture() as capture:
         render(console)
     ansi = capture.get()

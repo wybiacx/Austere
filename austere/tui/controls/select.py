@@ -8,35 +8,33 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from prompt_toolkit.application import Application
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import Layout
-from prompt_toolkit.layout.containers import Window
+from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
 from austere.tui import messages
-from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.controls.modal import ModalPanel
+from austere.tui.controls.transcript import ScrollableTextControl
 from austere.tui.keys import KEY_ALTERNATIVE_SEP, digit_range, key
 from austere.tui.layout import LABEL_SEP
 from austere.tui.theme import GLYPHS
 
 
-def build_select_app(
+def build_select_panel(
     title: str,
     choices: list[tuple[str, str]],
     default_index: int = 0,
     *,
     on_cycle_approval_mode: Callable[[], bool] | None = None,
     cancel_hint: str | None = None,
-    erase_when_done: bool = True,
     show_hint: bool = True,
     leading_blank: bool = False,
     header: AnyFormattedText | None = None,
     page_size: int | None = None,
-    input=None,
-    output=None,
-) -> Application[str | None]:
+    separate_header: bool = True,
+) -> ModalPanel:
     """Build an arrow-key select menu.
 
     `on_cycle_approval_mode` is invoked when the user presses Shift+Tab. When
@@ -78,7 +76,7 @@ def build_select_app(
         fragments: list[tuple[str, str]] = []
         if leading_blank:
             fragments.append(("", "\n"))
-        if header is not None:
+        if header is not None and not separate_header:
             fragments.append(("", "\n"))
             fragments.extend(to_formatted_text(header))
             fragments.append(("", "\n\n"))
@@ -117,7 +115,11 @@ def build_select_app(
             fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
         return fragments
 
-    control = FormattedTextControl(get_fragments, focusable=True)
+    control = FormattedTextControl(
+        get_fragments,
+        focusable=True,
+        get_cursor_position=lambda: Point(x=0, y=selected - _visible_range()[0] + (2 if title else 0)),
+    )
 
     # 共享导航约定（D7）：hjkl 与方向键等价，越界一律钳位。
     # 钳位而不是环绕，是因为这个菜单的首尾常常是「批准」与「取消」——一次
@@ -161,12 +163,12 @@ def build_select_app(
 
     @kb.add("enter")
     def _confirm(event):
-        event.app.exit(result=choices[selected][0])
+        panel.complete(event, choices[selected][0])
 
     @kb.add("c-c")
     @kb.add("escape")
     def _cancel(event):
-        event.app.exit(result=None)
+        panel.complete(event, None)
 
     # Digit keys pick the numbered option directly (one keystroke to confirm).
     for digit_index in range(max_digit_count):
@@ -176,23 +178,37 @@ def build_select_app(
             visible = _visible_choices()
             if index >= len(visible):
                 return
-            event.app.exit(result=visible[index][1][0])
+            panel.complete(event, visible[index][1][0])
 
     if on_cycle_approval_mode is not None:
 
         @kb.add("s-tab")
         def _toggle(event):
             if on_cycle_approval_mode():
-                event.app.exit(result="approve")
+                panel.complete(event, "approve")
             else:
                 event.app.invalidate()
 
-    return Application(
-        layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
-        key_bindings=kb,
-        style=PROMPT_STYLE,
-        full_screen=False,
-        erase_when_done=erase_when_done,
-        input=input,
-        output=output,
-    )
+    menu = Window(content=control, always_hide_cursor=True, style="class:menu", dont_extend_height=True)
+    container = menu
+    if separate_header and header is not None:
+        preview = ScrollableTextControl(header)
+        container = HSplit([Window(preview, height=None), menu])
+
+        @kb.add("pageup")
+        def _preview_up(event):
+            preview.scroll(-max(1, preview.height - 1))
+            event.app.invalidate()
+
+        @kb.add("pagedown")
+        def _preview_down(event):
+            preview.scroll(max(1, preview.height - 1))
+            event.app.invalidate()
+
+    panel = ModalPanel(container, control, kb)
+    return panel
+
+
+def build_select_app(title, choices, default_index=0, *, input=None, output=None, erase_when_done=True, **kwargs):
+    panel = build_select_panel(title, choices, default_index, separate_header=False, **kwargs)
+    return panel.standalone(input=input, output=output, erase_when_done=erase_when_done)

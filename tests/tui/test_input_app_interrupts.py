@@ -62,7 +62,7 @@ async def test_second_ctrl_c_signals_interrupt_and_restores_status_row():
     assert controller._interrupt_pending is True
     assert isinstance(controller._interrupt, KeyboardInterrupt)
     assert controller._active.is_set()  # not frozen
-    assert exited  # app.exit was called to cycle the loop
+    assert not exited  # EOF reaches the REPL without cycling the alternate screen
     assert controller._exit_confirm_active is False
     assert controller._status_fragments() == [("", "manual")]
 
@@ -167,7 +167,7 @@ def test_idle_ctrl_d_still_exits_on_the_first_press():
     )
     assert controller._interrupt_pending is True
     assert isinstance(controller._interrupt, EOFError)
-    assert exited
+    assert not exited  # Only controller.stop() releases the terminal.
 
 
 @pytest.mark.asyncio
@@ -203,7 +203,7 @@ async def test_ctrl_c_during_turn_requests_stop_instead_of_interrupt():
     binding.handler(_ctrl_c_event(exited))
     assert controller._interrupt_pending is True
     assert isinstance(controller._interrupt, KeyboardInterrupt)
-    assert exited
+    assert not exited  # Only controller.stop() releases the terminal.
 
 
 def test_ctrl_d_during_turn_keeps_eof_semantics():
@@ -224,7 +224,7 @@ def test_ctrl_d_during_turn_keeps_eof_semantics():
     assert not controller.stop_event.is_set()
     assert controller._interrupt_pending is True
     assert isinstance(controller._interrupt, EOFError)
-    assert exited
+    assert not exited  # Only controller.stop() releases the terminal.
 
 
 @pytest.mark.asyncio

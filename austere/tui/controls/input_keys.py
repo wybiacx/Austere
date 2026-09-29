@@ -26,6 +26,23 @@ def build_input_key_bindings(controller) -> KeyBindings:
     chip_focused = Condition(controller._chip_focused)
     panel_open = Condition(controller._panel_open)
 
+    @kb.add("pageup", filter=~panel_open)
+    @kb.add("pagedown", filter=~panel_open)
+    def _scroll_chat(event):
+        direction = -1 if event.key_sequence[-1].key == Keys.PageUp else 1
+        controller.viewport.scroll(direction * max(1, controller.viewport.height - 1))
+        event.app.invalidate()
+
+    @kb.add("c-home", filter=~panel_open)
+    def _chat_home(event):
+        controller.viewport.home()
+        event.app.invalidate()
+
+    @kb.add("c-end", filter=~panel_open)
+    def _chat_end(event):
+        controller.viewport.end()
+        event.app.invalidate()
+
     # ── status-row chip navigation ───────────────────────────────────────
     # App-level bindings outrank prompt_toolkit's defaults (the merged
     # registry appends them after `_default_bindings` and the key processor
@@ -344,8 +361,8 @@ def build_input_key_bindings(controller) -> KeyBindings:
         # the confirming second press.
         controller._disarm_exit_confirm()
         controller._signal_interrupt(EOFError() if key == "c-d" else KeyboardInterrupt())
-        # Exit this app run; the loop re-runs it (a fresh prompt) because
-        # _active stays set, so the prompt survives even if the REPL continues.
-        event.app.exit(exception=controller._pause_signal())
+        # The REPL decides whether to leave; do not cycle the alternate screen
+        # just to deliver EOF/interrupt to its input waiter.
+        event.app.invalidate()
 
     return kb

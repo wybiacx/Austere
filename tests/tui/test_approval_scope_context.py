@@ -25,7 +25,8 @@ async def test_scope_reason_is_only_in_transient_panel(recording_console, monkey
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     path_key = "repo_path" if name == "git_status" else "file_path"
     args = {path_key: "alias", "content": "new content", "old_string": "old value", "new_string": "new value"}
     if name in ("read_file", "git_status"):
@@ -65,7 +66,8 @@ async def test_dangerous_without_reason_does_not_claim_outside_workspace(recordi
         return "cancel_to_human"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     await _frontend().request_tool_approval(
         ToolInvocation("read_file", {"file_path": "unknown"}, "r", "tools", risk=RiskLevel.DANGEROUS)
     )

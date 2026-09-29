@@ -36,5 +36,9 @@ _V2_COMMANDS = [
 
 class V2CommandCompleter(Completer):
     def get_completions(self, document, complete_event):
+        # Async completion may start after submit has already reset the buffer.
+        # Only an explicit completion request should open a menu on empty input.
+        if not document.text and complete_event.text_inserted:
+            return
         completer = WordCompleter(_V2_COMMANDS, ignore_case=True, sentence=True)
         yield from completer.get_completions(document, complete_event)

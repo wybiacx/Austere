@@ -954,6 +954,23 @@ is data inside the runtime envelope, not a way to override the latest user input
 permissions or plan state, and invalidation never asks the agent to blindly recreate
 a task.
 
+### 全屏终端会话
+
+交互式 CLI 要求输入和输出均为 TTY 且终端不是 `dumb`，才启用唯一的全屏
+prompt_toolkit Application；这个判定同时控制后台子代理、提醒工具与可唤醒前端。
+非 TTY、SDK 与 `--help` / `--version` / `--list-prompts` 不接管备用屏幕。
+
+聊天展示由 `tui/transcript/` 管理源块和有界布局缓存，不保存到 RunState，也不替代
+history/journal。上翻后新内容不抢视口，显式回到底部或主动提交消息才恢复跟随。
+审批、问答、选择器与带标签输入由同一个 Application 的模态层承载，取消只结束交互，
+不重启终端输入读取者；面板间切换保留草稿、附件和排队输入。
+
+恢复/回滚用 `ReplUI.replace_transcript(ReplayView)` 原子替换展示，再打印相关提示；
+清空用 None。简单文本前端可以省略这个可选接口，继续使用 `print_run_replay`。
+`print_exit_hint(ResumeHintView)` 在全屏结束、终端恢复后打印一次，不转储聊天历史。
+启动非致命通知会保留到首屏，异常退出与关闭仍恢复 stdout/stderr、日志 handler、
+光标、鼠标和标题。详细键位、复制限制、布局与测试契约见 `doc/tui_contract.md`。
+
 ### Background Chips
 
 Both kinds of background work — `run_in_background` bash tasks and background
@@ -980,7 +997,7 @@ selection (clamped, no wraparound), `←`/`→` switch which group the panel
 shows (selection and any armed kill reset), `Enter`/`Esc` close it, and `x`
 pressed twice kills the selected task through
 `AgentSession.kill_background_task` (fire-and-forget; the row leaves on the
-frame after the registry drops it, and the outcome echoes to scrollback
+frame after the registry drops it, and the outcome echoes to the transcript
 unless `BackgroundKillResult.notice_expected` promises a `Killed by user`
 bubble instead — see below). The
 kill confirmation is keyed by task_id, never row index — a list that drifted

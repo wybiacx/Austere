@@ -43,7 +43,8 @@ async def test_read_only_approval_commits_one_decision_record(recording_console,
         return choice
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     _request(name, args)
     assert recording_console.export_text(clear=False) == ""
     await _frontend().request_tool_approval(_invocation(name, args))
@@ -70,7 +71,8 @@ async def test_approved_image_has_only_its_result_line(recording_console, monkey
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     args = {"file_path": "/outside/shot.png"}
     _request("read_file", args)
     await _frontend().request_tool_approval(_invocation("read_file", args))

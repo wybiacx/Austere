@@ -11,7 +11,6 @@ from austere.app.views import (
     RunsView,
 )
 from austere.tui import adapter as v2_adapter
-from austere.tui import menu_header as v2_menu_header
 from tests.helpers.tui_approval import _frontend, _TtyStdin
 
 
@@ -146,7 +145,8 @@ async def test_rollback_preview_stays_out_of_scrollback(recording_console, monke
         return "1"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_menu_header.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     view = RollbackPreviewView(
         target_label="back to «fix ci»",
         changes=(RollbackChangeRow(path="/w/a.py", action="restore", conflict="modified since"),),
@@ -181,7 +181,7 @@ async def test_rollback_preview_prints_when_there_is_no_dynamic_region(recording
             return False
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_menu_header.sys, "stdin", _NoTty())
+    monkeypatch.setattr("sys.stdin", _NoTty())
 
     await _frontend().select_rollback_scope(RollbackPreviewView(target_label="back to «fix ci»"))
 
@@ -202,7 +202,8 @@ async def test_rollback_preview_keeps_every_conflict_row(recording_console, monk
         return "1"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_menu_header.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     changes = [RollbackChangeRow(path=f"/w/clean{index}.py", action="restore") for index in range(12)]
     changes[8] = RollbackChangeRow(path="/w/edited.py", action="restore", conflict="modified after the checkpoint")
     view = RollbackPreviewView(target_label="back to «fix ci»", changes=tuple(changes))
@@ -228,7 +229,8 @@ async def test_rollback_preview_falls_back_to_scrollback_when_it_will_not_fit(re
         return "1"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_menu_header.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     view = RollbackPreviewView(
         target_label="back to «fix ci»",
         changes=tuple(

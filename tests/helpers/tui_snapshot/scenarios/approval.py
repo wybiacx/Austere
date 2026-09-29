@@ -260,7 +260,7 @@ def _outside_approval(name, arguments, *, choice="approve", image=False, tty=Tru
         risk_resolution=RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, "/outside/target"),
     )
     if tty:
-        with patch("sys.stdin", _TtyStdin()):
+        with patch("sys.stdin", _TtyStdin()), patch("sys.stdout.isatty", return_value=True):
             header = _drive_approval(invocation, choice)
     else:
         header = _drive_approval(invocation, choice)

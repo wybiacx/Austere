@@ -2,15 +2,14 @@
 
 设计要点
 ========
-- TUI 用一个常驻 prompt_toolkit 输入框承载输入与状态栏；agent 执行时输出经
-  `patch_stdout()` 打印到输入框上方。因此这里 **不再持有 Rich Live**。
+- TTY 用一个常驻全屏 prompt_toolkit Application 承载聊天、输入与状态栏；
+  非 TTY 保留 Rich 文本输出。这里不持有 Rich Live。
 - DisplayManager 单例只负责「流式状态」：在 3 种模式间切换，并把动态状态
   (spinner/计时/工具输出尾巴) 通过访问器交给 frontend 渲染进 bottom_toolbar：
     idle       —— 无流式状态
     thinking   —— 思考中,状态栏显示 "thinking · {elapsed}s · Esc stop"
-    streaming  —— 稳定 markdown 块先进入 deferred buffer,由 frontend ticker
-                  以 300ms cadence 批量落到 scrollback;未稳定尾部用状态栏的
-                  动态状态词表示,hide() 时强制 flush
+    streaming  —— 全屏中稳定块缓存、未稳定尾部可更新，由 ticker 合并刷新；
+                  文本模式以 300ms cadence 提交稳定块，hide() 强制收尾
     tool_output—— 工具实时输出的最后 N 行交给状态栏滚动显示(不刷屏)
 - 任何静态渲染(工具盒子、approval 面板、错误等)都先 hide() 提交当前尾巴,
   再用 Rich Console 打印。events.py 在分发非流事件前会调用 hide。
@@ -46,6 +45,7 @@ from austere.tui.markdown import (
     split_markdown_blocks,
 )
 from austere.tui.theme import GLYPHS
+from austere.tui.transcript.stream import MarkdownTranscriptStream
 
 _STREAM_STATUS_ROTATE_SECONDS = 10.0
 _STREAM_TRANSCRIPT_FLUSH_INTERVAL = 0.30
@@ -160,6 +160,8 @@ class DisplayManager:
         self._last_transcript_flush: float | None = None
         self._redraw_hook: Callable[[], None] | None = None
         self._last_tool_redraw: float | None = None
+        self._transcript_stream: MarkdownTranscriptStream | None = None
+        self._stream_prior_tail = ""
 
     @property
     def mode(self) -> str:
@@ -197,6 +199,13 @@ class DisplayManager:
             self._streaming_started = now
             self._reset_stream_status(now)
             self._mode = "streaming"
+            self._stream_prior_tail = self._transcript_tail
+            store = get_console().transcript
+            self._transcript_stream = (
+                MarkdownTranscriptStream(store, gap_before=self._transcript_tail.startswith("tool"))
+                if store is not None
+                else None
+            )
         self._md_buffer += delta
         commit = split_committable_markdown(self._md_buffer)
         if commit is not None:
@@ -313,6 +322,10 @@ class DisplayManager:
         streaming 模式下,buffer 里只保留尚未稳定提交的尾部;flush 后留住 markdown。
         """
         was_streaming = self._mode == "streaming"
+        if was_streaming and self._transcript_stream is not None:
+            self.flush_deferred_markdown(force=True)
+            self._transcript_stream = None
+            self._md_buffer = ""
         final_markdown = None
         if was_streaming and self._md_buffer.strip():
             final_markdown = self._md_buffer.rstrip("\n")
@@ -346,6 +359,11 @@ class DisplayManager:
         """
         if self._mode != "streaming":
             return False
+        if self._transcript_stream is not None:
+            self._transcript_stream.discard()
+            self._transcript_stream = None
+            self._stream_printed_any = False
+            self._transcript_tail = self._stream_prior_tail
         scrollback_has_attempt_text = self._stream_printed_any
         self._md_buffer = ""
         self._deferred_markdown_chunks = []
@@ -477,6 +495,14 @@ class DisplayManager:
         Text-delta handling only enqueues stable markdown. The frontend ticker
         owns flushing so prompt redraws happen at a predictable low cadence.
         """
+        if self._transcript_stream is not None:
+            chunks = self._deferred_markdown_chunks
+            self._deferred_markdown_chunks = []
+            changed = self._transcript_stream.publish(chunks, self._md_buffer)
+            self._stream_printed_any = bool(self._transcript_stream.ids)
+            if self._stream_printed_any:
+                self._transcript_tail = "text"
+            return changed
         if not self._deferred_markdown_chunks:
             return False
         now = time.monotonic() if now is None else now

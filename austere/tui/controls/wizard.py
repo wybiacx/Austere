@@ -17,7 +17,6 @@ from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.utils import get_cwidth
@@ -25,7 +24,7 @@ from prompt_toolkit.utils import get_cwidth
 from austere.tui import messages
 from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
 from austere.tui.controls.inline_editor import InlineEditor
-from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.controls.modal import ModalPanel
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
@@ -146,13 +145,7 @@ def _hint(names: tuple[str, ...]) -> str:
     return LABEL_SEP.join(messages.hint(f"controls.wizard.hint.{name}") for name in names)
 
 
-def build_question_wizard_app(
-    questions: list[dict],
-    *,
-    erase_when_done: bool = True,
-    input=None,
-    output=None,
-) -> Application[list[tuple[list[str], str]] | None]:
+def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
     """A single live wizard spanning every ask_user_question question.
 
     ``questions`` are presentational view structs, one per question::
@@ -228,7 +221,7 @@ def build_question_wizard_app(
 
     def try_submit(event) -> None:
         if first_unanswered() is None:
-            event.app.exit(result=collect())
+            panel.complete(event, collect())
             return
         st["warn"] = True
         event.app.invalidate()
@@ -599,7 +592,7 @@ def build_question_wizard_app(
     @kb.add("c-c", filter=not_editing)
     @kb.add("escape", filter=not_editing)
     def _cancel(event):
-        event.app.exit(result=None)
+        panel.complete(event, None)
 
     # ── inline free-text editor（D26） ────────────────────────────────────────
     # 文本模型是 `InlineEditor`，光标该跳到哪一律问 `Document`——向导整体是一个
@@ -732,26 +725,26 @@ def build_question_wizard_app(
             edit(event, lambda: editor.insert(event.data))
 
     control = FormattedTextControl(get_fragments, focusable=True)
-    app = Application(
-        layout=Layout(
-            Window(
-                content=control,
-                wrap_lines=True,
-                get_line_prefix=_line_prefix,
-                always_hide_cursor=True,
-                style="class:menu",
-            )
+    panel = ModalPanel(
+        Window(
+            content=control, wrap_lines=True, get_line_prefix=_line_prefix, always_hide_cursor=True, style="class:menu"
         ),
-        key_bindings=kb,
-        style=PROMPT_STYLE,
-        full_screen=False,
-        erase_when_done=erase_when_done,
+        control,
+        kb,
+        on_close=close_editor,
+    )
+    return panel
+
+
+def build_question_wizard_app(
+    questions: list[dict],
+    *,
+    erase_when_done: bool = True,
+    input=None,
+    output=None,
+) -> Application[list[tuple[list[str], str]] | None]:
+    return build_question_wizard_panel(questions).standalone(
         input=input,
         output=output,
+        erase_when_done=erase_when_done,
     )
-    # Esc 前缀序列（Alt+V/B/F/D、Alt+Backspace）的交付窗口，同主输入框的取值与
-    # 理由：`timeoutlen` 是「Esc 之后还等多久」，孤立的 Esc 要靠它按时 flush 成
-    # 「放弃」而不是挂在那里等第二个键。
-    app.ttimeoutlen = 0.05
-    app.timeoutlen = 0.1
-    return app
