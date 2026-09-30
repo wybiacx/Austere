@@ -3,7 +3,11 @@ from __future__ import annotations
 import pytest
 
 import austere.core.tools.implementations.filesystem.common as fs_common
+from austere.core.tools.contracts.approval import ToolApprovalResult
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.flow.policy import PolicyDecision
 from austere.core.tools.implementations.filesystem.provider import build_filesystem_provider
 
 
@@ -67,6 +71,39 @@ async def test_filesystem_provider_registers_preview_and_preflight_hooks(tmp_pat
     assert update_preflight.status == "ok"
     assert await provider.preview("read_file", {"file_path": str(target)}) is None
     assert await provider.preflight("read_file", {"file_path": str(target)}) is None
+
+
+@pytest.mark.asyncio
+async def test_large_write_preview_is_complete_through_provider_and_preflight_reuse(tmp_path, monkeypatch):
+    provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
+    target = tmp_path / "large.txt"
+    before = "old line\n" * 3000 + "OLD_TAIL\n"
+    target.write_text(before, encoding="utf-8")
+    arguments = {"file_path": str(target), "content": "new line\n" * 3000 + "NEW_TAIL\n"}
+    preview = await provider.preview("write_file", arguments)
+    assert not preview.truncated
+    assert "-OLD_TAIL" in preview.diff and "+NEW_TAIL" in preview.diff
+
+    preview_calls = []
+
+    async def unexpected_preview(*args):
+        preview_calls.append(args)
+        return None
+
+    seen = []
+
+    async def deny(invocation):
+        seen.append(invocation.preview)
+        return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    monkeypatch.setattr(provider, "preview", unexpected_preview)
+    await ToolExecutor(provider, approval_callback=deny).execute(
+        ToolInvocation(tool_name="write_file", arguments=arguments, run_id="r", node_id="n"),
+        policy_result=PolicyDecision.REQUIRE_APPROVAL,
+    )
+    assert seen == [preview]
+    assert not preview_calls
+    assert target.read_text(encoding="utf-8") == before
 
 
 def test_filesystem_provider_search_schema_exposes_literal_option(tmp_path, search_tool):

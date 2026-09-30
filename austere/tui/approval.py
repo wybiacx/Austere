@@ -163,6 +163,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             default_index=1 if dangerous else 0,
             approval_mode_callback=lambda: ui._cycle_approval_mode_for_invocation(invocation),
             header=header,
+            presentation="auto" if invocation.tool_name in {"write_file", "update_file"} else "docked",
         )
         choice = choice or "cancel_to_human"
 
@@ -270,6 +271,7 @@ async def _request_exit_plan_approval_choice(
                 ],
                 default_index=0,
                 header=header,
+                presentation="fullscreen",
             )
             or "cancel_to_human"
         )

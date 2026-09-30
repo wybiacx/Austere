@@ -17,14 +17,15 @@ from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout.containers import Window
-from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.layout.containers import ConditionalContainer, HSplit, Window
+from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
 from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
 from austere.tui.controls.inline_editor import InlineEditor
 from austere.tui.controls.modal import ModalPanel
+from austere.tui.controls.transcript import ScrollableChoiceControl, ScrollableTextControl
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
@@ -145,7 +146,7 @@ def _hint(names: tuple[str, ...]) -> str:
     return LABEL_SEP.join(messages.hint(f"controls.wizard.hint.{name}") for name in names)
 
 
-def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
+def build_question_wizard_panel(questions: list[dict], *, separate_header: bool = True) -> ModalPanel:
     """A single live wizard spanning every ask_user_question question.
 
     ``questions`` are presentational view structs, one per question::
@@ -161,6 +162,8 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
     otherwise a warning points back at the first gap. The whole region erases
     on exit, so nothing but the caller's one-line summary reaches scrollback.
 
+    The embedded header scrolls independently with PageUp/PageDown or the mouse
+    wheel; the standalone harness keeps the inline header via separate_header=False.
     Returns per-question ``(selected_ids, custom_text)`` in question order, or
     ``None`` if the user cancels. Building the structured answer/text is left
     to the caller so option id/label formatting stays in one place.
@@ -216,7 +219,11 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
     def goto(qi: int) -> None:
         # 钳位而不是环绕（D7）：题目与提交步是有序的一条流水线，从第一题左键
         # 直接落到「提交」会把「回去改上一题」变成「跳到交卷」。
-        st["q"] = max(0, min(total, qi))
+        control.follow_cursor()
+        next_question = max(0, min(total, qi))
+        if next_question != st["q"]:
+            preview.offset = 0
+        st["q"] = next_question
         st["warn"] = False
 
     def try_submit(event) -> None:
@@ -367,17 +374,34 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
         frags.append(("", "\n\n"))
         return frags
 
-    def get_fragments() -> AnyFormattedText:
-        # A rule brackets the top of the live region, with the progress row
-        # directly beneath it — no blank line between.
-        #
-        # 顶线**封满整行**（D31）：它是 live region 的边界而不是块内容，与常驻
-        # 输入框上下那两条（`input_app` 的 `Window(char=…)`）同族；两列缩进是
-        # transcript 的正文边距，边界线不守它。
-        wrap_indents.clear()
+    def get_header() -> AnyFormattedText:
+        # The full-width rule belongs to the interaction boundary, not the text gutter.
         dashes = GLYPHS["section_rule"] * max(0, _width())
         frags: list[tuple[str, str]] = [("class:rule", f"{dashes}\n")]
         frags.extend(_progress_row())
+        if st["q"] == submit_step:
+            return frags
+        question = questions[st["q"]]
+        title_lines = _wrap_visual_lines(
+            question["title"] or messages.text("controls.wizard.untitled"),
+            width=max(1, _width() - 4),
+        )
+        frags.append(("class:wizard.title", "\n".join(f"  {line}" for line in title_lines)))
+        if question["multiple"]:
+            multiple = f"  {messages.text('controls.wizard.multiple')}"
+            if get_cwidth(title_lines[-1]) + get_cwidth(multiple) <= _width() - 4:
+                frags.append(("class:wizard.item", multiple))
+            else:
+                frags.append(("class:wizard.item", f"\n{multiple}"))
+        if question["why"]:
+            why_lines = _clamp_visual_lines(question["why"], width=max(1, _width() - 4), max_lines=4)
+            frags.append(("class:wizard.item", "\n" + "\n".join(f"    {line}" for line in why_lines)))
+        frags.append(("", "\n" if separate_header else "\n\n"))
+        return frags
+
+    def get_fragments() -> AnyFormattedText:
+        wrap_indents.clear()
+        frags = list(get_header()) if not separate_header or st["q"] == submit_step else []
         if st["q"] == submit_step:
             frags.append(("class:wizard.title", f"  {messages.text('controls.wizard.confirm_title')}\n\n"))
             for i, question in enumerate(questions):
@@ -413,25 +437,6 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
         question = questions[qi]
         options = question["options"]
         cur = cursors[qi]
-        title_lines = _wrap_visual_lines(
-            question["title"] or messages.text("controls.wizard.untitled"),
-            width=max(1, _width() - 4),
-        )
-        frags.append(("class:wizard.title", "\n".join(f"  {line}" for line in title_lines)))
-        if question["multiple"]:
-            multiple = f"  {messages.text('controls.wizard.multiple')}"
-            if get_cwidth(title_lines[-1]) + get_cwidth(multiple) <= _width() - 4:
-                frags.append(("class:wizard.item", multiple))
-            else:
-                frags.append(("class:wizard.item", f"\n{multiple}"))
-        if question["why"]:
-            why_lines = _clamp_visual_lines(
-                question["why"],
-                width=max(1, _width() - 4),
-                max_lines=4,
-            )
-            frags.append(("class:wizard.item", "\n" + "\n".join(f"    {line}" for line in why_lines)))
-        frags.append(("", "\n\n"))
         for i, (oid, label) in enumerate(options):
             active = i == cur
             if question["multiple"]:
@@ -496,15 +501,20 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
             # Windows Terminal 下是 Ctrl+V 的替身），横幅上也是这么广告的。
             hint = _hint(("move", "confirm_input", "paste", "discard"))
         elif question["multiple"]:
-            hint = _hint(("options", "toggle", "next", "switch", "cancel"))
+            hint = _hint(("read_options", "options", "toggle", "next", "switch", "cancel"))
         else:
-            hint = _hint(("options", "pick_next", "switch", "cancel"))
+            hint = _hint(("read_options", "options", "pick_next", "switch", "cancel"))
         frags.append(("class:wizard.hint", "  " + hint))
         return frags
 
     not_editing = Condition(lambda: not st["editing"])
     is_editing = Condition(lambda: st["editing"])
     kb = KeyBindings()
+
+    @kb.add("c-pageup", filter=not_editing)
+    @kb.add("c-pagedown", filter=not_editing)
+    def _read_options(event):
+        control.scroll(-1 if event.key_sequence[-1].key == Keys.ControlPageUp else 1, page=True)
 
     # 共享导航约定（D7）：hjkl 与方向键等价，越界一律钳位。
     @kb.add("up", filter=not_editing)
@@ -513,6 +523,7 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
         qi = st["q"]
         if qi == submit_step:
             return
+        control.follow_cursor()
         cursors[qi] = max(0, cursors[qi] - 1)
         event.app.invalidate()
 
@@ -522,6 +533,7 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
         qi = st["q"]
         if qi == submit_step:
             return
+        control.follow_cursor()
         cursors[qi] = min(row_count(qi) - 1, cursors[qi] + 1)
         event.app.invalidate()
 
@@ -540,6 +552,7 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
     def _activate(event, qi: int) -> None:
         # Act on the current question row. Single-select picks and advances to
         # the next step; multi-select toggles, or advances via its "next" row.
+        control.follow_cursor()
         cur = cursors[qi]
         if cur == custom_row(qi):
             open_editor(event)
@@ -575,6 +588,7 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
         cur = cursors[qi]
         if cur >= len(questions[qi]["options"]):
             return
+        control.follow_cursor()
         checkeds[qi] ^= {questions[qi]["options"][cur][0]}
         event.app.invalidate()
 
@@ -724,15 +738,35 @@ def build_question_wizard_panel(questions: list[dict]) -> ModalPanel:
         if event.data and event.data.isprintable():
             edit(event, lambda: editor.insert(event.data))
 
-    control = FormattedTextControl(get_fragments, focusable=True)
-    panel = ModalPanel(
-        Window(
-            content=control, wrap_lines=True, get_line_prefix=_line_prefix, always_hide_cursor=True, style="class:menu"
-        ),
-        control,
-        kb,
-        on_close=close_editor,
+    preview = ScrollableTextControl(get_header)
+    control = ScrollableChoiceControl(
+        get_fragments, allow_reading=not_editing & Condition(lambda: st["q"] != submit_step)
     )
+    window = Window(
+        content=control,
+        wrap_lines=True,
+        get_line_prefix=_line_prefix,
+        always_hide_cursor=True,
+        style="class:menu",
+        height=Dimension(min=1),
+        dont_extend_height=separate_header,
+    )
+    container = window
+    if separate_header:
+        reviewing = Condition(lambda: st["q"] != submit_step)
+        container = HSplit([ConditionalContainer(Window(preview), reviewing), window])
+
+        @kb.add("pageup", filter=reviewing)
+        def _preview_up(event):
+            preview.scroll(-max(1, preview.height - 1))
+            event.app.invalidate()
+
+        @kb.add("pagedown", filter=reviewing)
+        def _preview_down(event):
+            preview.scroll(max(1, preview.height - 1))
+            event.app.invalidate()
+
+    panel = ModalPanel(container, control, kb, on_close=close_editor)
     return panel
 
 
@@ -743,7 +777,7 @@ def build_question_wizard_app(
     input=None,
     output=None,
 ) -> Application[list[tuple[list[str], str]] | None]:
-    return build_question_wizard_panel(questions).standalone(
+    return build_question_wizard_panel(questions, separate_header=False).standalone(
         input=input,
         output=output,
         erase_when_done=erase_when_done,

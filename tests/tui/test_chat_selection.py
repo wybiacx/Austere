@@ -221,6 +221,52 @@ async def test_modal_and_destructive_history_change_cancel_selection():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("presentation", ["docked", "fullscreen"])
+async def test_modal_mouse_routing_blocks_chat_drag_and_preserves_preview_scroll(presentation):
+    async with _running() as (controller, pipe, _output):
+        panel = build_select_panel(
+            "",
+            [("approve", "Approve"), ("deny", "Deny")],
+            header="\n".join(f"preview {i}" for i in range(100)),
+            presentation=presentation,
+        )
+        modal = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            controller._app._redraw()
+            preview_window = panel.container.children[0]
+            preview = preview_window.content
+            screen = controller._app.renderer._last_screen
+            preview_y = screen.visible_windows_to_write_positions[preview_window].ypos
+            if presentation == "docked":
+                _dispatch(controller, MouseEventType.MOUSE_DOWN, 0, 0)
+                assert not controller.chat_selection.active
+                anchor = controller.viewport.anchor
+                _dispatch(controller, MouseEventType.SCROLL_DOWN, 0, 0)
+                assert controller.viewport.anchor != anchor
+                assert preview.offset == 0
+            else:
+                assert controller.chat_selection.frame is None
+            anchor = controller.viewport.anchor
+            _dispatch(controller, MouseEventType.SCROLL_DOWN, 0, preview_y)
+            assert preview.offset == 3
+            assert controller.viewport.anchor == anchor
+            assert controller._app.layout.current_control is panel.focus
+            assert controller._buffer.text == "draft"
+            assert not controller._pending
+            await _send(controller, pipe, "\x1b")
+            assert await modal is None
+            controller._app._redraw()
+            _dispatch(controller, MouseEventType.MOUSE_DOWN, 0, 0)
+            assert controller.chat_selection.active
+        finally:
+            if not modal.done():
+                modal.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await modal
+
+
+@pytest.mark.asyncio
 async def test_resize_cancels_but_stream_updates_do_not():
     async with _running() as (controller, pipe, output):
         await _send(controller, pipe, _mouse(0, 1, 1) + _mouse(32, 4, 2))

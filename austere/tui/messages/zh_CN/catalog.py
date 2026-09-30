@@ -93,6 +93,7 @@ MESSAGES: dict[str, str] = {
     "controls.wizard.hint.next": "「下一题」行前进",
     "controls.wizard.hint.options": "{up_down} 选项",
     "controls.wizard.hint.pick_next": "{enter} 选择并下一题",
+    "controls.wizard.hint.read_options": "{ctrl_page_up}{key_alt_sep}{ctrl_page_down} 阅读选项",
     "controls.wizard.hint.submit": "{enter} 提交",
     "controls.wizard.hint.switch": "{left_right} 切题",
     # 紧凑的 `/` 换成 `{key_alt_sep}`：「这几个键任选其一」的连接符只有一处来源

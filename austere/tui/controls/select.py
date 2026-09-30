@@ -13,9 +13,10 @@ from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.layout.dimension import Dimension
 
 from austere.tui import messages
-from austere.tui.controls.modal import ModalPanel
+from austere.tui.controls.modal import ModalPanel, ModalPresentation
 from austere.tui.controls.transcript import ScrollableTextControl
 from austere.tui.keys import KEY_ALTERNATIVE_SEP, digit_range, key
 from austere.tui.layout import LABEL_SEP
@@ -34,6 +35,7 @@ def build_select_panel(
     header: AnyFormattedText | None = None,
     page_size: int | None = None,
     separate_header: bool = True,
+    presentation: ModalPresentation = "docked",
 ) -> ModalPanel:
     """Build an arrow-key select menu.
 
@@ -189,7 +191,9 @@ def build_select_panel(
             else:
                 event.app.invalidate()
 
-    menu = Window(content=control, always_hide_cursor=True, style="class:menu", dont_extend_height=True)
+    menu = Window(
+        content=control, always_hide_cursor=True, style="class:menu", dont_extend_height=True, height=Dimension(min=1)
+    )
     container = menu
     if separate_header and header is not None:
         preview = ScrollableTextControl(header)
@@ -205,7 +209,7 @@ def build_select_panel(
             preview.scroll(max(1, preview.height - 1))
             event.app.invalidate()
 
-    panel = ModalPanel(container, control, kb)
+    panel = ModalPanel(container, control, kb, presentation=presentation)
     return panel
 
 

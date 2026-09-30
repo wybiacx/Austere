@@ -5,17 +5,38 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from prompt_toolkit.application import Application
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
-from prompt_toolkit.layout.containers import Container, HSplit, Window
+from prompt_toolkit.layout.containers import Container, DynamicContainer, HSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 
 from austere.tui.controls.style import PROMPT_STYLE
+
+ModalPresentation = Literal["docked", "fullscreen", "auto"]
+
+
+def docked_modal_height(rows: int) -> int:
+    available = max(1, rows - 1)  # The status row stays outside the modal.
+    return max(1, min(available - 1, max(6, available // 2)))
+
+
+class _ModalContainer(HSplit):
+    def __init__(self, host: ModalHost) -> None:
+        super().__init__([DynamicContainer(host.container)])
+        self.host = host
+
+    def preferred_height(self, width: int, max_available_height: int) -> Dimension:
+        natural = super().preferred_height(width, max_available_height)
+        if self.host.fullscreen:
+            return Dimension(preferred=natural.preferred)
+        height = min(natural.preferred, docked_modal_height(max_available_height))
+        return Dimension(max=height, preferred=height)
 
 
 @dataclass
@@ -25,6 +46,7 @@ class ModalPanel:
     key_bindings: KeyBindings
     on_result: Callable[[Any], None] | None = None
     on_close: Callable[[], None] | None = None
+    presentation: ModalPresentation = "docked"
 
     def complete(self, event, result: Any) -> None:
         if self.on_result is not None:
@@ -54,6 +76,8 @@ class ModalHost:
         self.future: asyncio.Future | None = None
         self.empty = Window()
         self.empty_keys = KeyBindings()
+        self.fullscreen = False
+        self.display = _ModalContainer(self)
 
     @property
     def active(self) -> bool:
@@ -68,9 +92,16 @@ class ModalHost:
     async def show(self, app: Application, panel: ModalPanel):
         if self.active:
             raise RuntimeError("a modal interaction is already active")
+        fullscreen = panel.presentation == "fullscreen"
+        if panel.presentation == "auto":
+            size = app.output.get_size()
+            with set_app(app):
+                height = panel.container.preferred_height(size.columns, size.rows).preferred
+            fullscreen = height > docked_modal_height(size.rows)
         future = asyncio.get_running_loop().create_future()
         previous_focus = app.layout.current_control
         self.panel, self.future = panel, future
+        self.fullscreen = fullscreen
 
         def finish(result) -> None:
             if not future.done():
@@ -86,6 +117,7 @@ class ModalHost:
                 panel.on_close()
             panel.on_result = None
             self.panel, self.future = None, None
+            self.fullscreen = False
             app.layout.focus(previous_focus)
             app.invalidate()
 
@@ -102,7 +134,7 @@ def input_panel(label: str, *, allow_rollback_shortcut: bool, cycle_approval_mod
         HSplit(
             [
                 Window(FormattedTextControl(label), dont_extend_height=True, wrap_lines=True),
-                Window(control, wrap_lines=True, height=Dimension(min=1)),
+                Window(control, wrap_lines=True, height=Dimension(min=1), dont_extend_height=True),
             ]
         ),
         control,

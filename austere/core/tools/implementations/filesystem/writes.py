@@ -283,7 +283,7 @@ def preflight_update(
     return ToolPreflight(tool="update_file", status="ok", preview=prepared.preview)
 
 
-def preview_write(file_path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8") -> ToolPreview:
+def preview_write(file_path: str, content: str, max_diff_chars: int = -1, encoding: str = "utf-8") -> ToolPreview:
     """Read-only preview of write_file: new file body, or diff against existing.
 
     The diff is read from the target (even out-of-scope) so the approval panel

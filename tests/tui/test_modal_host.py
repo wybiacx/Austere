@@ -1,15 +1,23 @@
 import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output.base import Size
 
+from austere.app.attachments import AttachmentSpec, PromptSubmission
+from austere.core.tools.contracts.preview import ToolPreview
+from austere.core.tools.implementations.filesystem.provider import build_filesystem_provider
 from austere.tui.controls.input_app import ReplInputController
 from austere.tui.controls.modal import input_panel
 from austere.tui.controls.select import build_select_panel
+from austere.tui.controls.transcript import ScrollableChoiceControl
 from austere.tui.controls.wizard import build_question_wizard_panel
-from tests.helpers.tui_snapshot.harness import render_app_grid
+from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
+from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
 
 
 def _controller():
@@ -25,12 +33,30 @@ async def _start(controller):
     await asyncio.wait_for(rendered.wait(), 2)
 
 
+async def _send(controller, pipe, text):
+    handled = asyncio.Event()
+
+    def after_key(_processor):
+        handled.set()
+
+    controller._app.key_processor.after_key_press += after_key
+    try:
+        pipe.send_text(text)
+        await asyncio.wait_for(handled.wait(), 2)
+        controller._app._redraw()
+    finally:
+        controller._app.key_processor.after_key_press -= after_key
+
+
 @pytest.mark.asyncio
-async def test_modal_selection_uses_main_app_and_restores_draft():
+@pytest.mark.parametrize("finish", ["confirm", "escape", "cancel_task"])
+async def test_modal_selection_uses_main_app_and_restores_draft(finish):
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         controller = _controller()
-        controller._buffer.text = "draft"
-        controller._submit("queued")
+        attachment = AttachmentSpec(path="draft.png", mime_type="image/png")
+        controller._buffer.text = "draft [image #1]"
+        controller._draft_attachments["[image #1]"] = attachment
+        controller._submit(PromptSubmission("queued", attachments=(attachment,)))
         await _start(controller)
         loop_task = controller._loop_task
         try:
@@ -38,11 +64,17 @@ async def test_modal_selection_uses_main_app_and_restores_draft():
             task = asyncio.create_task(controller.show_modal(panel))
             await asyncio.sleep(0)
             controller.transcript.append(("background notice",), {})
-            pipe.send_text("2")
-            assert await asyncio.wait_for(task, 2) == "b"
+            if finish == "cancel_task":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                pipe.send_text("2" if finish == "confirm" else "\x1b")
+                assert await asyncio.wait_for(task, 2) == ("b" if finish == "confirm" else None)
             assert controller._loop_task is loop_task and controller._app.is_running
-            assert controller._buffer.text == "draft"
-            assert controller._pending[0].text == "queued"
+            assert controller._buffer.text == "draft [image #1]"
+            assert controller._draft_attachments == {"[image #1]": attachment}
+            assert controller._pending == [PromptSubmission("queued", attachments=(attachment,))]
             assert controller._app.layout.current_buffer is controller._buffer
             assert len(controller.transcript.blocks) == 1
         finally:
@@ -74,6 +106,193 @@ async def test_wizard_and_labeled_input_share_main_app():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("navigation", ["keyboard", "mouse"])
+async def test_wizard_long_question_can_be_read_without_moving_selection(navigation):
+    title = "TITLE_BEGIN".ljust(76 * 6 - len("TITLE_END"), "t") + "TITLE_END"
+    why = "WHY_BEGIN".ljust(76 * 4 - len("WHY_END"), "w") + "WHY_END"
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(80, 24)):
+        controller = _controller()
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        await _start(controller)
+        panel = build_question_wizard_panel(
+            [{"title": title, "why": why, "multiple": False, "options": [("a", "Option A"), ("b", "Option B")]}]
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            lines = render_app_grid(controller._app, columns=80, rows=24)
+            assert "TITLE_BEGIN" in "\n".join(lines)
+            title_y = next(i for i, line in enumerate(lines) if "TITLE_BEGIN" in line) + 1
+            down = "\x1b[6~" if navigation == "keyboard" else f"\x1b[<65;3;{title_y}M"
+            up = "\x1b[5~" if navigation == "keyboard" else f"\x1b[<64;3;{title_y}M"
+            await _send(controller, pipe, "\x1b[B")
+            seen = "\n".join(lines)
+            for _ in range(15):
+                await _send(controller, pipe, down)
+                grid = "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+                seen += grid
+                assert "Option A" in grid and "Option B" in grid
+                assert "CHAT_CONTEXT" in grid
+                assert controller._app.layout.current_control is panel.focus
+            for marker in ("TITLE_BEGIN", "TITLE_END", "WHY_BEGIN", "WHY_END"):
+                assert marker in seen
+            await _send(controller, pipe, up * 15)
+            assert "TITLE_BEGIN" in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+            pipe.send_text("\r\r")
+            assert await asyncio.wait_for(task, 2) == [(["b"], "")]
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("navigation", ["keyboard", "mouse"])
+@pytest.mark.parametrize(("rows", "option_height"), [(12, 3), (6, 2), (4, 1)])
+@pytest.mark.parametrize("padding", ["." * 16, "中" * 8], ids=["ascii", "cjk"])
+async def test_wizard_long_option_all_lines_are_readable_without_changing_answer(
+    navigation, rows, option_height, padding
+):
+    markers = [f"OPT_LINE_{i}" for i in range(1, 8)]
+    label = "".join(marker + padding for marker in markers)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(36, rows)):
+        controller = _controller()
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        await _start(controller)
+        panel = build_question_wizard_panel(
+            [{"title": "Question", "why": "", "multiple": False, "options": [("a", label), ("b", "SECOND_OPTION")]}]
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            controller._app._redraw()
+            window = controller._app.layout.current_window
+            assert window.render_info.window_height == option_height
+            position = controller._app.renderer._last_screen.visible_windows_to_write_positions[window]
+            down = "\x1b[6;5~" if navigation == "keyboard" else f"\x1b[<65;12;{position.ypos + 1}M"
+            up = "\x1b[5;5~" if navigation == "keyboard" else f"\x1b[<64;12;{position.ypos + 1}M"
+            lines = render_app_grid(controller._app, columns=36, rows=rows)
+            header = lines[: position.ypos]
+            seen = "\n".join(lines)
+            for _ in range(12):
+                await _send(controller, pipe, down)
+                lines = render_app_grid(controller._app, columns=36, rows=rows)
+                seen += "\n".join(lines)
+                assert lines[: position.ypos] == header
+                assert controller._app.layout.current_control is panel.focus
+            for marker in markers:
+                assert marker in seen
+            reading_offset = window.vertical_scroll
+            await _send(controller, pipe, "\x1b[6~")
+            assert window.vertical_scroll == reading_offset
+            await _send(controller, pipe, up * 12)
+            assert markers[0] in "\n".join(render_app_grid(controller._app, columns=36, rows=rows))
+            await _send(controller, pipe, down * 12)
+            await _send(controller, pipe, "\x1b[B")
+            assert "SECOND_OPTION" in "\n".join(render_app_grid(controller._app, columns=36, rows=rows))
+            await _send(controller, pipe, "\x1b[A")
+            assert markers[0] in "\n".join(render_app_grid(controller._app, columns=36, rows=rows))
+            pipe.send_text("\r\r")
+            assert await asyncio.wait_for(task, 2) == [(["a"], "")]
+        finally:
+            await controller.stop()
+
+
+def test_choice_reading_does_not_mutate_cached_selection_cursor():
+    control = ScrollableChoiceControl([("", "first\n"), ("[SetCursorPosition]", ""), ("", "selected\nlast")])
+    original = control.create_content(36, 3)
+    assert original.cursor_position.y == 1
+    control._read_line = 100
+    reading = control.create_content(36, 1)
+    assert reading.cursor_position.y == 2
+    assert original.cursor_position.y == 1
+    control.follow_cursor()
+    assert control.create_content(36, 3) is original
+    assert original.cursor_position.y == 1
+
+
+@pytest.mark.asyncio
+async def test_wizard_option_reading_resets_for_selection_editing_and_question_changes():
+    output = SizedDummyOutput(36, 12)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        controller = _controller()
+        controller._buffer.text = "main draft"
+        await _start(controller)
+        label = "OPTION_START " + "long option " * 40 + "OPTION_END"
+        panel = build_question_wizard_panel(
+            [
+                {"title": "First", "why": "", "multiple": True, "options": [("a", label), ("b", "SECOND_OPTION")]},
+                {"title": "Next", "why": "", "multiple": False, "options": [("x", "NEXT_OPTION"), ("y", "Another")]},
+            ]
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            controller._app._redraw()
+            await _send(controller, pipe, "\x1b[6;5~" * 30)
+            await _send(controller, pipe, " ")
+            assert "OPTION_START" in "\n".join(render_app_grid(controller._app, columns=36, rows=12))
+            await _send(controller, pipe, "\x1b[6;5~" * 30)
+            for columns, rows in [(80, 24), (30, 8), (36, 12)]:
+                output._size = Size(rows=rows, columns=columns)
+                grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+                assert "Window too small" not in grid
+                await _send(controller, pipe, "\x1b[5;5~" * 30)
+                assert "OPTION_START" in "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+            answer = "custom text " * 20 + "END_MARKER"
+            await _send(controller, pipe, "\x1b[6;5~" * 30 + "3" + answer)
+            await _send(controller, pipe, "\x1b[6;5~\x1b[5;5~")
+            grid = "\n".join(render_app_grid(controller._app, columns=36, rows=12))
+            assert "END_MARKER" in grid
+            assert panel.focus._read_line is None
+            await _send(controller, pipe, "\r\x1b[6;5~\x1b[C")
+            assert "NEXT_OPTION" in "\n".join(render_app_grid(controller._app, columns=36, rows=12))
+            pipe.send_text("1\r")
+            assert await asyncio.wait_for(task, 2) == [(["a"], answer), (["x"], "")]
+            assert controller._buffer.text == "main draft"
+            assert not controller._pending
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_wizard_question_scroll_resets_on_switch_and_keeps_answers():
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(80, 24)):
+        controller = _controller()
+        await _start(controller)
+        panel = build_question_wizard_panel(
+            [
+                {
+                    "title": "FIRST_BEGIN " + "word " * 100 + "FIRST_END",
+                    "why": "",
+                    "multiple": True,
+                    "options": [("a", "Option A"), ("b", "Option B")],
+                },
+                {
+                    "title": "SECOND_QUESTION",
+                    "why": "",
+                    "multiple": False,
+                    "options": [("x", "Option X"), ("y", "Option Y")],
+                },
+            ]
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            controller._app._redraw()
+            await _send(controller, pipe, " " + "\x1b[6~" * 15)
+            assert "FIRST_END" in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+            await _send(controller, pipe, "\x1b[C")
+            assert "SECOND_QUESTION" in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+            await _send(controller, pipe, "2")
+            assert "FIRST_END" not in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+            await _send(controller, pipe, "\x1b[D\x1b[D")
+            assert "FIRST_BEGIN" in "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+            pipe.send_text("\x1b[C\r\r")
+            assert await asyncio.wait_for(task, 2) == [(["a"], ""), (["y"], "")]
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
 async def test_cancelled_dialog_restores_focus_and_does_not_leave_pending_future():
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         controller = _controller()
@@ -93,23 +312,274 @@ async def test_cancelled_dialog_restores_focus_and_does_not_leave_pending_future
 
 
 @pytest.mark.asyncio
-async def test_long_preview_scrolls_without_hiding_approval_choices():
-    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+@pytest.mark.parametrize("presentation", ["docked", "fullscreen"])
+@pytest.mark.parametrize(("columns", "rows"), [(80, 24), (60, 12), (36, 8)])
+async def test_long_preview_scrolls_without_hiding_approval_choices(presentation, columns, rows):
+    output = SizedDummyOutput(columns, rows)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         controller = _controller()
         await _start(controller)
         panel = build_select_panel(
             "",
             [("approve", "Approve"), ("deny", "Deny")],
             header="\n".join(f"preview {index}" for index in range(100)),
+            presentation=presentation,
         )
         task = asyncio.create_task(controller.show_modal(panel))
         await asyncio.sleep(0)
         try:
-            grid = "\n".join(render_app_grid(controller._app, columns=60, rows=12))
+            grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
             assert "Approve" in grid and "Deny" in grid
+            assert "preview 0" in grid
+            await _send(controller, pipe, "\x1b[6~" * 100)
+            grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+            assert "preview 99" in grid
+            assert "Approve" in grid and "Deny" in grid
+            output._size = Size(rows=40, columns=100)
+            grid = "\n".join(render_app_grid(controller._app, columns=100, rows=40))
+            assert "preview 99" in grid
+            await _send(controller, pipe, "\x1b[5~" * 100)
+            grid = "\n".join(render_app_grid(controller._app, columns=100, rows=40))
             assert "preview 0" in grid
             pipe.send_text("\x1b")
             assert await asyncio.wait_for(task, 2) is None
             assert controller._app.is_running
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_short_modal_keeps_chat_and_shrinks_to_content():
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(80, 24)):
+        controller = _controller()
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        controller._buffer.text = "HIDDEN_DRAFT"
+        await _start(controller)
+        panel = build_select_panel("", [("approve", "Approve"), ("deny", "Deny")], header="SHORT_PREVIEW")
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            lines = render_app_grid(controller._app, columns=80, rows=24)
+            grid = "\n".join(lines)
+            assert "CHAT_CONTEXT" in grid
+            assert "HIDDEN_DRAFT" not in grid
+            assert controller.chat_selection.window.bounds.height >= 12
+            preview_row = next(i for i, row in enumerate(lines) if "SHORT_PREVIEW" in row)
+            approve_row = next(i for i, row in enumerate(lines) if "Approve" in row)
+            assert approve_row == preview_row + 1
+            assert lines[-1] == "status"
+            pipe.send_text("2")
+            assert await asyncio.wait_for(task, 2) == "deny"
+            assert controller._buffer.text == "HIDDEN_DRAFT"
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("presentation", "preview_lines", "fullscreen"),
+    [("docked", 100, False), ("fullscreen", 1, True), ("auto", 8, False), ("auto", 9, True)],
+)
+async def test_modal_presentation_is_chosen_once(presentation, preview_lines, fullscreen):
+    output = SizedDummyOutput(80, 24)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        controller = _controller()
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        await _start(controller)
+        panel = build_select_panel(
+            "",
+            [("approve", "Approve"), ("deny", "Deny")],
+            header="\n".join(f"preview {index}" for index in range(preview_lines)),
+            show_hint=False,
+            presentation=presentation,
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            for columns, rows in [(80, 24), (60, 12), (100, 40)]:
+                output._size = Size(rows=rows, columns=columns)
+                grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+                assert controller.modal.fullscreen is fullscreen
+                assert ("CHAT_CONTEXT" in grid) is not fullscreen
+                assert "Approve" in grid and "Deny" in grid
+                assert "Window too small" not in grid
+            pipe.send_text("\x1b")
+            assert await asyncio.wait_for(task, 2) is None
+            assert not controller.modal.fullscreen
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_docked_menu_pages_without_resetting_detached_chat():
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(60, 12)):
+        controller = _controller()
+        for index in range(100):
+            controller.transcript.append((f"history {index}",), {})
+        controller.viewport.home()
+        await _start(controller)
+        anchor = controller.viewport.anchor
+        panel = build_select_panel("models", [(str(i), f"model {i}") for i in range(20)], page_size=7)
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            controller.transcript.append(("BACKGROUND_NOTICE",), {})
+            await _send(controller, pipe, "\x1b[C\x1b[B")
+            grid = "\n".join(render_app_grid(controller._app, columns=60, rows=12))
+            assert "history 0" in grid and "model 8" in grid
+            assert controller.viewport.anchor == anchor
+            assert not controller.viewport.following
+            assert controller._app.layout.current_control is panel.focus
+            pipe.send_text("\r")
+            assert await asyncio.wait_for(task, 2) == "8"
+            render_app_grid(controller._app, columns=60, rows=12)
+            assert controller.viewport.anchor == anchor
+            assert not controller.viewport.following
+        finally:
+            await controller.stop()
+
+
+@asynccontextmanager
+async def _approval_frontend(recording_console, monkeypatch):
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    recording_console.width = 80
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(80, 40)):
+        controller = _controller()
+        frontend = _frontend()
+        frontend._controller = controller
+        recording_console.transcript = controller.transcript
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        await _start(controller)
+        try:
+            yield frontend, controller, pipe
+        finally:
+            await controller.stop()
+            recording_console.transcript = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "change", "fullscreen"),
+    [
+        ("write_file", "create_short", False),
+        ("write_file", "create_long", True),
+        ("write_file", "create_large", True),
+        ("write_file", "edit_short", False),
+        ("write_file", "edit_long", True),
+        ("update_file", "edit_short", False),
+        ("update_file", "edit_long", True),
+    ],
+)
+async def test_file_approval_mode_uses_rendered_changes_not_file_size(
+    tmp_path, recording_console, monkeypatch, tool, change, fullscreen
+):
+    provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
+    target = tmp_path / "file.txt"
+    before = "\n".join(f"line {i}" for i in range(1000))
+    if change.startswith("edit"):
+        target.write_text(before, encoding="utf-8")
+    old = "line 500" if change == "edit_short" else before
+    count = 3000 if change == "create_large" else 100
+    new = "changed" if change.endswith("short") else "\n".join(f"new {i}" for i in range(count))
+    arguments = (
+        {"file_path": str(target), "content": before.replace(old, new) if change.startswith("edit") else new}
+        if tool == "write_file"
+        else {"file_path": str(target), "old_string": old, "new_string": new}
+    )
+    invocation = replace(_invocation(tool, arguments), preview=await provider.preview(tool, arguments))
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        task = asyncio.create_task(frontend.request_tool_approval(invocation))
+        await asyncio.sleep(0)
+        grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+        assert controller.modal.fullscreen is fullscreen
+        assert ("CHAT_CONTEXT" in grid) is not fullscreen
+        assert "cancel" in grid
+        if fullscreen:
+            await _send(controller, pipe, "\x1b[6~" * 150)
+            grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+            assert f"new {count - 1}" in grid
+            assert "cancel" in grid
+        pipe.send_text("\x1b")
+        assert not (await asyncio.wait_for(task, 2)).approved
+
+
+@pytest.mark.asyncio
+async def test_plan_review_stays_fullscreen_and_empty_feedback_returns_to_it(recording_console, monkeypatch):
+    invocation = replace(
+        _invocation("exit_plan_mode", {}),
+        preview=ToolPreview(tool="exit_plan_mode", path="plan.md", kind="plan", content="Short plan"),
+    )
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        task = asyncio.create_task(frontend.request_tool_approval(invocation))
+        await asyncio.sleep(0)
+        assert controller.modal.fullscreen
+        assert "CHAT_CONTEXT" not in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+        await _send(controller, pipe, "3")
+        assert controller.modal.active and not controller.modal.fullscreen
+        assert "CHAT_CONTEXT" in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+        restored = asyncio.Event()
+
+        def after_render(_app):
+            if controller.modal.fullscreen:
+                restored.set()
+
+        controller._app.after_render += after_render
+        try:
+            await _send(controller, pipe, "\x1b")
+            await asyncio.wait_for(restored.wait(), 2)
+        finally:
+            controller._app.after_render -= after_render
+        assert controller.modal.fullscreen
+        pipe.send_text("4")
+        assert not (await asyncio.wait_for(task, 2)).approved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("columns", "rows"), [(80, 24), (36, 12), (36, 6)])
+@pytest.mark.parametrize("kind", ["select", "wizard", "input"])
+async def test_docked_controls_keep_active_row_visible_in_small_windows(kind, columns, rows):
+    output = SizedDummyOutput(columns, rows)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        controller = _controller()
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        controller._buffer.text = "draft"
+        await _start(controller)
+        if kind == "select":
+            panel = build_select_panel("pick", [(str(i), f"choice {i}") for i in range(20)])
+            keys, expected = "\x1b[B" * 19, "choice 19"
+        elif kind == "wizard":
+            panel = build_question_wizard_panel(
+                [
+                    {
+                        "title": "中文标题需要换行，仍然可以选择",
+                        "why": "",
+                        "multiple": False,
+                        "options": [(str(i), "中文选项" * 12) for i in range(4)],
+                    }
+                ]
+            )
+            keys, expected = "5" + "long answer " * 20 + "END_MARKER", "END_MARKER"
+        else:
+            panel = input_panel("feedback", allow_rollback_shortcut=False, cycle_approval_mode=lambda: None)
+            keys, expected = "line\x0a" * 20 + "END_MARKER", "END_MARKER"
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            await _send(controller, pipe, keys)
+            grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+            assert expected in grid
+            assert "CHAT_CONTEXT" in grid
+            assert "Window too small" not in grid
+            assert controller._buffer.text == "draft"
+            assert not controller._pending
+            assert controller._app.layout.current_control is panel.focus
+            output._size = Size(rows=40, columns=100)
+            grid = "\n".join(render_app_grid(controller._app, columns=100, rows=40))
+            assert expected in grid
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert controller._app.layout.current_buffer is controller._buffer
         finally:
             await controller.stop()

@@ -23,8 +23,8 @@ Lifecycle
   disappears. `read_prompt()` drains that queue (lines typed during execution
   simply queue for the next turn — type-ahead).
 - `stop_event` is set by Esc; `wait_for_stop_signal()` awaits it.
-- Modal dialogs swap the active container and resolve a Future in this same
-  Application; closing one restores the input buffer without restarting stdin.
+- Modal dialogs occupy the bottom region or a full-screen review and resolve a
+  Future in this same Application; closing one restores input without restarting stdin.
 """
 
 from __future__ import annotations
@@ -603,10 +603,13 @@ class ReplInputController:
         )
         # Status row sits just below the input box, then one blank line.
         bottom_spacer = ConditionalContainer(Window(height=1), roomy)
+        normal_input = Condition(lambda: not self.modal.active)
         self.chat_selection.window = ChatWindow(
-            TranscriptControl(self.viewport, self.chat_selection), wrap_lines=False, height=Dimension(min=0, weight=1)
+            TranscriptControl(self.viewport, self.chat_selection, allow_selection=normal_input),
+            wrap_lines=False,
+            height=Dimension(min=0, weight=1),
         )
-        body = HSplit(
+        chat_section = HSplit(
             [
                 self.chat_selection.window,
                 ConditionalContainer(
@@ -618,20 +621,21 @@ class ReplInputController:
                         align=WindowAlign.CENTER,
                         style="class:muted",
                     ),
-                    filter=Condition(lambda: self.chat_selection.unread),
+                    filter=Condition(lambda: self.chat_selection.unread) & roomy,
                 ),
-                exec_window,
-                exec_spacer,
-                pending_window,
-                input_section,
-                status_window,
-                bottom_spacer,
             ]
         )
-        modal_body = HSplit([DynamicContainer(self.modal.container), status_window])
-        normal_input = Condition(lambda: not self.modal.active)
+        input_body = HSplit([exec_window, exec_spacer, pending_window, input_section])
+        body = HSplit(
+            [
+                ConditionalContainer(chat_section, Condition(lambda: not self.modal.fullscreen)),
+                DynamicContainer(lambda: self.modal.display if self.modal.active else input_body),
+                status_window,
+                ConditionalContainer(bottom_spacer, normal_input),
+            ]
+        )
         root = FloatContainer(
-            content=DynamicContainer(lambda: modal_body if self.modal.active else body),
+            content=body,
             floats=[
                 Float(
                     xcursor=True,

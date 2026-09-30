@@ -189,6 +189,7 @@ MESSAGES: dict[str, str] = {
     "controls.wizard.hint.options": "{up_down} options",
     "controls.wizard.hint.paste": "{alt_v}{key_alt_sep}{ctrl_v} paste",
     "controls.wizard.hint.pick_next": "{enter} pick and advance",
+    "controls.wizard.hint.read_options": "{ctrl_page_up}{key_alt_sep}{ctrl_page_down} read options",
     "controls.wizard.hint.submit": "{enter} submit",
     "controls.wizard.hint.switch": "{left_right} switch",
     "controls.wizard.hint.toggle": "{space}{key_alt_sep}{enter} toggle",

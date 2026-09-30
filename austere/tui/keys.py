@@ -50,6 +50,8 @@ KEY_NAMES: dict[str, str] = {
     "ctrl_v": "ctrl+v",
     "page_up": "pageup",
     "page_down": "pagedown",
+    "ctrl_page_up": "ctrl+pageup",
+    "ctrl_page_down": "ctrl+pagedown",
     "ctrl_home": "ctrl+home",
     "ctrl_end": "ctrl+end",
     "alt_v": "alt+v",
@@ -78,6 +80,8 @@ KEY_BINDINGS: dict[str, tuple[tuple[str, ...], ...]] = {
     "ctrl_v": (("c-v",),),
     "page_up": (("pageup",),),
     "page_down": (("pagedown",),),
+    "ctrl_page_up": (("c-pageup",),),
+    "ctrl_page_down": (("c-pagedown",),),
     "ctrl_home": (("c-home",),),
     "ctrl_end": (("c-end",),),
     # Alt+V 在 VT 与原生 Win32 输入里都编码为 Escape,V（见 controls/input_keys）。

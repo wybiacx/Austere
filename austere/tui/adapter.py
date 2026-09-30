@@ -58,7 +58,7 @@ from austere.tui.controls import (
     question_wizard_view,
     run_question_wizard_fallback,
 )
-from austere.tui.controls.modal import input_panel
+from austere.tui.controls.modal import ModalPresentation, input_panel
 from austere.tui.controls.select import build_select_panel
 from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.display import get_display
@@ -848,6 +848,7 @@ class TerminalAdapter(TerminalScreens):
         leading_blank: bool = False,
         header: AnyFormattedText | None = None,
         page_size: int | None = None,
+        presentation: ModalPresentation = "docked",
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -866,16 +867,12 @@ class TerminalAdapter(TerminalScreens):
             leading_blank=leading_blank,
             header=header,
             page_size=page_size,
+            presentation=presentation,
         )
         if self._controller is not None:
             return await self._controller.show_modal(build_select_panel(title, choices, default_index, **options))
-        return await build_select_app(
-            title,
-            choices,
-            default_index,
-            erase_when_done=erase_when_done,
-            **options,
-        ).run_async()
+        app = build_select_app(title, choices, default_index, erase_when_done=erase_when_done, **options)
+        return await app.run_async()
 
     async def _select_fallback(self, title: str, choices: list[tuple[str, str]]) -> str | None:
         labels = " ".join(f"[{value if value.isdecimal() else value[0]}]{label}" for value, label in choices)

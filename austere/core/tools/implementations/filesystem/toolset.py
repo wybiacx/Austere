@@ -203,7 +203,7 @@ class FilesystemToolset:
         self,
         file_path: str,
         content: str,
-        max_diff_chars: int = 20_000,
+        max_diff_chars: int = -1,
         encoding: str = "utf-8",
     ) -> ToolPreview:
         return self._call(

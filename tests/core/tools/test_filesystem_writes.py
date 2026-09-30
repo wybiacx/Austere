@@ -295,6 +295,28 @@ def test_preview_write_create_vs_overwrite_with_absolute_paths(tmp_path):
     assert target.read_text(encoding="utf-8") == "old\n"
 
 
+def test_write_approval_preview_keeps_large_overwrite_complete(tmp_path):
+    _use_host_workspace(tmp_path)
+    target = tmp_path / "large.txt"
+    before = "old line\n" * 3000 + "OLD_TAIL\n"
+    after = "new line\n" * 3000 + "NEW_TAIL\n"
+    target.write_text(before, encoding="utf-8")
+
+    preview = preview_write(str(target), after)
+    preflight = preflight_write(str(target), after)
+
+    assert not preview.truncated
+    assert "-OLD_TAIL" in preview.diff and "+NEW_TAIL" in preview.diff
+    assert len(preview.diff) > 20_000
+    assert preflight.preview == preview
+    assert target.read_text(encoding="utf-8") == before
+
+    capped = preview_write(str(target), after, max_diff_chars=256)
+    assert capped.truncated
+    assert len(capped.diff) <= 256
+    assert "diff truncated" in capped.diff
+
+
 def test_preview_write_resolves_relative_plain_paths_like_write_file(tmp_path):
     _use_host_workspace(tmp_path)
 

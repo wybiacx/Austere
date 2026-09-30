@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from prompt_toolkit.application.current import get_app
 from prompt_toolkit.data_structures import Point
+from prompt_toolkit.filters import FilterOrBool, to_filter
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.formatted_text.utils import split_lines
-from prompt_toolkit.layout.controls import UIContent, UIControl
+from prompt_toolkit.layout.controls import FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
 from austere.tui.controls.chat_selection import ChatSelection
@@ -23,9 +24,16 @@ def execution_cursor(fragments: AnyFormattedText) -> Point:
 
 
 class TranscriptControl(UIControl):
-    def __init__(self, viewport: TranscriptViewport, selection: ChatSelection | None = None) -> None:
+    def __init__(
+        self,
+        viewport: TranscriptViewport,
+        selection: ChatSelection | None = None,
+        *,
+        allow_selection: FilterOrBool = True,
+    ) -> None:
         self.viewport = viewport
         self.selection = selection
+        self.allow_selection = to_filter(allow_selection)
 
     def create_content(self, width: int, height: int) -> UIContent:
         if self.selection is not None:
@@ -40,7 +48,8 @@ class TranscriptControl(UIControl):
             and mouse_event.button == MouseButton.LEFT
             and not mouse_event.modifiers
         ):
-            self.selection.begin()
+            if self.allow_selection():
+                self.selection.begin()
             return None
         if mouse_event.event_type == MouseEventType.SCROLL_UP:
             self.viewport.scroll(-3)
@@ -52,6 +61,50 @@ class TranscriptControl(UIControl):
         return None
 
 
+class ScrollableChoiceControl(FormattedTextControl):
+    """Read a focused menu without moving its selected-item or editing cursor."""
+
+    def __init__(self, text: AnyFormattedText, *, allow_reading: FilterOrBool = True) -> None:
+        super().__init__(text, focusable=True)
+        self.allow_reading = to_filter(allow_reading)
+        self._read_line: int | None = None
+
+    def follow_cursor(self) -> None:
+        self._read_line = None
+
+    def create_content(self, width: int, height: int | None) -> UIContent:
+        content = super().create_content(width, height)
+        if self._read_line is None or not self.allow_reading():
+            return content
+        # FormattedTextControl caches UIContent: never replace its real cursor in place.
+        return UIContent(
+            get_line=content.get_line,
+            line_count=content.line_count,
+            cursor_position=Point(x=0, y=max(0, min(self._read_line, content.line_count - 1))),
+            menu_position=content.menu_position,
+            show_cursor=content.show_cursor,
+        )
+
+    def scroll(self, direction: int, *, page: bool = False) -> None:
+        app = get_app()
+        window = app.layout.current_window
+        info = window.render_info
+        if not self.allow_reading() or window.content is not self or info is None:
+            return
+        step = max(1, info.window_height - 1)
+        if not page:
+            step = min(3, step)
+        self._read_line = max(0, min(window.vertical_scroll + direction * step, info.content_height - 1))
+        window.vertical_scroll = self._read_line
+        app.invalidate()
+
+    def mouse_handler(self, mouse_event: MouseEvent):
+        if self.allow_reading() and mouse_event.event_type in (MouseEventType.SCROLL_UP, MouseEventType.SCROLL_DOWN):
+            self.scroll(-1 if mouse_event.event_type == MouseEventType.SCROLL_UP else 1)
+            return None
+        return super().mouse_handler(mouse_event)
+
+
 class ScrollableTextControl(UIControl):
     """A transient preview with independent scroll, never a transcript entry."""
 
@@ -60,6 +113,9 @@ class ScrollableTextControl(UIControl):
         self.offset = 0
         self.height = 1
         self.line_count = 0
+
+    def preferred_height(self, width, max_available_height, wrap_lines, get_line_prefix) -> int:
+        return sum(1 for _ in split_lines(to_formatted_text(self.text)))
 
     def create_content(self, width: int, height: int) -> UIContent:
         rows = list(split_lines(to_formatted_text(self.text)))
