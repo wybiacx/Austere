@@ -511,14 +511,12 @@ def _key_surfaces() -> dict[str, set[tuple]]:
 
     # 构建期只读这两个谓词（包进 Condition，惰性求值），够撑起整张绑定表。
     controller = SimpleNamespace(_chip_focused=lambda: False, _panel_open=lambda: False)
-    # on_cycle_approval_mode 必须非 None：Shift+Tab 只在它在场时绑定，而
-    # `controls.select.hint.mode` 也只在同一条件下渲染。选项给满 9 个，是因为
+    # 选项给满 9 个，是因为
     # 选单的数字绑定按**当前页行数**封顶（`max_digit_count`）——`1-9` 是满档
     # 写法，要验证机制能绑到 9，探针就得给得出 9 行。
     select = build_select_app(
         "t",
         [(str(index), f"choice {index}") for index in range(9)],
-        on_cycle_approval_mode=lambda: False,
         input=DummyInput(),
         output=DummyOutput(),
     )

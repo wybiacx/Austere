@@ -22,7 +22,7 @@ ModalPresentation = Literal["docked", "fullscreen", "auto"]
 
 
 def docked_modal_height(rows: int) -> int:
-    available = max(1, rows - 1)  # The status row stays outside the modal.
+    available = max(1, rows)
     return max(1, min(available - 1, max(6, available // 2)))
 
 
@@ -126,7 +126,7 @@ class ModalHost:
             self.future.cancel()
 
 
-def input_panel(label: str, *, allow_rollback_shortcut: bool, cycle_approval_mode: Callable) -> ModalPanel:
+def input_panel(label: str, *, allow_rollback_shortcut: bool) -> ModalPanel:
     keys = KeyBindings()
     buffer = Buffer(multiline=False, accept_handler=lambda _buffer: True)
     control = BufferControl(buffer=buffer)
@@ -158,11 +158,6 @@ def input_panel(label: str, *, allow_rollback_shortcut: bool, cycle_approval_mod
     @keys.add("c-l")
     def clear(event):
         buffer.reset()
-
-    @keys.add("s-tab")
-    def cycle(event):
-        cycle_approval_mode()
-        event.app.invalidate()
 
     if allow_rollback_shortcut:
 

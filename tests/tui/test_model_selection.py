@@ -39,7 +39,7 @@ async def test_model_menu_uses_numbered_values_and_provider_identity(recording_c
     result = await _frontend().select_model(_models())
     assert result.provider == "one"
     assert captured["default_index"] == 1
-    assert captured["allow_approval_mode_cycle"] is False
+    assert "allow_approval_mode_cycle" not in captured
     assert captured["page_size"] == 7
     assert [value for value, _ in captured["choices"]] == ["1", "2"]
     assert "one / a" in captured["choices"][0][1]
@@ -61,7 +61,7 @@ async def test_reasoning_menu_marks_current_option_and_default_means_config(reco
     assert await _frontend().select_reasoning(view) == "low"
     assert captured["default_index"] == 2
     assert captured["choices"][0][1] == "configured default (medium)"
-    assert captured["allow_approval_mode_cycle"] is False
+    assert "allow_approval_mode_cycle" not in captured
 
 
 @pytest.mark.asyncio

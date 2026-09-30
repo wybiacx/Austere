@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.key_binding import KeyBindings
@@ -28,7 +26,6 @@ def build_select_panel(
     choices: list[tuple[str, str]],
     default_index: int = 0,
     *,
-    on_cycle_approval_mode: Callable[[], bool] | None = None,
     cancel_hint: str | None = None,
     show_hint: bool = True,
     leading_blank: bool = False,
@@ -38,11 +35,6 @@ def build_select_panel(
     presentation: ModalPresentation = "docked",
 ) -> ModalPanel:
     """Build an arrow-key select menu.
-
-    `on_cycle_approval_mode` is invoked when the user presses Shift+Tab. When
-    it returns True (i.e. the new approval mode covers the current tool), the
-    menu exits with "approve" so the in-flight tool approval is granted in one
-    keystroke. When None, Shift+Tab is not bound.
 
     `header` is transient context rendered above the menu inside the same
     dynamic region (e.g. an approval panel), erased together with the menu on
@@ -110,8 +102,6 @@ def build_select_panel(
             parts = [messages.hint("controls.select.hint.confirm", keys=confirm_keys)]
             if effective_page_size is not None:
                 parts.append(messages.hint("controls.select.hint.page", current=_page_index() + 1, total=_page_count()))
-            if on_cycle_approval_mode is not None:
-                parts.append(messages.hint("controls.select.hint.mode"))
             hint = cancel_hint or messages.text("controls.select.cancel")
             parts.append(messages.hint("controls.select.hint.cancel", hint=hint))
             fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
@@ -181,15 +171,6 @@ def build_select_panel(
             if index >= len(visible):
                 return
             panel.complete(event, visible[index][1][0])
-
-    if on_cycle_approval_mode is not None:
-
-        @kb.add("s-tab")
-        def _toggle(event):
-            if on_cycle_approval_mode():
-                panel.complete(event, "approve")
-            else:
-                event.app.invalidate()
 
     menu = Window(
         content=control, always_hide_cursor=True, style="class:menu", dont_extend_height=True, height=Dimension(min=1)

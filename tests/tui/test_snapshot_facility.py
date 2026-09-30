@@ -89,6 +89,22 @@ def test_approval_snapshots_do_not_depend_on_callers_terminal(monkeypatch):
     assert os.environ["TERM"] == "dumb"
 
 
+def test_modal_status_snapshots_use_real_toolbar():
+    snapshots = run_all(only="fullscreen")
+    normal = snapshots["fullscreen/status-normal"]["status-normal.txt"]
+    for value in ("demo-model", "high", "plan", "1 shell", "1 subagent", "50%"):
+        assert value in normal
+    for presentation in ("docked", "fullscreen"):
+        name = f"status-modal-{presentation}"
+        modal = snapshots[f"fullscreen/{name}"][f"{name}.txt"]
+        assert len(modal.splitlines()) == 24
+        assert modal.splitlines()[-1].endswith("esc cancel")
+        assert "manual" not in modal
+        assert "shift+tab" not in modal
+        for value in ("demo-model", "high", "plan", "1 shell", "1 subagent", "50%"):
+            assert value not in modal
+
+
 def test_double_run_is_byte_identical():
     first = run_all()
     second = run_all()

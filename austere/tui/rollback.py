@@ -49,7 +49,6 @@ async def request_rollback_scope(ui, view: RollbackPreviewView) -> RollbackScope
             ("3", messages.text("adapter.select.rollback.cancel")),
         ],
         default_index=0,
-        allow_approval_mode_cycle=False,
         header=header,
     )
     if selected == "1":

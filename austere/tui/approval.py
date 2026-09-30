@@ -10,7 +10,7 @@
 （结构守卫按目录放行），与 `controls/input_keys.py` 之于 `controls/input_app.py`
 是同一个形状。`ui` 需要提供：`_select_prompt` / `read_prompt` / `print_info` /
 `print_error` / `print_blank` / `_display_arguments` /
-`_cycle_approval_mode_for_invocation` / `_switch_approval_mode_to_auto_edits` /
+`_switch_approval_mode_to_auto_edits` /
 `remember_bash_prefix_callback` / `_turn_outcome`。
 """
 
@@ -147,9 +147,8 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             ui, invocation, header=header, menu_title=menu_title
         )
         if choice == "approve_auto_edits":
-            # The new mode is already on the status row, so the switch says
-            # nothing in the transcript — only the blank the record below
-            # would otherwise be missing.
+            # The restored status row carries the new mode, so the switch
+            # needs no transcript notice, only the blank before the record.
             ui._switch_approval_mode_to_auto_edits()
             ui.print_blank()
             choice = "approve"
@@ -161,7 +160,6 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
                 ("cancel_to_human", _menu_row("cancel")),
             ],
             default_index=1 if dangerous else 0,
-            approval_mode_callback=lambda: ui._cycle_approval_mode_for_invocation(invocation),
             header=header,
             presentation="auto" if invocation.tool_name in {"write_file", "update_file"} else "docked",
         )
@@ -229,7 +227,6 @@ async def _request_bash_approval_choice(
             menu_title,
             choices,
             default_index=default_index,
-            approval_mode_callback=lambda: ui._cycle_approval_mode_for_invocation(invocation),
             header=header,
         )
         if choice != "remember":

@@ -7,13 +7,14 @@ import pytest
 from prompt_toolkit.utils import get_cwidth
 
 from austere.app.session import SessionStatus
-from austere.app.views import ContextStatusView
+from austere.app.views import ContextStatusView, ShellTaskRow, SubagentPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.controls import PROMPT_STYLE
 from austere.tui.controls.style import _CONTROL_FOCUS
 from austere.tui.live.status import _context_status_fragments
 from austere.tui.theme import PALETTE, THEME_STYLES
+from tests.helpers.tui_input_app import _expand_chip
 
 
 def _status(**kwargs) -> SessionStatus:
@@ -89,6 +90,33 @@ def test_bottom_toolbar_shows_model_and_reasoning_without_standing_labels():
     assert "shift+tab approval" not in text
     assert "shift+tab" not in text
     assert "ctrl+l" not in text
+
+
+@pytest.mark.parametrize(
+    ("mode", "style"),
+    [
+        (ApprovalMode.MANUAL, "class:toolbar.mode.manual"),
+        (ApprovalMode.AUTO_EDITS, "class:toolbar.mode.auto_edits"),
+        (ApprovalMode.AUTO, "class:toolbar.mode.full_auto"),
+    ],
+)
+def test_background_panel_keeps_full_status(mode, style, monkeypatch):
+    monkeypatch.setattr("austere.tui.live.status.shutil.get_terminal_size", lambda fallback: terminal_size((120, 24)))
+    frontend = TerminalAdapter(PolicySet(approval_mode=mode))
+    frontend.apply_status(
+        _status(
+            model="deepseek-v4-pro", reasoning="high", context_tokens=500, context_limit_tokens=1000, plan_active=True
+        )
+    )
+    frontend.shell_rows_provider = lambda: (ShellTaskRow("s1", "npm run dev", 1.0),)
+    frontend.subagent_rows_provider = lambda: (SubagentPanelRow("t1", "running", "brief", "thinking", 1.0),)
+    _expand_chip(frontend, "shell")
+    normal = frontend._bottom_toolbar()
+    text = "".join(fragment for _style, fragment in normal)
+    for segment in ("deepseek-v4-pro", "high", "plan", "1 shell", "1 subagent", "x kill", "50%"):
+        assert segment in text
+
+    assert normal[:2] == [("", "  "), (style, approval_mode_label(mode))]
 
 
 def test_input_arrow_white_history_arrow_dim():

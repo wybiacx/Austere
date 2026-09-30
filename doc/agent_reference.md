@@ -1879,8 +1879,11 @@ the real files. This opens no new read exposure (`cat ~/.ssh/id_rsa` was already
 readable) and changes no write boundary. `--minimal-env` restricts either mode
 to a whitelist extended by `--env-allow`.
 
-Approval mode is a `PolicySet` field with three tiers cycled by Shift+Tab:
-`manual` → `auto_edits` → `auto`. `auto_edits` auto-approves
+Approval mode is a `PolicySet` field with three tiers cycled by Shift+Tab
+in ordinary input, never inside a modal: `manual` → `auto_edits` → `auto`.
+Modals hide the entire status row and do not advertise or bind this shortcut;
+plan review retains its explicit **approve + auto edits** choice, which sets
+`auto_edits` and approves the plan. `auto_edits` auto-approves
 `READS_FS`/`WRITES_FS`; `manual` auto-approves nothing. `auto_edits` is the
 only tier that runs an LLM safety review (`CommandSafetyReviewer`), over
 execution-tool invocations that carry a `command` argument and reach

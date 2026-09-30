@@ -56,7 +56,7 @@ async def test_run_selection_uses_latest_top_run_as_default(recording_console, m
     assert captured["choices"][0][1].endswith(" · newer")
     assert "node=" not in captured["choices"][0][1]
     assert captured["default_index"] == 0
-    assert captured["kwargs"]["allow_approval_mode_cycle"] is False
+    assert "allow_approval_mode_cycle" not in captured["kwargs"]
     assert captured["kwargs"]["page_size"] == 5
 
 
@@ -85,7 +85,7 @@ async def test_checkpoint_selection_uses_numbered_values(recording_console, monk
     assert captured["title"] == "select rollback point"
     assert captured["choices"] == [("1", "new label"), ("2", "old label")]
     assert captured["default_index"] == 0
-    assert captured["kwargs"]["allow_approval_mode_cycle"] is False
+    assert "allow_approval_mode_cycle" not in captured["kwargs"]
 
 
 @pytest.mark.asyncio
@@ -116,7 +116,7 @@ async def test_rollback_scope_selection(recording_console, monkeypatch, selected
     assert captured["title"] == "select rollback scope"
     assert [value for value, _label in captured["choices"]] == ["1", "2", "3"]
     assert captured["default_index"] == 0
-    assert captured["kwargs"]["allow_approval_mode_cycle"] is False
+    assert "allow_approval_mode_cycle" not in captured["kwargs"]
 
 
 def test_rollback_side_effect_warning_only_colors_the_marker(recording_console):

@@ -114,7 +114,7 @@ async def test_cycle_approval_mode_updates_policy():
     assert frontend.policy.auto_approve is False
 
 
-def test_approval_toggle_for_invocation_approves_filesystem_writes_before_all_auto():
+def test_normal_input_mode_switch_allows_filesystem_writes_before_all_auto():
     frontend = _frontend()
     invocation = _invocation("write_file", {"file_path": "x.py", "content": "print(1)"})
     invocation = ToolInvocation(
@@ -125,11 +125,12 @@ def test_approval_toggle_for_invocation_approves_filesystem_writes_before_all_au
         risk=RiskLevel.WRITES_FS,
     )
 
-    assert frontend._cycle_approval_mode_for_invocation(invocation) is True
+    assert frontend.cycle_approval_mode() == "auto edits"
+    assert frontend.policy.should_auto_approve(invocation) is True
     assert frontend.policy.approval_mode == ApprovalMode.AUTO_EDITS
 
 
-def test_approval_toggle_for_invocation_keeps_code_execution_manual_in_auto_edits():
+def test_normal_input_mode_switch_keeps_code_execution_manual_in_auto_edits():
     frontend = _frontend()
     invocation = ToolInvocation(
         tool_name="bash",
@@ -139,5 +140,6 @@ def test_approval_toggle_for_invocation_keeps_code_execution_manual_in_auto_edit
         risk=RiskLevel.RUNS_CODE,
     )
 
-    assert frontend._cycle_approval_mode_for_invocation(invocation) is False
+    assert frontend.cycle_approval_mode() == "auto edits"
+    assert frontend.policy.should_auto_approve(invocation) is False
     assert frontend.policy.approval_mode == ApprovalMode.AUTO_EDITS

@@ -256,9 +256,7 @@ class TerminalAdapter(TerminalScreens):
             return (await self.read_submission(allow_rollback_shortcut=allow_rollback_shortcut)).text
 
         if self._controller is not None:
-            panel = input_panel(
-                label, allow_rollback_shortcut=allow_rollback_shortcut, cycle_approval_mode=self.cycle_approval_mode
-            )
+            panel = input_panel(label, allow_rollback_shortcut=allow_rollback_shortcut)
             text = await self._controller.show_modal(panel)
             if text is None:
                 raise EOFError
@@ -275,7 +273,7 @@ class TerminalAdapter(TerminalScreens):
             auto_suggest=AutoSuggestFromHistory(),
             complete_while_typing=True,
             style=PROMPT_STYLE,
-            bottom_toolbar=self._bottom_toolbar,
+            bottom_toolbar=None if label else self._bottom_toolbar,
             erase_when_done=True,
             # Shown only while the buffer is empty: discoverability for the
             # multi-line binding without costing any input real estate.
@@ -286,7 +284,9 @@ class TerminalAdapter(TerminalScreens):
             prompt_text.append(("class:muted", f"{label} "))
         text = await session.prompt_async(
             prompt_text,
-            key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
+            key_bindings=self._read_prompt_keys(
+                allow_rollback_shortcut=allow_rollback_shortcut, allow_approval_mode_cycle=not label
+            ),
             prompt_continuation=_prompt_continuation,
         )
         static_renderer.print_user_message(text, label=label)
@@ -448,18 +448,6 @@ class TerminalAdapter(TerminalScreens):
             return "manual"
         self.policy.cycle_approval_mode()
         return self.approval_mode_label()
-
-    def _cycle_approval_mode_for_invocation(self, invocation: ToolInvocation) -> bool:
-        self.cycle_approval_mode()
-        if self.session is not None:
-            return self.session.should_auto_approve(invocation)
-        return bool(self.policy and self.policy.should_auto_approve(invocation))
-
-    def _cycle_approval_mode_for_menu(self) -> bool:
-        self.cycle_approval_mode()
-        if self.session is not None:
-            return self.session.auto_approve
-        return bool(self.policy and self.policy.auto_approve)
 
     def _plan_mode_active(self) -> bool:
         if self.session is not None:
@@ -799,9 +787,8 @@ class TerminalAdapter(TerminalScreens):
                 approval=self.approval_mode_label(),
                 model=str(self._status.get("model", "")),
                 reasoning=str(self._status.get("reasoning", "default")),
-                # Live query (like approval_mode_label): plan mode persists
-                # across turns, so the chip must track the session, not the
-                # last apply_status.
+                # Query plan mode live, like approval mode: it persists across turns
+                # and may change since the last apply_status snapshot.
                 plan_active=self._plan_mode_active(),
                 panel=self._panel_state(),
                 context=self._context_status(),
@@ -809,13 +796,17 @@ class TerminalAdapter(TerminalScreens):
             )
         )
 
-    def _read_prompt_keys(self, *, allow_rollback_shortcut: bool = False) -> KeyBindings:
+    def _read_prompt_keys(
+        self, *, allow_rollback_shortcut: bool = False, allow_approval_mode_cycle: bool = True
+    ) -> KeyBindings:
         kb = KeyBindings()
 
-        @kb.add("s-tab")
-        def _toggle(event):
-            self.cycle_approval_mode()
-            event.app.invalidate()
+        if allow_approval_mode_cycle:
+
+            @kb.add("s-tab")
+            def _toggle(event):
+                self.cycle_approval_mode()
+                event.app.invalidate()
 
         @kb.add("c-l")
         def _clear_input(event):
@@ -840,8 +831,6 @@ class TerminalAdapter(TerminalScreens):
         choices: list[tuple[str, str]],
         default_index: int = 0,
         *,
-        allow_approval_mode_cycle: bool = True,
-        approval_mode_callback=None,
         erase_when_done: bool = True,
         show_hint: bool = True,
         cancel_hint: str | None = None,
@@ -857,11 +846,6 @@ class TerminalAdapter(TerminalScreens):
             return await self._select_fallback(title, choices)
 
         options = dict(
-            on_cycle_approval_mode=approval_mode_callback
-            if approval_mode_callback is not None
-            else self._cycle_approval_mode_for_menu
-            if allow_approval_mode_cycle
-            else None,
             show_hint=show_hint,
             cancel_hint=cancel_hint,
             leading_blank=leading_blank,

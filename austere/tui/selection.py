@@ -43,7 +43,6 @@ async def select_model(ui, view: ModelsView) -> ModelRow | None:
         messages.text("adapter.model.title", reasoning=view.reasoning),
         choices,
         default_index=next((i for i, row in enumerate(view.models) if row.current), 0),
-        allow_approval_mode_cycle=False,
         page_size=7,
     )
     return dict(zip((value for value, _ in choices), view.models, strict=True)).get(selected)
@@ -66,7 +65,6 @@ async def select_reasoning(ui, view: ReasoningOptionsView) -> str | None:
         messages.text("adapter.model.reasoning_title", model=view.model.model_name),
         choices,
         default_index=view.options.index(view.selected) if view.selected in view.options else 0,
-        allow_approval_mode_cycle=False,
         page_size=7,
     )
     return dict(zip((value for value, _ in choices), view.options, strict=True)).get(selected)
@@ -76,7 +74,6 @@ async def confirm_model(ui, view: ModelSwitchView) -> bool:
     selected = await ui._select_prompt(
         messages.text("adapter.model.confirm", model=view.model, reasoning=view.reasoning, provider=view.provider),
         [("apply", messages.text("adapter.model.apply")), ("cancel", messages.text("controls.select.cancel"))],
-        allow_approval_mode_cycle=False,
     )
     return selected == "apply"
 
@@ -137,7 +134,6 @@ async def select_run(ui, view: RunsView) -> str | None:
         messages.text("adapter.select.run.title"),
         choices,
         default_index=0,
-        allow_approval_mode_cycle=False,
         page_size=5,
     )
 
@@ -151,7 +147,6 @@ async def select_checkpoint(ui, view: CheckpointsView) -> str | None:
         messages.text("adapter.select.checkpoint.title"),
         choices,
         default_index=0,
-        allow_approval_mode_cycle=False,
     )
     if selected is None:
         return None

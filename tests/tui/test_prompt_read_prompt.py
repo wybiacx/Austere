@@ -108,3 +108,31 @@ async def test_one_shot_prompt_echoes_as_user_message_without_rules(recording_co
     assert len(lines) == 1
     assert "› your view  hello" in lines[0]
     assert not lines[0].startswith("─")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label", ["", "feedback"])
+async def test_one_shot_only_primary_input_has_toolbar_and_mode_shortcut(recording_console, monkeypatch, label):
+    captured = {}
+
+    class FakeSession:
+        def __init__(self, **kwargs):
+            captured["toolbar"] = kwargs["bottom_toolbar"]
+
+        async def prompt_async(self, prompt_text, **kwargs):
+            captured["bindings"] = kwargs["key_bindings"].bindings
+            return "answer"
+
+    frontend = TerminalAdapter(PolicySet())
+    monkeypatch.setattr(v2_adapter, "PromptSession", FakeSession)
+    assert await frontend._one_shot_prompt(label, allow_rollback_shortcut=False) == "answer"
+    toggle = next((binding for binding in captured["bindings"] if binding.keys == ("s-tab",)), None)
+    if label:
+        assert captured["toolbar"] is None
+        assert toggle is None
+        assert frontend.approval_mode_label() == "manual"
+    else:
+        assert captured["toolbar"] == frontend._bottom_toolbar
+        assert toggle is not None
+        toggle.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
+        assert frontend.approval_mode_label() == "auto edits"

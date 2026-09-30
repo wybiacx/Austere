@@ -187,7 +187,6 @@ def _select_menu_approval():
         "select an action",
         [("approve", "approve · execute the tool"), ("cancel_to_human", "cancel · return to user")],
         default_index=1,
-        on_cycle_approval_mode=lambda: False,
         input=DummyInput(),
         output=SizedDummyOutput(100),
     )

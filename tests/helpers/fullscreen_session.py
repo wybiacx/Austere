@@ -24,7 +24,6 @@ async def main():
                     result = await frontend._select_prompt(
                         "REVIEW_READY",
                         [("approve", "Approve"), ("deny", "Deny")],
-                        allow_approval_mode_cycle=False,
                         header="\n".join(f"preview {index}" for index in range(100)),
                     )
                     frontend.print_info(f"REVIEW_RESULT={result}")

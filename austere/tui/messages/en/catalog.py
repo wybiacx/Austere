@@ -168,7 +168,6 @@ MESSAGES: dict[str, str] = {
     "controls.select.cancel": "cancel",
     "controls.select.hint.cancel": "{esc} {hint}",
     "controls.select.hint.confirm": "{keys} confirm",
-    "controls.select.hint.mode": "{shift_tab} mode",
     "controls.select.hint.page": "{left_right} page {current}/{total}",
     # ── controls / 问答 wizard ─────────────────────────────────────────
     # D5：本批原为中文，现已归位到 `zh_CN/catalog.py`，这里是默认 locale 的

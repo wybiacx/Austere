@@ -630,7 +630,7 @@ class ReplInputController:
             [
                 ConditionalContainer(chat_section, Condition(lambda: not self.modal.fullscreen)),
                 DynamicContainer(lambda: self.modal.display if self.modal.active else input_body),
-                status_window,
+                ConditionalContainer(status_window, normal_input),
                 ConditionalContainer(bottom_spacer, normal_input),
             ]
         )

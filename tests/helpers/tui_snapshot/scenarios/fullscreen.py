@@ -2,6 +2,9 @@
 
 import asyncio
 
+from austere.app.session import SessionStatus
+from austere.app.views import ShellTaskRow, SubagentPanelRow
+from austere.tui.adapter import TerminalAdapter
 from austere.tui.console import get_console
 from austere.tui.controls.select import build_select_panel
 from austere.tui.markdown import CompactMarkdown
@@ -72,3 +75,52 @@ def _chat_selection():
 @scenario("approval-long", "fullscreen", kind="grid", width=60, height=12)
 def _approval_long():
     return asyncio.run(_grid(60, 12, modal=True))
+
+
+async def _status_grid(presentation=None):
+    frontend = TerminalAdapter()
+    frontend.apply_status(
+        SessionStatus(
+            mode="react-v2",
+            model="demo-model",
+            reasoning="high",
+            mcp_enabled=False,
+            context_tokens=500,
+            context_limit_tokens=1000,
+            context_overflow_tokens=0,
+            tasks=(),
+            plan_active=True,
+        )
+    )
+    frontend.shell_rows_provider = lambda: (ShellTaskRow("s1", "npm run dev", 1.0),)
+    frontend.subagent_rows_provider = lambda: (SubagentPanelRow("t1", "running", "inspect tests", "reading", 1.0),)
+    controller = _controller(status_row=frontend._bottom_toolbar)
+    frontend._controller = controller
+    controller._app.output = SizedDummyOutput(100, 24)
+    controller.transcript.append(("Review the command before running it.",), {})
+    if presentation is not None:
+        panel = build_select_panel(
+            "",
+            [("approve", "accept · run once"), ("cancel", "cancel · return to user")],
+            header="Bash · output a test line · in sandbox\n\nprintf 'hello\\n'",
+            presentation=presentation,
+        )
+        controller.modal.panel = panel
+        controller.modal.fullscreen = presentation == "fullscreen"
+        controller._app.layout.focus(panel.focus)
+    return render_app_grid(controller._app, columns=100, rows=24)
+
+
+@scenario("status-normal", "fullscreen", kind="grid", width=100, height=24)
+def _status_normal():
+    return asyncio.run(_status_grid())
+
+
+@scenario("status-modal-docked", "fullscreen", kind="grid", width=100, height=24)
+def _status_modal_docked():
+    return asyncio.run(_status_grid("docked"))
+
+
+@scenario("status-modal-fullscreen", "fullscreen", kind="grid", width=100, height=24)
+def _status_modal_fullscreen():
+    return asyncio.run(_status_grid("fullscreen"))

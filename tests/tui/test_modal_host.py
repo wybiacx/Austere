@@ -5,14 +5,20 @@ from dataclasses import replace
 import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import walk
+from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.base import Size
 
 from austere.app.attachments import AttachmentSpec, PromptSubmission
+from austere.app.session import SessionStatus
+from austere.app.views import ModelRow, ModelsView, ReasoningOptionsView, RollbackPreviewView, ShellTaskRow
 from austere.core.tools.contracts.preview import ToolPreview
+from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.flow.policy import ApprovalMode
 from austere.core.tools.implementations.filesystem.provider import build_filesystem_provider
 from austere.tui.controls.input_app import ReplInputController
-from austere.tui.controls.modal import input_panel
+from austere.tui.controls.modal import docked_modal_height, input_panel
 from austere.tui.controls.select import build_select_panel
 from austere.tui.controls.transcript import ScrollableChoiceControl
 from austere.tui.controls.wizard import build_question_wizard_panel
@@ -20,9 +26,11 @@ from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
 
 
-def _controller():
+def _controller(status_row=None, cycle_approval_mode=None):
     return ReplInputController(
-        status_row=lambda: [("", "status")], exec_region=lambda: [], cycle_approval_mode=lambda: None
+        status_row=status_row or (lambda: [("", "status")]),
+        exec_region=lambda: [],
+        cycle_approval_mode=cycle_approval_mode or (lambda: None),
     )
 
 
@@ -94,7 +102,7 @@ async def test_wizard_and_labeled_input_share_main_app():
             await asyncio.sleep(0)
             pipe.send_text("1\r")
             assert await asyncio.wait_for(task, 2) == [(["a"], "")]
-            panel = input_panel("feedback", allow_rollback_shortcut=False, cycle_approval_mode=lambda: None)
+            panel = input_panel("feedback", allow_rollback_shortcut=False)
             task = asyncio.create_task(controller.show_modal(panel))
             await asyncio.sleep(0)
             pipe.send_text("answer\r")
@@ -146,7 +154,7 @@ async def test_wizard_long_question_can_be_read_without_moving_selection(navigat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("navigation", ["keyboard", "mouse"])
-@pytest.mark.parametrize(("rows", "option_height"), [(12, 3), (6, 2), (4, 1)])
+@pytest.mark.parametrize(("rows", "option_height"), [(12, 3), (6, 3), (4, 2), (3, 1)])
 @pytest.mark.parametrize("padding", ["." * 16, "中" * 8], ids=["ascii", "cjk"])
 async def test_wizard_long_option_all_lines_are_readable_without_changing_answer(
     navigation, rows, option_height, padding
@@ -367,7 +375,9 @@ async def test_short_modal_keeps_chat_and_shrinks_to_content():
             preview_row = next(i for i, row in enumerate(lines) if "SHORT_PREVIEW" in row)
             approve_row = next(i for i, row in enumerate(lines) if "Approve" in row)
             assert approve_row == preview_row + 1
-            assert lines[-1] == "status"
+            assert "status" not in grid
+            assert len(lines) == 24
+            assert lines[-1].endswith("esc cancel")
             pipe.send_text("2")
             assert await asyncio.wait_for(task, 2) == "deny"
             assert controller._buffer.text == "HIDDEN_DRAFT"
@@ -375,10 +385,15 @@ async def test_short_modal_keeps_chat_and_shrinks_to_content():
             await controller.stop()
 
 
+@pytest.mark.parametrize(("rows", "height"), [(0, 1), (1, 1), (2, 1), (8, 6), (12, 6), (24, 12), (40, 20)])
+def test_docked_modal_height_uses_space_without_status_row(rows, height):
+    assert docked_modal_height(rows) == height
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("presentation", "preview_lines", "fullscreen"),
-    [("docked", 100, False), ("fullscreen", 1, True), ("auto", 8, False), ("auto", 9, True)],
+    [("docked", 100, False), ("fullscreen", 1, True), ("auto", 9, False), ("auto", 10, True)],
 )
 async def test_modal_presentation_is_chosen_once(presentation, preview_lines, fullscreen):
     output = SizedDummyOutput(80, 24)
@@ -445,8 +460,22 @@ async def _approval_frontend(recording_console, monkeypatch):
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
     recording_console.width = 80
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(80, 40)):
-        controller = _controller()
         frontend = _frontend()
+        frontend.apply_status(
+            SessionStatus(
+                mode="react-v2",
+                model="status-model",
+                reasoning="high",
+                mcp_enabled=False,
+                context_tokens=500,
+                context_limit_tokens=1000,
+                context_overflow_tokens=0,
+                tasks=(),
+                plan_active=True,
+            )
+        )
+        frontend.shell_rows_provider = lambda: (ShellTaskRow("s1", "npm run dev", 1.0),)
+        controller = _controller(status_row=frontend._bottom_toolbar, cycle_approval_mode=frontend.cycle_approval_mode)
         frontend._controller = controller
         recording_console.transcript = controller.transcript
         controller.transcript.append(("CHAT_CONTEXT",), {})
@@ -456,6 +485,194 @@ async def _approval_frontend(recording_console, monkeypatch):
         finally:
             await controller.stop()
             recording_console.transcript = None
+
+
+def _assert_modal_status(controller, *, columns=80, rows=40):
+    assert controller.modal.active
+    assert not any(
+        isinstance(container, Window) and container.style == "class:bottom-toolbar"
+        for container in walk(controller._app.layout.container, skip_hidden=True)
+    )
+    grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+    for value in ("status-model", "updated-model", "manual", "copied", "press ctrl+c", "50%", "80%"):
+        assert value not in grid
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["confirm", "escape", "cancel_task", "error"])
+@pytest.mark.parametrize(
+    ("presentation", "columns", "rows"), [("docked", 80, 40), ("fullscreen", 40, 12), ("auto", 60, 12)]
+)
+async def test_modal_status_restores_latest_state(recording_console, monkeypatch, finish, presentation, columns, rows):
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        controller._app.output = SizedDummyOutput(columns, rows)
+        controller._buffer.text = "kept draft"
+        original = "".join(text for _style, text in controller._status_fragments())
+        for value in ("status-model", "high", "plan", "1 shell", "50%"):
+            assert value in original
+        task = asyncio.create_task(
+            frontend._select_prompt("Review", [("approve", "Approve")], presentation=presentation)
+        )
+        await asyncio.sleep(0)
+        _assert_modal_status(controller, columns=columns, rows=rows)
+        frontend.apply_status(
+            SessionStatus(
+                mode="react-v2",
+                model="updated-model",
+                reasoning="low",
+                mcp_enabled=False,
+                context_tokens=800,
+                context_limit_tokens=1000,
+                context_overflow_tokens=0,
+                tasks=(),
+            )
+        )
+        frontend.shell_rows_provider = lambda: ()
+        controller.transcript.append(("background task finished",), {})
+        _assert_modal_status(controller, columns=columns, rows=rows)
+        if finish == "cancel_task":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif finish == "error":
+            controller.modal.future.set_exception(RuntimeError("dialog failed"))
+            with pytest.raises(RuntimeError, match="dialog failed"):
+                await task
+        else:
+            pipe.send_text("\r" if finish == "confirm" else "\x1b")
+            assert await asyncio.wait_for(task, 2) == ("approve" if finish == "confirm" else None)
+        assert not controller.modal.active
+        assert controller.modal.future is None
+        assert controller._buffer.text == "kept draft"
+        restored = "".join(text for _style, text in controller._status_fragments())
+        assert "updated-model · low" in restored and "80%" in restored
+        for value in ("status-model", "high", "plan", "shell"):
+            assert value not in restored
+        assert "background task finished" in "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initial_mode", [ApprovalMode.MANUAL, ApprovalMode.AUTO_EDITS])
+@pytest.mark.parametrize("kind", ["model", "reasoning", "rollback", "question", "input"])
+async def test_adapter_modals_hide_status_and_do_not_switch_mode(recording_console, monkeypatch, kind, initial_mode):
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        frontend.policy.approval_mode = initial_mode
+        model = ModelRow("provider", "alias", "choice-model")
+        if kind == "model":
+            interaction = frontend.select_model(ModelsView(models=(model,)))
+        elif kind == "reasoning":
+            interaction = frontend.select_reasoning(
+                ReasoningOptionsView(
+                    model=model, options=("default", "low"), selected="default", default_reasoning="high"
+                )
+            )
+        elif kind == "rollback":
+            interaction = frontend.select_rollback_scope(RollbackPreviewView(target_label="checkpoint"))
+        elif kind == "question":
+            interaction = frontend.request_user_questions(
+                _invocation("ask_user_question", {"questions": [{"text": "Pick one", "choices": ["A", "B"]}]})
+            )
+        else:
+            interaction = frontend.read_prompt("feedback")
+        task = asyncio.create_task(interaction)
+        await asyncio.sleep(0)
+        _assert_modal_status(controller)
+        focus = controller._app.layout.current_control
+        for _ in range(2):
+            await _send(controller, pipe, "\x1b[Z")
+            _assert_modal_status(controller)
+            assert frontend.policy.approval_mode is initial_mode
+            assert not task.done()
+            assert controller._app.layout.current_control is focus
+        assert "shift+tab" not in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+        pipe.send_text("1\r\r" if kind == "question" else "done\r" if kind == "input" else "1")
+        result = await asyncio.wait_for(task, 2)
+        if kind == "question":
+            assert result.answered
+        elif kind == "input":
+            assert result == "done"
+        else:
+            assert result is not None
+        assert not controller.modal.active
+        assert "status-model" in "".join(text for _style, text in controller._status_fragments())
+        await _send(controller, pipe, "\x1b[Z")
+        expected_mode = ApprovalMode.AUTO_EDITS if initial_mode is ApprovalMode.MANUAL else ApprovalMode.AUTO
+        assert frontend.policy.approval_mode is expected_mode
+        assert frontend.approval_mode_label() in "".join(text for _style, text in controller._status_fragments())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initial_mode", [ApprovalMode.MANUAL, ApprovalMode.AUTO_EDITS])
+@pytest.mark.parametrize("tool", ["bash", "write_file", "update_file", "exit_plan_mode"])
+async def test_approval_modal_shift_tab_neither_switches_mode_nor_approves(
+    recording_console, monkeypatch, initial_mode, tool
+):
+    arguments = {
+        "bash": {"command": "printf hello"},
+        "write_file": {"file_path": "example.txt", "content": "new"},
+        "update_file": {"file_path": "example.txt", "old_string": "old", "new_string": "new"},
+        "exit_plan_mode": {},
+    }[tool]
+    invocation = replace(
+        _invocation(tool, arguments), risk=RiskLevel.RUNS_CODE if tool == "bash" else RiskLevel.WRITES_FS
+    )
+    if tool == "exit_plan_mode":
+        invocation = replace(
+            invocation, preview=ToolPreview(tool=tool, path="plan.md", kind="plan", content="Short plan")
+        )
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        frontend.policy.approval_mode = initial_mode
+        task = asyncio.create_task(frontend.request_tool_approval(invocation))
+        await asyncio.sleep(0)
+        focus = controller._app.layout.current_control
+        for _ in range(2):
+            await _send(controller, pipe, "\x1b[Z")
+            assert frontend.policy.approval_mode is initial_mode
+            assert not task.done()
+            assert controller._app.layout.current_control is focus
+            _assert_modal_status(controller)
+        assert "shift+tab" not in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+        pipe.send_text("\r")
+        assert (await asyncio.wait_for(task, 2)).approved
+        assert not controller.modal.active
+        assert frontend.policy.approval_mode is initial_mode
+
+
+@pytest.mark.asyncio
+async def test_plan_modal_keeps_explicit_auto_edits_option(recording_console, monkeypatch):
+    invocation = replace(
+        _invocation("exit_plan_mode", {}),
+        preview=ToolPreview(tool="exit_plan_mode", path="plan.md", kind="plan", content="Short plan"),
+    )
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        task = asyncio.create_task(frontend.request_tool_approval(invocation))
+        await asyncio.sleep(0)
+        _assert_modal_status(controller)
+        assert "approve + auto edits" in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+        pipe.send_text("2")
+        result = await asyncio.wait_for(task, 2)
+        assert result.approved and result.continue_batch and result.continue_graph
+        assert frontend.policy.approval_mode is ApprovalMode.AUTO_EDITS
+        assert not controller.modal.active
+        restored = "".join(text for _style, text in controller._status_fragments())
+        assert "auto edits" in restored and "status-model" in restored
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hint", ["copy", "exit"])
+async def test_modal_hides_status_without_clearing_transient_hints(recording_console, monkeypatch, hint):
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        if hint == "copy":
+            controller.chat_copy.hint = "copied"
+        else:
+            controller._exit_confirm_active = True
+        before = controller._status_fragments()
+        task = asyncio.create_task(frontend._select_prompt("Review", [("approve", "Approve")]))
+        await asyncio.sleep(0)
+        _assert_modal_status(controller)
+        pipe.send_text("\x1b")
+        assert await asyncio.wait_for(task, 2) is None
+        assert controller._status_fragments() == before
 
 
 @pytest.mark.asyncio
@@ -493,6 +710,7 @@ async def test_file_approval_mode_uses_rendered_changes_not_file_size(
         await asyncio.sleep(0)
         grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
         assert controller.modal.fullscreen is fullscreen
+        _assert_modal_status(controller)
         assert ("CHAT_CONTEXT" in grid) is not fullscreen
         assert "cancel" in grid
         if fullscreen:
@@ -514,9 +732,11 @@ async def test_plan_review_stays_fullscreen_and_empty_feedback_returns_to_it(rec
         task = asyncio.create_task(frontend.request_tool_approval(invocation))
         await asyncio.sleep(0)
         assert controller.modal.fullscreen
+        _assert_modal_status(controller)
         assert "CHAT_CONTEXT" not in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
         await _send(controller, pipe, "3")
         assert controller.modal.active and not controller.modal.fullscreen
+        _assert_modal_status(controller)
         assert "CHAT_CONTEXT" in "\n".join(render_app_grid(controller._app, columns=80, rows=40))
         restored = asyncio.Event()
 
@@ -531,8 +751,10 @@ async def test_plan_review_stays_fullscreen_and_empty_feedback_returns_to_it(rec
         finally:
             controller._app.after_render -= after_render
         assert controller.modal.fullscreen
+        _assert_modal_status(controller)
         pipe.send_text("4")
         assert not (await asyncio.wait_for(task, 2)).approved
+        assert "status-model" in "".join(text for _style, text in controller._status_fragments())
 
 
 @pytest.mark.asyncio
@@ -561,7 +783,7 @@ async def test_docked_controls_keep_active_row_visible_in_small_windows(kind, co
             )
             keys, expected = "5" + "long answer " * 20 + "END_MARKER", "END_MARKER"
         else:
-            panel = input_panel("feedback", allow_rollback_shortcut=False, cycle_approval_mode=lambda: None)
+            panel = input_panel("feedback", allow_rollback_shortcut=False)
             keys, expected = "line\x0a" * 20 + "END_MARKER", "END_MARKER"
         task = asyncio.create_task(controller.show_modal(panel))
         await asyncio.sleep(0)

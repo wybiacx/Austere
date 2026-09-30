@@ -68,20 +68,20 @@ def test_select_prompt_can_customize_cancel_hint():
     assert "esc cancel" not in text
 
 
-def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
+def test_select_prompt_does_not_bind_or_advertise_shift_tab():
     app = build_select_app(
         "review plan",
         [
             ("approve", "approve · execute the approved plan"),
             ("reject", "reject with feedback · revise the plan"),
         ],
-        on_cycle_approval_mode=None,
         input=DummyInput(),
         output=DummyOutput(),
     )
 
     keys = [binding.keys for binding in app.key_bindings.bindings]
     assert ("s-tab",) not in keys
+    assert "shift+tab" not in "".join(text for _style, text in app.layout.container.content.text())
 
 
 def test_select_prompt_binds_digit_shortcuts_for_each_choice():
