@@ -26,20 +26,27 @@ def build_input_key_bindings(controller) -> KeyBindings:
     chip_focused = Condition(controller._chip_focused)
     panel_open = Condition(controller._panel_open)
 
+    @kb.add("escape", filter=Condition(lambda: controller.chat_selection.active), eager=True)
+    def _cancel_selection(event):
+        controller.chat_selection.cancel()
+
     @kb.add("pageup", filter=~panel_open)
     @kb.add("pagedown", filter=~panel_open)
     def _scroll_chat(event):
+        controller.chat_selection.cancel()
         direction = -1 if event.key_sequence[-1].key == Keys.PageUp else 1
         controller.viewport.scroll(direction * max(1, controller.viewport.height - 1))
         event.app.invalidate()
 
     @kb.add("c-home", filter=~panel_open)
     def _chat_home(event):
+        controller.chat_selection.cancel()
         controller.viewport.home()
         event.app.invalidate()
 
     @kb.add("c-end", filter=~panel_open)
     def _chat_end(event):
+        controller.chat_selection.cancel()
         controller.viewport.end()
         event.app.invalidate()
 

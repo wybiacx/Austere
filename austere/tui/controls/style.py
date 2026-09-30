@@ -47,6 +47,7 @@ PROMPT_STYLE = Style.from_dict(
         "wizard.item": _CONTROL_QUIET,
         "wizard.hint": _CONTROL_QUIET,
         "selected": f"{PALETTE['accent']} bold {_CONTROL_FLAT}",
+        "chat.selection": f"{PALETTE['control_bright']} bg:{PALETTE['highlight_bg']} noreverse",
         # Persistent status row: the approval mode leads, color-coded per mode;
         # the model is always a dim gray so the mode carries the eye. Separators
         # recede to `subtle` (the rule color) as quiet structure.

@@ -58,6 +58,8 @@ from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_a
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.tui import messages
 from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
+from austere.tui.controls.chat_copy import ChatCopy
+from austere.tui.controls.chat_selection import ChatSelection, ChatWindow
 from austere.tui.controls.completion import V2CommandCompleter
 from austere.tui.controls.history import create_input_history
 from austere.tui.controls.input_keys import build_input_key_bindings
@@ -187,8 +189,12 @@ class ReplInputController:
         )
         self.transcript = transcript if transcript is not None else TranscriptStore()
         self.viewport = TranscriptViewport(self.transcript)
+        self.chat_selection = ChatSelection(self.viewport)
+        self.chat_copy = ChatCopy(self.transcript, self._notify, self.invalidate)
+        self.chat_selection.on_copy = self.chat_copy.submit
         self.modal = ModalHost()
         self._app: Application = self._build_app()
+        self._app.after_render += self.chat_selection.after_render
         if on_first_render is not None:
 
             def first_render(_app: Application) -> None:
@@ -208,6 +214,7 @@ class ReplInputController:
         self._closed = False
 
     async def show_modal(self, panel: ModalPanel):
+        self.chat_selection.cancel()
         return await self.modal.show(self._app, panel)
 
     # ── lifecycle ────────────────────────────────────────────────────────────
@@ -221,6 +228,7 @@ class ReplInputController:
 
     async def stop(self) -> None:
         """Release terminal ownership at shutdown, including any pending modal."""
+        self.chat_selection.close()
         self.modal.cancel()
         self._closed = True
         self._active.set()
@@ -229,6 +237,7 @@ class ReplInputController:
             with suppress(asyncio.CancelledError):
                 await self._loop_task
         self._loop_task = None
+        await self.chat_copy.close()
 
     def _exit_app(self) -> None:
         if self._app.is_running:
@@ -274,6 +283,8 @@ class ReplInputController:
         self.invalidate()
 
     def invalidate(self) -> None:
+        if self.chat_selection.selection is not None and not self.chat_selection.selection.valid:
+            self.chat_selection.cancel()
         if self._app.is_running:
             self._app.invalidate()
 
@@ -467,6 +478,7 @@ class ReplInputController:
             await self._active.wait()
             if self._closed:
                 break
+            self.chat_copy.open()
             try:
                 await self._app.run_async(set_exception_handler=False)
             except _PauseSignal:
@@ -479,10 +491,14 @@ class ReplInputController:
                 self.modal.cancel()
                 self._signal_interrupt(exc)
                 break
+            finally:
+                self.chat_selection.close()
+                await self.chat_copy.close()
 
     def _accept(self, buff: Buffer) -> bool:
         # Ignore empty / whitespace-only input: Enter on a blank box is a no-op.
         if buff.text.strip():
+            self.chat_selection.cancel()
             self.viewport.end()
             self._buffer_epoch += 1  # this draft is done; in-flight pastes miss it
             self._submit(self._build_submission(buff.text))
@@ -509,6 +525,8 @@ class ReplInputController:
         # row either way, so the box never jumps a line to announce itself.
         if self._exit_confirm_active:
             return [("", "  "), ("class:toolbar.hint", exit_confirm_hint())]
+        if self.chat_copy.hint:
+            return [("", "  "), ("class:muted", self.chat_copy.hint)]
         return self._status_row()
 
     def _pending_fragments(self):
@@ -585,9 +603,12 @@ class ReplInputController:
         )
         # Status row sits just below the input box, then one blank line.
         bottom_spacer = ConditionalContainer(Window(height=1), roomy)
+        self.chat_selection.window = ChatWindow(
+            TranscriptControl(self.viewport, self.chat_selection), wrap_lines=False, height=Dimension(min=0, weight=1)
+        )
         body = HSplit(
             [
-                Window(TranscriptControl(self.viewport), wrap_lines=False, height=Dimension(min=0, weight=1)),
+                self.chat_selection.window,
                 ConditionalContainer(
                     Window(
                         FormattedTextControl(
@@ -597,7 +618,7 @@ class ReplInputController:
                         align=WindowAlign.CENTER,
                         style="class:muted",
                     ),
-                    filter=Condition(lambda: self.viewport.unread),
+                    filter=Condition(lambda: self.chat_selection.unread),
                 ),
                 exec_window,
                 exec_spacer,

@@ -81,6 +81,41 @@ def test_large_history_does_not_render_outside_viewport_on_tick_or_update():
     assert len(calls) == 21
 
 
+def test_display_revision_retains_only_changed_versions_until_selection():
+    class Blocks(list):
+        slices = 0
+        walks = 0
+
+        def __getitem__(self, key):
+            if isinstance(key, slice):
+                self.slices += 1
+            return super().__getitem__(key)
+
+        def __iter__(self):
+            self.walks += 1
+            return super().__iter__()
+
+    store = _store(10_000)
+    store.blocks = Blocks(store.blocks)
+    viewport = TranscriptViewport(store)
+    for _ in range(20):
+        assert viewport.layout(80, 10).commit()
+    assert store.blocks.slices == store.blocks.walks == 0
+    pin = viewport.presented.pin
+    old = store.blocks[5_000]
+    store.update(old.id, ("new version",), {})
+    store.update(old.id, ("newest version",), {})
+    store.append(("not yet displayed",), {})
+    assert pin.previous == {5_000: old}
+    snapshot = viewport.snapshot()
+    assert len(snapshot.store.blocks) == 10_000
+    assert snapshot.store.blocks[5_000] is old
+    assert store.blocks.slices == 1
+    assert viewport.layout(80, 10).commit()
+    assert not pin.valid and pin.previous == {}
+    assert viewport.presented.pin.previous == {}
+
+
 def test_cache_eviction_does_not_discard_history():
     viewport = TranscriptViewport(_store(500))
     _lines(viewport)

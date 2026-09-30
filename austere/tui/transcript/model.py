@@ -15,6 +15,11 @@ class TranscriptBlock:
     objects: tuple[Any, ...]
     options: dict[str, Any]
 
+    def render_inputs(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        # Rich renderables may mutate caches or even their text while drawing.
+        # Published versions stay pristine; each renderer owns its working copy.
+        return deepcopy((self.objects, self.options))
+
 
 class TranscriptStore:
     """Owned by one frontend session and mutated on its event-loop thread.
@@ -28,8 +33,10 @@ class TranscriptStore:
         self.blocks: list[TranscriptBlock] = []
         self.positions: dict[int, int] = {}
         self.revision = 0
+        self.destructive_revision = 0
         self.on_change = on_change
         self._next_id = 0
+        self._pin: TranscriptRevision | None = None
 
     def append(self, objects: tuple[Any, ...], options: dict[str, Any]) -> int:
         block_id = self._next_id
@@ -42,6 +49,8 @@ class TranscriptStore:
     def update(self, block_id: int, objects: tuple[Any, ...], options: dict[str, Any]) -> None:
         index = self.positions[block_id]
         previous = self.blocks[index]
+        if self._pin is not None and self._pin.valid and index < self._pin.count:
+            self._pin.previous.setdefault(index, previous)
         self.blocks[index] = TranscriptBlock(block_id, previous.version + 1, deepcopy(objects), dict(options))
         self._changed()
 
@@ -53,14 +62,18 @@ class TranscriptStore:
         for block in self.blocks[index:]:
             del self.positions[block.id]
         del self.blocks[index:]
+        self.destructive_revision += 1
         self._changed()
 
     def remove(self, block_ids: set[int]) -> None:
+        if block_ids.intersection(self.positions):
+            self.destructive_revision += 1
         self.blocks = [block for block in self.blocks if block.id not in block_ids]
         self.positions = {block.id: index for index, block in enumerate(self.blocks)}
         self._changed()
 
     def clear(self) -> None:
+        self.destructive_revision += 1
         self.blocks.clear()
         self.positions.clear()
         self._changed()
@@ -74,9 +87,63 @@ class TranscriptStore:
         self._next_id += len(blocks)
         self.blocks = blocks
         self.positions = {block.id: index for index, block in enumerate(blocks)}
+        self.destructive_revision += 1
         self._changed()
+
+    def snapshot(self) -> TranscriptStore:
+        """Pin published versions without recopying their already-owned objects."""
+        snapshot = TranscriptStore()
+        snapshot.blocks = list(self.blocks)
+        snapshot.positions = dict(self.positions)
+        snapshot.revision = self.revision
+        snapshot.destructive_revision = self.destructive_revision
+        snapshot._next_id = self._next_id
+        return snapshot
+
+    def pin(self) -> TranscriptRevision:
+        if self._pin is None or not self._pin.valid or self._pin.revision != self.revision:
+            if self._pin is not None:
+                self._pin.release()
+            self._pin = TranscriptRevision(self)
+        return self._pin
 
     def _changed(self) -> None:
         self.revision += 1
+        if self._pin is not None and not self._pin.valid:
+            self._pin.release()
+            self._pin = None
         if self.on_change is not None:
             self.on_change()
+
+
+class TranscriptRevision:
+    """One displayed revision, retaining only the first old version per changed block."""
+
+    def __init__(self, store: TranscriptStore) -> None:
+        self.store = store
+        self.revision = store.revision
+        self.destructive_revision = store.destructive_revision
+        self.count = len(store.blocks)
+        self.previous: dict[int, TranscriptBlock] = {}
+        self.active = True
+
+    @property
+    def valid(self) -> bool:
+        return self.active and self.destructive_revision == self.store.destructive_revision
+
+    def release(self) -> None:
+        self.active = False
+        self.previous.clear()
+
+    def snapshot(self) -> TranscriptStore:
+        if not self.valid:
+            raise ValueError("displayed transcript revision is no longer available")
+        snapshot = TranscriptStore()
+        snapshot.blocks = self.store.blocks[: self.count]
+        for index, block in self.previous.items():
+            snapshot.blocks[index] = block
+        snapshot.positions = {block.id: index for index, block in enumerate(snapshot.blocks)}
+        snapshot.revision = self.revision
+        snapshot.destructive_revision = self.destructive_revision
+        snapshot._next_id = self.store._next_id
+        return snapshot

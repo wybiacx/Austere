@@ -10,7 +10,7 @@ from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
 from tests.helpers.tui_snapshot.registry import scenario
 
 
-async def _grid(columns, rows, *, browsing=False, modal=False):
+async def _grid(columns, rows, *, browsing=False, modal=False, selecting=False):
     controller = _controller(status_row=lambda: [("class:muted", "manual")])
     controller._app.output = SizedDummyOutput(columns, rows)
     console = get_console()
@@ -32,6 +32,18 @@ async def _grid(columns, rows, *, browsing=False, modal=False):
             )
             controller.modal.panel = panel
             controller._app.layout.focus(panel.focus)
+        if selecting:
+            controller.viewport.home()
+            render_app_grid(controller._app, columns=columns, rows=rows)
+            controller.chat_selection.present(controller.chat_selection.window.render_info.ui_content)
+            controller.chat_selection.pointer = (2, 0)
+            controller.chat_selection.begin()
+            selection = controller.chat_selection.selection
+            selection.viewport.scroll(8)
+            frame = selection.viewport.layout(columns, selection.viewport.height)
+            frame.commit()
+            selection.present(frame)
+            selection.move(12, 3)
         return render_app_grid(controller._app, columns=columns, rows=rows)
     finally:
         console.transcript = previous
@@ -50,6 +62,11 @@ def _chat_narrow():
 @scenario("chat-unread", "fullscreen", kind="grid", width=80, height=24)
 def _chat_unread():
     return asyncio.run(_grid(80, 24, browsing=True))
+
+
+@scenario("chat-selection", "fullscreen", kind="grid", width=40, height=12)
+def _chat_selection():
+    return asyncio.run(_grid(40, 12, selecting=True))
 
 
 @scenario("approval-long", "fullscreen", kind="grid", width=60, height=12)

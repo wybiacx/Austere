@@ -35,6 +35,7 @@ def ansi_rows(text: str) -> list[Row]:
 
 def render_block(block: TranscriptBlock, width: int) -> list[Row]:
     console = create_console(file=StringIO(), width=max(1, width), force_terminal=True, color_system="truecolor")
+    objects, options = block.render_inputs()
     with console.capture() as capture:
-        console.print(*block.objects, margin=False, **block.options)
+        console.print(*objects, margin=False, **options)
     return ansi_rows(capture.get())

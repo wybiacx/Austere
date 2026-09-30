@@ -147,6 +147,11 @@ MESSAGES: dict[str, str] = {
     "blocks.diff.no_textual_diff": "(no textual diff)",
     # ── controls / 输入框 ──────────────────────────────────────────────
     "controls.input.clipboard_empty": "clipboard has no image, file, or text",
+    "controls.input.copy_done": "copied",
+    "controls.input.copy_failed": "could not copy — local clipboard service or utility is unavailable",
+    "controls.input.copy_remote": (
+        "copying to the client clipboard over SSH is not supported; use terminal-native selection"
+    ),
     "controls.input.clipboard_too_large": "clipboard image exceeds maximum size of {limit}",
     "controls.input.exit_confirm": "press {ctrl_c} again to exit",
     "controls.input.unread": "{ctrl_end} to bottom {arrow}",

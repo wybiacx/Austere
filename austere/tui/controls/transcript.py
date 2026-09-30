@@ -7,8 +7,9 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.formatted_text.utils import split_lines
 from prompt_toolkit.layout.controls import UIContent, UIControl
-from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
+from austere.tui.controls.chat_selection import ChatSelection
 from austere.tui.transcript.viewport import TranscriptViewport
 
 
@@ -22,14 +23,25 @@ def execution_cursor(fragments: AnyFormattedText) -> Point:
 
 
 class TranscriptControl(UIControl):
-    def __init__(self, viewport: TranscriptViewport) -> None:
+    def __init__(self, viewport: TranscriptViewport, selection: ChatSelection | None = None) -> None:
         self.viewport = viewport
+        self.selection = selection
 
     def create_content(self, width: int, height: int) -> UIContent:
+        if self.selection is not None:
+            return self.selection.create_content(width, height)
         rows = self.viewport.visible(width, height)
         return UIContent(get_line=lambda index: rows[index], line_count=len(rows), show_cursor=False)
 
     def mouse_handler(self, mouse_event: MouseEvent):
+        if (
+            self.selection is not None
+            and mouse_event.event_type == MouseEventType.MOUSE_DOWN
+            and mouse_event.button == MouseButton.LEFT
+            and not mouse_event.modifiers
+        ):
+            self.selection.begin()
+            return None
         if mouse_event.event_type == MouseEventType.SCROLL_UP:
             self.viewport.scroll(-3)
         elif mouse_event.event_type == MouseEventType.SCROLL_DOWN:

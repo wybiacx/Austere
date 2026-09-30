@@ -17,6 +17,7 @@ from rich.control import Control
 from rich.segment import Segment
 
 from austere.tui import messages
+from austere.tui.layout.copying import COPY_DECORATION
 from austere.tui.theme import ATELIER_THEME
 from austere.tui.transcript.model import TranscriptStore
 
@@ -116,7 +117,7 @@ class OutputMargin:
         body_width = max(1, options.max_width - self.columns * 2)
         body_options = options.update(width=body_width, max_width=body_width)
         lines = console.render_lines(self.renderable, body_options, pad=False)
-        blank = Segment(" " * self.columns)
+        blank = Segment(" " * self.columns, COPY_DECORATION)
         first_prefix = self._marker_prefix(console) if self.marker else blank
         for index, line in enumerate(lines):
             yield first_prefix if index == 0 else blank
@@ -129,7 +130,7 @@ class OutputMargin:
         if pad > 0:
             text += " " * pad
         style = console.get_style(self.marker_style) if self.marker_style else None
-        return Segment(text, style)
+        return Segment(text, COPY_DECORATION + style if style else COPY_DECORATION)
 
 
 _console: AustereConsole | None = None

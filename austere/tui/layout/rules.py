@@ -15,6 +15,7 @@ from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
+from austere.tui.layout.copying import COPY_DECORATION
 from austere.tui.theme import GLYPHS
 
 
@@ -57,7 +58,7 @@ class LeftRuled:
         if not lines:
             lines = [[]]
 
-        rule_style = console.get_style(self.rule_style)
+        rule_style = console.get_style(self.rule_style) + COPY_DECORATION
         spacer = Segment(" " * self.indent)
         for line in lines:
             yield Segment(GLYPHS["left_rule"], rule_style)
@@ -124,7 +125,7 @@ class BranchRuled:
         if not lines:
             lines = [[]]
 
-        glyph_style = console.get_style(self.glyph_style)
+        glyph_style = console.get_style(self.glyph_style) + COPY_DECORATION
         indent = Segment(" " * self.indent) if self.indent else None
         first_prefix = Segment(GLYPHS["sub_item"] + " ", glyph_style)
         rest_prefix = Segment(" " * BRANCH_PREFIX_WIDTH)

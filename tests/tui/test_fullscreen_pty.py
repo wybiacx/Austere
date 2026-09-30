@@ -69,6 +69,10 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         send("\x1b[1;5F")  # Ctrl+End returns to following the transcript.
         send("stream\r")
         read_until(b"STREAMING_VISIBLE")
+        send("copy\r")
+        read_until(b"COPY_READY")
+        send("\x1b[<0;1;1M\x1b[<32;5;1M\x1b[<0;5;1m")
+        read_until(b"COPY_RESULT='copy'")
         send(exit_command + "\r")
         # Drain while the child shuts down: a full PTY output buffer can block
         # the renderer's final flush, so wait() before reading would deadlock.

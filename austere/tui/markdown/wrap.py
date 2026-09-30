@@ -11,9 +11,10 @@ from rich.containers import Lines
 from rich.style import Style
 from rich.text import Text
 
+from austere.tui.layout.copying import text_clusters
+
 _CLOSING_PUNCTUATION = frozenset("，。！？；：、）》」】〕〉…％‰℃）］｝〉》」』】〗〙〛’”")
 _OPENING_PUNCTUATION = frozenset("（《「【〔〈“‘［｛〈《「『【〖〘〚")
-_ZWJ = "\u200d"
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,7 @@ def _has_unprotected_cjk(text: Text, code_style: Style) -> bool:
     protected = _protected_ranges(text, code_style)
     return any(
         _is_breakable_cjk(cluster) and not _range_is_protected(start, end, protected)
-        for start, end, cluster in _clusters(text.plain)
+        for start, end, cluster in text_clusters(text.plain)
     )
 
 
@@ -192,7 +193,7 @@ def _can_break(left: _Unit, right: _Unit) -> bool:
 def _fold_unit(text: str, unit: _Unit, width: int) -> list[int]:
     offsets: list[int] = []
     current_width = 0
-    for start, _end, cluster in _clusters(text[unit.start : unit.end], base=unit.start):
+    for start, _end, cluster in text_clusters(text[unit.start : unit.end], base=unit.start):
         cluster_width = cell_len(cluster)
         if current_width and current_width + cluster_width > width:
             offsets.append(start)
@@ -203,7 +204,7 @@ def _fold_unit(text: str, unit: _Unit, width: int) -> list[int]:
 
 def _units(text: str, protected: list[tuple[int, int]]) -> list[_Unit]:
     units: list[_Unit] = []
-    clusters = list(_clusters(text))
+    clusters = list(text_clusters(text))
     index = 0
     while index < len(clusters):
         start, end, cluster = clusters[index]
@@ -242,34 +243,6 @@ def _units(text: str, protected: list[tuple[int, int]]) -> list[_Unit]:
         units.append(_Unit(start, end, cell_len(cluster), kind, cluster))
         index += 1
     return units
-
-
-def _clusters(text: str, *, base: int = 0):
-    index = 0
-    length = len(text)
-    while index < length:
-        start = index
-        index += 1
-        while index < length and _is_cluster_extension(text[index]):
-            index += 1
-        while index < length and text[index] == _ZWJ:
-            index += 1
-            if index < length:
-                index += 1
-                while index < length and _is_cluster_extension(text[index]):
-                    index += 1
-        yield base + start, base + index, text[start:index]
-
-
-def _is_cluster_extension(character: str) -> bool:
-    codepoint = ord(character)
-    return (
-        unicodedata.combining(character) != 0
-        or unicodedata.category(character) in {"Mc", "Me"}
-        or 0xFE00 <= codepoint <= 0xFE0F
-        or 0xE0100 <= codepoint <= 0xE01EF
-        or 0x1F3FB <= codepoint <= 0x1F3FF
-    )
 
 
 def _is_breakable_cjk(cluster: str) -> bool:

@@ -140,7 +140,8 @@ class TerminalPresentation:
             console.transcript = previous
             if not self.opened:
                 for block in self.store.blocks:
-                    console.print(*block.objects, margin=False, **block.options)
+                    objects, options = block.render_inputs()
+                    console.print(*objects, margin=False, **options)
 
     def replace(self, view: ReplayView | None) -> None:
         console = get_console()

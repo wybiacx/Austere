@@ -1,4 +1,4 @@
-"""OS clipboard reading for the TUI input box (Ctrl+V image attachments).
+"""OS clipboard reading for attachments and plain-text writing for chat selections.
 
 Synchronous, zero-dependency, platform-dispatched. Callers wrap
 ``read_clipboard()`` in ``asyncio.to_thread`` — every backend shells out to an
@@ -26,6 +26,61 @@ from austere.tui import messages
 _SUBPROCESS_TIMEOUT_SECONDS = 5.0
 
 ClipboardKind = Literal["image", "file", "text", "empty"]
+ClipboardWriteResult = Literal["ok", "unavailable", "remote"]
+
+_WRITE_WINDOWS_TEXT = (
+    "$ErrorActionPreference = 'Stop'; "
+    "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); "
+    "Add-Type -AssemblyName System.Windows.Forms; "
+    "[System.Windows.Forms.Clipboard]::SetText([Console]::In.ReadToEnd())"
+)
+
+
+def write_clipboard(text: str) -> ClipboardWriteResult:
+    """Write literal UTF-8 text locally; never interpolate it into a command."""
+    if any(os.environ.get(key) for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+        return "remote"
+    if not text:
+        return "unavailable"
+    try:
+        if sys.platform == "darwin":
+            ok = _write_text(["pbcopy"], text, utf8_locale=True)
+        elif sys.platform in ("win32", "cygwin"):
+            ok = _write_windows_text("powershell", text)
+        elif sys.platform.startswith("linux"):
+            if _is_wsl() and _write_windows_text("powershell.exe", text):
+                return "ok"
+            if os.environ.get("WAYLAND_DISPLAY") and _write_text(
+                ["wl-copy", "--type", "text/plain;charset=utf-8"], text
+            ):
+                return "ok"
+            ok = _write_text(["xclip", "-selection", "clipboard", "-in"], text)
+        else:
+            ok = False
+        return "ok" if ok else "unavailable"
+    except Exception:
+        return "unavailable"
+
+
+def _write_windows_text(executable: str, text: str) -> bool:
+    return _write_text([executable, "-NoProfile", "-NonInteractive", "-STA", "-Command", _WRITE_WINDOWS_TEXT], text)
+
+
+def _write_text(args: list[str], text: str, *, utf8_locale: bool = False) -> bool:
+    try:
+        completed = subprocess.run(
+            args,
+            input=text.encode("utf-8"),
+            # X11/Wayland clipboard owners may fork and keep inherited output
+            # handles open. Capturing pipes would wait for that owner to exit.
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_SUBPROCESS_TIMEOUT_SECONDS,
+            env={**os.environ, "LC_ALL": "en_US.UTF-8"} if utf8_locale else None,
+        )
+        return completed.returncode == 0
+    except Exception:
+        return False
 
 
 def empty_clipboard_hint() -> str:

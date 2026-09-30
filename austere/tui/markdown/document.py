@@ -5,6 +5,7 @@ from __future__ import annotations
 from rich import box
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import (
+    BlockQuote,
     CodeBlock,
     Heading,
     HorizontalRule,
@@ -21,7 +22,9 @@ from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 
+from austere.tui.layout.copying import COPY_DECORATION
 from austere.tui.markdown.wrap import CJKText
+from austere.tui.theme import GLYPHS
 
 
 class CompactParagraph(Paragraph):
@@ -61,6 +64,17 @@ class CompactListItem(ListItem):
             yield bullet if index == 0 else padding
             yield from line
             yield new_line
+
+
+class CompactBlockQuote(BlockQuote):
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        # Preserve Rich's layout; only the generated prefix is non-content.
+        lines = console.render_lines(self.elements, options.update(width=options.max_width - 4), style=self.style)
+        prefix = Segment(GLYPHS["caret"] + " ", self.style + COPY_DECORATION)
+        for line in lines:
+            yield prefix
+            yield from line
+            yield Segment.line()
 
 
 class CompactHorizontalRule(HorizontalRule):
@@ -152,6 +166,7 @@ class CompactMarkdown(Markdown):
         "heading_open": CompactHeading,
         "fence": CompactCodeBlock,
         "code_block": CompactCodeBlock,
+        "blockquote_open": CompactBlockQuote,
         "hr": CompactHorizontalRule,
         "bullet_list_open": CompactListElement,
         "ordered_list_open": CompactListElement,

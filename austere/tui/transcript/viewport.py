@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 
-from austere.tui.transcript.model import TranscriptBlock, TranscriptStore
+from austere.tui.transcript.model import TranscriptBlock, TranscriptRevision, TranscriptStore
 from austere.tui.transcript.render import Row, render_block
 
 
@@ -24,6 +25,7 @@ class TranscriptViewport:
         self._seen_revision = store.revision
         self._cache: OrderedDict[tuple[int, int, int], list[Row]] = OrderedDict()
         self._cached_rows = 0
+        self.presented: TranscriptFrame | None = None
 
     @property
     def unread(self) -> bool:
@@ -75,6 +77,9 @@ class TranscriptViewport:
             self.anchor = None
 
     def visible(self, width: int, height: int) -> list[Row]:
+        return [row for _position, row in self.visible_entries(width, height)]
+
+    def visible_entries(self, width: int, height: int) -> list[tuple[tuple[int, int], Row]]:
         self.width = max(1, width)
         self.height = max(1, height)
         if not self.store.blocks:
@@ -84,18 +89,38 @@ class TranscriptViewport:
         self._remember(position)
         if self.following:
             self._seen_revision = self.store.revision
-        result: list[Row] = []
+        result: list[tuple[tuple[int, int], Row]] = []
         while index < len(self.store.blocks) and len(result) < self.height:
             rows = self._rows(index)
-            result.extend(rows[row : row + self.height - len(result)])
+            block_id = self.store.blocks[index].id
+            result.extend(
+                ((block_id, offset), rows[offset])
+                for offset in range(row, min(len(rows), row + self.height - len(result)))
+            )
             index += 1
             row = 0
         return result
 
-    def scroll(self, delta: int) -> None:
+    def layout(self, width: int, height: int) -> TranscriptFrame:
+        entries = self.visible_entries(width, height)
+        return TranscriptFrame(self, entries, self.width, self.height, self.anchor, self.store.revision, self.unread)
+
+    def snapshot(self, frame: TranscriptFrame | None = None) -> TranscriptViewport:
+        frame = frame if frame is not None else self.presented
+        if frame is None or not frame.valid:
+            raise ValueError("selection requires a displayed transcript frame")
+        viewport = TranscriptViewport(frame.pin.snapshot(), render=self.render)
+        viewport.following = False
+        viewport.anchor = frame.anchor
+        viewport.width, viewport.height = frame.width, frame.height
+        viewport._cache = frame.viewport._cache.copy()
+        viewport._cached_rows = frame.viewport._cached_rows
+        return viewport
+
+    def scroll(self, delta: int) -> bool:
         if not self.store.blocks:
-            return
-        index, row = self._position()
+            return False
+        index, row = before = self._position()
         if self.following:
             self._seen_revision = self.store.revision
         self.following = False
@@ -117,6 +142,7 @@ class TranscriptViewport:
         self._remember(position)
         if delta > 0 and position == bottom:
             self.end()
+        return position != before
 
     def home(self) -> None:
         if self.following:
@@ -130,6 +156,39 @@ class TranscriptViewport:
         self._seen_revision = self.store.revision
 
     def reset(self) -> None:
+        self.forget_frame()
         self._cache.clear()
         self._cached_rows = 0
         self.end()
+
+    def forget_frame(self) -> None:
+        if self.presented is not None and self.presented.pin is not None:
+            self.presented.pin.release()
+        self.presented = None
+
+
+@dataclass
+class TranscriptFrame:
+    viewport: TranscriptViewport
+    entries: list[tuple[tuple[int, int], Row]]
+    width: int
+    height: int
+    anchor: tuple[int, int] | None
+    revision: int
+    unread: bool
+    pin: TranscriptRevision | None = None
+
+    @property
+    def valid(self) -> bool:
+        return self.pin is not None and self.pin.valid
+
+    @property
+    def rows(self) -> list[Row]:
+        return [row for _position, row in self.entries]
+
+    def commit(self) -> bool:
+        if self.viewport.store.revision != self.revision:
+            return False
+        self.pin = self.viewport.store.pin()
+        self.viewport.presented = self
+        return True
