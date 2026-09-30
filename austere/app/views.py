@@ -358,6 +358,8 @@ class ReplayToolResult:
     # Tool-specific UI display payload (mirrors ToolResult.display_metadata),
     # e.g. exit_plan_mode's approved plan under "plan_document".
     display_metadata: dict[str, Any] = field(default_factory=dict)
+    run_id: str = ""
+    output: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -785,7 +787,7 @@ def _build_run_replay_view(
         semantic_view = _build_semantic_event_replay_view(run, tool_records=tool_records)
         if semantic_view is not None:
             return semantic_view
-        return _build_history_replay_view(run.history, tool_records=tool_records)
+        return _build_history_replay_view(run.history, tool_records=tool_records, run_id=run.id)
 
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
@@ -906,6 +908,7 @@ def _build_history_replay_view(
     history: HistoryStore,
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
+    run_id: str = "",
 ) -> ReplayView:
     records_by_step_call, unique_records_by_call_id = _tool_record_indexes(tool_records or ())
     seen_record_ids: set[str] = set()
@@ -960,6 +963,8 @@ def _build_history_replay_view(
                         status_detail=record.status.value if record is not None else "",
                         display_diff=observation.result.display_diff,
                         display_metadata=dict(observation.result.display_metadata),
+                        run_id=run_id or (record.run_id if record is not None else ""),
+                        output=_tool_result_payload(observation.result).get("output", {}),
                     ),
                 )
             )
@@ -1284,6 +1289,8 @@ def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolRe
         status_detail=record.status.value,
         display_diff=result.display_diff if result is not None else "",
         display_metadata=dict(result.display_metadata) if result is not None else {},
+        run_id=record.run_id,
+        output=_tool_result_payload(result).get("output", {}) if result is not None else {},
     )
 
 

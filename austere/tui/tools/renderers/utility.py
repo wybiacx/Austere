@@ -233,8 +233,8 @@ class SkillRenderer(ToolRenderer):
 
 
 class _TaskToolRenderer(ToolRenderer):
-    """Task tools surface in the pinned live task panel, so successful calls
-    render nothing at all; only failures reach the transcript."""
+    """Successful task calls update the latest task list rather than adding
+    operation records; failures still have their own transcript error block."""
 
     suppress_call = True
 

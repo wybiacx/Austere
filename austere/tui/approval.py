@@ -49,6 +49,7 @@ from austere.tui.stream import (
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
+from austere.tui.stream.retained import take_retained_tool
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 
@@ -412,7 +413,12 @@ def _print_approval_decision(
             # The tool's own head (WebSearch · "query"), led by a red ● and
             # tagged "canceled" — the query rides the approval title suffix, so
             # no misleading result count (nothing ran).
-            ctx = ToolRenderContext(name=invocation.tool_name, arguments=invocation.arguments)
+            ctx = ToolRenderContext(
+                name=invocation.tool_name,
+                arguments=invocation.arguments,
+                tool_call_id=invocation.tool_call_id,
+                run_id=invocation.run_id,
+            )
             head = Text()
             head.append(display_tool_name(invocation.tool_name), style="label.tool")
             suffix = renderer.approval_title_suffix(ctx)
@@ -421,7 +427,7 @@ def _print_approval_decision(
                 head.append(suffix, style="label.tool")
             head.append(sep, style="muted")
             head.append(messages.text("approval.note.canceled"), style="warning")
-            print_tool_renderable(head, bullet_style="danger")
+            print_tool_renderable(head, bullet_style="danger", block_id=take_retained_tool(ctx))
         return
     silent_approve = approved and not note.plain and renderer.suppress_call
     # A canceled deferred flush leads with a red ● (the "canceled" note rides

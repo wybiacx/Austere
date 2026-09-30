@@ -12,6 +12,7 @@ from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.tui import messages
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name, format_turn_duration, truncate
+from austere.tui.layout.tasks import TASK_PANEL_MAX_ROWS, visible_task_rows
 from austere.tui.live.animation import _pulse_bullet_fragment
 from austere.tui.live.head import _live_head, _tool_count_segments
 from austere.tui.live.view import LiveRegionView
@@ -38,7 +39,7 @@ def _panel_keys_hint() -> str:
     return LABEL_SEP.join(messages.hint(f"live.panel.keys.{name}") for name in _PANEL_KEY_HINT_KEYS)
 
 
-_TASK_PANEL_MAX_ROWS = 4
+_TASK_PANEL_MAX_ROWS = TASK_PANEL_MAX_ROWS
 _TASK_PANEL_INDENT = "  "
 # 任务面板与 transcript 共用 turn-marker 词汇（D4 已裁决 live region 全
 # Unicode：同一多行区域早已在跑 ●/⎿/›/盲文 spinner，原 ASCII-only 规则事实
@@ -190,18 +191,7 @@ def task_panel_rows(panel: tuple[TaskPanelRow, ...]) -> list[list[tuple[str, str
     # the row cap do completed tasks get folded away — dropping the
     # earliest-completed ones first so the remaining tasks keep their
     # relative order and unfinished work stays visible.
-    max_rows = _TASK_PANEL_MAX_ROWS
-    if len(panel) <= max_rows:
-        visible = list(panel)
-    else:
-        drop = len(panel) - max_rows
-        visible = []
-        for row in panel:
-            if drop > 0 and row.status == "completed":
-                drop -= 1
-                continue
-            visible.append(row)
-        visible = visible[:max_rows]
+    visible = visible_task_rows(panel)
     # margin + indent + "✓ " — where a subject starts, so it clips against
     # what is actually left of the line (the subject is model-authored and
     # uncapped, and this region does not wrap).

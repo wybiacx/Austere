@@ -204,6 +204,7 @@ MESSAGES: dict[str, str] = {
     # 存小写形，首字母大写是 `live/animation._execution_row` 对**异质 label**
     # （含 `safety · Read` 这种合成串）的通用排版规则，不是词条形态。
     "display.status.running": "running",
+    "display.status.working": "working",
     "display.status.safety": "safety",
     "display.status.thinking": "thinking",
     "display.status.word.composing": "composing",
@@ -219,6 +220,14 @@ MESSAGES: dict[str, str] = {
     # ── live region：执行行、面板与状态栏 ──────────────────────────────
     "live.exec.stop_hint": "{esc} stop",
     "live.more": "+{count} more",
+    "transcript.interrupted": "interrupted",
+    "transcript.pending_tool": "pending",
+    "transcript.details.loading": "loading complete output",
+    "transcript.details.earlier": "not buffered: {lines}; recheck after execution",
+    "transcript.details.unavailable": "complete output unavailable: {reason}",
+    "controls.input.details_expanded": "tool details expanded ({ctrl_o} to collapse)",
+    "controls.input.details_collapsed": "tool summaries ({ctrl_o} to expand)",
+    "screens.help.key.tool_details": "toggle tool summaries / complete details",
     "live.panel.keys.close": "{esc} close",
     "live.panel.keys.kill": "{kill} kill",
     "live.panel.keys.select": "{up_down} select",

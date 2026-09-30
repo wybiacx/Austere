@@ -50,6 +50,15 @@ def build_input_key_bindings(controller) -> KeyBindings:
         controller.viewport.end()
         event.app.invalidate()
 
+    @kb.add("c-o", filter=~panel_open)
+    def _toggle_details(event):
+        controller._disarm_exit_confirm()
+        controller.chat_selection.cancel()
+        controller.viewport.cancel_reflow_anchor()
+        controller.transcript.set_expanded(not controller.transcript.expanded)
+        controller.details.flash_hint(event.app.invalidate)
+        event.app.invalidate()
+
     # ── status-row chip navigation ───────────────────────────────────────
     # App-level bindings outrank prompt_toolkit's defaults (the merged
     # registry appends them after `_default_bindings` and the key processor
@@ -239,6 +248,7 @@ def build_input_key_bindings(controller) -> KeyBindings:
     @kb.add(Keys.BracketedPaste, filter=panel_open)
     @kb.add("c-y", filter=panel_open)
     @kb.add("c-i", filter=panel_open)
+    @kb.add("c-o", filter=panel_open)
     @kb.add("<any>", filter=panel_open)
     def _panel_swallow(event):
         # The input box is hidden but still holds keyboard focus. The

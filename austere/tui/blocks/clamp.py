@@ -8,11 +8,32 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.segment import Segment
 from rich.text import Text
 
 from austere.tui.layout import ELLIPSIS, omitted_earlier_note, omitted_more_note
+from austere.tui.layout.copying import reverse_text_clusters, text_clusters
+
+
+def _preview_window(text: str, cells: int, *, tail: bool) -> tuple[str, bool]:
+    cells = max(1, cells)
+    if text.isascii():
+        return (text[-cells:] if tail else text[:cells]), len(text) > cells
+    clusters = reverse_text_clusters(text) if tail else text_clusters(text)
+    kept = []
+    used_cells = used_chars = 0
+    for _start, _end, cluster in clusters:
+        size = cell_len(cluster)
+        # A single glyph may contain arbitrarily many combining characters.
+        # Such a glyph is omitted as a unit, not handed to Rich in full.
+        if used_cells + size > cells or used_chars + len(cluster) > cells * 8:
+            return "".join(reversed(kept) if tail else kept), True
+        kept.append(cluster)
+        used_cells += size
+        used_chars += len(cluster)
+    return "".join(reversed(kept) if tail else kept), False
 
 
 class ClampedCommand:
@@ -80,6 +101,7 @@ class ClampedOutput:
         style: str = "body",
         tail: bool = False,
         extra_omitted: int = 0,
+        bounded: bool = False,
     ) -> None:
         # A caller that already HAS its lines (the streamed output window's ring
         # buffer) passes the sequence instead of rejoined text: `str.splitlines`
@@ -91,6 +113,7 @@ class ClampedOutput:
         self.max_lines = max_lines
         self.style = style
         self.tail = tail
+        self.bounded = bounded
         # Lines the CALLER already dropped before handing the text over — the
         # streamed output window keeps a bounded ring buffer, so its earliest
         # lines are gone by the time this renders. They belong in the footer's
@@ -125,9 +148,12 @@ class ClampedOutput:
             remaining = self.max_lines - len(shown)
             if remaining <= 0:
                 break
-            wrapped = console.render_lines(Text(line, style=self.style), options, pad=False)
+            preview, cropped = (
+                _preview_window(line, options.max_width * remaining, tail=self.tail) if self.bounded else (line, False)
+            )
+            wrapped = console.render_lines(Text(preview, style=self.style), options, pad=False) or [[]]
             consumed += 1
-            if len(wrapped) > remaining:
+            if cropped or len(wrapped) > remaining:
                 # Crop the line the budget cuts through, freeing a cell for the
                 # marker on the side the drop happened — the START when walking
                 # back, the END otherwise. Taking the cell from the other side
@@ -135,7 +161,10 @@ class ClampedOutput:
                 # so the two visible lines would no longer join up.
                 if self.tail:
                     kept = wrapped[-remaining:]
-                    _, rest = Segment.divide(kept[0], [1, options.max_width])
+                    if Segment.get_line_length(kept[0]) == 0:
+                        rest = []
+                    else:
+                        _, rest = Segment.divide(kept[0], [1, options.max_width])
                     kept[0] = [ellipsis, *rest]
                 else:
                     kept = wrapped[:remaining]

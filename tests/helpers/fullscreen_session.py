@@ -3,6 +3,7 @@
 import asyncio
 
 from austere.app.views import ResumeHintView
+from austere.core.runtime.event import Event, EventKind
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.controls import chat_copy
 from austere.tui.display import get_display
@@ -31,6 +32,53 @@ async def main():
                     for index in range(100):
                         frontend.print_info(f"history item {index}")
                     frontend.print_info("HISTORY_READY")
+                elif submission.text == "tools":
+                    frontend.reset_run_events()
+                    args = {"command": "printf 'PTY command'", "explanation": "PTY tool fixture"}
+                    for kind, extra in (
+                        (EventKind.TOOL_CALL_STARTED, {}),
+                        (EventKind.POLICY_DECIDED, {"decision": "allow"}),
+                        (EventKind.TOOL_OUTPUT_DELTA, {"stream": "stdout", "text": "TOOLS_LIVE\n"}),
+                        (
+                            EventKind.TOOL_CALL_COMPLETED,
+                            {
+                                "status": "ok",
+                                "text": "\n".join(
+                                    [*(f"detail {i}" for i in range(20)), "DETAIL_LAST_LINE", "[exit code: 0]"]
+                                ),
+                            },
+                        ),
+                    ):
+                        frontend.on_event(
+                            Event(
+                                "pty-run",
+                                "tools",
+                                "tools",
+                                kind=kind,
+                                payload={
+                                    "name": "bash",
+                                    "arguments": args,
+                                    "invocation_id": "pty-call",
+                                    **extra,
+                                },
+                            )
+                        )
+                    frontend.on_event(
+                        Event(
+                            "pty-run",
+                            "tasks",
+                            "tools",
+                            kind=EventKind.TOOL_CALL_COMPLETED,
+                            payload={
+                                "name": "task_update",
+                                "status": "ok",
+                                "provider_metadata": {
+                                    "tasks": [{"id": "1", "subject": "PTY_TODO", "status": "pending"}],
+                                },
+                            },
+                        )
+                    )
+                    frontend.print_info("TOOLS_READY")
                 elif submission.text == "copy":
                     copied = asyncio.Event()
                     payload = []

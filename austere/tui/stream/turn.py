@@ -6,6 +6,7 @@ live（`TerminalAdapter._end_turn`）与回放（`_on_turn_finished`）共用一
 
 from __future__ import annotations
 
+from rich.console import Group
 from rich.text import Text
 
 from austere.core.runtime.event import Event
@@ -73,7 +74,8 @@ def print_turn_finished(
     """
     # Tool blocks no longer trail a blank; supply the gap when a turn ends
     # right after one (cancel/stop paths).
-    get_display().flush_transcript_gap()
+    if get_console().transcript is None:
+        get_display().flush_transcript_gap()
     background = _background_clause(background_explorations, background_commands)
     line = Text()
     if outcome != "ok":
@@ -97,6 +99,11 @@ def print_turn_finished(
         line.append(LABEL_SEP, style="muted")
         line.append(background, style="muted")
     console = get_console()
+    if console.transcript is not None:
+        body = Group(Text(""), line) if get_display().owes_transcript_gap() else line
+        console.transcript.finish_tail("status", (body,), {})
+        get_display().note_transcript_text()
+        return
     console.print(line, margin=False)
     if trailing_blank:
         console.print()

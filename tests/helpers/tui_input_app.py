@@ -19,6 +19,7 @@ def _controller(
     panel_task_ids=None,
     request_kill=None,
     exec_region=None,
+    transcript=None,
 ) -> ReplInputController:
     with create_app_session(input=DummyInput(), output=DummyOutput()):
         return ReplInputController(
@@ -29,6 +30,7 @@ def _controller(
             nav_chips=nav_chips,
             panel_task_ids=panel_task_ids,
             request_kill=request_kill,
+            transcript=transcript,
         )
 
 

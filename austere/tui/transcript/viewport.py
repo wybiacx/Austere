@@ -18,27 +18,33 @@ class TranscriptViewport:
     ) -> None:
         self.store = store
         self.render = render
+        self.on_present: Callable[[TranscriptFrame], None] | None = None
         self.following = True
         self.anchor: tuple[int, int] | None = None
+        self._reflow_anchor: tuple[int, int] | None = None
         self.width = 80
         self.height = 1
-        self._seen_revision = store.revision
-        self._cache: OrderedDict[tuple[int, int, int], list[Row]] = OrderedDict()
+        self._seen_revision = store.content_revision
+        self._cache: OrderedDict[tuple[int, int, int, bool], list[Row]] = OrderedDict()
         self._cached_rows = 0
         self.presented: TranscriptFrame | None = None
 
     @property
     def unread(self) -> bool:
-        return not self.following and self._seen_revision != self.store.revision
+        return not self.following and self._seen_revision != self.store.content_revision
 
     def _rows(self, index: int) -> list[Row]:
         block = self.store.blocks[index]
-        key = (block.id, block.version, self.width)
+        key = (block.id, block.version, self.width, self.store.expanded)
         cached = self._cache.get(key)
         if cached is not None:
             self._cache.move_to_end(key)
             return cached
-        rows = self.render(block, self.width) or [[]]
+        expanded = block.shows_details(self.width, self.store.expanded)
+        if expanded and block.detail_layout is not None:
+            rows = block.detail_layout.rows()
+        else:
+            rows = self.render(block.for_display(expanded), self.width) or [[]]
         self._cache[key] = rows
         self._cached_rows += len(rows)
         # Keep one oversize visible block, but never accumulate all old layouts.
@@ -76,10 +82,40 @@ class TranscriptViewport:
         else:
             self.anchor = None
 
+    def cancel_reflow_anchor(self) -> None:
+        if self._reflow_anchor is not None and self.presented is not None and self.presented.valid:
+            self.anchor = self.presented.anchor
+        self._reflow_anchor = None
+
+    def _reflow_ready(self, width: int) -> bool:
+        index = self.store.positions.get(self._reflow_anchor[0]) if self._reflow_anchor else None
+        if index is None:
+            return False
+        block = self.store.blocks[index]
+        return block.detail_layout is not None and block.shows_details(width, self.store.expanded)
+
+    def _prepare_reflow(self, width: int) -> None:
+        if self.following or not self.store.expanded:
+            self._reflow_anchor = None
+            return
+        if self._reflow_anchor is None and width != self.width and self.anchor is not None:
+            index = self.store.positions.get(self.anchor[0])
+            if index is not None:
+                block = self.store.blocks[index]
+                if block.detail_layout is not None and block.shows_details(self.width, True):
+                    self._reflow_anchor = self.anchor
+        if self._reflow_anchor is not None:
+            index = self.store.positions.get(self._reflow_anchor[0])
+            if index is None:
+                self._reflow_anchor = None
+            elif self._reflow_ready(width):
+                self.anchor = self._reflow_anchor
+
     def visible(self, width: int, height: int) -> list[Row]:
         return [row for _position, row in self.visible_entries(width, height)]
 
     def visible_entries(self, width: int, height: int) -> list[tuple[tuple[int, int], Row]]:
+        self._prepare_reflow(max(1, width))
         self.width = max(1, width)
         self.height = max(1, height)
         if not self.store.blocks:
@@ -88,7 +124,7 @@ class TranscriptViewport:
         index, row = position = self._position()
         self._remember(position)
         if self.following:
-            self._seen_revision = self.store.revision
+            self._seen_revision = self.store.content_revision
         result: list[tuple[tuple[int, int], Row]] = []
         while index < len(self.store.blocks) and len(result) < self.height:
             rows = self._rows(index)
@@ -118,11 +154,12 @@ class TranscriptViewport:
         return viewport
 
     def scroll(self, delta: int) -> bool:
+        self.cancel_reflow_anchor()
         if not self.store.blocks:
             return False
         index, row = before = self._position()
         if self.following:
-            self._seen_revision = self.store.revision
+            self._seen_revision = self.store.content_revision
         self.following = False
         if delta < 0:
             remaining = -delta
@@ -145,15 +182,17 @@ class TranscriptViewport:
         return position != before
 
     def home(self) -> None:
+        self.cancel_reflow_anchor()
         if self.following:
-            self._seen_revision = self.store.revision
+            self._seen_revision = self.store.content_revision
         self.following = False
         self._remember((0, 0))
 
     def end(self) -> None:
+        self.cancel_reflow_anchor()
         self.following = True
         self.anchor = None
-        self._seen_revision = self.store.revision
+        self._seen_revision = self.store.content_revision
 
     def reset(self) -> None:
         self.forget_frame()
@@ -191,4 +230,10 @@ class TranscriptFrame:
             return False
         self.pin = self.viewport.store.pin()
         self.viewport.presented = self
+        # A measurement may precede the actual frame. Only presenting the new
+        # detail layout consumes the saved reading position.
+        if self.width == self.viewport.width and self.viewport._reflow_ready(self.width):
+            self.viewport._reflow_anchor = None
+        if self.viewport.on_present is not None:
+            self.viewport.on_present(self)
         return True

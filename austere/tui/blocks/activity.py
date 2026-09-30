@@ -1,0 +1,58 @@
+"""Width-aware live tool bodies, with time frozen at publication."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from rich.console import Group
+from rich.padding import Padding
+from rich.text import Text
+
+from austere.tui.blocks.clamp import ClampedCommand, ClampedOutput
+from austere.tui.blocks.result import block, branch_row
+from austere.tui.layout.animation import shimmer_fragments
+
+
+@dataclass(frozen=True)
+class ToolActivity:
+    heading: str
+    elapsed: float
+    command: str = ""
+    command_lines: int | None = 2
+    lines: tuple[str, ...] = ()
+    shimmer: bool = False
+    separate_lines: bool = False
+    output_max_lines: int | None = 6
+
+    def __rich_console__(self, console, options):
+        head = Text(self.heading, style="tool_text")
+        if self.shimmer:
+            head = Text.assemble(
+                *((text, style.removeprefix("fg:")) for style, text in shimmer_fragments(self.heading, self.elapsed))
+            )
+        if self.command:
+            command = (
+                Text(self.command, style="body")
+                if self.command_lines is None
+                else ClampedCommand(self.command, max_lines=self.command_lines)
+            )
+            head = Group(head, Padding(command, (0, 0, 0, 2)))
+        if self.separate_lines:
+            yield head
+            lines = self.lines if self.output_max_lines is None else self.lines[-self.output_max_lines :]
+            for line in lines:
+                body = (
+                    Text(line, style="body")
+                    if self.output_max_lines is None
+                    else ClampedOutput((line,), max_lines=1, bounded=True)
+                )
+                yield branch_row(body)
+            return
+        body = None
+        if self.lines:
+            body = (
+                Text("\n".join(self.lines), style="body")
+                if self.output_max_lines is None
+                else ClampedOutput(self.lines, max_lines=self.output_max_lines, tail=True, bounded=True)
+            )
+        yield block(head, body)

@@ -60,15 +60,23 @@ class SelectedRange:
         for index in range(first, last + 1):
             check_cancelled(cancel)
             block = self.store.blocks[index]
-            layout = render_copy_layout(block, self.width, cancel=cancel)
             start = self.start.row if index == first else 0
-            end = self.end.row if index == last else len(layout.rows) - 1
-            for row in range(start, end + 1):
-                if row % 256 == 0:
-                    check_cancelled(cancel)
-                left = self.start.column if index == first and row == start else 0
-                right = self.end.column if index == last and row == end else None
-                result.append(layout.slice(row, left, right))
+            end = self.end.row if index == last else None
+            expanded = block.shows_details(self.width, self.store.expanded)
+            if expanded and block.detail_layout is not None:
+                parts = block.detail_layout.selected_pages(start, end)
+            else:
+                parts = ((block.for_display(expanded), 0),)
+            for part, base in parts:
+                check_cancelled(cancel)
+                layout = render_copy_layout(part, self.width, cancel=cancel)
+                stop = len(layout.rows) - 1 if end is None else min(end - base, len(layout.rows) - 1)
+                for row in range(max(0, start - base), stop + 1):
+                    if row % 256 == 0:
+                        check_cancelled(cancel)
+                    left = self.start.column if index == first and base + row == self.start.row else 0
+                    right = self.end.column if index == last and base + row == self.end.row else None
+                    result.append(layout.slice(row, left, right))
         check_cancelled(cancel)
         return result.text
 
@@ -111,6 +119,7 @@ class TranscriptSelection:
 
     def restore(self) -> None:
         if self.valid and self.moved:
+            self.original.cancel_reflow_anchor()
             self.original.anchor = self.frame.anchor
             self.original.following = False
 

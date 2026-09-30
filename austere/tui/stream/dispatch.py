@@ -30,6 +30,7 @@ from austere.tui.stream.notifications import (
     _on_subagent_task_notified,
 )
 from austere.tui.stream.read_batch import _flush_read_only_batch
+from austere.tui.stream.retained import finish_retained_tools
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.stream.tool_events import (
     _flush_explore_spawn_batch,
@@ -97,6 +98,8 @@ def commit_pending_tool_blocks(*, turn_over: bool = False) -> None:
     else:
         flush_deferred_tool_call()
     _flush_read_only_batch()
+    if turn_over:
+        finish_retained_tools()
 
 
 def flush_event_stream_v2() -> None:

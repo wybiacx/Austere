@@ -32,13 +32,11 @@ from austere.app.views import (
     RunsView,
     ShellTaskRow,
     SubagentPanelRow,
-    TaskPanelRow,
 )
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
-from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.core.tools.implementations.user_question import (
     AskUserQuestionResult,
     build_question_answer,
@@ -78,6 +76,8 @@ from austere.tui.stream import (
     on_event_v2,
     print_run_replay,
     print_turn_finished,
+    refresh_read_batch_history,
+    refresh_retained_tools,
     reset_event_stream_v2,
 )
 from austere.tui.theme import GLYPHS
@@ -163,8 +163,13 @@ class TerminalAdapter(TerminalScreens):
             # 由 _on_turn_finished 渲染——结构上保证不双打。
             self._turn_finished_payload = dict(event.payload)
             return
-        self._maybe_update_task_panel(event)
+        tasks = self.presentation.update_task_event(event)
+        if tasks is not None:
+            self._status["task_panel"] = tasks
+            if self._controller is not None:
+                self._controller.invalidate()
         on_event_v2(event)
+        self._refresh_transcript()
 
     def on_subagent_progress(self, event: Event) -> None:
         """SubagentTaskRegistry progress listener: nudge a repaint so an open
@@ -183,35 +188,12 @@ class TerminalAdapter(TerminalScreens):
             self._controller.invalidate()
             self._ensure_live_ticker()
 
-    def _maybe_update_task_panel(self, event: Event) -> None:
-        """Live task panel: refresh from a task tool's roster as it completes."""
-        if event.kind is not EventKind.TOOL_CALL_COMPLETED:
-            return
-        # Only the task tools own the panel: gate on the tool name so an unrelated
-        # tool that happens to carry a "tasks" metadata key can't clobber it.
-        if event.payload.get("name") not in TASK_TOOL_NAMES:
-            return
-        metadata = event.payload.get("provider_metadata")
-        tasks = metadata.get("tasks") if isinstance(metadata, dict) else None
-        if not isinstance(tasks, list):
-            return
-        self._status["task_panel"] = tuple(
-            TaskPanelRow(
-                id=str(task.get("id", "")),
-                status=str(task.get("status", "")),
-                subject=str(task.get("subject", "")),
-            )
-            for task in tasks
-            if isinstance(task, dict)
-        )
-        if self._controller is not None:
-            self._controller.invalidate()
-
     def reset_run_events(self) -> None:
         # Called only when a graph actually runs (not for /help, /messages, …).
         # Marks the current turn as a real execution so it gets a done indicator.
         self._turn_executed = True
         reset_event_stream_v2()
+        self._refresh_transcript()
 
     def flush_run_events(self) -> None:
         flush_event_stream_v2()
@@ -431,6 +413,7 @@ class TerminalAdapter(TerminalScreens):
                 "plan_active": status.plan_active,
             }
         )
+        self.presentation.update_tasks(status.tasks)
 
     def approval_mode_label(self) -> str:
         if self.session is not None:
@@ -511,6 +494,11 @@ class TerminalAdapter(TerminalScreens):
 
     def replace_transcript(self, view: ReplayView | None) -> None:
         self.presentation.replace(view)
+        if self.session is not None:
+            self.apply_status(self.session.status())
+        elif view is None:
+            self._status["task_panel"] = ()
+            self.presentation.update_tasks(())
         if self._controller is not None:
             self._controller.viewport.reset()
 
@@ -613,6 +601,7 @@ class TerminalAdapter(TerminalScreens):
                     background_commands=len(self._running_shell_rows()),
                 )
         self._turn_active = False
+        self.presentation.update_turn_status(active=False, elapsed=0)
         # Background tasks outlive the turn and their chips tick, so the repaint
         # loop only stops when nothing is left to animate; it exits on its own
         # once the last one finishes.
@@ -621,10 +610,20 @@ class TerminalAdapter(TerminalScreens):
         if self._controller is not None:
             self._controller.invalidate()
 
+    def _refresh_transcript(self) -> None:
+        if self.presentation.retained:
+            refresh_retained_tools()
+            refresh_read_batch_history()
+            self.presentation.update_turn_status(
+                active=self._turn_active and self._turn_executed,
+                elapsed=max(0.0, time.monotonic() - self._turn_started),
+            )
+
     async def _turn_tick(self) -> None:
         try:
             while self._turn_active or self._has_background_tasks():
                 flushed_transcript = get_display().flush_deferred_markdown()
+                self._refresh_transcript()
                 if self._controller is not None and not flushed_transcript:
                     self._controller.invalidate()
                 await asyncio.sleep(self._tick_interval())
@@ -658,7 +657,7 @@ class TerminalAdapter(TerminalScreens):
 
     def _exec_region(self):
         """一帧 live region：装配视图结构体，渲染交给 `live/`。"""
-        return exec_region(self._live_region_view())
+        return exec_region(self._live_region_view(), retained=self.presentation.retained)
 
     def _live_region_view(self) -> LiveRegionView:
         """这一帧要画什么。

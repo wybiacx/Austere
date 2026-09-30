@@ -50,11 +50,14 @@ class AustereConsole(Console):
         finally:
             self._capture_depth -= 1
 
-    def _publish(self, objects: tuple[Any, ...], options: dict[str, Any]) -> None:
+    def _publish(self, objects, options, *, block_id=None, details=None) -> int | None:
         if self.transcript is not None and not self._capture_depth:
-            self.transcript.append(objects, options)
-        else:
-            super().print(*objects, **options)
+            if block_id is not None:
+                self.transcript.update(block_id, objects, options, details=details)
+                return block_id
+            return self.transcript.append(objects, options, details=details)
+        super().print(*objects, **options)
+        return None
 
     def print(
         self,
@@ -62,8 +65,17 @@ class AustereConsole(Console):
         margin: bool = True,
         marker: str | None = None,
         marker_style: str | None = None,
+        block_id: int | None = None,
+        details: RenderableType | None = None,
         **kwargs: Any,
-    ) -> None:
+    ) -> int | None:
+        detail_objects = None
+        if details is not None:
+            detail_objects = (
+                OutputMargin(details, self.output_margin_columns, marker=marker, marker_style=marker_style)
+                if margin
+                else details,
+            )
         if marker is not None:
             # marker 语义上就是「带标记的 margin 首行」：与 margin=False 矛盾，
             # 只对单一 renderable 有意义，且不接受已包裹的 OutputMargin/Control
@@ -75,14 +87,15 @@ class AustereConsole(Console):
                 raise ValueError("marker requires exactly one renderable")
             if isinstance(objects[0], (Control, OutputMargin)):
                 raise ValueError("marker requires an unwrapped renderable")
-            self._publish(
+            return self._publish(
                 (OutputMargin(objects[0], self.output_margin_columns, marker=marker, marker_style=marker_style),),
                 kwargs,
+                block_id=block_id,
+                details=detail_objects,
             )
-            return
         if margin and self._should_indent(objects):
             objects = tuple(OutputMargin(renderable, self.output_margin_columns) for renderable in objects)
-        self._publish(objects, kwargs)
+        return self._publish(objects, kwargs, block_id=block_id, details=detail_objects)
 
     def _should_indent(self, objects: tuple[Any, ...]) -> bool:
         return (

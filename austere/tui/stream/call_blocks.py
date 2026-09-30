@@ -19,6 +19,7 @@ from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.read_batch import _is_read_only_batch_tool
+from austere.tui.stream.retained import start_retained_tool, take_retained_tool
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.tools import ToolRenderContext, get_renderer
 
@@ -91,7 +92,7 @@ def flush_deferred_tool_call(note: Text | None = None, *, bullet_style: str | No
     renderable = get_renderer(ctx.name).render_call(ctx)
     if note is not None and note.plain:
         renderable = _with_head_note(renderable, note)
-    print_tool_renderable(renderable, bullet_style=bullet_style)
+    print_tool_renderable(renderable, bullet_style=bullet_style, block_id=take_retained_tool(ctx))
     return True
 
 
@@ -154,6 +155,8 @@ def hold_execution_call(note: Text | None = None) -> bool:
         return False
     if note is not None and note.plain:
         hold_deferred_call_note(note)
+    if ctx.name != "explore" or ctx.arguments.get("run_in_background") is False:
+        start_retained_tool(ctx)
     get_display().show_tool_output_lines(
         ctx.name,
         [],

@@ -28,6 +28,18 @@ class _ReadOnlyToolCall:
 
 
 @dataclass
+class _RetainedTool:
+    block_id: int
+    context: ToolRenderContext
+    started: float
+    label: str = ""
+    lines: tuple[str, ...] = ()
+    tool_calls: int = 0
+    pending: bool = False
+    detail_lines: tuple[str, ...] = ()
+
+
+@dataclass
 class _ToolOutputWindow:
     name: str
     # Completed lines, without the stream they came from: stdout and stderr
@@ -63,6 +75,9 @@ class EventStreamState:
     # Read-only calls folded into the one-line "2b" summary (see
     # read_batch.flush_read_only_batch).
     read_only_batch: list[_ReadOnlyToolCall] = field(default_factory=list)
+    read_batch_block_id: int | None = None
+    read_batch_started: float = 0.0
+    retained_tools: dict[int, _RetainedTool] = field(default_factory=dict)
     # Background explore spawns held for the fold; sealed by the next event that
     # is not one of theirs (see dispatch.on_event_v2 / tool_events).
     explore_spawn_batch: list[ToolRenderContext] = field(default_factory=list)
@@ -81,6 +96,9 @@ class EventStreamState:
     def reset_turn(self) -> None:
         """Drop what a turn boundary invalidates (see reset_event_stream_v2)."""
         self.read_only_batch.clear()
+        self.read_batch_block_id = None
+        self.read_batch_started = 0.0
+        self.retained_tools.clear()
         self.explore_spawn_batch.clear()
         self.tool_output_windows.clear()
         self.suppressed_write_result_details.clear()

@@ -26,6 +26,27 @@ def text_clusters(text: str, *, base: int = 0) -> Iterator[tuple[int, int, str]]
         yield base + start, base + index, text[start:index]
 
 
+def reverse_text_clusters(text: str) -> Iterator[tuple[int, int, str]]:
+    """Walk a suffix without scanning the whole log line or splitting its glyphs."""
+    index = len(text)
+    while index:
+        end = index
+        index -= 1
+        while index > 0 and _is_extension(text[index]):
+            index -= 1
+        while index > 0:
+            if text[index] == "\u200d":
+                index -= 1
+            # A leading joiner has no preceding base to consume with it.
+            elif index > 1 and text[index - 1] == "\u200d":
+                index -= 2
+            else:
+                break
+            while index > 0 and _is_extension(text[index]):
+                index -= 1
+        yield index, end, text[index:end]
+
+
 def _is_extension(character: str) -> bool:
     codepoint = ord(character)
     return (

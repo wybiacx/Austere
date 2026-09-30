@@ -1,6 +1,7 @@
 """Exercise actual PTY input/output, including alternate-screen teardown."""
 
 import os
+import re
 import select
 import signal
 import struct
@@ -69,6 +70,17 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         send("\x1b[1;5F")  # Ctrl+End returns to following the transcript.
         send("stream\r")
         read_until(b"STREAMING_VISIBLE")
+        send("tools\r")
+        read_until(b"TOOLS_READY")
+        assert b"DETAIL_LAST_LINE" not in output
+        send("\x0f")  # Ctrl+O expands the actual transcript, not a second terminal app.
+        read_until(b"DETAIL_LAST_LINE")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 50, 0, 0))
+        os.kill(process.pid, signal.SIGWINCH)
+        read_until(b"DETAIL_LAST_LINE")  # Expanded details are re-indexed at the new width.
+        send("\x0f")
+        # prompt_toolkit preserves the unchanged "tool " prefix on screen.
+        read_until(b"summaries (ctrl+o to expand)")
         send("copy\r")
         read_until(b"COPY_READY")
         send("\x1b[<0;1;1M\x1b[<32;5;1M\x1b[<0;5;1m")
@@ -76,7 +88,7 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         send(exit_command + "\r")
         # Drain while the child shuts down: a full PTY output buffer can block
         # the renderer's final flush, so wait() before reading would deadlock.
-        read_until(b"cannot be resumed" if exit_command == "exit" else b"controlled PTY failure")
+        read_until(b"resumed." if exit_command == "exit" else b"controlled PTY failure")
         process.wait(timeout=10)
         while select.select([master], [], [], 0)[0]:
             try:
@@ -95,8 +107,10 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         # leaving the alternate screen. Its final visibility must still be on.
         assert output.rfind(b"\x1b[?25h") > output.rfind(b"\x1b[?25l")
         if exit_command == "exit":
-            assert b"Goodbye" in output[restored:]
-            assert b"cannot be resumed" in output[restored:]
+            # Rich wraps this ordinary-text message at the resized terminal width.
+            plain_exit = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output[restored:])
+            plain_exit = b" ".join(plain_exit.split())
+            assert b"Goodbye. Run pty-run is memory-only and cannot be resumed." in plain_exit
             assert b"HISTORY_READY" not in output[restored:]
         else:
             assert b"controlled PTY failure" in output[restored:]

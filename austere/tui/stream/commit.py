@@ -15,20 +15,32 @@ from austere.tui.display import get_display
 from austere.tui.theme import GLYPHS
 
 
-def print_tool_renderable(renderable: RenderableType, *, bullet_style: str | None = None) -> None:
+def print_tool_renderable(
+    renderable: RenderableType,
+    *,
+    bullet_style: str | None = None,
+    block_id: int | None = None,
+    details: RenderableType | None = None,
+) -> int | None:
     console = get_console()
     # 带 ● 的 renderable 一律按块计（D10：● 标一个事件），哪怕它只有一行——
     # 后台 spawn 确认 `● Explore · … · background` 就是这样一行，它与紧随其后的
     # 只读 2b 行本是两次行为，紧排会读成同一块的两行。
     compact = bullet_style is None and _is_compact_tool_renderable(renderable)
-    if get_display().transcript_gap_before_tool(compact):
-        console.print()
-    if bullet_style is not None:
-        # A ● bullet in the far-left gutter of the first line (the head): green
-        # on a successful command, red on a failure — a scannable exit signal.
-        console.print(renderable, marker=GLYPHS["response_prefix"], marker_style=bullet_style)
-        return
-    console.print(renderable)
+    if block_id is None:
+        if get_display().transcript_gap_before_tool(compact):
+            console.print()
+    elif console.transcript is not None and console.transcript.body_count:
+        # Updating an earlier call must not change the spacing owed by newer output.
+        if console.transcript.blocks[console.transcript.body_count - 1].id == block_id:
+            get_display().transcript_gap_before_tool(compact)
+    return console.print(
+        renderable,
+        block_id=block_id,
+        details=details,
+        marker=GLYPHS["response_prefix"] if bullet_style is not None else None,
+        marker_style=bullet_style,
+    )
 
 
 def _is_compact_tool_renderable(renderable: RenderableType) -> bool:

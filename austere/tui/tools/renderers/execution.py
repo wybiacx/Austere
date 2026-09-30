@@ -7,8 +7,10 @@ from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
 
+from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
 from austere.tui.blocks import ClampedCommand, ClampedOutput, branch_row, result_block
+from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.layout import LABEL_SEP, format_duration
 from austere.tui.theme import GLYPHS, PALETTE
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, strip_exit_code, tool_head
@@ -127,6 +129,20 @@ class RunBashRenderer(ToolRenderer):
             parts.append(messages.text(key))
         return LABEL_SEP.join(parts)
 
+    def render_details(self, ctx, *, note=None, duration_ms=None):
+        head, _ = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
+        _, body = strip_exit_code(ctx.result_text)
+        persisted = ctx.output.get("persisted")
+        uri = persisted.get("uri", "") if isinstance(persisted, dict) else ""
+        reference = ToolOutputReference(ctx.run_id, uri) if uri else None
+        return ExecutionDetails(
+            head,
+            str(ctx.arguments_for_display.get("command", "")),
+            body or "",
+            reference,
+            reference_exit_code=True,
+        )
+
     def render_result(self, ctx):
         return self.render_merged_result(ctx)
 
@@ -198,6 +214,12 @@ class BackgroundTaskCompanionRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         return tool_head(self.name, self._task_id(ctx))
+
+    def render_details(self, ctx, *, note=None, duration_ms=None):
+        persisted = ctx.output.get("persisted")
+        uri = persisted.get("uri", "") if isinstance(persisted, dict) else ""
+        reference = ToolOutputReference(ctx.run_id, uri) if uri else None
+        return ExecutionDetails(tool_head(ctx.name, self._task_id(ctx)), "", ctx.result_text, reference)
 
     def render_result(self, ctx):
         status = ctx.status if ctx.status not in ("", "ok") else "ok"

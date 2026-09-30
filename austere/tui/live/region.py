@@ -18,8 +18,10 @@ from austere.tui.live.tool_tail import _tool_tail_rows
 from austere.tui.live.view import LiveRegionView
 
 
-def exec_region(view: LiveRegionView) -> list[tuple[str, str]]:
-    """Live region rendered ABOVE the input box: tool tail + spinner + task panel.
+def exec_region(view: LiveRegionView, *, retained: bool = False) -> list[tuple[str, str]]:
+    """Retained sessions keep only the explicitly opened background panel here.
+
+    Standalone controls retain the legacy tool-tail/spinner/task presentation.
 
     The volatile execution block (tool-output tail then spinner) floats at
     the top; the pinned task panel (when there are tasks) sits at the bottom
@@ -27,6 +29,9 @@ def exec_region(view: LiveRegionView) -> list[tuple[str, str]]:
     exist only while a turn is executing; the done marker is printed to
     scrollback by TerminalAdapter._end_turn().
     """
+    if retained:
+        rows = chip_panel_rows(view)
+        return [fragment for index, row in enumerate(rows) for fragment in ([("", "\n")] if index else []) + row]
     rows: list[list[tuple[str, str]]] = []
     if view.turn_active:
         status = get_display().status_line()

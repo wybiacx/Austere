@@ -99,6 +99,8 @@ def pinned_tui_environment():
             mock.patch.object(tui_layout_text, "random", _FIRST_CHOICE),
             mock.patch.object(tui_adapter, "time", _FROZEN_CLOCK),
             mock.patch.object(tui_display, "time", _FROZEN_CLOCK),
+            mock.patch("austere.tui.stream.retained.time", _FROZEN_CLOCK),
+            mock.patch("austere.tui.stream.read_batch.time", _FROZEN_CLOCK),
             mock.patch("austere.tui.controls.history.create_input_history", lambda path=None: InMemoryHistory()),
             mock.patch("austere.tui.controls.input_app.create_input_history", lambda path=None: InMemoryHistory()),
             mock.patch("austere.tui.adapter.create_input_history", lambda path=None: InMemoryHistory()),

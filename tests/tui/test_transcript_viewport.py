@@ -35,6 +35,37 @@ def test_bottom_follow_and_detached_history():
     assert not viewport.unread
 
 
+def test_detail_toggle_reuses_identity_and_does_not_mark_content_unread():
+    store = _store()
+    target = store.append(("summary",), {}, details=("detail line 1\ndetail line 2",))
+    viewport = TranscriptViewport(store)
+    _lines(viewport)
+    viewport.scroll(-1)
+    anchor = viewport.anchor
+    store.set_expanded(True)
+    _lines(viewport)
+    assert viewport.anchor[0] == anchor[0]
+    assert not viewport.following
+    assert not viewport.unread
+    viewport.end()
+    assert _lines(viewport)[-2:] == ["detail line 1", "detail line 2"]
+    assert store.blocks[-1].id == target
+    store.set_expanded(False)
+    assert _lines(viewport)[-1] == "summary"
+
+
+def test_status_animation_does_not_create_unread_content():
+    store = _store()
+    status = store.set_tail("status", ("frame 1",), {})
+    viewport = TranscriptViewport(store)
+    _lines(viewport)
+    viewport.scroll(-1)
+    store.update(status, ("frame 2",), {}, content=False)
+    assert not viewport.unread
+    store.append(("real output",), {})
+    assert viewport.unread
+
+
 def test_scroll_edges_clamp_and_down_to_bottom_resumes_follow():
     viewport = TranscriptViewport(_store())
     _lines(viewport)

@@ -35,8 +35,9 @@ from austere.tui.stream.dispatch import (
     on_event_v2,
     reset_event_stream_v2,
 )
-from austere.tui.stream.read_batch import format_subagent_action
+from austere.tui.stream.read_batch import format_subagent_action, refresh_read_batch_history
 from austere.tui.stream.replay import print_run_replay
+from austere.tui.stream.retained import refresh_retained_tools
 from austere.tui.stream.state import EventStreamState, get_event_stream_state
 from austere.tui.stream.turn import print_turn_finished
 
@@ -56,6 +57,8 @@ __all__ = [
     "print_tool_renderable",
     "print_turn_finished",
     "reset_event_stream_v2",
+    "refresh_read_batch_history",
+    "refresh_retained_tools",
     "suppress_next_denied_trace",
     "suppress_next_write_result_detail",
 ]

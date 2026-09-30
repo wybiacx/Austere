@@ -21,6 +21,7 @@ from austere.tui.display import WebActivityView, get_display
 from austere.tui.layout import (
     LABEL_SEP,
     compact,
+    count_phrase,
     display_tool_name,
     format_duration,
     info_line,
@@ -42,7 +43,9 @@ from austere.tui.stream.read_batch import (
     _is_read_only_batch_tool,
     _refresh_read_batch_overlay,
     _remove_read_only_batch_call,
+    finish_single_read,
 )
+from austere.tui.stream.retained import retained_tool, start_retained_tool, take_retained_tool, update_retained_tool
 from austere.tui.stream.state import _ReadOnlyToolCall, _ToolOutputWindow, get_event_stream_state
 from austere.tui.stream.tool_output import (
     _append_tool_output,
@@ -51,6 +54,7 @@ from austere.tui.stream.tool_output import (
     _render_tool_output_window,
     _tool_output_key,
     _tool_output_tail_lines,
+    _tool_output_window_lines,
 )
 from austere.tui.tools import (
     ToolRenderContext,
@@ -89,10 +93,13 @@ def _web_activity_label(ctx: ToolRenderContext) -> str:
 
 def _on_tool_call_started(event: Event) -> None:
     get_display().hide()
-    ctx = ToolRenderContext.from_payload(event.payload)
+    ctx = ToolRenderContext.from_payload({**event.payload, "run_id": event.run_id})
     if _is_web_activity_tool(ctx.name):
         # Live shimmer while the network call runs; cleared on completion/denial.
-        get_display().show_web_activity(WebActivityView(label=_web_activity_label(ctx)))
+        _flush_read_only_batch()
+        label = _web_activity_label(ctx)
+        get_display().show_web_activity(WebActivityView(label=label))
+        start_retained_tool(ctx, label=label)
     if get_renderer(ctx.name).suppress_call:
         _flush_read_only_batch()
         return
@@ -111,10 +118,15 @@ def _on_tool_call_started(event: Event) -> None:
     # on its head line — not before an approval panel that repeats it.
     flush_deferred_tool_call()
     _defer_call_block(ctx)
+    renderer = get_renderer(ctx.name)
+    if (
+        renderer.is_merged_execution(ctx) and (ctx.name != "explore" or ctx.arguments.get("run_in_background") is False)
+    ) or ctx.name in {"bash_output", "shell_output", "bash_kill", "shell_kill"}:
+        start_retained_tool(ctx, pending=True)
 
 
 def _on_approval_required(event: Event) -> None:
-    ctx = ToolRenderContext.from_payload(event.payload)
+    ctx = ToolRenderContext.from_payload({**event.payload, "run_id": event.run_id})
     if not _is_read_only_batch_tool(ctx.name):
         return
     index = _find_read_only_batch_call(ctx)
@@ -130,7 +142,7 @@ def _on_approval_required(event: Event) -> None:
 
 def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
-    ctx = ToolRenderContext.from_payload(event.payload)
+    ctx = ToolRenderContext.from_payload({**event.payload, "run_id": event.run_id})
 
     # The dispatcher lets every explore event through to keep a batch of spawns
     # open; a sync explore (or a failed spawn) is where that has to end — its
@@ -154,6 +166,10 @@ def _on_tool_call_completed(event: Event) -> None:
             return
         index = _find_read_only_batch_call(ctx)
         batch = get_event_stream_state().read_only_batch
+        if (not ok or isinstance(ctx.display_metadata.get("image"), dict)) and finish_single_read(
+            ctx, include_call=not ok
+        ):
+            return
         if ok:
             if isinstance(ctx.display_metadata.get("image"), dict):
                 # An image read leaves the quiet batch: the aggregate
@@ -168,6 +184,7 @@ def _on_tool_call_completed(event: Event) -> None:
                 return
             if index is not None:
                 batch[index].status = "ok"
+                _refresh_read_batch_overlay()
             return
         if index is not None:
             batch.pop(index)
@@ -202,13 +219,16 @@ def _on_tool_call_completed(event: Event) -> None:
         # The streamed window is a LIVE surface only: it tails the output while
         # the command runs, but the committed preview picks its own end to keep
         # (head on success, tail on failure) out of ctx.result_text, which
-        # always carries the output in full. So render from the result text on
+        # carries the returned text (large results also reference a saved file).
+        # Render the summary from that result text on
         # both paths (one layout, no streamed/non-streamed drift) and drop the
         # window — still popping it so it cannot leak.
         _consume_streamed_tool_output(event.payload)
         print_tool_renderable(
             renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
             bullet_style="success" if renderer.execution_ok(ctx) else "danger",
+            block_id=take_retained_tool(ctx),
+            details=renderer.render_details(ctx, note=held_note, duration_ms=duration),
         )
         return
     # Safety net for paths without policy events (replay, direct completions):
@@ -217,7 +237,7 @@ def _on_tool_call_completed(event: Event) -> None:
     # head (Write · path) plus the diff, and live auto-approval discards its call
     # block in _on_policy_decided; replay never replays POLICY_DECIDED, so drop
     # any still-held block here too instead of printing a duplicate head.
-    if renderer.result_supersedes_call:
+    if renderer.result_supersedes_call or retained_tool(ctx) is not None:
         _reset_deferred_call_block()
     else:
         flush_deferred_tool_call()
@@ -242,7 +262,10 @@ def _on_tool_call_completed(event: Event) -> None:
         if duration is not None:
             extra_parts.append(format_duration(duration))
         extra = LABEL_SEP.join(extra_parts)
-        print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
+        print_tool_renderable(
+            _render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra),
+            block_id=take_retained_tool(ctx),
+        )
         return
     _print_tool_result(ctx)
 
@@ -284,6 +307,18 @@ def _on_tool_output_delta(event: Event) -> None:
         head_suffix=window.head_suffix,
         tool_calls=window.tool_calls,
     )
+    detail_lines = tuple(_tool_output_window_lines(window))
+    if window.omitted:
+        detail_lines = (
+            messages.text("transcript.details.earlier", lines=count_phrase(window.omitted, "line")),
+            *detail_lines,
+        )
+    update_retained_tool(
+        ToolRenderContext.from_payload(payload),
+        tuple(_tool_output_tail_lines(window)),
+        window.tool_calls,
+        detail_lines=detail_lines,
+    )
 
 
 def _flush_explore_spawn_batch() -> None:
@@ -315,7 +350,12 @@ def _print_tool_result(ctx: ToolRenderContext) -> None:
         # quiet success paths are represented by the call line or the read-only
         # batch summary, so they do not need another result block.
         return
-    print_tool_renderable(renderable, bullet_style=renderer.result_bullet_style(ctx))
+    print_tool_renderable(
+        renderable,
+        bullet_style=renderer.result_bullet_style(ctx),
+        block_id=take_retained_tool(ctx),
+        details=renderer.render_details(ctx),
+    )
 
 
 def _on_tool_denied(event: Event) -> None:
@@ -324,10 +364,26 @@ def _on_tool_denied(event: Event) -> None:
     name = str(payload.get("name", "") or "tool")
     if _is_web_activity_tool(name):
         get_display().clear_web_activity()
+    if _is_read_only_batch_tool(name) and finish_single_read(
+        ToolRenderContext.from_payload({**payload, "status": "denied"}),
+        include_call=True,
+    ):
+        return
     _remove_read_only_batch_call(name, payload.get("arguments", {}))
     _flush_read_only_batch()
     if _consume_suppressed_denied_trace(name, payload.get("arguments", {})):
-        # A canceled approval already printed "… · canceled" on the call head.
+        # The decision record exists already, but suppression must also retire
+        # a still-live block from a separate approval recording path.
+        stale_id = take_retained_tool(ToolRenderContext.from_payload(payload))
+        if stale_id is not None and get_console().transcript is not None:
+            get_console().transcript.remove({stale_id})
+        return
+    ctx = ToolRenderContext.from_payload({**payload, "status": "denied"})
+    retained_id = take_retained_tool(ctx)
+    if retained_id is not None:
+        _reset_deferred_call_block()
+        result = get_renderer(name).render_result(ctx) or get_renderer(name).render_call(ctx)
+        print_tool_renderable(result, block_id=retained_id, bullet_style="danger")
         return
     text = " ".join(str(payload.get("text", "") or "").split())
     _, _, reason = text.rpartition("Reason: ")
@@ -409,6 +465,8 @@ def _on_policy_decided(event: Event) -> None:
             return
         held = get_event_stream_state().deferred_call_block
         if held is not None and get_renderer(held.name).result_supersedes_call:
+            if held.name in {"bash_output", "shell_output", "bash_kill", "shell_kill"}:
+                start_retained_tool(held)
             return
         flush_deferred_tool_call()
         return

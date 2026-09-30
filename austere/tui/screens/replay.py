@@ -141,17 +141,18 @@ def print_memory_replay(view: ReplayView) -> None:
         elif isinstance(entry, ReplayToolResult):
             status_line = _replay_tool_status_line(entry)
             renderer = get_renderer(entry.tool_name)
-            result = renderer.render_result(
-                ToolRenderContext(
-                    name=entry.tool_name,
-                    arguments=entry.arguments,
-                    display_arguments=entry.display_arguments,
-                    status=entry.status,
-                    result_text=entry.text,
-                    display_diff=entry.display_diff,
-                    display_metadata=entry.display_metadata,
-                )
+            ctx = ToolRenderContext(
+                name=entry.tool_name,
+                arguments=entry.arguments,
+                display_arguments=entry.display_arguments,
+                status=entry.status,
+                result_text=entry.text,
+                display_diff=entry.display_diff,
+                display_metadata=entry.display_metadata,
+                run_id=entry.run_id,
+                output=entry.output,
             )
+            result = renderer.render_result(ctx)
             # Render first, open the entry only if it has something to show: a
             # quiet success (read_file & co. return None) must not book a
             # separating blank for a block that never prints.
@@ -160,7 +161,7 @@ def print_memory_replay(view: ReplayView) -> None:
                 if status_line:
                     console.print(Padding(status_line, (0, 0, 0, 2)))
                 if result is not None:
-                    console.print(Padding(result, (0, 0, 0, 2)))
+                    console.print(Padding(result, (0, 0, 0, 2)), details=renderer.render_details(ctx))
                 get_display().end_screen()
         elif isinstance(entry, ReplaySummary):
             print_replayed_summary(entry.text)

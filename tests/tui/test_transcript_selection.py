@@ -22,6 +22,17 @@ def _viewport(count=20, height=4):
 
 
 @pytest.mark.asyncio
+async def test_selection_copies_the_displayed_detail_mode_only():
+    store = TranscriptStore()
+    block_id = store.append(("short",), {}, details=("complete output",))
+    short = SelectedRange(store.snapshot(), 80, Position(block_id, 0, 0), Position(block_id, 0, 99))
+    store.set_expanded(True)
+    full = SelectedRange(store.snapshot(), 80, Position(block_id, 0, 0), Position(block_id, 0, 99))
+    assert await short.text() == "short"
+    assert await full.text() == "complete output"
+
+
+@pytest.mark.asyncio
 async def test_extraction_runs_rendering_outside_event_loop(monkeypatch):
     ui_thread = threading.get_ident()
     original = selection_module.render_copy_layout

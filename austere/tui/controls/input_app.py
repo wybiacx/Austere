@@ -61,6 +61,7 @@ from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
 from austere.tui.controls.chat_copy import ChatCopy
 from austere.tui.controls.chat_selection import ChatSelection, ChatWindow
 from austere.tui.controls.completion import V2CommandCompleter
+from austere.tui.controls.details import DetailController, OutputReader
 from austere.tui.controls.history import create_input_history
 from austere.tui.controls.input_keys import build_input_key_bindings
 from austere.tui.controls.modal import ModalHost, ModalPanel
@@ -122,6 +123,7 @@ class ReplInputController:
         request_kill: Callable[[str, str], None] | None = None,
         transcript: TranscriptStore | None = None,
         on_first_render: Callable[[], None] | None = None,
+        read_tool_output: OutputReader | None = None,
     ) -> None:
         # Pending type-ahead submissions awaiting the next turn. A plain list
         # (not a Queue) so the box can display them and Esc can retract the
@@ -189,6 +191,8 @@ class ReplInputController:
         )
         self.transcript = transcript if transcript is not None else TranscriptStore()
         self.viewport = TranscriptViewport(self.transcript)
+        self.details = DetailController(self.transcript, read_tool_output)
+        self.viewport.on_present = self.details.presented
         self.chat_selection = ChatSelection(self.viewport)
         self.chat_copy = ChatCopy(self.transcript, self._notify, self.invalidate)
         self.chat_selection.on_copy = self.chat_copy.submit
@@ -238,6 +242,7 @@ class ReplInputController:
                 await self._loop_task
         self._loop_task = None
         await self.chat_copy.close()
+        await self.details.close()
 
     def _exit_app(self) -> None:
         if self._app.is_running:
@@ -283,6 +288,7 @@ class ReplInputController:
         self.invalidate()
 
     def invalidate(self) -> None:
+        self.details.synchronize()
         if self.chat_selection.selection is not None and not self.chat_selection.selection.valid:
             self.chat_selection.cancel()
         if self._app.is_running:
@@ -527,6 +533,8 @@ class ReplInputController:
             return [("", "  "), ("class:toolbar.hint", exit_confirm_hint())]
         if self.chat_copy.hint:
             return [("", "  "), ("class:muted", self.chat_copy.hint)]
+        if self.details.hint:
+            return [("", "  "), ("class:muted", self.details.hint)]
         return self._status_row()
 
     def _pending_fragments(self):

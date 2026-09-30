@@ -44,6 +44,10 @@ class ToolRenderContext:
     # 工具特定的 UI 展示载荷（源自 result.display_metadata，已持久化、不进 LLM
     # 投影）：exit_plan_mode 的获批计划正文（"plan_document"）走这里。
     display_metadata: dict[str, Any] = field(default_factory=dict)
+    invocation_id: str = ""
+    tool_call_id: str = ""
+    run_id: str = ""
+    output: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
@@ -62,6 +66,10 @@ class ToolRenderContext:
             display_arguments=display_args,
             status=str(payload.get("status", "") or ""),
             result_text=str(payload.get("text", "") or ""),
+            run_id=str(payload.get("run_id") or ""),
+            invocation_id=str(payload.get("invocation_id") or ""),
+            tool_call_id=str(payload.get("tool_call_id") or ""),
+            output=dict(payload["output"]) if isinstance(payload.get("output"), dict) else {},
             display_diff=str(payload.get("display_diff", "") or ""),
             display_metadata=display_metadata,
         )
@@ -179,6 +187,9 @@ class ToolRenderer:
             extra=extra,
             kind="ok",
         )
+
+    def render_details(self, ctx: ToolRenderContext, *, note=None, duration_ms=None) -> RenderableType | None:
+        return None
 
     def result_bullet_style(self, ctx: ToolRenderContext) -> str | None:
         """Style name for a far-left ● bullet on the result head, or None for no

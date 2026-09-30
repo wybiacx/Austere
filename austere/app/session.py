@@ -14,6 +14,7 @@ from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
 from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
 from austere.app.model_selection import ModelSelection
+from austere.app.output_details import ToolOutputPage, ToolOutputReference, read_output_page
 from austere.app.runners import (
     resume_manual_compact_v2,
     resume_react_v2,
@@ -153,6 +154,17 @@ class AgentSession:
         # the first producer; future ones (e.g. subagents) reuse the same bell.
         self._wake_event = asyncio.Event()
         self._background_wake_enabled = False
+
+    def read_tool_output(self, reference: ToolOutputReference, offset: int = 0) -> ToolOutputPage:
+        """Read one bounded slice for a human-facing viewer, not model/tool execution.
+
+        Callers perform the blocking read off the UI thread. The run identity is
+        checked on both sides because loading a different conversation can race it.
+        """
+        result = read_output_page(self.runtime.tool_output_store, self.runtime.run.id, reference, offset)
+        if self.runtime.run.id != reference.run_id:
+            return ToolOutputPage(error="wrong_run")
+        return result
 
     # Commands
 

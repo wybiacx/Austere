@@ -2,14 +2,21 @@
 
 import asyncio
 
+from rich.text import Text
+
 from austere.app.session import SessionStatus
-from austere.app.views import ShellTaskRow, SubagentPanelRow
+from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
+from austere.core.runtime.event import EventKind
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.approval import _print_approval_decision
 from austere.tui.console import get_console
 from austere.tui.controls.select import build_select_panel
 from austere.tui.markdown import CompactMarkdown
+from austere.tui.tools import ToolRenderContext, get_renderer
+from tests.helpers.tui_events import _event
 from tests.helpers.tui_input_app import _controller
-from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
+from tests.helpers.tui_snapshot.harness import FIXED_MONOTONIC, SizedDummyOutput, render_app_grid
 from tests.helpers.tui_snapshot.registry import scenario
 
 
@@ -124,3 +131,202 @@ def _status_modal_docked():
 @scenario("status-modal-fullscreen", "fullscreen", kind="grid", width=100, height=24)
 def _status_modal_fullscreen():
     return asyncio.run(_status_grid("fullscreen"))
+
+
+async def _activity_grid(
+    kind="bash",
+    *,
+    complete=False,
+    expanded=False,
+    browsing=False,
+    columns=80,
+    rows=24,
+    long_output=False,
+    canceled=False,
+):
+    frontend = TerminalAdapter()
+    store = frontend.presentation.store
+    controller = _controller(transcript=store, status_row=frontend._bottom_toolbar, exec_region=frontend._exec_region)
+    frontend._controller = controller
+    controller._app.output = SizedDummyOutput(columns, rows)
+    console = get_console()
+    previous, console.transcript = console.transcript, store
+    try:
+        frontend.apply_status(
+            SessionStatus(
+                "react-v2",
+                "demo-model",
+                "high",
+                False,
+                500,
+                1000,
+                0,
+                (
+                    TaskPanelRow("1", "completed", "inspect the code"),
+                    TaskPanelRow("2", "in_progress", "verify the change"),
+                ),
+            )
+        )
+        if browsing:
+            for index in range(30):
+                console.print(f"Earlier message {index}")
+        frontend._turn_active = True
+        frontend._turn_started = FIXED_MONOTONIC - 12
+        frontend.reset_run_events()
+        for index in range(3):
+            args = {"file_path": f"src/module_{index}.py", "offset": 1, "limit": 40}
+            frontend.on_event(_event(EventKind.TOOL_CALL_STARTED, name="read_file", arguments=args))
+            frontend.on_event(_event(EventKind.TOOL_CALL_COMPLETED, name="read_file", arguments=args, status="ok"))
+        if kind == "web":
+            args = {"url": "https://example.com/reference", "query": "check the contract"}
+            frontend.on_event(_event(EventKind.TOOL_CALL_STARTED, name="web_fetch", arguments=args))
+            if canceled:
+                _print_approval_decision(
+                    ToolInvocation(tool_name="web_fetch", arguments=args, run_id="run-1", node_id="tools"),
+                    Text(),
+                    panel_bullet_style=None,
+                    approved=False,
+                    panel_in_scrollback=False,
+                )
+                frontend.on_event(_event(EventKind.TOOL_DENIED, name="web_fetch", arguments=args))
+                frontend.flush_run_events()
+                frontend._turn_finished_payload = {"duration_ms": 12_000, "outcome": "canceled"}
+                frontend._end_turn()
+        elif kind == "bash":
+            args = {
+                "command": "uv run pytest tests/tui/test_transcript.py --quiet",
+                "explanation": "verify dynamic history",
+            }
+            frontend.on_event(
+                _event(EventKind.TOOL_CALL_STARTED, name="bash", arguments=args, invocation_id="fixture-call")
+            )
+            frontend.on_event(_event(EventKind.POLICY_DECIDED, name="bash", decision="allow"))
+            frontend.on_event(
+                _event(
+                    EventKind.TOOL_OUTPUT_DELTA,
+                    name="bash",
+                    invocation_id="fixture-call",
+                    stream="stdout",
+                    text=("x" * 200_000 + "END\n") if long_output else "collecting tests\nrunning transcript checks\n",
+                )
+            )
+            if complete:
+                frontend.on_event(
+                    _event(
+                        EventKind.TOOL_CALL_COMPLETED,
+                        name="bash",
+                        invocation_id="fixture-call",
+                        arguments=args,
+                        status="ok",
+                        duration_ms=1250,
+                        text="\n".join(
+                            [*(f"passed check {index}" for index in range(12)), "all checks passed", "[exit code: 0]"]
+                        ),
+                    )
+                )
+                frontend.flush_run_events()
+                frontend._turn_finished_payload = {"duration_ms": 12_000, "outcome": "ok"}
+                frontend._end_turn()
+        if expanded:
+            store.set_expanded(True)
+            render_app_grid(controller._app, columns=columns, rows=rows)
+            controller.chat_selection.present(controller.chat_selection.window.render_info.ui_content)
+            await asyncio.gather(*(task for task, _cancel in tuple(controller.details.jobs.values())))
+        if browsing:
+            controller.viewport.home()
+            frontend.print_info("A new update does not move the reading position.")
+        controller._buffer.text = "draft stays here"
+        return render_app_grid(controller._app, columns=columns, rows=rows)
+    finally:
+        frontend.flush_run_events()
+        await controller.stop()
+        console.transcript = previous
+
+
+@scenario("history-read-active", "fullscreen", kind="grid", width=80, height=24)
+def _history_read_active():
+    return asyncio.run(_activity_grid("read"))
+
+
+@scenario("history-bash-active", "fullscreen", kind="grid", width=80, height=24)
+def _history_bash_active():
+    return asyncio.run(_activity_grid())
+
+
+@scenario("history-bash-complete", "fullscreen", kind="grid", width=80, height=24)
+def _history_bash_complete():
+    return asyncio.run(_activity_grid(complete=True))
+
+
+@scenario("history-details", "fullscreen", kind="grid", width=80, height=24)
+def _history_details():
+    return asyncio.run(_activity_grid(complete=True, expanded=True))
+
+
+@scenario("history-web-active", "fullscreen", kind="grid", width=80, height=24)
+def _history_web_active():
+    return asyncio.run(_activity_grid("web"))
+
+
+@scenario("history-active-browsing", "fullscreen", kind="grid", width=80, height=24)
+def _history_active_browsing():
+    return asyncio.run(_activity_grid(browsing=True))
+
+
+@scenario("history-narrow", "fullscreen", kind="grid", width=40, height=8)
+def _history_narrow():
+    return asyncio.run(_activity_grid(complete=True, expanded=True, columns=40, rows=8))
+
+
+@scenario("history-bash-long-active", "fullscreen", kind="grid", width=80, height=24)
+def _history_bash_long_active():
+    return asyncio.run(_activity_grid(long_output=True))
+
+
+@scenario("history-web-canceled", "fullscreen", kind="grid", width=80, height=24)
+def _history_web_canceled():
+    return asyncio.run(_activity_grid("web", canceled=True))
+
+
+async def _reflow_grid(*, ready):
+    controller = _controller(status_row=lambda: [("class:muted", "manual")])
+    console = get_console()
+    previous, console.transcript = console.transcript, controller.transcript
+    try:
+        ctx = ToolRenderContext(
+            "bash",
+            arguments={"command": "printf test"},
+            status="ok",
+            result_text="\n".join(f"line {i:04d}" for i in range(1000)) + "\n[exit code: 0]",
+        )
+        renderer = get_renderer("bash")
+        block_id = console.print(renderer.render_result(ctx), details=renderer.render_details(ctx))
+        controller.transcript.set_expanded(True)
+        controller.details.request(controller.transcript.blocks[0], 80)
+        await asyncio.gather(*(task for task, _cancel in tuple(controller.details.jobs.values())))
+        controller.viewport.following = False
+        controller.viewport.anchor = block_id, 500
+        controller._buffer.text = "draft survives resize"
+        controller._app.output = SizedDummyOutput(80, 24)
+        render_app_grid(controller._app, columns=80, rows=24)
+        controller.chat_selection.present(controller.chat_selection.window.render_info.ui_content)
+        controller._app.output = SizedDummyOutput(70, 24)
+        frame = render_app_grid(controller._app, columns=70, rows=24)
+        controller.chat_selection.present(controller.chat_selection.window.render_info.ui_content)
+        if ready:
+            await asyncio.gather(*(task for task, _cancel in tuple(controller.details.jobs.values())))
+            frame = render_app_grid(controller._app, columns=70, rows=24)
+        return frame
+    finally:
+        await controller.stop()
+        console.transcript = previous
+
+
+@scenario("history-reflow-summary", "fullscreen", kind="grid", width=70, height=24)
+def _history_reflow_summary():
+    return asyncio.run(_reflow_grid(ready=False))
+
+
+@scenario("history-reflow-restored", "fullscreen", kind="grid", width=70, height=24)
+def _history_reflow_restored():
+    return asyncio.run(_reflow_grid(ready=True))

@@ -1,21 +1,24 @@
 """只读批次：折叠、2b 摘要行、live 浮层，以及子代理动作行的同语法。
 
 连续的只读调用（读文件、搜索、git 查询、加载技能）折成一行 `Read 6 files · Searched 3
-patterns`。折叠期间明细只出现在 live 浮层里；提交进 transcript 的只有 tally——
-一串长读取塌成一行。
+patterns`。全屏历史中的批次原位更新，完成后默认收敛成 tally，完整调用明细保留给
+详情模式；无保留式历史时仍只打印最终摘要。
 """
 
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from typing import Any
 
-from rich.console import RenderableType
+from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
 from austere.tui import messages
+from austere.tui.blocks.activity import ToolActivity
+from austere.tui.console import OutputMargin, get_console
 from austere.tui.display import ReadBatchView, get_display
 from austere.tui.layout import (
     LABEL_SEP,
@@ -25,6 +28,7 @@ from austere.tui.layout import (
     read_only_tally_noun_key,
     read_only_tally_verb,
 )
+from austere.tui.layout.animation import pulse_bullet_fragment
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.paths import _split_display_path, _tree_root
 from austere.tui.stream.state import _ReadOnlyToolCall, get_event_stream_state
@@ -66,8 +70,12 @@ def _flush_read_only_batch() -> None:
     # already empty here — without clearing first, its stale overlay would
     # linger after the error block is printed. clear_read_batch() is idempotent.
     get_display().clear_read_batch()
-    batch = get_event_stream_state().read_only_batch
+    state = get_event_stream_state()
+    batch = state.read_only_batch
+    block_id, state.read_batch_block_id = state.read_batch_block_id, None
     if not batch:
+        if block_id is not None and get_console().transcript is not None:
+            get_console().transcript.remove({block_id})
         return
     entries = list(batch)
     batch.clear()
@@ -76,14 +84,53 @@ def _flush_read_only_batch() -> None:
     pending_entries = [entry for entry in entries if entry.status != "ok"]
 
     if ok_entries:
-        print_tool_renderable(_render_read_only_batch(ok_entries))
+        print_tool_renderable(
+            _render_read_only_batch(ok_entries), block_id=block_id, details=_read_batch_details(entries)
+        )
+        block_id = None
     for entry in pending_entries:
         ctx = ToolRenderContext(
             name=entry.name,
             arguments=entry.arguments,
             display_arguments=entry.display_arguments,
         )
-        print_tool_renderable(get_renderer(entry.name).render_call(ctx))
+        print_tool_renderable(
+            get_renderer(entry.name).render_call(ctx), block_id=block_id, details=_read_batch_details([entry])
+        )
+        block_id = None
+
+
+def finish_single_read(ctx: ToolRenderContext, *, include_call=False) -> bool:
+    state = get_event_stream_state()
+    batch = state.read_only_batch
+    if state.read_batch_block_id is None or len(batch) != 1 or _find_read_only_batch_call(ctx) != 0:
+        return False
+    renderer = get_renderer(ctx.name)
+    result = renderer.render_result(ctx)
+    parts = ([renderer.render_call(ctx)] if include_call else []) + ([result] if result is not None else [])
+    batch[0].status = ctx.status or "ok"
+    details = Group(_read_batch_details(batch), *([result] if result is not None else []))
+    print_tool_renderable(Group(*parts), block_id=state.read_batch_block_id, details=details)
+    batch.clear()
+    state.read_batch_block_id = None
+    get_display().clear_read_batch()
+    return True
+
+
+def _read_batch_details(entries: list[_ReadOnlyToolCall]) -> Text:
+    return Text(
+        "\n".join(
+            LABEL_SEP.join(
+                (
+                    display_tool_name(entry.name),
+                    json.dumps(entry.display_arguments or entry.arguments, ensure_ascii=False, default=str),
+                    entry.status,
+                )
+            )
+            for entry in entries
+        ),
+        style="body",
+    )
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
@@ -205,6 +252,39 @@ def _refresh_read_batch_overlay() -> None:
             overflow=max(0, len(batch) - len(recent)),
         )
     )
+    refresh_read_batch_history(content=True)
+
+
+def refresh_read_batch_history(*, content=False) -> None:
+    store = get_console().transcript
+    state = get_event_stream_state()
+    view = get_display().read_batch_view()
+    if store is None or view is None or not state.read_only_batch:
+        return
+    if state.read_batch_block_id is None:
+        state.read_batch_started = time.monotonic()
+    elapsed = max(0.0, time.monotonic() - state.read_batch_started)
+    heading = LABEL_SEP.join(
+        f"{read_only_tally_verb(label, past=False)} {count_phrase(count, read_only_tally_noun_key(label))}"
+        for label, count in view.summary
+    )
+    lines = view.recent + ((messages.text("live.more", count=view.overflow),) if view.overflow else ())
+    body = ToolActivity(heading, elapsed, lines=lines, shimmer=True)
+    style, glyph = pulse_bullet_fragment(elapsed)
+    if state.read_batch_block_id is None:
+        state.read_batch_block_id = print_tool_renderable(
+            body, bullet_style=style.removeprefix("fg:"), details=_read_batch_details(state.read_only_batch)
+        )
+    else:
+        wrapped = OutputMargin(
+            body, get_console().output_margin_columns, marker=glyph, marker_style=style.removeprefix("fg:")
+        )
+        updates = {}
+        if content:
+            updates["details"] = (
+                OutputMargin(_read_batch_details(state.read_only_batch), get_console().output_margin_columns),
+            )
+        store.update(state.read_batch_block_id, (wrapped,), {}, content=content, **updates)
 
 
 def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:

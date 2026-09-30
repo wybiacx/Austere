@@ -12,11 +12,15 @@ import threading
 from contextlib import asynccontextmanager, contextmanager
 from io import TextIOBase
 
+from rich.console import Group
 from rich.text import Text
 
-from austere.app.views import ReplayView, ResumeHintView
+from austere.app.views import ReplayView, ResumeHintView, TaskPanelRow
+from austere.core.runtime.event import Event, EventKind
+from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui import messages
-from austere.tui.console import get_console, interactive_terminal, terminal_title
+from austere.tui.blocks.session_status import TaskList, TurnActivity
+from austere.tui.console import OutputMargin, get_console, interactive_terminal, terminal_title
 from austere.tui.controls.input_app import ReplInputController
 from austere.tui.display import get_display
 from austere.tui.screens.notices import print_info
@@ -116,11 +120,53 @@ class TerminalPresentation:
         self.opened = False
         self.exit_hint: ResumeHintView | None = None
         self._bootstrap_blocks: tuple[TranscriptBlock, ...] = ()
+        self._tasks: tuple[TaskPanelRow, ...] | None = None
+        self._status_label = ""
+
+    @property
+    def retained(self) -> bool:
+        return get_console().transcript is self.store
+
+    def update_task_event(self, event: Event) -> tuple[TaskPanelRow, ...] | None:
+        if event.kind is not EventKind.TOOL_CALL_COMPLETED or event.payload.get("name") not in TASK_TOOL_NAMES:
+            return None
+        metadata = event.payload.get("provider_metadata")
+        tasks = metadata.get("tasks") if isinstance(metadata, dict) else None
+        if not isinstance(tasks, list):
+            return None
+        rows = tuple(
+            TaskPanelRow(str(task.get("id", "")), str(task.get("status", "")), str(task.get("subject", "")))
+            for task in tasks
+            if isinstance(task, dict)
+        )
+        self.update_tasks(rows)
+        return rows
+
+    def update_tasks(self, tasks: tuple[TaskPanelRow, ...]) -> None:
+        if tasks == self._tasks:
+            return
+        self._tasks = tasks
+        body = (OutputMargin(TaskList(tasks), get_console().output_margin_columns),) if tasks else None
+        self.store.set_tail("tasks", body)
+
+    def update_turn_status(self, *, active: bool, elapsed: float) -> None:
+        if not self.retained:
+            return
+        if not active:
+            self.store.set_tail("status", None)
+            self._status_label = ""
+            return
+        status = get_display().status_line()
+        label = status.label if status is not None else messages.text("display.status.working")
+        activity = TurnActivity(label, elapsed)
+        body = Group(Text(""), activity) if get_display().owes_transcript_gap() else activity
+        self.store.set_tail("status", (body,), content=label != self._status_label)
+        self._status_label = label
 
     def preserve_bootstrap(self) -> None:
         # Startup replay can replace the transcript before the UI gets a frame.
         # Capture only pre-UI notices, not the banner or ordinary chat history.
-        self._bootstrap_blocks = tuple(self.store.blocks)
+        self._bootstrap_blocks = tuple(self.store.blocks[: self.store.body_count])
 
     def finish_bootstrap(self) -> None:
         self._bootstrap_blocks = ()
@@ -164,6 +210,8 @@ class TerminalPresentation:
         finally:
             console.transcript = original
         original.replace(replacement)
+        self._tasks = None
+        self._status_label = ""
 
     def print_exit_hint(self, view: ResumeHintView) -> None:
         if self.active:
@@ -206,6 +254,7 @@ async def interactive_session(ui, session=None):
             nav_chips=ui._nav_chips,
             panel_task_ids=ui._panel_task_ids,
             request_kill=ui._request_kill,
+            read_tool_output=getattr(session, "read_tool_output", None),
         )
         ui._controller = controller
         get_display().set_redraw_hook(controller.invalidate)
