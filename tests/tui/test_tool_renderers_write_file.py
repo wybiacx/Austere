@@ -1,9 +1,44 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.blocks import guess_lang
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
+
+
+@pytest.mark.parametrize("kind", ["error", "overwrite"])
+def test_write_scope_notes_do_not_get_code_rails(recording_console, kind):
+    ctx = ToolRenderContext(
+        "write_file",
+        arguments={"file_path": "/outside/file", "content": "content"},
+        preview=ToolPreview(tool="write_file", path="/outside/file", kind=kind, error="preview note"),
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_scope_approval_detail(ctx))
+    assert "preview note" in out
+    assert "│" not in out
+    if kind == "overwrite":
+        assert "overwrite existing file" in out
+
+
+def test_write_scope_missing_content_keeps_error(recording_console):
+    ctx = ToolRenderContext("write_file", arguments={"file_path": "/outside/file"})
+    out = _render_to_text(recording_console, get_renderer("write_file").render_scope_approval_detail(ctx))
+    assert "missing" in out and "│" not in out
+
+
+def test_write_scope_fallback_shows_full_content_with_only_one_rail(recording_console):
+    ctx = ToolRenderContext(
+        "write_file",
+        arguments={"file_path": "/outside/file", "content": "\n".join(f"line {n}" for n in range(60))},
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_scope_approval_detail(ctx))
+    lines = out.splitlines()
+    assert lines[0].strip() == "new file"
+    assert lines[1].lstrip().startswith("│")
+    assert "line 59" in out and "more lines" not in out
+    assert all(line.count("│") == 1 for line in lines[1:])
 
 
 def test_write_file_call_shows_path_without_content_preview(recording_console):

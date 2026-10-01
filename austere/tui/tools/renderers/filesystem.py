@@ -31,6 +31,14 @@ class ReadFileRenderer(PathToolRenderer):
         path = str(ctx.arguments_for_display.get("file_path", "."))
         return tool_head(self.name, path)
 
+    def render_scope_approval_detail(self, ctx, *, rule_style="left_rule.tool"):
+        pairs = [
+            (key, preview_value(value))
+            for key, value in ctx.arguments_for_display.items()
+            if key not in {self.path_argument, "offset", "limit"}
+        ]
+        return key_value_lines(pairs, key_style="approval.key", val_style="approval.value") if pairs else Text()
+
     def render_result(self, ctx):
         # Image reads break the quiet-on-ok rule with one info line: the call
         # block only names the path, and what the model actually received (an
@@ -117,6 +125,12 @@ class WriteFileRenderer(ToolRenderer):
         return tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
+        return self._render_approval_detail(ctx, form="bare")
+
+    def render_scope_approval_detail(self, ctx, *, rule_style="left_rule.tool"):
+        return self._render_approval_detail(ctx, form="rule_flush", rule_style=rule_style)
+
+    def _render_approval_detail(self, ctx, *, form, rule_style="left_rule.tool"):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         content = ctx.arguments.get("content")
         if not isinstance(content, str):
@@ -136,11 +150,13 @@ class WriteFileRenderer(ToolRenderer):
                 if not preview.diff:
                     note = preview.error or messages.text("blocks.diff.no_textual_diff")
                     return block(header, Text(note, style="muted"), form="bare")
-                return block(header, render_review_diff(preview.diff, lang=guess_lang(path)), form="bare")
+                return block(
+                    header, render_review_diff(preview.diff, lang=guess_lang(path)), form=form, rule_style=rule_style
+                )
             # kind == "create": fall through to the new-content preview below.
 
         header = Text(messages.text("tools.filesystem.write.new_file"), style="muted")
-        return block(header, capped_code(content, guess_lang(path)), form="bare")
+        return block(header, capped_code(content, guess_lang(path)), form=form, rule_style=rule_style)
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
@@ -185,6 +201,12 @@ class UpdateFileRenderer(ToolRenderer):
         return tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
+        return self._render_approval_detail(ctx, form="bare")
+
+    def render_scope_approval_detail(self, ctx, *, rule_style="left_rule.tool"):
+        return self._render_approval_detail(ctx, form="rule_flush", rule_style=rule_style)
+
+    def _render_approval_detail(self, ctx, *, form, rule_style="left_rule.tool"):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         old_string = ctx.arguments.get("old_string")
         if not isinstance(old_string, str) or not old_string:
@@ -205,14 +227,19 @@ class UpdateFileRenderer(ToolRenderer):
             # 单处是正常路径，muted。措辞两分支共用同一个计数格式化器。
             header.append(count_phrase(count, "occurrence"), style="warning" if count > 1 else "muted")
             preview_path = str(getattr(preview, "path", "") or path)
-            return block(header, render_review_diff(preview.diff, lang=guess_lang(preview_path)), form="bare")
+            return block(
+                header,
+                render_review_diff(preview.diff, lang=guess_lang(preview_path)),
+                form=form,
+                rule_style=rule_style,
+            )
 
         header = Text(messages.text("tools.filesystem.update.diff_no_context"), style="muted")
         new_string = ctx.arguments.get("new_string", "")
         if not isinstance(new_string, str):
             new_string = ""
         diff = f"--- {path} (before)\n+++ {path} (after)\n@@ -1,1 +1,1 @@\n-{old_string}\n+{new_string}"
-        return block(header, render_review_diff(diff, lang=guess_lang(path)), form="bare")
+        return block(header, render_review_diff(diff, lang=guess_lang(path)), form=form, rule_style=rule_style)
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")

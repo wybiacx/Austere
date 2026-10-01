@@ -23,7 +23,7 @@ from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdic
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.stream import flush_event_stream_v2, on_event_v2
-from tests.helpers.tui_approval import _TtyStdin
+from tests.helpers.tui_approval import _TtyStdin, outside_approval_cases
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_snapshot.registry import scenario
 from tests.helpers.tui_snapshot.scenarios._common import PLAN_DOCUMENT, SHA256_HELLO
@@ -332,3 +332,11 @@ def _outside_read_panel():
 @scenario("outside-read-fallback", "approval")
 def _outside_read_fallback():
     _outside_approval("read_file", {"file_path": "/outside/target"}, tty=False)
+
+
+for _case, _inv in outside_approval_cases().items():
+
+    @scenario(f"outside-detail-{_case}", "approval", kind="fragments", width=80, height=240)
+    def _outside_detail(invocation=_inv):
+        with patch("sys.stdin", _TtyStdin()), patch("sys.stdout.isatty", return_value=True):
+            return _drive_approval(invocation, "cancel_to_human")

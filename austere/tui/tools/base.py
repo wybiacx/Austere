@@ -212,6 +212,12 @@ class ToolRenderer:
         pairs = [(key, preview_value(args[key])) for key in args]
         return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
 
+    def render_scope_approval_detail(
+        self, ctx: ToolRenderContext, *, rule_style: str = "left_rule.tool"
+    ) -> RenderableType:
+        """Transient out-of-workspace detail; the reviewed record keeps the ordinary layout."""
+        return self.render_approval_detail(ctx)
+
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
         return ""
 

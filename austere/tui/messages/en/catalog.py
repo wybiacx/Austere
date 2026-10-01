@@ -131,7 +131,7 @@ MESSAGES: dict[str, str] = {
     "approval.menu.remember.label": "remember",
     "approval.menu.title": "select an action",
     "approval.note.canceled": "canceled",
-    "approval.scope.outside_workspace": "The target is outside the workspace and requires approval.",
+    "approval.scope.outside_workspace": "outside workspace",
     "approval.scope.git_metadata": "The target is Git metadata and requires approval to modify.",
     "approval.scope.resolved_target": "Resolved target: {target}",
     "approval.remembered_prefix": "remembered bash approval prefix: {prefix}",

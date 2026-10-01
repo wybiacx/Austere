@@ -18,7 +18,7 @@ from austere.tui.console import get_console
 from austere.tui.controls.select import build_select_panel
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.tools import ToolRenderContext, get_renderer
-from tests.helpers.tui_approval import _TtyStdin
+from tests.helpers.tui_approval import _TtyStdin, outside_approval_cases
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_input_app import _controller
 from tests.helpers.tui_snapshot.harness import FIXED_MONOTONIC, SizedDummyOutput, render_app_grid
@@ -138,7 +138,7 @@ def _status_modal_fullscreen():
     return asyncio.run(_status_grid("fullscreen"))
 
 
-async def _approval_activity_grid(tool, columns, rows, *, outcome=None):
+async def _approval_activity_grid(tool, columns, rows, *, outcome=None, invocation=None):
     frontend = TerminalAdapter()
     store = frontend.presentation.store
     controller = _controller(transcript=store, status_row=frontend._bottom_toolbar, exec_region=frontend._exec_region)
@@ -149,7 +149,11 @@ async def _approval_activity_grid(tool, columns, rows, *, outcome=None):
     previous, console.transcript = console.transcript, store
     preview = None
     read_only = tool in {"read_file", "rg", "git_log"}
-    if tool == "read_file":
+    if invocation is not None:
+        arguments = invocation.arguments
+        preview = invocation.preview
+        read_only = tool not in {"write_file", "update_file"}
+    elif tool == "read_file":
         arguments = {"file_path": "/outside/manifest.json"}
     elif tool == "rg":
         arguments = {"path": "/outside", "pattern": "needle"}
@@ -189,16 +193,19 @@ async def _approval_activity_grid(tool, columns, rows, *, outcome=None):
             frontend.on_event(_event(EventKind.TOOL_CALL_STARTED, name=tool, arguments=arguments))
             frontend.on_event(_event(EventKind.APPROVAL_REQUIRED, name=tool, arguments=arguments))
         with patch("sys.stdin", _TtyStdin()), patch("sys.stdout.isatty", return_value=True):
-            invocation = ToolInvocation(
-                tool_name=tool,
-                arguments=arguments,
-                run_id="snapshot",
-                node_id="tools",
-                preview=preview,
-                risk_resolution=(
-                    RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, "/outside") if read_only else None
-                ),
-            )
+            if invocation is None:
+                invocation = ToolInvocation(
+                    tool_name=tool,
+                    arguments=arguments,
+                    run_id="snapshot",
+                    node_id="tools",
+                    preview=preview,
+                    risk_resolution=(
+                        RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, "/outside")
+                        if read_only
+                        else None
+                    ),
+                )
             task = asyncio.create_task(frontend.request_tool_approval(invocation))
             await asyncio.sleep(0)
             assert controller.modal.active
@@ -251,6 +258,16 @@ for _tool in ("read_file", "rg", "git_log"):
             )
             def _read_batch_approval(tool=_tool, columns=_columns, rows=_rows, outcome=_outcome):
                 return asyncio.run(_approval_activity_grid(tool, columns, rows, outcome=outcome))
+
+
+for _case, _inv in outside_approval_cases().items():
+    for _columns, _rows in ((80, 24), (60, 12), (36, 8)):
+
+        @scenario(
+            f"outside-approval-{_case}-{_columns}x{_rows}", "fullscreen", kind="grid", width=_columns, height=_rows
+        )
+        def _outside_approval_active(invocation=_inv, columns=_columns, rows=_rows):
+            return asyncio.run(_approval_activity_grid(invocation.tool_name, columns, rows, invocation=invocation))
 
 
 async def _activity_grid(

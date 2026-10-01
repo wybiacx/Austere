@@ -29,7 +29,7 @@ from austere.tui.controls.modal import docked_modal_height, input_panel
 from austere.tui.controls.select import ChoiceLabel, build_select_panel
 from austere.tui.controls.transcript import ScrollableChoiceControl
 from austere.tui.controls.wizard import build_question_wizard_panel
-from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
+from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin, outside_approval_cases
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
 
 
@@ -534,6 +534,44 @@ async def _approval_frontend(recording_console, monkeypatch):
             frontend._end_turn()
             await controller.stop()
             recording_console.transcript = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["read", "write-create", "update-long"])
+@pytest.mark.parametrize("approved", [True, False])
+async def test_outside_approval_scroll_resize_and_decision(recording_console, monkeypatch, case, approved):
+    invocation = outside_approval_cases()[case]
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        task = asyncio.create_task(frontend.request_tool_approval(invocation))
+        await asyncio.sleep(0)
+        try:
+            grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
+            assert "outside workspace" in grid
+            assert "offset:" not in grid and "limit:" not in grid
+            fullscreen = case == "update-long"
+            assert controller.modal.fullscreen is fullscreen
+            for columns, rows in ((36, 8), (60, 12), (80, 24)):
+                controller._app.output._size = Size(rows=rows, columns=columns)
+                recording_console.width = columns
+                grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+                assert "1. approve" in grid and "2. cancel" in grid
+                assert controller.modal.fullscreen is fullscreen
+                if fullscreen:
+                    await _send(controller, pipe, "\x1b[6~" * 100)
+                    grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
+                    assert "port_79" in grid
+                    await _send(controller, pipe, "\x1b[5~" * 100)
+            pipe.send_text("\r" if approved else "2")
+            result = await asyncio.wait_for(task, 2)
+            assert result.approved is approved
+            assert not controller.modal.active
+            restored = "\n".join(render_app_grid(controller._app, columns=80, rows=24))
+            assert "outside workspace" not in restored
+        finally:
+            if not task.done():
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
 
 
 @pytest.mark.asyncio

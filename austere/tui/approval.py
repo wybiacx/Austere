@@ -74,8 +74,9 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     if safety_line is not None:
         detail = Group(detail, Text(), safety_line)
     record_detail = detail
+    outside_workspace = ctx.risk_resolution is not None and ctx.risk_resolution.reason == RiskReason.OUTSIDE_WORKSPACE
     scope_detail = _risk_resolution_detail(ctx.risk_resolution, invocation.arguments)
-    if scope_detail is not None:
+    if scope_detail is not None and not outside_workspace:
         detail = scope_detail if isinstance(detail, Text) and not detail.plain else Group(scope_detail, Text(), detail)
 
     # Same separator density as the tool-line grammar; the decision record
@@ -122,6 +123,17 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             title, record_detail, form="rule" if renderer.approval_detail_ruled else "bare", rule_style=rule_style
         )
     )
+    if outside_workspace:
+        scope_body = renderer.render_scope_approval_detail(ctx, rule_style=rule_style)
+        if safety_line is not None:
+            scope_body = Group(scope_body, Text(), safety_line)
+        panel = _outside_workspace_panel(
+            title,
+            scope_body,
+            resolved_target=scope_detail,
+            write=invocation.tool_name in {"write_file", "update_file"},
+        )
+        top_rule = None
     # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
     # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
     panel_bullet_style = renderer.approval_title_bullet_style(ctx)
@@ -472,21 +484,39 @@ def _menu_row(name: str) -> ChoiceLabel:
     return ChoiceLabel(label, hint)
 
 
+def _outside_workspace_panel(
+    title: RenderableType,
+    detail: RenderableType,
+    *,
+    resolved_target: Text | None,
+    write: bool,
+) -> RenderableType:
+    suffix = Text(LABEL_SEP + messages.text("approval.scope.outside_workspace"), style="muted")
+    head = Text.assemble(title, suffix) if isinstance(title, Text) else Group(title, suffix)
+    if resolved_target is not None:
+        head = Group(head, resolved_target)
+    if isinstance(detail, Text) and not detail.plain:
+        return block(head)
+    return block(head, detail, form="bare") if write else block(Group(head, detail))
+
+
 def _risk_resolution_detail(resolution: RiskResolution | None, arguments: dict[str, Any]) -> Text | None:
     if resolution is None or resolution.reason is None:
         return None
     if resolution.reason == RiskReason.OUTSIDE_WORKSPACE:
-        message = messages.text("approval.scope.outside_workspace")
+        line = Text()
     elif resolution.reason == RiskReason.GIT_METADATA:
-        message = messages.text("approval.scope.git_metadata")
+        line = Text.assemble(
+            (GLYPHS["warning"], "warning"), " ", (messages.text("approval.scope.git_metadata"), "body")
+        )
     else:
         return None
-    line = Text.assemble((GLYPHS["warning"], "warning"), " ", (message, "body"))
     requested = arguments.get("file_path") or arguments.get("repo_path") or arguments.get("path")
     if resolution.target and resolution.target != requested:
-        line.append("\n")
+        if line.plain:
+            line.append("\n")
         line.append(messages.text("approval.scope.resolved_target", target=resolution.target), style="muted")
-    return line
+    return line if line.plain else None
 
 
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:

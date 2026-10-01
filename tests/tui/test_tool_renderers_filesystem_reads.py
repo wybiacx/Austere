@@ -1,10 +1,38 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
 )
 from tests.helpers.tui_tool_renderers import _render_to_text
+
+
+@pytest.mark.parametrize(
+    "pagination", [{}, {"offset": 3, "limit": 20}, {"offset": 0, "limit": -1}, {"limit": "invalid"}]
+)
+def test_read_scope_detail_omits_pagination_without_changing_arguments(recording_console, pagination):
+    args = {"file_path": "/outside/file", **pagination}
+    ctx = ToolRenderContext("read_file", arguments=args)
+    renderer = get_renderer("read_file")
+    assert renderer.render_scope_approval_detail(ctx).plain == ""
+    assert ctx.arguments == {"file_path": "/outside/file", **pagination}
+    original = _render_to_text(recording_console, renderer.render_approval_detail(ctx))
+    for key in pagination:
+        assert f"{key}:" in original
+
+
+def test_read_scope_detail_keeps_other_display_arguments(recording_console):
+    ctx = ToolRenderContext(
+        "read_file",
+        arguments={"file_path": "/real/path", "offset": 3},
+        display_arguments={"file_path": "display/path", "offset": 3, "extra": "visible"},
+    )
+    out = _render_to_text(recording_console, get_renderer("read_file").render_scope_approval_detail(ctx))
+    assert "extra:" in out and "visible" in out
+    assert "offset" not in out and "path" not in out
+    assert ctx.arguments == {"file_path": "/real/path", "offset": 3}
 
 
 def test_read_file_call_renders_path(recording_console):

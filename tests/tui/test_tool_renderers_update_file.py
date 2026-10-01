@@ -8,6 +8,40 @@ from austere.tui.tools import (
 from tests.helpers.tui_tool_renderers import _render_to_text
 
 
+def test_update_scope_fallback_keeps_diff_and_uses_requested_rule_style(recording_console):
+    from austere.tui.theme import PALETTE
+    from tests.helpers.tui_styles import rendered_spans
+
+    ctx = ToolRenderContext(
+        "update_file", arguments={"file_path": "/outside/file", "old_string": "old", "new_string": "new"}
+    )
+    detail = get_renderer("update_file").render_scope_approval_detail(ctx, rule_style="left_rule.danger")
+    spans = rendered_spans(recording_console, detail)
+    rails = [style for text, style in spans if text == "│"]
+    assert rails and all(style.color.name == PALETTE["danger"] for style in rails)
+    out = _render_to_text(recording_console, detail)
+    assert "diff (no file context)" in out
+    assert "old" in out and "new" in out
+    assert out.splitlines()[1].lstrip().startswith("│")
+
+
+def test_update_scope_preview_error_keeps_full_reason_without_rail(recording_console):
+    ctx = ToolRenderContext(
+        "update_file",
+        arguments={"file_path": "/outside/file", "old_string": "old", "new_string": "new"},
+        preview=ToolPreview(tool="update_file", path="/outside/file", kind="error", error="replacement not found"),
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_scope_approval_detail(ctx))
+    assert "replacement not found" in out and "will not apply" in out
+    assert "│" not in out
+
+
+def test_update_scope_missing_arguments_keeps_error(recording_console):
+    ctx = ToolRenderContext("update_file", arguments={"file_path": "/outside/file"})
+    out = _render_to_text(recording_console, get_renderer("update_file").render_scope_approval_detail(ctx))
+    assert "missing" in out and "│" not in out
+
+
 def test_update_file_approval_includes_diff(recording_console):
     ctx = ToolRenderContext(
         name="update_file",
