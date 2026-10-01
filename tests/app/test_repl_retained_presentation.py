@@ -1,7 +1,8 @@
 import pytest
 
+from austere.app.repl import _handle_command as dispatch_command
 from austere.app.repl import _load_for_resume
-from austere.app.session import AgentSession
+from austere.app.session import AgentSession, ClearConversationResult
 from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import RecordingReplUI, _handle_command, _runtime
 
@@ -66,6 +67,70 @@ async def test_clear_resets_display_before_confirmation(tmp_path):
     assert ui.actions[0] == ("replace", None)
     assert ui.actions[1][0] == "info"
     assert "cleared" in ui.actions[1][1]
+
+
+class HomeUI(RetainedUI):
+    def reset_conversation(self, status):
+        self.actions.append(("home", status))
+        return True
+
+
+@pytest.mark.asyncio
+async def test_clear_restores_home_without_confirmation(tmp_path):
+    runtime = _runtime(tmp_path)
+    _message(runtime, "old")
+    old_id = runtime.run.id
+    session = AgentSession(runtime, model="current-model", reasoning="high", mcp_enabled=True)
+    ui = HomeUI()
+    await dispatch_command("/clear", session, ui)
+    assert runtime.run.id != old_id
+    assert ui.actions == [("home", session.status())]
+    assert ui.info_messages == []
+    assert session.status().model == "current-model"
+    assert session.status().reasoning == "high"
+    assert session.status().mcp_enabled
+
+
+@pytest.mark.asyncio
+async def test_clear_home_keeps_notice_but_not_confirmation(tmp_path, monkeypatch):
+    session = AgentSession(_runtime(tmp_path))
+    note = "note: pending kill notice was dropped"
+    monkeypatch.setattr(
+        session,
+        "clear_conversation",
+        lambda: ClearConversationResult("ok", f"conversation cleared.\n{note}", notice=note),
+    )
+    ui = HomeUI()
+    await dispatch_command("/clear", session, ui)
+    assert ui.actions == [("home", session.status()), ("info", note)]
+
+
+@pytest.mark.asyncio
+async def test_clear_unsupported_home_falls_back_to_text(tmp_path):
+    class TextUI(RetainedUI):
+        def reset_conversation(self, _status):
+            return False
+
+    ui = TextUI()
+    await _handle_command("/clear", _runtime(tmp_path), ui)
+    assert ui.actions == [("replace", None), ("info", "conversation cleared.")]
+
+
+@pytest.mark.asyncio
+async def test_clear_blocked_preserves_display_and_attachments(tmp_path):
+    runtime = _runtime(tmp_path)
+    _message(runtime, "old")
+    old_id = runtime.run.id
+    session = AgentSession(runtime)
+    session._model_switching = True
+    ui = HomeUI()
+    attachment = object()
+    pending = [attachment]
+    await dispatch_command("/clear", session, ui, pending_attachments=pending)
+    assert runtime.run.id == old_id
+    assert pending == [attachment]
+    assert all(kind == "info" for kind, _value in ui.actions)
+    assert ui.info_messages == ["model selection is being changed"]
 
 
 @pytest.mark.asyncio

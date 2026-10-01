@@ -98,6 +98,12 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
             assert b"\x1b]52;c;Y29weQ==\x07" in output
         else:
             read_until(b"COPY_RESULT='copy'")
+        send("/clear\r")
+        read_until(b"PTY_HOME_MODEL")
+        send("review\r")
+        read_until(b"REVIEW_READY")
+        send("2")
+        read_until(b"REVIEW_RESULT=deny")
         send(exit_command + "\r")
         # Drain while the child shuts down: a full PTY output buffer can block
         # the renderer's final flush, so wait() before reading would deadlock.

@@ -40,6 +40,11 @@ class ChatCopy:
     def open(self) -> None:
         self._closed = False
 
+    def reset(self) -> None:
+        """Drop feedback and queued selections after replacing the transcript."""
+        self._pending.clear()
+        self._clear_hint()
+
     def submit(self, selected: SelectedRange) -> None:
         if self._closed:
             return
@@ -73,7 +78,11 @@ class ChatCopy:
                     result = exc.reason
                 except Exception:
                     result = "remote_failed" if remote else "unavailable"
-                if self._closed or result == "cancelled":
+                if (
+                    self._closed
+                    or result == "cancelled"
+                    or selected.store.destructive_revision != self.store.destructive_revision
+                ):
                     continue
                 if result in ("ok", "sent"):
                     key = "controls.input.copy_sent" if result == "sent" else "controls.input.copy_done"

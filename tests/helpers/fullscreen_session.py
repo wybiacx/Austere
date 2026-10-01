@@ -2,6 +2,7 @@
 
 import asyncio
 
+from austere.app.session import SessionStatus
 from austere.app.views import ResumeHintView
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.adapter import TerminalAdapter
@@ -22,7 +23,10 @@ async def main():
                     return
                 if submission.text == "crash":
                     raise RuntimeError("controlled PTY failure")
-                if submission.text == "review":
+                if submission.text == "/clear":
+                    status = SessionStatus("react-v2", "PTY_HOME_MODEL", "high", False, 0, 100_000, 0, ())
+                    assert frontend.reset_conversation(status)
+                elif submission.text == "review":
                     result = await frontend._select_prompt(
                         "REVIEW_READY",
                         [

@@ -416,7 +416,7 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
         async with adapter.interactive_session(session):
             # interactive_session() binds the session, which already pushes the
             # initial status to the toolbar — no need to recompute it here.
-            adapter.print_banner(provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
+            adapter.print_banner(session.model, mcp=session.mcp_enabled, reasoning=session.reasoning)
             await repl_v2(session, adapter, resume_run_id=args.resume)
     finally:
         await runtime.close()

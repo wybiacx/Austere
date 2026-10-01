@@ -10,14 +10,17 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from austere.app.repl import _load_for_resume
-from austere.app.session import SessionCommandResult
+from austere.app.attachments import AttachmentSpec, PromptSubmission
+from austere.app.repl import _handle_command, _load_for_resume
+from austere.app.session import AgentSession, SessionCommandResult
 from austere.app.views import ReplayMessage, ReplayView, ResumeHintView
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.console import interactive_terminal
 from austere.tui.session import TerminalPresentation, routed_output
 from austere.tui.transcript.model import TranscriptStore
 from austere.tui.transcript.render import render_block
+from tests.helpers.repl_commands import _runtime
+from tests.helpers.tui_input_app import _controller
 
 
 def _text(store):
@@ -69,6 +72,91 @@ def test_replace_and_clear_use_presentation_not_append_only_scrollback(recording
     assert _text(presentation.store).count("restored") == 1
     presentation.replace(None)
     assert presentation.store.blocks == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [40, 80])
+async def test_clear_restores_startup_home_and_drops_queued_input(recording_console, tmp_path, monkeypatch, width):
+    monkeypatch.setattr("austere.tui.layout.text.random.choice", lambda pool: pool[0])
+    recording_console.width = width
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime, model="initial-model")
+    frontend = TerminalAdapter()
+    store = recording_console.transcript = frontend.presentation.store
+    controller = frontend._controller = _controller(transcript=store)
+    frontend.bind_session(session)
+    app = controller._app
+    frontend.print_banner(session.model, reasoning=session.reasoning)
+    startup = _text(store)
+    attachment = AttachmentSpec(data=b"image", kind="image", mime_type="image/png")
+    pending = [attachment]
+
+    runtime.run.state.data["tasks"] = {"items": {"1": {"id": "1", "status": "pending", "subject": "old todo"}}}
+    frontend.apply_status(session.status())
+    for index in range(30):
+        frontend.print_info(f"obsolete {index}")
+    store.set_expanded(True)
+    controller.details.flash_hint(controller.invalidate)
+    controller.viewport.visible(80, 5)
+    controller.viewport.home()
+    frontend.print_info("unread old content")
+    assert controller.viewport.unread
+    controller._submit(PromptSubmission(text="queued old input", attachments=(attachment,)))
+    controller._draft_attachments["[image #1]"] = attachment
+    controller._buffer.text = "old draft [image #1]"
+    frontend.presentation.preserve_bootstrap()
+    frontend.print_info("/clear")
+
+    old_id = runtime.run.id
+    session._model_switching = True
+    await _handle_command("/clear", session, frontend, pending_attachments=pending)
+    assert runtime.run.id == old_id
+    assert pending == [attachment]
+    assert controller.pending() == ["queued old input"]
+    assert controller._buffer.text == "old draft [image #1]"
+    assert "obsolete" in _text(store)
+
+    session._model_switching = False
+    await _handle_command("/clear", session, frontend, pending_attachments=pending)
+
+    assert runtime.run.id != old_id
+    assert _text(store) == startup
+    assert not store.expanded
+    assert controller.details.hint == ""
+    assert controller.viewport.following and not controller.viewport.unread
+    assert controller._app is app
+    assert controller._buffer.text == ""
+    assert controller._draft_attachments == {}
+    assert controller.pending() == []
+    assert pending == []
+    assert frontend._status["task_panel"] == ()
+    assert frontend._status["context_tokens"] == 0
+    assert frontend.presentation._bootstrap_blocks == ()
+
+    session.model, session.reasoning, session.mcp_enabled = "current-model", "high", True
+    session.cycle_approval_mode()
+    approval = session.approval_mode_label()
+    await _handle_command("/clear", session, frontend)
+    home = _text(store)
+    assert home.count("austere") == 1
+    assert "current-model" in home and "initial-model" not in home
+    assert "high" in home and "mcp" in home
+    assert session.approval_mode_label() == approval
+    await _handle_command("/clear", session, frontend)
+    assert _text(store) == home
+    controller._submit("fresh prompt")
+    assert await controller.next_submission() == PromptSubmission(text="fresh prompt")
+
+
+@pytest.mark.asyncio
+async def test_clear_text_frontend_keeps_confirmation_without_redrawing_banner(recording_console, tmp_path):
+    frontend = TerminalAdapter()
+    session = AgentSession(_runtime(tmp_path), model="not-a-banner")
+    await _handle_command("/clear", session, frontend)
+    output = recording_console.export_text()
+    assert "conversation cleared." in output
+    assert "not-a-banner" not in output
+    assert "\x1b[?1049" not in recording_console.file.getvalue()
 
 
 @pytest.mark.asyncio

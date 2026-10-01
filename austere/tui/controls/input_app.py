@@ -151,6 +151,8 @@ class ReplInputController:
         # that finishes after the draft it was started in is discarded instead
         # of leaking its placeholder into the NEXT message's buffer.
         self._buffer_epoch = 0
+        # A new conversation also discards paste feedback, not only its content.
+        self._conversation_epoch = 0
         # Idle Ctrl+C exit confirmation (see exit_confirm_hint). Editing the
         # buffer is an explicit "I'm still here" and disarms it; Buffer.reset()
         # bypasses the text setter, so Ctrl+C clearing its own line does not.
@@ -306,6 +308,21 @@ class ReplInputController:
         self._buffer.cursor_position = len(text)
         self.invalidate()
 
+    def reset_conversation(self) -> None:
+        self._conversation_epoch += 1
+        self._buffer_epoch += 1
+        self._pending.clear()
+        if not self._interrupt_pending:
+            self._item_event.clear()
+        self._draft_attachments.clear()
+        self._buffer.reset()
+        self._disarm_exit_confirm()
+        self._close_panel()
+        self._blur_chip()
+        self.chat_selection.cancel()
+        self.chat_copy.reset()
+        self.invalidate()
+
     def invalidate(self) -> None:
         self.details.synchronize()
         if self.chat_selection.selection is not None and not self.chat_selection.selection.valid:
@@ -454,7 +471,10 @@ class ReplInputController:
         binds to this message at accept time. Plain text pastes as text.
         """
         epoch = self._buffer_epoch
+        conversation = self._conversation_epoch
         content = await asyncio.to_thread(read_clipboard)
+        if self._conversation_epoch != conversation:
+            return
         if self._buffer_epoch != epoch:
             # The draft this paste was aimed at is gone (submitted or cleared
             # while the clipboard was being read); inserting now would bind the

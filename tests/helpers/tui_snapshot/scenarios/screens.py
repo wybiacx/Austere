@@ -26,7 +26,7 @@ from tests.helpers.tui_snapshot.registry import scenario
 
 @scenario("banner", "screens")
 def _banner():
-    renderer.print_banner("deepseek", "deepseek-chat", mcp=True, reasoning="default")
+    renderer.print_banner("deepseek-chat", mcp=True, reasoning="default")
 
 
 @scenario("help", "screens")

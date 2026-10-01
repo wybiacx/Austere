@@ -27,6 +27,52 @@ async def test_set_draft_replaces_the_current_draft(monkeypatch):
     assert controller._buffer_epoch == epoch + 1
 
 
+@pytest.mark.asyncio
+async def test_conversation_reset_discards_input_and_transient_state(monkeypatch):
+    controller = _controller()
+    history = controller._buffer.history
+    _patch_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
+    await controller._paste_from_clipboard()
+    controller._accept(controller._buffer)
+    await controller._paste_from_clipboard()
+    controller._arm_exit_confirm()
+    controller._focused_chip = controller._expanded_chip = "shell"
+    controller._panel_selected = 2
+    controller._arm_kill_confirm("old-task")
+    controller.chat_copy.hint = "copied"
+    epoch = controller._buffer_epoch
+
+    controller.reset_conversation()
+
+    assert controller.pending() == []
+    assert not controller._item_event.is_set()
+    assert controller._buffer.text == ""
+    assert controller._buffer.cursor_position == 0
+    assert controller._draft_attachments == {}
+    assert controller._buffer_epoch == epoch + 1
+    assert controller._buffer.history is history
+    assert controller._exit_confirm_timer is None
+    assert not controller._exit_confirm_active
+    assert controller._focused_chip is controller._expanded_chip is None
+    assert controller._panel_selected == 0
+    assert controller._kill_confirm is controller._kill_confirm_timer is None
+    assert controller.chat_copy.hint == ""
+    controller._submit("fresh input")
+    assert await controller.next_submission() == PromptSubmission(text="fresh input")
+
+
+@pytest.mark.asyncio
+async def test_conversation_reset_preserves_pending_exit_signal():
+    controller = _controller()
+    controller._submit("discard")
+    controller._signal_interrupt(EOFError())
+    controller.reset_conversation()
+    assert controller._item_event.is_set()
+    assert controller.pending() == []
+    with pytest.raises(EOFError):
+        await controller.next_submission()
+
+
 def test_accept_handler_queues_and_clears():
     controller = _controller()
     controller._buffer.text = "hello"

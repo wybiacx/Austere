@@ -610,8 +610,13 @@ async def test_run_reset_reports_kill_notices_it_drops(tmp_path, monkeypatch):
     assert "conversation cleared." in result.message
     assert "'abc123def456'" in result.message
     assert "the agent was never told" in result.message
+    assert "'abc123def456'" in result.notice
+    assert "the agent was never told" in result.notice
+    assert "conversation cleared." not in result.notice
     # Mailbox empty now: a second reset has nothing left to report.
-    assert "abc123def456" not in session.clear_conversation().message
+    again = session.clear_conversation()
+    assert "abc123def456" not in again.message
+    assert again.notice == ""
 
 
 @pytest.mark.asyncio

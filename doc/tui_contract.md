@@ -46,7 +46,10 @@ SSH 会话通过 OSC 52 请求写客户端剪贴板；单击或空选区不复�
   普通模态默认停靠底部；计划审批全屏；文件写入审批按打开时预览高度自动选择，resize 不切换模式。
   审批预览独立滚动，选项有自己的区域，小屏下跟随选中项；后台面板高度受限时跟随所选任务。
 - `session.py` 拥有启动通知、stdout/stderr 与已绑定日志 handler 的路由和恢复。
-  `ReplUI.replace_transcript` 用现有 `ReplayView` 原子替换恢复/回滚历史，清空用 None。
+  `ReplUI.replace_transcript` 用现有 `ReplayView` 原子替换恢复/回滚历史，纯清空用 None。
+  `/clear` 成功后通过可选的 `reset_conversation(SessionStatus)` 恢复启动首页，横幅使用当前
+  模型／推理设置；清空草稿、排队输入及附件，复位临时交互状态，不重启 Application。
+  普通成功回执不留在首页，实际通知仍显示；非 TTY 保持文字回执。持久输入历史与配置不变。
   退出提示使用 `ResumeHintView`，在终端恢复后才打印，聊天记录不重新转储到 scrollback。
 - 展示模型不是运行历史，不进入快照、journal 或模型上下文；渲染不消费后台通知。
 

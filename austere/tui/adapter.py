@@ -44,7 +44,9 @@ from austere.core.tools.implementations.user_question import (
 )
 from austere.tui import messages, selection
 from austere.tui import screens as static_renderer
+from austere.tui import session as terminal_session
 from austere.tui.approval import request_tool_approval
+from austere.tui.console import interactive_terminal
 from austere.tui.controls import (
     PROMPT_STYLE,
     PanelNavState,
@@ -70,7 +72,6 @@ from austere.tui.live import (
 )
 from austere.tui.rollback import request_rollback_scope
 from austere.tui.screens.adapter import TerminalScreens
-from austere.tui.session import TerminalPresentation, interactive_session, interactive_terminal
 from austere.tui.stream import (
     flush_event_stream_v2,
     on_event_v2,
@@ -119,7 +120,7 @@ class TerminalAdapter(TerminalScreens):
         display_path_mapper: DisplayPathMapper | None = None,
     ):
         self.policy = policy
-        self.presentation = TerminalPresentation()
+        self.presentation = terminal_session.TerminalPresentation()
         self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
@@ -490,17 +491,13 @@ class TerminalAdapter(TerminalScreens):
         return self.presentation.output_session()
 
     def interactive_session(self, session: AgentSession | None = None):
-        return interactive_session(self, session)
+        return terminal_session.interactive_session(self, session)
 
     def replace_transcript(self, view: ReplayView | None) -> None:
-        self.presentation.replace(view)
-        if self.session is not None:
-            self.apply_status(self.session.status())
-        elif view is None:
-            self._status["task_panel"] = ()
-            self.presentation.update_tasks(())
-        if self._controller is not None:
-            self._controller.viewport.reset()
+        terminal_session.replace_transcript(self, view)
+
+    def reset_conversation(self, status: SessionStatus) -> bool:
+        return terminal_session.reset_conversation(self, status)
 
     def print_exit_hint(self, view: ResumeHintView) -> None:
         self.presentation.print_exit_hint(view)

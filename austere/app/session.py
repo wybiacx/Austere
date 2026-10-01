@@ -87,6 +87,11 @@ class SessionCommandResult:
 
 
 @dataclass(frozen=True)
+class ClearConversationResult(SessionCommandResult):
+    notice: str = ""
+
+
+@dataclass(frozen=True)
 class ModelSwitchResult(SessionCommandResult):
     view: ModelSwitchView = field(default_factory=ModelSwitchView)
 
@@ -512,16 +517,16 @@ class AgentSession:
         snapshot = self.runtime.save_run()
         return SessionCommandResult("ok", f"saved run: {snapshot.run_id}", self.runtime.run)
 
-    def clear_conversation(self) -> SessionCommandResult:
+    def clear_conversation(self) -> ClearConversationResult:
         if self._model_switching:
-            return SessionCommandResult("blocked", "model selection is being changed", self.runtime.run)
+            return ClearConversationResult("blocked", "model selection is being changed", self.runtime.run)
         dropped = self._pending_kill_task_ids()
         self.runtime.clear_history()
         message = "conversation cleared."
         note = self._dropped_kill_notice_note(dropped)
         if note:
             message = f"{message}\n{note}"
-        return SessionCommandResult("ok", message, self.runtime.run)
+        return ClearConversationResult("ok", message, self.runtime.run, notice=note)
 
     def delete_run(self, run_id: str) -> SessionCommandResult:
         if run_id == "latest":

@@ -89,6 +89,47 @@ async def test_close_drains_started_write_but_discards_pending_copy(monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("result", ["ok", "unavailable"])
+async def test_reset_during_write_discards_old_feedback_and_queue(monkeypatch, result):
+    store = TranscriptStore()
+    started, release = asyncio.Event(), threading.Event()
+    calls, notes = [], []
+    loop = asyncio.get_running_loop()
+
+    def write(text):
+        if text == "old":
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(2)
+        calls.append(text)
+        return result
+
+    monkeypatch.setattr(module, "write_clipboard", write)
+    copier = ChatCopy(store, lambda *args: notes.append(args), lambda: None)
+    copier.submit(_range(store, "old"))
+    copier.submit(_range(store, "queued"))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        copier.hint = "old hint"
+        store.clear()
+        copier.reset()
+        assert copier.hint == ""
+        assert not copier._pending
+        release.set()
+        await asyncio.wait_for(copier._worker, 2)
+        assert calls == ["old"]
+        assert notes == []
+        assert copier.hint == ""
+        copier.submit(_range(store, "new"))
+        await asyncio.wait_for(copier._worker, 2)
+        assert calls == ["old", "new"]
+        assert copier.hint == ("copied" if result == "ok" else "")
+        assert len(notes) == (0 if result == "ok" else 1)
+    finally:
+        release.set()
+        await copier.close()
+
+
+@pytest.mark.asyncio
 async def test_close_cancels_unfinished_text_extraction(monkeypatch):
     store = TranscriptStore()
     started = asyncio.Event()

@@ -15,6 +15,7 @@ from io import TextIOBase
 from rich.console import Group
 from rich.text import Text
 
+from austere.app.session import SessionStatus
 from austere.app.views import ReplayView, ResumeHintView, TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
@@ -227,6 +228,31 @@ def print_exit_hint(view: ResumeHintView) -> None:
     command = subprocess.list2cmdline(list(view.command_argv)) if os.name == "nt" else shlex.join(view.command_argv)
     print_info(messages.text("screens.exit.resume"))
     print_info(command)
+
+
+def replace_transcript(ui, view: ReplayView | None) -> None:
+    ui.presentation.replace(view)
+    if ui.session is not None:
+        ui.apply_status(ui.session.status())
+    elif view is None:
+        ui._status["task_panel"] = ()
+        ui.presentation.update_tasks(())
+    if ui._controller is not None:
+        ui._controller.viewport.reset()
+
+
+def reset_conversation(ui, status: SessionStatus) -> bool:
+    if not ui.presentation.retained:
+        return False
+    ui.presentation.replace(None)
+    ui.apply_status(status)
+    if ui._controller is not None:
+        ui._controller.reset_conversation()
+    ui.print_banner(status.model, mcp=status.mcp_enabled, reasoning=status.reasoning)
+    if ui._controller is not None:
+        ui._controller.viewport.reset()
+        ui._controller.invalidate()
+    return True
 
 
 @asynccontextmanager

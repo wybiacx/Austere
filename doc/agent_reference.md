@@ -986,7 +986,11 @@ rollback 回到摘要并同步末尾任务清单。重新索引的临时摘要�
 完整预览仍是人类审批专用瞬态通道，不扩展模型上下文或持久化，也不由 TUI 读取文件。
 
 恢复/回滚用 `ReplUI.replace_transcript(ReplayView)` 原子替换展示，再打印相关提示；
-清空用 None。简单文本前端可以省略这个可选接口，继续使用 `print_run_replay`。
+纯清空用 None。`/clear` 成功时优先调用可选的 `reset_conversation(SessionStatus)`，
+在现有 Application 内恢复首页与当前模型／推理设置，清除草稿、排队消息和附件及临时交互
+状态；保留配置、持久输入历史和实际通知，不显示普通成功回执。未实现该入口或返回 False
+的文本前端仍清空并打印原回执。失败不清空输入或待发附件；旧异步粘贴／复制结果不污染新首页。
+简单文本前端可以省略历史替换接口，继续使用 `print_run_replay`。
 `print_exit_hint(ResumeHintView)` 在全屏结束、终端恢复后打印一次，不转储聊天历史。
 启动非致命通知会保留到首屏，异常退出与关闭仍恢复 stdout/stderr、日志 handler、
 光标、鼠标和标题。聊天支持左键跨屏拖选、边缘自动滚动和松开自动复制；选区依据最后

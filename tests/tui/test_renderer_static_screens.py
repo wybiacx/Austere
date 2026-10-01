@@ -31,7 +31,7 @@ def test_help_is_neutral_but_banner_keeps_brand_accent(recording_console):
     assert fg_sgr("accent") not in help_output
     assert fg_sgr("tool") not in help_output
 
-    print_banner("deepseek", "deepseek-chat")
+    print_banner("deepseek-chat")
     assert fg_sgr("accent") in recording_console.export_text(styles=True)
 
 
@@ -54,7 +54,7 @@ def test_message_roles_are_neutral(recording_console):
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
-    print_banner("openrouter", "openai/gpt-5.4-mini", reasoning="high")
+    print_banner("openai/gpt-5.4-mini", reasoning="high")
 
     output = recording_console.export_text()
     assert "austere" in output
@@ -71,7 +71,7 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
 def test_banner_opens_with_a_blank_when_nothing_precedes_it(recording_console):
     # 横幅通常是会话第一次打印，紧挨着的是用户的 shell 提示行。此时没有欠账，
     # begin_screen 什么都不还，横幅会直接贴上去——这一行就是它自己要的呼吸。
-    print_banner("deepseek", "deepseek-chat")
+    print_banner("deepseek-chat")
 
     lines = recording_console.export_text().splitlines()
     assert lines[0] == ""
@@ -79,7 +79,7 @@ def test_banner_opens_with_a_blank_when_nothing_precedes_it(recording_console):
 
 
 def test_banner_says_three_things_on_one_line(recording_console):
-    print_banner("deepseek", "deepseek-chat")
+    print_banner("deepseek-chat")
 
     hints = _hint_lines(recording_console)
     assert len(hints) == 1
@@ -98,7 +98,7 @@ def test_banner_tip_rotates_over_the_whole_pool(recording_console):
         with mock.patch("austere.tui.layout.text.random.choice", lambda pool, _n=name: _n):
             console = create_console(record=True, width=100, force_terminal=False)
             set_console(console)
-            print_banner("deepseek", "deepseek-chat")
+            print_banner("deepseek-chat")
             # 认 `/help` 而不是缩进：屏级欠账会在上一轮之后留下一行空缩进。
             hint = next(line.strip() for line in console.export_text().splitlines() if "/help" in line)
         seen.add(hint.split(LABEL_SEP)[-1])
@@ -109,7 +109,7 @@ def test_banner_tip_rotates_over_the_whole_pool(recording_console):
 def test_banner_never_advertises_the_esc_family(recording_console):
     # spinner 的 `esc stop` 在真正用得上的那一刻原样说一遍，横幅里是纯重复；
     # retract / rollback 随它退到 `/help` 的键位节。
-    print_banner("deepseek", "deepseek-chat")
+    print_banner("deepseek-chat")
 
     assert "esc" not in recording_console.export_text()
 
@@ -119,7 +119,7 @@ def test_banner_hints_never_break_an_entry_across_lines(recording_console):
     # 孤零零留在行尾。装箱是按条目做的，宁可提前换行也不切开一条。
     recording_console.width = 34
 
-    print_banner("deepseek", "deepseek-chat")
+    print_banner("deepseek-chat")
 
     hints = _hint_lines(recording_console)
     assert len(hints) > 1
@@ -255,7 +255,7 @@ def test_notice_line_books_the_blank_for_the_screen_below_it(recording_console):
     # — otherwise the banner's begin_screen finds nothing owed and glues onto
     # the warning (which is exactly what happened to `--tool-mode` fallbacks).
     print_info("sandbox mode unavailable; using host mode")
-    print_banner("deepseek", "deepseek-chat")
+    print_banner("deepseek-chat")
 
     lines = recording_console.export_text().splitlines()
     assert "sandbox mode unavailable" in lines[0]

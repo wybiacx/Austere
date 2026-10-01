@@ -254,6 +254,22 @@ async def test_paste_finishing_after_clear_input_is_discarded(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_paste_finishing_after_conversation_reset_is_silent(monkeypatch):
+    notes = []
+    controller = _controller(notify=lambda *args: notes.append(args))
+    release = _gated_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
+    task = asyncio.create_task(controller._paste_from_clipboard())
+    await asyncio.sleep(0)
+    controller.reset_conversation()
+    controller._buffer.text = "new draft"
+    release.set()
+    await task
+    assert controller._buffer.text == "new draft"
+    assert controller._draft_attachments == {}
+    assert notes == []
+
+
+@pytest.mark.asyncio
 async def test_paste_finishing_in_same_draft_still_attaches(monkeypatch):
     # Control case for the epoch guard: no submit/clear between start and
     # finish — the slow paste must still land in the current draft.

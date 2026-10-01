@@ -7,8 +7,8 @@ from austere.tui import screens as static_renderer
 
 
 class TerminalScreens:
-    def print_banner(self, provider: str, model: str, *, mcp: bool = False, reasoning: str = "default") -> None:
-        static_renderer.print_banner(provider, model, mcp=mcp, reasoning=reasoning)
+    def print_banner(self, model: str, *, mcp: bool = False, reasoning: str = "default") -> None:
+        static_renderer.print_banner(model, mcp=mcp, reasoning=reasoning)
 
     def print_help(self) -> None:
         static_renderer.print_help()

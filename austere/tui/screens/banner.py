@@ -101,7 +101,6 @@ def _hint_row(items: Sequence[str]) -> Text:
 
 
 def print_banner(
-    provider: str,
     model: str,
     *,
     mcp: bool = False,
