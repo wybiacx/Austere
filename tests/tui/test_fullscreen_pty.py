@@ -16,13 +16,18 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX PTY lifecycle tes
 
 
 @pytest.mark.parametrize("exit_command,returncode", [("exit", 0), ("crash", 1)])
-def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, exit_command, returncode):
+@pytest.mark.parametrize("remote", [False, True])
+def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, exit_command, returncode, remote):
     import fcntl
     import termios
 
     master, slave = os.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", HOME=str(tmp_path))
+    for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "AUSTERE_OSC52"):
+        env.pop(key, None)
+    if remote:
+        env["SSH_CONNECTION"] = "test"
     process = subprocess.Popen(
         [sys.executable, "-m", "tests.helpers.fullscreen_session"],
         stdin=slave,
@@ -85,10 +90,14 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         send("\x0f")
         # prompt_toolkit preserves the unchanged "tool " prefix on screen.
         read_until(b"summaries (ctrl+o to expand)")
-        send("copy\r")
+        send("copy-ssh\r" if remote else "copy\r")
         read_until(b"COPY_READY")
         send("\x1b[<0;1;1M\x1b[<32;5;1M\x1b[<0;5;1m")
-        read_until(b"COPY_RESULT='copy'")
+        if remote:
+            read_until(b"COPY_CLEAN")
+            assert b"\x1b]52;c;Y29weQ==\x07" in output
+        else:
+            read_until(b"COPY_RESULT='copy'")
         send(exit_command + "\r")
         # Drain while the child shuts down: a full PTY output buffer can block
         # the renderer's final flush, so wait() before reading would deadlock.
@@ -106,6 +115,8 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         assert output.count(b"\x1b[?1049h") == 1
         assert output.count(b"\x1b[?1049l") == 1
         restored = output.index(b"\x1b[?1049l")
+        assert output.count(b"\x1b]52;c;") == (1 if remote else 0)
+        assert b"\x1b]52;" not in output[restored:]
         assert b"\x1b[?1000l" in output  # Mouse reporting is disabled on shutdown.
         # VT100 output deduplicates show_cursor(), so the final show may precede
         # leaving the alternate screen. Its final visibility must still be on.

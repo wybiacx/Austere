@@ -16,6 +16,13 @@ from austere.tui.theme import PALETTE
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput
 
 
+@pytest.fixture(autouse=True)
+def _local_environment(monkeypatch):
+    for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "AUSTERE_OSC52"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+
 def _mouse(code, x, y, release=False):
     return f"\x1b[<{code};{x};{y}{'m' if release else 'M'}"
 
@@ -155,6 +162,35 @@ async def test_release_automatically_writes_selected_text_and_shows_status(monke
         assert controller.chat_copy.hint == "copied"
         assert "copied" in str(controller._status_fragments())
         assert len(controller.transcript.blocks) == 100
+
+
+@pytest.mark.asyncio
+async def test_ssh_release_sends_selected_text_to_app_output(monkeypatch):
+    from austere.tui.controls import input_app as input_module
+
+    monkeypatch.setenv("SSH_TTY", "test")
+    monkeypatch.setattr(copy_module, "write_clipboard", lambda text: pytest.fail("server clipboard write"))
+    async with _running() as (controller, pipe, output):
+        calls = []
+        original_isatty = input_module.os.isatty
+        monkeypatch.setattr(input_module.os, "isatty", lambda fd: fd == 12345 or original_isatty(fd))
+        monkeypatch.setattr(output, "fileno", lambda: 12345)
+        monkeypatch.setattr(output, "write_raw", lambda sequence: calls.append(("raw", sequence)))
+        monkeypatch.setattr(output, "flush", lambda: calls.append(("flush",)))
+        await _send(controller, pipe, _mouse(0, 2, 1) + _mouse(32, 5, 2) + _mouse(0, 5, 2, True))
+        worker = controller.chat_copy._worker
+        if worker is not None:
+            await asyncio.wait_for(worker, 2)
+        raw = ("raw", "\x1b]52;c;aW5lIDAKbGluZQ==\x07")
+        assert [call for call in calls if call[0] == "raw"] == [raw]
+        assert calls[calls.index(raw) + 1] == ("flush",)
+        assert controller.chat_copy.hint == "copy request sent"
+        assert "copy request sent" in str(controller._status_fragments())
+        assert controller._buffer.text == "draft"
+        assert len(controller.transcript.blocks) == 100
+        controller._app.exit()
+        assert controller._send_remote_copy("late") == "cancelled"
+        assert [call for call in calls if call[0] == "raw"] == [raw]
 
 
 @pytest.mark.asyncio

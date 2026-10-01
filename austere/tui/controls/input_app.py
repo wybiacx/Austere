@@ -30,6 +30,7 @@ Lifecycle
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -58,7 +59,7 @@ from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_a
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.tui import messages
 from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
-from austere.tui.controls.chat_copy import ChatCopy
+from austere.tui.controls.chat_copy import ChatCopy, RemoteCopyResult
 from austere.tui.controls.chat_selection import ChatSelection, ChatWindow
 from austere.tui.controls.completion import V2CommandCompleter
 from austere.tui.controls.details import DetailController, OutputReader
@@ -198,7 +199,7 @@ class ReplInputController:
         self.details = DetailController(self.transcript, read_tool_output)
         self.viewport.on_present = self.details.presented
         self.chat_selection = ChatSelection(self.viewport)
-        self.chat_copy = ChatCopy(self.transcript, self._notify, self.invalidate)
+        self.chat_copy = ChatCopy(self.transcript, self._notify, self.invalidate, send_remote=self._send_remote_copy)
         self.chat_selection.on_copy = self.chat_copy.submit
         self._app: Application = self._build_app()
         self._app.after_render += self.chat_selection.after_render
@@ -219,6 +220,21 @@ class ReplInputController:
         self._active.set()
         self._interrupt: BaseException | None = None
         self._closed = False
+
+    def _send_remote_copy(self, sequence: str) -> RemoteCopyResult:
+        app = self._app
+        if self._closed or not app.is_running or app.is_done:
+            return "cancelled"
+        try:
+            if os.environ.get("TERM") == "dumb" or not os.isatty(app.output.fileno()):
+                return "remote_unavailable"
+        except (OSError, ValueError, NotImplementedError):
+            return "remote_unavailable"
+        # stdout/stderr are routed into the transcript. Only the Application owns
+        # the real terminal; no await may let rendering split this control string.
+        app.output.write_raw(sequence)
+        app.output.flush()
+        return "sent"
 
     async def show_modal(self, panel: ModalPanel):
         self.chat_selection.cancel()

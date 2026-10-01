@@ -83,6 +83,26 @@ async def main():
                         )
                     )
                     frontend.print_info("TOOLS_READY")
+                elif submission.text == "copy-ssh":
+                    controller = frontend._controller
+                    controller.transcript.clear()
+                    frontend.print_info("copy target")
+                    frontend.print_info("COPY_READY")
+                    controller.viewport.home()
+                    before = tuple(controller.transcript.blocks)
+                    copied = asyncio.Event()
+
+                    def after_copy(_app, *, copied=copied, controller=controller):
+                        if controller.chat_copy.hint == "copy request sent":
+                            copied.set()
+
+                    controller._app.after_render += after_copy
+                    try:
+                        await asyncio.wait_for(copied.wait(), 5)
+                        assert tuple(controller.transcript.blocks) == before
+                    finally:
+                        controller._app.after_render -= after_copy
+                    frontend.print_info("COPY_CLEAN")
                 elif submission.text == "copy":
                     copied = asyncio.Event()
                     payload = []

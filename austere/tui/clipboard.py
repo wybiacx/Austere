@@ -22,6 +22,7 @@ from typing import Literal
 from urllib.parse import unquote, urlparse
 
 from austere.tui import messages
+from austere.tui.osc52 import is_ssh_session
 
 _SUBPROCESS_TIMEOUT_SECONDS = 5.0
 
@@ -38,7 +39,7 @@ _WRITE_WINDOWS_TEXT = (
 
 def write_clipboard(text: str) -> ClipboardWriteResult:
     """Write literal UTF-8 text locally; never interpolate it into a command."""
-    if any(os.environ.get(key) for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+    if is_ssh_session():
         return "remote"
     if not text:
         return "unavailable"

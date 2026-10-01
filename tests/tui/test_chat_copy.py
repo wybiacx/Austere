@@ -11,6 +11,13 @@ from austere.tui.transcript.model import TranscriptStore
 from austere.tui.transcript.selection import Position, SelectedRange
 
 
+@pytest.fixture(autouse=True)
+def _local_environment(monkeypatch):
+    for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "AUSTERE_OSC52"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+
 def _range(store, text):
     block = store.append((text,), {})
     return SelectedRange(store.snapshot(), 80, Position(block, 0, 0), Position(block, 0, len(text)))
@@ -194,4 +201,137 @@ async def test_failure_has_feedback_but_no_success_hint(monkeypatch, result):
     assert len(notes) == 1 and notes[0][1] is True
     assert "secret selection" not in notes[0][0]
     assert copier.hint == ""
+    await copier.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_copy_sends_on_event_loop_in_order_without_local_backend(monkeypatch):
+    monkeypatch.setenv("SSH_TTY", "test")
+    monkeypatch.setattr(module, "write_clipboard", lambda text: pytest.fail("server clipboard write"))
+    store = TranscriptStore()
+    calls, notes = [], []
+    loop_thread = threading.get_ident()
+
+    def send(sequence):
+        assert threading.get_ident() == loop_thread
+        calls.append(sequence)
+        return "sent"
+
+    copier = ChatCopy(store, lambda *args: notes.append(args), lambda: None, send_remote=send)
+    copier.submit(_range(store, "first"))
+    copier.submit(_range(store, "second"))
+    await copier._worker
+    assert calls == ["\x1b]52;c;Zmlyc3Q=\x07", "\x1b]52;c;c2Vjb25k\x07"]
+    assert copier.hint == "copy request sent"
+    assert not notes
+    await copier.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["off", "invalid"])
+async def test_remote_configuration_error_never_sends_or_leaks_text(monkeypatch, mode):
+    monkeypatch.setenv("SSH_CLIENT", "test")
+    monkeypatch.setenv("AUSTERE_OSC52", mode)
+    monkeypatch.setattr(module, "write_clipboard", lambda text: pytest.fail("server clipboard write"))
+    notes = []
+    store = TranscriptStore()
+    copier = ChatCopy(
+        store,
+        lambda *args: notes.append(args),
+        lambda: None,
+        send_remote=lambda sequence: pytest.fail("unexpected send"),
+    )
+    copier.submit(_range(store, "private selection"))
+    await copier._worker
+    assert not copier.hint
+    assert len(notes) == 1 and notes[0][1]
+    assert "private selection" not in notes[0][0]
+    assert "AUSTERE_OSC52" in notes[0][0]
+    await copier.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_oversized_selection_is_rejected_without_sending(monkeypatch):
+    monkeypatch.setenv("SSH_CLIENT", "test")
+    store = TranscriptStore()
+    notes = []
+
+    class LargeRange:
+        def __init__(self):
+            self.store = store.snapshot()
+
+        async def text(self):
+            return "x" * 65537
+
+    copier = ChatCopy(
+        store,
+        lambda *args: notes.append(args),
+        lambda: None,
+        send_remote=lambda sequence: pytest.fail("unexpected send"),
+    )
+    copier.submit(LargeRange())
+    await copier._worker
+    assert not copier.hint
+    assert len(notes) == 1 and "too large" in notes[0][0]
+    await copier.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", ["remote_unavailable", "cancelled", "exception"])
+async def test_remote_output_failures_and_exit_feedback(monkeypatch, result):
+    monkeypatch.setenv("SSH_CONNECTION", "test")
+    monkeypatch.setattr(module, "write_clipboard", lambda text: pytest.fail("server clipboard write"))
+    store = TranscriptStore()
+    notes = []
+
+    def send(sequence):
+        if result == "exception":
+            raise OSError("must not display this payload: " + sequence)
+        return result
+
+    copier = ChatCopy(store, lambda *args: notes.append(args), lambda: None, send_remote=send)
+    copier.submit(_range(store, "private selection"))
+    await copier._worker
+    assert not copier.hint
+    assert len(notes) == (0 if result == "cancelled" else 1)
+    assert all("private selection" not in note[0] and "must not display" not in note[0] for note in notes)
+    await copier.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_copy_discards_pending_request_at_close(monkeypatch):
+    monkeypatch.setenv("SSH_TTY", "test")
+    store = TranscriptStore()
+    copier = ChatCopy(
+        store,
+        lambda *args: pytest.fail("late notification"),
+        lambda: None,
+        send_remote=lambda sequence: pytest.fail("late terminal write"),
+    )
+    copier.submit(_range(store, "cancelled"))
+    await copier.close()
+    assert copier._worker is None
+
+
+@pytest.mark.asyncio
+async def test_remote_copy_discards_result_when_history_changes_during_extraction(monkeypatch):
+    monkeypatch.setenv("SSH_TTY", "test")
+    store = TranscriptStore()
+
+    class ReplacedRange:
+        def __init__(self):
+            self.store = store.snapshot()
+
+        async def text(self):
+            store.clear()
+            return "obsolete"
+
+    copier = ChatCopy(
+        store,
+        lambda *args: pytest.fail("stale notification"),
+        lambda: None,
+        send_remote=lambda sequence: pytest.fail("stale terminal write"),
+    )
+    copier.submit(ReplacedRange())
+    await copier._worker
     await copier.close()

@@ -6,18 +6,30 @@ import asyncio
 from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
+from typing import Literal
 
 from austere.tui import messages
 from austere.tui.clipboard import write_clipboard
+from austere.tui.osc52 import Osc52Error, build_sequence, is_ssh_session, resolve_route
 from austere.tui.transcript.model import TranscriptStore
 from austere.tui.transcript.selection import SelectedRange
 
+RemoteCopyResult = Literal["sent", "remote_unavailable", "cancelled"]
+
 
 class ChatCopy:
-    def __init__(self, store: TranscriptStore, notify: Callable[[str, bool], None], invalidate: Callable[[], None]):
+    def __init__(
+        self,
+        store: TranscriptStore,
+        notify: Callable[[str, bool], None],
+        invalidate: Callable[[], None],
+        *,
+        send_remote: Callable[[str], RemoteCopyResult] | None = None,
+    ):
         self.store = store
         self.notify = notify
         self.invalidate = invalidate
+        self.send_remote = send_remote
         self.hint = ""
         self._pending: deque[SelectedRange] = deque()
         self._worker: asyncio.Task | None = None
@@ -41,35 +53,53 @@ class ChatCopy:
                 selected = self._pending.popleft()
                 if selected.store.destructive_revision != self.store.destructive_revision:
                     continue
+                remote = is_ssh_session()
                 try:
                     text = await selected.text()
                     if self._closed or selected.store.destructive_revision != self.store.destructive_revision:
                         continue
                     if not text:
                         continue
-                    self._writing = True
-                    try:
-                        result = await asyncio.to_thread(write_clipboard, text)
-                    finally:
-                        self._writing = False
+                    if remote:
+                        sequence = build_sequence(text, resolve_route())
+                        result = self.send_remote(sequence) if self.send_remote else "remote_unavailable"
+                    else:
+                        self._writing = True
+                        try:
+                            result = await asyncio.to_thread(write_clipboard, text)
+                        finally:
+                            self._writing = False
+                except Osc52Error as exc:
+                    result = exc.reason
                 except Exception:
-                    result = "unavailable"
-                if self._closed:
+                    result = "remote_failed" if remote else "unavailable"
+                if self._closed or result == "cancelled":
                     continue
-                if result == "ok":
-                    self.hint = messages.text("controls.input.copy_done")
+                if result in ("ok", "sent"):
+                    key = "controls.input.copy_sent" if result == "sent" else "controls.input.copy_done"
+                    self.hint = messages.text(key)
                     if self._timer is not None:
                         self._timer.cancel()
                     self._timer = asyncio.get_running_loop().call_later(1.5, self._clear_hint)
                     self.invalidate()
                 else:
-                    key = "controls.input.copy_remote" if result == "remote" else "controls.input.copy_failed"
+                    key = {
+                        "remote": "controls.input.copy_remote",
+                        "remote_unavailable": "controls.input.copy_remote",
+                        "remote_failed": "controls.input.copy_remote_failed",
+                        "disabled": "controls.input.copy_disabled",
+                        "configuration": "controls.input.copy_configuration",
+                        "too_large": "controls.input.copy_too_large",
+                    }.get(result, "controls.input.copy_failed")
+                    self._clear_hint()
                     self.notify(messages.text(key), True)
         finally:
             self._worker = None
 
     def _clear_hint(self) -> None:
         self.hint = ""
+        if self._timer is not None:
+            self._timer.cancel()
         self._timer = None
         self.invalidate()
 

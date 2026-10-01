@@ -149,9 +149,16 @@ MESSAGES: dict[str, str] = {
     "controls.input.clipboard_empty": "clipboard has no image, file, or text",
     "controls.input.copy_done": "copied",
     "controls.input.copy_failed": "could not copy — local clipboard service or utility is unavailable",
+    "controls.input.copy_sent": "copy request sent",
     "controls.input.copy_remote": (
-        "copying to the client clipboard over SSH is not supported; use terminal-native selection"
+        "could not send copy request — no active terminal output; use terminal-native selection"
     ),
+    "controls.input.copy_remote_failed": "could not send copy request — terminal output failed",
+    "controls.input.copy_disabled": "SSH copying is disabled by AUSTERE_OSC52; use terminal-native selection",
+    "controls.input.copy_configuration": (
+        "could not copy — set AUSTERE_OSC52 to direct or the tmux/screen chain from inner to outer"
+    ),
+    "controls.input.copy_too_large": "selection is too large for SSH copying; select less text (UTF-8 limit: 64 KiB)",
     "controls.input.clipboard_too_large": "clipboard image exceeds maximum size of {limit}",
     "controls.input.exit_confirm": "press {ctrl_c} again to exit",
     "controls.input.unread": "{ctrl_end} to bottom {arrow}",
