@@ -219,7 +219,18 @@ class BackgroundTaskCompanionRenderer(ToolRenderer):
         persisted = ctx.output.get("persisted")
         uri = persisted.get("uri", "") if isinstance(persisted, dict) else ""
         reference = ToolOutputReference(ctx.run_id, uri) if uri else None
-        return ExecutionDetails(tool_head(ctx.name, self._task_id(ctx)), "", ctx.result_text, reference)
+        prefix = ""
+        background_status = ctx.output.get("background_status")
+        if (
+            reference is not None
+            and ctx.name in {"bash_output", "shell_output"}
+            and isinstance(background_status, str)
+            and background_status
+        ):
+            prefix = messages.text("transcript.details.background_prefix", status=background_status)
+        return ExecutionDetails(
+            tool_head(ctx.name, self._task_id(ctx)), "", ctx.result_text, reference, reference_prefix=prefix
+        )
 
     def render_result(self, ctx):
         status = ctx.status if ctx.status not in ("", "ok") else "ok"

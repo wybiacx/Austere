@@ -11,9 +11,13 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.persistence.codec import restore_run, snapshot_run
 from austere.core.persistence.tool_outputs import ToolOutputStore
 from austere.core.runtime.run import Run
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.provider import OutputPersistenceKind, ToolOutputHandling
 from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult, ToolResultOutput
+from austere.core.tools.flow.audit_events import _result_payload
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
+from austere.core.tools.flow.result_preparer import ToolResultPreparer
 from austere.tui.console import create_console
 from austere.tui.controls.details import DetailController
 from austere.tui.controls.select import build_select_panel
@@ -41,6 +45,26 @@ def _put(store, text, *, reference=None, command="printf test"):
         output=output,
     )
     return console.print(renderer.render_result(ctx), details=renderer.render_details(ctx))
+
+
+def _background_result(outputs, text, *, tool_name="bash_output", status="exited with code 1"):
+    invocation = ToolInvocation(
+        tool_name,
+        {"task_id": "task-1"},
+        run_id="run-1",
+        node_id="tools",
+        output_handling=ToolOutputHandling(OutputPersistenceKind.BACKGROUND),
+    )
+    result, _ = ToolResultPreparer(outputs).prepare(
+        invocation,
+        ToolResult(
+            status="ok",
+            text=f"status: {status}\noutput:\n{text}",
+            output=ToolResultOutput(full_text=text, background_status=status),
+        ),
+        invocation_id="call-1",
+    )
+    return result
 
 
 async def _prepare(store, manager, width=80):
@@ -131,22 +155,86 @@ async def test_saved_full_output_loads_off_thread_and_uses_segmented_layout(tmp_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
+@pytest.mark.parametrize(
+    "status",
+    [
+        "running",
+        "running (wait timed out after 30s)",
+        "exited with code 0",
+        "exited with code 1",
+        "exited with code -9",
+    ],
+)
+async def test_saved_background_details_keep_status_and_complete_output(tmp_path, tool_name, status):
+    outputs = ToolOutputStore(tmp_path)
+    text = "\n".join(f"{index:06d} background output" for index in range(3000)) + "\n[exit code: 23]"
+    result = _background_result(outputs, text, tool_name=tool_name, status=status)
+    assert result.output.context_truncated
+    assert result.output.persisted is not None
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    ctx = ToolRenderContext.from_payload(
+        {
+            "name": tool_name,
+            "arguments": {"task_id": "task-1"},
+            "run_id": "run-1",
+            "status": result.status,
+            "text": result.text,
+            **_result_payload(result),
+        }
+    )
+    renderer = get_renderer(tool_name)
+    block_id = console.print(renderer.render_result(ctx), details=renderer.render_details(ctx))
+    manager = DetailController(store, lambda ref, offset: read_output_page(outputs, "run-1", ref, offset))
+    store.on_change = manager.synchronize
+    store.set_expanded(True)
+    expected = f"status: {status}\noutput:\n{text}"
+    try:
+        for width in (80, 70):
+            await _prepare(store, manager, width)
+            block = store.blocks[store.positions[block_id]]
+            source = block.details[0].renderable
+            assert "".join(source.chunks) == expected
+            rows = block.detail_layout.rows()
+            rendered = "\n".join("".join(t for _, t in row) for row in rows)
+            assert rendered.count(f"status: {status}") == 1
+            assert "002999 background output" in rendered
+        selected = SelectedRange(
+            store.snapshot(), 70, Position(block_id, 1, 0), Position(block_id, len(rows) - 1, 1000)
+        )
+        assert await selected.text() == expected
+        store.set_expanded(False)
+        store.set_expanded(True)
+        await _prepare(store, manager)
+        source = store.blocks[store.positions[block_id]].details[0].renderable
+        assert "".join(source.chunks) == expected
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("history_only", [False, True])
+@pytest.mark.parametrize("tool_name", ["bash", "bash_output", "shell_output"])
 async def test_full_output_reference_survives_restoration_and_both_replay_paths(
-    recording_console, tmp_path, history_only
+    recording_console, tmp_path, history_only, tool_name
 ):
     outputs = ToolOutputStore(tmp_path)
     saved = outputs.write_text(run_id="run-1", invocation_id="call-1", text="complete saved result")
+    background_status = "exited with code 1" if tool_name != "bash" else None
+    arguments = {"task_id": "task-1"} if background_status else {"command": "test command"}
     result = ToolResult(
         status="ok",
-        text="preview",
+        text=f"status: {background_status}\noutput:\npreview" if background_status else "preview",
         output=ToolResultOutput(
+            background_status=background_status,
             context_truncated=True,
             persisted=PersistedToolOutput(str(saved.path), saved.uri, saved.chars, saved.sha256),
         ),
     )
     history = HistoryStore()
-    history.append_tool_observation(ToolObservation("call-1", "bash", {"command": "test command"}, result))
+    history.append_tool_observation(ToolObservation("call-1", tool_name, arguments, result))
     restored = restore_run(snapshot_run(Run("run-1", history)))
     record = ToolInvocationRecord(
         invocation_id="inv-1",
@@ -155,8 +243,8 @@ async def test_full_output_reference_survives_restoration_and_both_replay_paths(
         node_id="tools",
         tool_call_id="call-1",
         batch_index=0,
-        tool_name="bash",
-        arguments={"command": "test command"},
+        tool_name=tool_name,
+        arguments=arguments,
         status=ToolInvocationStatus.COMPLETED,
         result=result,
         created_at=1,
@@ -173,6 +261,8 @@ async def test_full_output_reference_survives_restoration_and_both_replay_paths(
     )
     assert "complete saved result" in text
     assert "unavailable" not in text
+    if background_status:
+        assert text.count(f"status: {background_status}") == 1
     await manager.close()
 
 

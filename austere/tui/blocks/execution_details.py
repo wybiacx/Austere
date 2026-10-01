@@ -23,6 +23,8 @@ class ExecutionDetails:
     ready: bool = False
     error: str = ""
     reference_exit_code: bool = False
+    # Persisted background logs omit the status header already present in inline/fallback text.
+    reference_prefix: str = ""
 
     def parts(self) -> tuple[RenderableType, ...]:
         header = (

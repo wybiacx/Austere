@@ -57,6 +57,8 @@ def _prepare(source: ExecutionDetails, margin: OutputMargin, width: int, reader:
             error = "unavailable"
             yield source.text
             return
+        if source.reference_prefix:
+            yield source.reference_prefix
         offset = 0
         while True:
             check_cancelled(cancel)

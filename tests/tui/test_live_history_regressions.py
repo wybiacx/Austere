@@ -195,6 +195,69 @@ def test_detail_normalization_never_deletes_stdout_markers(source_kind, stdout):
         assert "".join(source.chunks) == stdout
 
 
+@pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
+@pytest.mark.parametrize(
+    ("source_kind", "error"),
+    [("inline", ""), ("missing_file", "missing"), ("partial_file", "read_error"), ("no_reader", "unavailable")],
+)
+def test_background_detail_fallback_keeps_one_original_status(tool_name, source_kind, error):
+    status = "exited with code 1"
+    inline = f"status: {status}\noutput:\navailable preview\n[exit code: 23]"
+    output = {"background_status": status}
+    if source_kind != "inline":
+        output["persisted"] = {"uri": "austere://tool-output/result.txt"}
+    ctx = ToolRenderContext(tool_name, status="ok", result_text=inline, run_id="run-1", output=output)
+    calls = []
+    partial = "discarded partial\n" * 600
+
+    def reader(ref, offset):
+        calls.append(offset)
+        if source_kind == "partial_file" and offset == 0:
+            return ToolOutputPage(partial, len(partial))
+        return ToolOutputPage(error=error)
+
+    source = get_renderer(tool_name).render_details(ctx)
+    for width in (80, 70, 100):
+        source, layout = details_module._prepare(
+            source, OutputMargin(source, 2), width, None if source_kind == "no_reader" else reader, threading.Event()
+        )
+        assert "".join(source.chunks) == inline
+        assert source.error == error
+        rendered = "\n".join(_plain(layout.rows()))
+        assert rendered.count(f"status: {status}") == 1
+        assert "discarded partial" not in rendered
+        assert ("complete output unavailable" in rendered) == bool(error)
+    expected_calls = {"partial_file": [0, len(partial)], "missing_file": [0]}.get(source_kind, [])
+    assert calls == expected_calls
+
+
+@pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
+@pytest.mark.parametrize("status", [None, "", 7])
+def test_saved_background_details_do_not_invent_missing_status(tool_name, status):
+    output = {"persisted": {"uri": "austere://tool-output/result.txt"}}
+    if status is not None:
+        output["background_status"] = status
+    ctx = ToolRenderContext(tool_name, status="ok", result_text="preview", run_id="run-1", output=output)
+    source = get_renderer(tool_name).render_details(ctx)
+    assert source.reference_prefix == ""
+    text = "saved output\n[exit code: 23]"
+    ready, _layout = details_module._prepare(
+        source, OutputMargin(source, 2), 80, lambda ref, offset: ToolOutputPage(text), threading.Event()
+    )
+    assert "".join(ready.chunks) == text
+
+
+@pytest.mark.parametrize("tool_name", ["bash_kill", "shell_kill", "subagent_kill"])
+def test_kill_details_do_not_add_background_output_prefix(tool_name):
+    ctx = ToolRenderContext(
+        tool_name,
+        status="ok",
+        result_text="killed",
+        output={"background_status": "exited with code -9", "persisted": {"uri": "austere://tool-output/result.txt"}},
+    )
+    assert get_renderer(tool_name).render_details(ctx).reference_prefix == ""
+
+
 async def _loaded_history(console, *, prefix=0):
     store = console.transcript = TranscriptStore()
     for index in range(prefix):

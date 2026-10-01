@@ -225,6 +225,7 @@ MESSAGES: dict[str, str] = {
     "transcript.details.loading": "loading complete output",
     "transcript.details.earlier": "not buffered: {lines}; recheck after execution",
     "transcript.details.unavailable": "complete output unavailable: {reason}",
+    "transcript.details.background_prefix": "status: {status}\noutput:\n",
     "controls.input.details_expanded": "tool details expanded ({ctrl_o} to collapse)",
     "controls.input.details_collapsed": "tool summaries ({ctrl_o} to expand)",
     "screens.help.key.tool_details": "toggle tool summaries / complete details",
