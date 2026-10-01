@@ -21,7 +21,11 @@ from austere.tui.blocks import block
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display_for_turn
 from austere.tui.layout import LABEL_SEP, section_rule
-from austere.tui.stream.call_blocks import _flush_interrupted_call_block, flush_deferred_tool_call
+from austere.tui.stream.call_blocks import (
+    _flush_interrupted_call_block,
+    _flush_interrupted_read_calls,
+    flush_deferred_tool_call,
+)
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.notifications import (
     _on_background_task_killed,
@@ -94,6 +98,7 @@ def commit_pending_tool_blocks(*, turn_over: bool = False) -> None:
     """
     _flush_explore_spawn_batch()
     if turn_over:
+        _flush_interrupted_read_calls()
         _flush_interrupted_call_block()
     else:
         flush_deferred_tool_call()
@@ -214,6 +219,7 @@ def _on_node_completed(event: Event) -> None:
 
 def _on_node_failed(event: Event) -> None:
     get_display().hide()
+    _flush_interrupted_read_calls()
     _flush_read_only_batch()
     node = event.node_id or "node"
     err = str(event.payload.get("error", "") or "")
@@ -230,6 +236,7 @@ def _on_node_failed(event: Event) -> None:
 
 
 def _on_run_completed(_event: Event) -> None:
+    _flush_interrupted_read_calls()
     _flush_read_only_batch()
     get_display().hide()
 

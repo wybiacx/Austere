@@ -14,6 +14,7 @@ from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, count_phrase, format_turn_duration, rotate_word
+from austere.tui.stream.call_blocks import _flush_interrupted_read_calls
 from austere.tui.stream.read_batch import _flush_read_only_batch
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.theme import GLYPHS
@@ -114,6 +115,7 @@ def print_turn_finished(
 def _on_turn_finished(event: Event) -> None:
     # 只在回放路径到达这里：live 时 TerminalAdapter.on_event 拦截该事件、
     # 由 _end_turn 渲染（含 pinned task panel 的间距处理）。
+    _flush_interrupted_read_calls()
     _flush_read_only_batch()
     get_display().hide()
     duration_ms = event.payload.get("duration_ms")

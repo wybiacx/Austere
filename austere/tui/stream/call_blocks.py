@@ -15,10 +15,11 @@ from typing import Any
 from rich.console import Group, RenderableType
 from rich.text import Text
 
+from austere.tui import messages
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP
 from austere.tui.stream.commit import print_tool_renderable
-from austere.tui.stream.read_batch import _is_read_only_batch_tool
+from austere.tui.stream.read_batch import _find_read_only_batch_call, _finish_read_only_batch_call
 from austere.tui.stream.retained import start_retained_tool, take_retained_tool
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.tools import ToolRenderContext, get_renderer
@@ -58,11 +59,39 @@ def hold_deferred_call_note(note: Text) -> bool:
     return True
 
 
-def hold_read_only_call(note: Text) -> bool:
-    ctx = get_event_stream_state().deferred_call_block
-    if ctx is None or not _is_read_only_batch_tool(ctx.name):
+def record_read_only_approval(ctx: ToolRenderContext, *, approved: bool, note: Text) -> bool:
+    index = _find_read_only_batch_call(ctx)
+    if index is None:
         return False
-    return hold_deferred_call_note(note)
+    if approved:
+        return True
+    entry = get_event_stream_state().read_only_batch[index]
+    ctx = ToolRenderContext(
+        name=entry.name,
+        arguments=entry.arguments,
+        display_arguments=entry.display_arguments,
+        status=ctx.status,
+    )
+    return _finish_read_only_batch_call(
+        ctx, _with_head_note(get_renderer(ctx.name).render_call(ctx), note), bullet_style="danger"
+    )
+
+
+def _flush_interrupted_read_calls() -> None:
+    # No completion follows a turn boundary. An approval request must not make
+    # an unfinished read look successful, even when replay has no UI callback.
+    for entry in list(get_event_stream_state().read_only_batch):
+        if entry.approval_requested and entry.status == "started":
+            record_read_only_approval(
+                ToolRenderContext(
+                    name=entry.name,
+                    arguments=entry.arguments,
+                    display_arguments=entry.display_arguments,
+                    status="interrupted",
+                ),
+                approved=False,
+                note=Text(messages.text("transcript.interrupted"), style="danger"),
+            )
 
 
 def _pop_deferred_call() -> tuple[ToolRenderContext | None, Text | None]:

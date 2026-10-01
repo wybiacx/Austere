@@ -117,6 +117,28 @@ def finish_single_read(ctx: ToolRenderContext, *, include_call=False) -> bool:
     return True
 
 
+def _finish_read_only_batch_call(
+    ctx: ToolRenderContext, renderable: RenderableType, *, bullet_style: str | None = None
+) -> bool:
+    index = _find_read_only_batch_call(ctx)
+    if index is None:
+        return False
+    state = get_event_stream_state()
+    entry = state.read_only_batch.pop(index)
+    entry.status = ctx.status
+    block_id = None
+    if not state.read_only_batch:
+        block_id, state.read_batch_block_id = state.read_batch_block_id, None
+    _flush_read_only_batch()
+    print_tool_renderable(
+        renderable,
+        block_id=block_id,
+        bullet_style=bullet_style,
+        details=Group(_read_batch_details([entry]), renderable),
+    )
+    return True
+
+
 def _read_batch_details(entries: list[_ReadOnlyToolCall]) -> Text:
     return Text(
         "\n".join(

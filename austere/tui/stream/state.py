@@ -25,6 +25,7 @@ class _ReadOnlyToolCall:
     arguments: dict[str, Any]
     display_arguments: dict[str, Any]
     status: str = "started"
+    approval_requested: bool = False
 
 
 @dataclass

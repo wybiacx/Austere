@@ -11,6 +11,7 @@ from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.preview import ToolPreview
+from austere.core.tools.contracts.provider import RiskLevel, RiskReason, RiskResolution
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.approval import _menu_row, _print_approval_decision
 from austere.tui.console import get_console
@@ -137,7 +138,7 @@ def _status_modal_fullscreen():
     return asyncio.run(_status_grid("fullscreen"))
 
 
-async def _approval_activity_grid(tool, columns, rows):
+async def _approval_activity_grid(tool, columns, rows, *, outcome=None):
     frontend = TerminalAdapter()
     store = frontend.presentation.store
     controller = _controller(transcript=store, status_row=frontend._bottom_toolbar, exec_region=frontend._exec_region)
@@ -147,7 +148,14 @@ async def _approval_activity_grid(tool, columns, rows):
     console = get_console()
     previous, console.transcript = console.transcript, store
     preview = None
-    if tool == "web_search":
+    read_only = tool in {"read_file", "rg", "git_log"}
+    if tool == "read_file":
+        arguments = {"file_path": "/outside/manifest.json"}
+    elif tool == "rg":
+        arguments = {"path": "/outside", "pattern": "needle"}
+    elif tool == "git_log":
+        arguments = {"repo_path": "/outside/repo", "ref": "main"}
+    elif tool == "web_search":
         arguments = {"query": "Python 3.12 release features", "max_results": 3}
     elif tool == "bash":
         arguments = {"command": "uv run pytest tests/tui", "prefix": "uv run", "explanation": "verify the UI"}
@@ -175,13 +183,40 @@ async def _approval_activity_grid(tool, columns, rows):
         frontend._turn_active = True
         frontend._turn_started = FIXED_MONOTONIC - 31
         frontend.reset_run_events()
+        if read_only:
+            for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
+                frontend.on_event(_event(kind, name="read_file", arguments={"file_path": "inside.py"}, status="ok"))
+            frontend.on_event(_event(EventKind.TOOL_CALL_STARTED, name=tool, arguments=arguments))
+            frontend.on_event(_event(EventKind.APPROVAL_REQUIRED, name=tool, arguments=arguments))
         with patch("sys.stdin", _TtyStdin()), patch("sys.stdout.isatty", return_value=True):
             invocation = ToolInvocation(
-                tool_name=tool, arguments=arguments, run_id="snapshot", node_id="tools", preview=preview
+                tool_name=tool,
+                arguments=arguments,
+                run_id="snapshot",
+                node_id="tools",
+                preview=preview,
+                risk_resolution=(
+                    RiskResolution(RiskLevel.DANGEROUS, RiskReason.OUTSIDE_WORKSPACE, "/outside") if read_only else None
+                ),
             )
             task = asyncio.create_task(frontend.request_tool_approval(invocation))
             await asyncio.sleep(0)
             assert controller.modal.active
+            if outcome is not None:
+                controller.modal.future.set_result(outcome)
+                approved = (await task).approved
+                frontend.on_event(
+                    _event(
+                        EventKind.TOOL_CALL_COMPLETED if approved else EventKind.TOOL_DENIED,
+                        name=tool,
+                        arguments=arguments,
+                        status="ok" if approved else "denied",
+                        text="" if approved else "User denied execution. Reason: user canceled tool approval",
+                    )
+                )
+                frontend.flush_run_events()
+                frontend._turn_finished_payload = {"duration_ms": 31_000, "outcome": "ok" if approved else "canceled"}
+                frontend._end_turn()
             return render_app_grid(controller._app, columns=columns, rows=rows)
     finally:
         if task is not None:
@@ -201,6 +236,21 @@ for _tool in ("web_search", "bash", "write_file", "update_file", "exit_plan_mode
         )
         def _approval_active(tool=_tool, columns=_columns, rows=_rows):
             return asyncio.run(_approval_activity_grid(tool, columns, rows))
+
+
+for _tool in ("read_file", "rg", "git_log"):
+    for _columns, _rows in ((80, 24), (36, 12)):
+        for _outcome in (None, "approve", "cancel_to_human"):
+
+            @scenario(
+                f"read-batch-approval-{_tool}-{_outcome or 'active'}-{_columns}x{_rows}",
+                "fullscreen",
+                kind="grid",
+                width=_columns,
+                height=_rows,
+            )
+            def _read_batch_approval(tool=_tool, columns=_columns, rows=_rows, outcome=_outcome):
+                return asyncio.run(_approval_activity_grid(tool, columns, rows, outcome=outcome))
 
 
 async def _activity_grid(

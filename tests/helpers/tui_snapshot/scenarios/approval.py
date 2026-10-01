@@ -246,7 +246,7 @@ def _generic_hash_approve():
     )
 
 
-def _outside_approval(name, arguments, *, choice="approve", image=False, tty=True):
+def _outside_approval(name, arguments, *, choice="approve", image=False, tty=True, finish=True):
     for kind, payload in (
         (EventKind.TOOL_CALL_STARTED, {}),
         (EventKind.POLICY_DECIDED, {"decision": "require_approval", "auto_approved": False}),
@@ -279,8 +279,24 @@ def _outside_approval(name, arguments, *, choice="approve", image=False, tty=Tru
             display_metadata=metadata,
         )
     )
-    flush_event_stream_v2()
+    if finish:
+        flush_event_stream_v2()
     return header
+
+
+@scenario("outside-mixed-approved-batch", "approval", width=140)
+def _outside_mixed_approved_batch():
+    for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
+        on_event_v2(_event(kind, node_id="tools", name="skill", arguments={"name": "code-review"}, status="ok"))
+    for name, arguments in (
+        ("read_file", {"file_path": "/outside/first.json"}),
+        ("rg", {"path": "/outside", "pattern": "needle"}),
+        ("list_directory", {"path": "/outside"}),
+        ("git_log", {"repo_path": "/outside/repo"}),
+        ("read_file", {"file_path": "/outside/second.json"}),
+    ):
+        _outside_approval(name, arguments, finish=False)
+    flush_event_stream_v2()
 
 
 @scenario("outside-read-approve", "approval", covers=("kind:APPROVAL_REQUIRED",))

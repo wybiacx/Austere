@@ -7,7 +7,7 @@ from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import RiskLevel, RiskReason, RiskResolution
 from austere.tui import adapter as v2_adapter
-from austere.tui.stream import on_event_v2
+from austere.tui.stream import flush_event_stream_v2, on_event_v2
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_approval import _frontend, _TtyStdin
 from tests.helpers.tui_events import _event
@@ -45,8 +45,14 @@ async def test_scope_reason_is_only_in_transient_panel(recording_console, monkey
     assert "/effective/target" in header
     expected = "outside the workspace" if reason == RiskReason.OUTSIDE_WORKSPACE else "Git metadata"
     assert expected in header
+    flush_event_stream_v2()
     out = recording_console.export_text()
-    assert "alias" in out
+    if name in ("read_file", "git_status"):
+        assert "alias" in header
+        assert "alias" not in out
+        assert ("Read 1 file" if name == "read_file" else "Ran GitStatus 1 command") in out
+    else:
+        assert "alias" in out
     assert expected not in out
     assert "/effective/target" not in out
     assert "approval ·" not in out

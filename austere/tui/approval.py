@@ -45,8 +45,8 @@ from austere.tui.stream import (
     flush_deferred_tool_call,
     hold_deferred_call_note,
     hold_execution_call,
-    hold_read_only_call,
     print_tool_renderable,
+    record_read_only_approval,
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
@@ -392,9 +392,15 @@ def _print_approval_decision(
         if not panel_in_scrollback:
             print_tool_renderable(panel, bullet_style=panel_bullet_style)
         return
-    if approved and hold_read_only_call(note):
-        # An image's metadata only exists after execution; keep the call held
-        # so its result can replace the path-only head instead of repeating it.
+    if record_read_only_approval(
+        ToolRenderContext(
+            name=invocation.tool_name,
+            arguments=invocation.arguments,
+            status="denied" if not approved else "",
+        ),
+        approved=approved,
+        note=note,
+    ):
         return
     if approved and hold_execution_call(note):
         # Merged-execution tools (bash/shell): the approval panel is already
