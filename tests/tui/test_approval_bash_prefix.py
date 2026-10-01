@@ -4,6 +4,7 @@ import pytest
 
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.tui import adapter as v2_adapter
+from austere.tui.controls.select import ChoiceLabel
 from tests.helpers.tui_approval import _frontend, _invocation
 
 
@@ -13,7 +14,8 @@ async def test_bash_approval_shows_accept_remember_and_cancel(recording_console,
 
     async def fake_select(self, title, choices, default_index=0, **kw):
         captured["title"] = title
-        captured["choices"] = choices
+        captured["choices"] = [(value, str(label)) for value, label in choices]
+        assert all(isinstance(label, ChoiceLabel) for _, label in choices)
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
@@ -35,7 +37,8 @@ async def test_bash_approval_hides_remember_for_spoofed_prefix(recording_console
     captured = {}
 
     async def fake_select(self, title, choices, default_index=0, **kw):
-        captured["choices"] = choices
+        captured["choices"] = [(value, str(label)) for value, label in choices]
+        assert all(isinstance(label, ChoiceLabel) for _, label in choices)
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
@@ -53,7 +56,8 @@ async def test_bash_approval_shows_remember_for_compound_command_with_matching_p
     captured = {}
 
     async def fake_select(self, title, choices, default_index=0, **kw):
-        captured["choices"] = choices
+        captured["choices"] = [(value, str(label)) for value, label in choices]
+        assert all(isinstance(label, ChoiceLabel) for _, label in choices)
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)

@@ -105,6 +105,21 @@ def test_modal_status_snapshots_use_real_toolbar():
             assert value not in modal
 
 
+def test_active_approval_snapshots_hide_tail_and_show_numbered_actions():
+    snapshots = run_all(only="fullscreen")
+    for tool in ("web_search", "bash", "write_file", "update_file", "exit_plan_mode"):
+        for columns, rows in ((80, 24), (60, 12), (36, 8)):
+            name = f"approval-active-{tool}-{columns}x{rows}"
+            text = snapshots[f"fullscreen/{name}"][f"{name}.txt"]
+            # The grid harness trims trailing blank screen rows.
+            assert 0 < len(text.splitlines()) <= rows
+            assert "Working" not in text and "esc stop" not in text and "APPROVAL_TODO" not in text
+            assert "1. " in text
+            cancel = "3. cancel" if tool == "bash" else "4. return to user" if tool == "exit_plan_mode" else "2. cancel"
+            assert cancel in text
+            assert "Window too small" not in text
+
+
 def test_double_run_is_byte_identical():
     first = run_all()
     second = run_all()

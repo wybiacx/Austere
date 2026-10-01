@@ -8,7 +8,31 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_A
 from austere.core.tools.providers import RiskLevel
 from austere.tui import adapter as v2_adapter
 from austere.tui import approval as v2_approval
+from austere.tui.controls.select import ChoiceLabel
 from tests.helpers.tui_approval import _frontend, _invocation
+
+
+@pytest.mark.asyncio
+async def test_approval_action_labels_keep_non_tty_prompt_plain(monkeypatch):
+    prompts = []
+
+    async def read(self, label, **kwargs):
+        prompts.append(label)
+        return "a"
+
+    monkeypatch.setattr(v2_adapter, "interactive_terminal", lambda: False)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", read)
+    assert (
+        await _frontend()._select_prompt(
+            "select an action",
+            [
+                ("approve", ChoiceLabel("approve", "execute the tool")),
+                ("cancel", ChoiceLabel("cancel", "return to user")),
+            ],
+        )
+        == "approve"
+    )
+    assert prompts == ["select an action [a]approve · execute the tool [c]cancel · return to user"]
 
 
 @pytest.mark.asyncio
@@ -16,7 +40,8 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     captured = {}
 
     async def fake_select(self, title, choices, default_index=0, **kw):
-        captured["choices"] = choices
+        captured["choices"] = [(value, str(label)) for value, label in choices]
+        assert all(isinstance(label, ChoiceLabel) for _, label in choices)
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)

@@ -62,6 +62,10 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         read_until(b"REVIEW_READY")
         send("2")
         read_until(b"REVIEW_RESULT=deny")
+        send("review\r")
+        read_until(b"REVIEW_READY")
+        send("\r")
+        read_until(b"REVIEW_RESULT=approve")
         send("history\r")
         read_until(b"HISTORY_READY")
         send("\x1b[5~")  # PageUp must not edit or submit the input buffer.

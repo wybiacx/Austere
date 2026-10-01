@@ -57,7 +57,7 @@ from austere.tui.controls import (
     run_question_wizard_fallback,
 )
 from austere.tui.controls.modal import ModalPresentation, input_panel
-from austere.tui.controls.select import build_select_panel
+from austere.tui.controls.select import ChoiceLabel, build_select_panel
 from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.display import get_display
 from austere.tui.live import (
@@ -827,7 +827,7 @@ class TerminalAdapter(TerminalScreens):
     async def _select_prompt(
         self,
         title: str,
-        choices: list[tuple[str, str]],
+        choices: list[tuple[str, str | ChoiceLabel]],
         default_index: int = 0,
         *,
         erase_when_done: bool = True,
@@ -857,7 +857,7 @@ class TerminalAdapter(TerminalScreens):
         app = build_select_app(title, choices, default_index, erase_when_done=erase_when_done, **options)
         return await app.run_async()
 
-    async def _select_fallback(self, title: str, choices: list[tuple[str, str]]) -> str | None:
+    async def _select_fallback(self, title: str, choices: list[tuple[str, str | ChoiceLabel]]) -> str | None:
         labels = " ".join(f"[{value if value.isdecimal() else value[0]}]{label}" for value, label in choices)
         valid = {value for value, _ in choices}
         shortcuts = {value[0]: value for value, _ in choices if value}

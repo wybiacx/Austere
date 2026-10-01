@@ -6,6 +6,7 @@ from austere.app.views import ResumeHintView
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.controls import chat_copy
+from austere.tui.controls.select import ChoiceLabel
 from austere.tui.display import get_display
 
 
@@ -24,7 +25,10 @@ async def main():
                 if submission.text == "review":
                     result = await frontend._select_prompt(
                         "REVIEW_READY",
-                        [("approve", "Approve"), ("deny", "Deny")],
+                        [
+                            ("approve", ChoiceLabel("Approve", "run once")),
+                            ("deny", ChoiceLabel("Deny", "return to user")),
+                        ],
                         header="\n".join(f"preview {index}" for index in range(100)),
                     )
                     frontend.print_info(f"REVIEW_RESULT={result}")

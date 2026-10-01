@@ -53,9 +53,10 @@ def test_select_prompt_menu_matches_wizard_gray_white_scheme():
     for name in ("menu.title", "menu.selected", "menu.marker"):
         assert PALETTE["control_bright"] in rules[name]
         assert PALETTE["accent"] not in rules[name]
-    for name in ("menu.item", "menu.hint"):
+    for name in ("menu.item", "menu.hint", "menu.description"):
         assert PALETTE["muted"] in rules[name]
         assert PALETTE["accent"] not in rules[name]
+        assert "bold" not in rules[name]
 
 
 def test_bottom_toolbar_uses_no_accent():

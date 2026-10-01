@@ -15,9 +15,12 @@ class TranscriptViewport:
         self,
         store: TranscriptStore,
         render: Callable[[TranscriptBlock, int], list[Row]] = render_block,
+        *,
+        visible_count: Callable[[], int] | None = None,
     ) -> None:
         self.store = store
         self.render = render
+        self._visible_count = visible_count
         self.on_present: Callable[[TranscriptFrame], None] | None = None
         self.following = True
         self.anchor: tuple[int, int] | None = None
@@ -28,6 +31,10 @@ class TranscriptViewport:
         self._cache: OrderedDict[tuple[int, int, int, bool], list[Row]] = OrderedDict()
         self._cached_rows = 0
         self.presented: TranscriptFrame | None = None
+
+    @property
+    def block_count(self) -> int:
+        return self._visible_count() if self._visible_count is not None else len(self.store.blocks)
 
     @property
     def unread(self) -> bool:
@@ -54,10 +61,8 @@ class TranscriptViewport:
         return rows
 
     def _bottom(self) -> tuple[int, int]:
-        if not self.store.blocks:
-            return 0, 0
         remaining = max(1, self.height)
-        index = len(self.store.blocks) - 1
+        index = self.block_count - 1
         while index >= 0:
             count = len(self._rows(index))
             if count >= remaining:
@@ -71,12 +76,12 @@ class TranscriptViewport:
             return self._bottom()
         block_id, row = self.anchor
         index = self.store.positions.get(block_id)
-        if index is None:
+        if index is None or index >= self.block_count:
             return self._bottom()
         return min((index, min(row, len(self._rows(index)) - 1)), self._bottom())
 
     def _remember(self, position: tuple[int, int]) -> None:
-        if self.store.blocks:
+        if self.block_count:
             index, row = position
             self.anchor = self.store.blocks[index].id, row
         else:
@@ -89,7 +94,7 @@ class TranscriptViewport:
 
     def _reflow_ready(self, width: int) -> bool:
         index = self.store.positions.get(self._reflow_anchor[0]) if self._reflow_anchor else None
-        if index is None:
+        if index is None or index >= self.block_count:
             return False
         block = self.store.blocks[index]
         return block.detail_layout is not None and block.shows_details(width, self.store.expanded)
@@ -100,13 +105,13 @@ class TranscriptViewport:
             return
         if self._reflow_anchor is None and width != self.width and self.anchor is not None:
             index = self.store.positions.get(self.anchor[0])
-            if index is not None:
+            if index is not None and index < self.block_count:
                 block = self.store.blocks[index]
                 if block.detail_layout is not None and block.shows_details(self.width, True):
                     self._reflow_anchor = self.anchor
         if self._reflow_anchor is not None:
             index = self.store.positions.get(self._reflow_anchor[0])
-            if index is None:
+            if index is None or index >= self.block_count:
                 self._reflow_anchor = None
             elif self._reflow_ready(width):
                 self.anchor = self._reflow_anchor
@@ -118,7 +123,8 @@ class TranscriptViewport:
         self._prepare_reflow(max(1, width))
         self.width = max(1, width)
         self.height = max(1, height)
-        if not self.store.blocks:
+        count = self.block_count
+        if not count:
             self.anchor = None
             return []
         index, row = position = self._position()
@@ -126,7 +132,7 @@ class TranscriptViewport:
         if self.following:
             self._seen_revision = self.store.content_revision
         result: list[tuple[tuple[int, int], Row]] = []
-        while index < len(self.store.blocks) and len(result) < self.height:
+        while index < count and len(result) < self.height:
             rows = self._rows(index)
             block_id = self.store.blocks[index].id
             result.extend(
@@ -139,13 +145,17 @@ class TranscriptViewport:
 
     def layout(self, width: int, height: int) -> TranscriptFrame:
         entries = self.visible_entries(width, height)
-        return TranscriptFrame(self, entries, self.width, self.height, self.anchor, self.store.revision, self.unread)
+        return TranscriptFrame(
+            self, entries, self.width, self.height, self.anchor, self.store.revision, self.unread, self.block_count
+        )
 
     def snapshot(self, frame: TranscriptFrame | None = None) -> TranscriptViewport:
         frame = frame if frame is not None else self.presented
         if frame is None or not frame.valid:
             raise ValueError("selection requires a displayed transcript frame")
-        viewport = TranscriptViewport(frame.pin.snapshot(), render=self.render)
+        # A modal may close before repaint: selection must still use the prefix
+        # actually shown, not the newly restored live tail.
+        viewport = TranscriptViewport(frame.pin.snapshot(), render=self.render, visible_count=lambda: frame.block_count)
         viewport.following = False
         viewport.anchor = frame.anchor
         viewport.width, viewport.height = frame.width, frame.height
@@ -155,7 +165,8 @@ class TranscriptViewport:
 
     def scroll(self, delta: int) -> bool:
         self.cancel_reflow_anchor()
-        if not self.store.blocks:
+        count = self.block_count
+        if not count:
             return False
         index, row = before = self._position()
         if self.following:
@@ -170,7 +181,7 @@ class TranscriptViewport:
             row = max(0, row - remaining)
         else:
             row += delta
-            while index < len(self.store.blocks) - 1 and row >= len(self._rows(index)):
+            while index < count - 1 and row >= len(self._rows(index)):
                 row -= len(self._rows(index))
                 index += 1
             row = min(row, len(self._rows(index)) - 1)
@@ -215,6 +226,7 @@ class TranscriptFrame:
     anchor: tuple[int, int] | None
     revision: int
     unread: bool
+    block_count: int
     pin: TranscriptRevision | None = None
 
     @property
@@ -226,7 +238,7 @@ class TranscriptFrame:
         return [row for _position, row in self.entries]
 
     def commit(self) -> bool:
-        if self.viewport.store.revision != self.revision:
+        if self.viewport.store.revision != self.revision or self.viewport.block_count != self.block_count:
             return False
         self.pin = self.viewport.store.pin()
         self.viewport.presented = self

@@ -7,6 +7,58 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
 from austere.tui.controls import build_select_app
+from austere.tui.controls.select import ChoiceLabel
+
+
+def test_action_menu_numbers_actions_and_keeps_descriptions_quiet():
+    app = build_select_app(
+        "",
+        [
+            ("approve", ChoiceLabel("approve", "execute · the tool")),
+            ("cancel", ChoiceLabel("cancel", "return to user")),
+        ],
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    fragments = app.layout.container.content.text()
+    text = "".join(text for _style, text in fragments)
+    assert "› 1. approve · execute · the tool" in text
+    assert "  2. cancel  · return to user" in text
+    assert ("class:menu.selected", "1. approve") in fragments
+    assert ("class:menu.description", " · execute · the tool") in fragments
+    assert ("class:menu.description", "  · return to user") in fragments
+    captured = {}
+    event = _menu_event(captured)
+    _select_binding(app, "down")(event)
+    fragments = app.layout.container.content.text()
+    assert ("class:menu.selected", "2. cancel") in fragments
+    assert ("class:menu.description", "  · return to user") in fragments
+    _select_binding(app, "1")(event)
+    assert captured["result"] == "approve"
+
+
+def test_action_menu_aligns_labels_by_cell_width_and_numbers_current_page():
+    from prompt_toolkit.utils import get_cwidth
+
+    app = build_select_app(
+        "",
+        [
+            ("a", ChoiceLabel("批准", "执行工具")),
+            ("b", ChoiceLabel("cancel", "back")),
+            ("c", ChoiceLabel("third", "hint")),
+        ],
+        page_size=2,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    lines = "".join(text for _style, text in app.layout.container.content.text()).splitlines()
+    assert get_cwidth(lines[0].partition("·")[0]) == get_cwidth(lines[1].partition("·")[0])
+    captured = {}
+    event = _menu_event(captured)
+    _select_binding(app, "right")(event)
+    assert "1. third" in "".join(text for _style, text in app.layout.container.content.text())
+    _select_binding(app, "1")(event)
+    assert captured["result"] == "c"
 
 
 def test_select_prompt_can_start_with_leading_blank():

@@ -6,12 +6,15 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
 from austere.tui.controls.modal import ModalPanel, ModalPresentation
@@ -21,9 +24,20 @@ from austere.tui.layout import LABEL_SEP
 from austere.tui.theme import GLYPHS
 
 
+@dataclass(frozen=True)
+class ChoiceLabel:
+    """A numbered action with a quiet description; plain strings keep the generic menu style."""
+
+    text: str
+    hint: str = ""
+
+    def __str__(self) -> str:
+        return f"{self.text}{LABEL_SEP}{self.hint}" if self.hint else self.text
+
+
 def build_select_panel(
     title: str,
-    choices: list[tuple[str, str]],
+    choices: list[tuple[str, str | ChoiceLabel]],
     default_index: int = 0,
     *,
     cancel_hint: str | None = None,
@@ -41,6 +55,7 @@ def build_select_panel(
     exit. Pass prompt_toolkit formatted text — Rich content goes through
     `ANSI(...)` first.
     """
+    action_menu = any(isinstance(label, ChoiceLabel) for _, label in choices)
     selected = max(0, min(default_index, len(choices) - 1))
     effective_page_size = page_size if page_size is not None and page_size > 0 and len(choices) > page_size else None
     max_digit_count = min(effective_page_size or len(choices), 9)
@@ -62,7 +77,7 @@ def build_select_panel(
         start = _page_index() * effective_page_size
         return start, min(start + effective_page_size, len(choices))
 
-    def _visible_choices() -> list[tuple[int, tuple[str, str]]]:
+    def _visible_choices() -> list[tuple[int, tuple[str, str | ChoiceLabel]]]:
         start, end = _visible_range()
         return list(enumerate(choices[start:end], start=start))
 
@@ -84,13 +99,32 @@ def build_select_panel(
                 ]
             )
         visible_choices = _visible_choices()
-        for i, (_value, label) in visible_choices:
+        label_width = (
+            max(
+                (
+                    get_cwidth(label.text if isinstance(label, ChoiceLabel) else label)
+                    for _, (_, label) in visible_choices
+                ),
+                default=0,
+            )
+            if action_menu
+            else 0
+        )
+        for ordinal, (i, (_value, label)) in enumerate(visible_choices, start=1):
             if i == selected:
                 fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
-                fragments.append(("class:menu.selected", f" {label} "))
             else:
                 fragments.append(("class:muted", "    "))
-                fragments.append(("class:menu.item", f" {label} "))
+            style = "class:menu.selected" if i == selected else "class:menu.item"
+            if action_menu:
+                text = label.text if isinstance(label, ChoiceLabel) else label
+                number = f"{ordinal}. " if ordinal <= 9 else "   "
+                fragments.append((style, f"{number}{text}"))
+                if isinstance(label, ChoiceLabel) and label.hint:
+                    padding = " " * (label_width - get_cwidth(text))
+                    fragments.append(("class:menu.description", f"{padding}{LABEL_SEP}{label.hint}"))
+            else:
+                fragments.append((style, f" {label} "))
             fragments.append(("", "\n"))
         if show_hint:
             fragments.append(("", "\n"))
@@ -178,7 +212,10 @@ def build_select_panel(
     container = menu
     if separate_header and header is not None:
         preview = ScrollableTextControl(header)
-        container = HSplit([Window(preview, height=None), menu])
+        sections = [Window(preview, height=None)]
+        if action_menu:
+            sections.append(Window(height=Dimension(min=0, preferred=1, max=1)))
+        container = HSplit([*sections, menu])
 
         @kb.add("pageup")
         def _preview_up(event):

@@ -13,6 +13,7 @@ from prompt_toolkit.keys import Keys
 from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.approval import _menu_row
 from austere.tui.controls import build_question_wizard_app, build_select_app
 from austere.tui.display import ReadBatchView, WebActivityView, get_display
 from tests.helpers.tui_input_app import _expand_chip
@@ -185,7 +186,7 @@ def _toolbar_chips_panel_hint():
 def _select_menu_approval():
     app = build_select_app(
         "select an action",
-        [("approve", "approve · execute the tool"), ("cancel_to_human", "cancel · return to user")],
+        [("approve", _menu_row("approve")), ("cancel_to_human", _menu_row("cancel"))],
         default_index=1,
         input=DummyInput(),
         output=SizedDummyOutput(100),

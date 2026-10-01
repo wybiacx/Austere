@@ -1,6 +1,8 @@
 """Full-screen viewport and embedded-modal grid snapshots."""
 
 import asyncio
+from contextlib import suppress
+from unittest.mock import patch
 
 from rich.text import Text
 
@@ -8,12 +10,14 @@ from austere.app.session import SessionStatus
 from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.adapter import TerminalAdapter
-from austere.tui.approval import _print_approval_decision
+from austere.tui.approval import _menu_row, _print_approval_decision
 from austere.tui.console import get_console
 from austere.tui.controls.select import build_select_panel
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.tools import ToolRenderContext, get_renderer
+from tests.helpers.tui_approval import _TtyStdin
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_input_app import _controller
 from tests.helpers.tui_snapshot.harness import FIXED_MONOTONIC, SizedDummyOutput, render_app_grid
@@ -108,7 +112,7 @@ async def _status_grid(presentation=None):
     if presentation is not None:
         panel = build_select_panel(
             "",
-            [("approve", "accept · run once"), ("cancel", "cancel · return to user")],
+            [("approve", _menu_row("accept")), ("cancel", _menu_row("cancel"))],
             header="Bash · output a test line · in sandbox\n\nprintf 'hello\\n'",
             presentation=presentation,
         )
@@ -131,6 +135,72 @@ def _status_modal_docked():
 @scenario("status-modal-fullscreen", "fullscreen", kind="grid", width=100, height=24)
 def _status_modal_fullscreen():
     return asyncio.run(_status_grid("fullscreen"))
+
+
+async def _approval_activity_grid(tool, columns, rows):
+    frontend = TerminalAdapter()
+    store = frontend.presentation.store
+    controller = _controller(transcript=store, status_row=frontend._bottom_toolbar, exec_region=frontend._exec_region)
+    frontend._controller = controller
+    frontend.remember_bash_prefix_callback = lambda invocation: "uv run"
+    controller._app.output = SizedDummyOutput(columns, rows)
+    console = get_console()
+    previous, console.transcript = console.transcript, store
+    preview = None
+    if tool == "web_search":
+        arguments = {"query": "Python 3.12 release features", "max_results": 3}
+    elif tool == "bash":
+        arguments = {"command": "uv run pytest tests/tui", "prefix": "uv run", "explanation": "verify the UI"}
+    elif tool == "write_file":
+        arguments = {"file_path": "src/demo.py", "content": "def greet(name):\n    return f'Hello, {name}'\n"}
+        preview = ToolPreview(tool=tool, path="src/demo.py", kind="create", content=arguments["content"])
+    elif tool == "update_file":
+        arguments = {"file_path": "src/demo.py", "old_string": "retries = 3", "new_string": "retries = 5"}
+        preview = ToolPreview(
+            tool=tool,
+            path="src/demo.py",
+            kind="diff",
+            match_count=1,
+            diff="--- src/demo.py\n+++ src/demo.py\n@@ -1,2 +1,2 @@\n-retries = 3\n+retries = 5\n run()\n",
+        )
+    else:
+        arguments = {}
+        preview = ToolPreview(
+            tool=tool, path="plan.md", kind="plan", content="# Verify UI\n\n- Check the approval menu.\n- Run tests."
+        )
+    task = None
+    try:
+        console.print("Review the operation before continuing.")
+        frontend.presentation.update_tasks((TaskPanelRow("1", "in_progress", "APPROVAL_TODO"),))
+        frontend._turn_active = True
+        frontend._turn_started = FIXED_MONOTONIC - 31
+        frontend.reset_run_events()
+        with patch("sys.stdin", _TtyStdin()), patch("sys.stdout.isatty", return_value=True):
+            invocation = ToolInvocation(
+                tool_name=tool, arguments=arguments, run_id="snapshot", node_id="tools", preview=preview
+            )
+            task = asyncio.create_task(frontend.request_tool_approval(invocation))
+            await asyncio.sleep(0)
+            assert controller.modal.active
+            return render_app_grid(controller._app, columns=columns, rows=rows)
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        frontend._end_turn()
+        await controller.stop()
+        console.transcript = previous
+
+
+for _tool in ("web_search", "bash", "write_file", "update_file", "exit_plan_mode"):
+    for _columns, _rows in ((80, 24), (60, 12), (36, 8)):
+
+        @scenario(
+            f"approval-active-{_tool}-{_columns}x{_rows}", "fullscreen", kind="grid", width=_columns, height=_rows
+        )
+        def _approval_active(tool=_tool, columns=_columns, rows=_rows):
+            return asyncio.run(_approval_activity_grid(tool, columns, rows))
 
 
 async def _activity_grid(

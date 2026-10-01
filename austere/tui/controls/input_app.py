@@ -190,13 +190,16 @@ class ReplInputController:
             on_text_changed=lambda _buffer: self._on_text_changed(),
         )
         self.transcript = transcript if transcript is not None else TranscriptStore()
-        self.viewport = TranscriptViewport(self.transcript)
+        self.modal = ModalHost()
+        self.viewport = TranscriptViewport(
+            self.transcript,
+            visible_count=lambda: self.transcript.body_count if self.modal.active else len(self.transcript.blocks),
+        )
         self.details = DetailController(self.transcript, read_tool_output)
         self.viewport.on_present = self.details.presented
         self.chat_selection = ChatSelection(self.viewport)
         self.chat_copy = ChatCopy(self.transcript, self._notify, self.invalidate)
         self.chat_selection.on_copy = self.chat_copy.submit
-        self.modal = ModalHost()
         self._app: Application = self._build_app()
         self._app.after_render += self.chat_selection.after_render
         if on_first_render is not None:

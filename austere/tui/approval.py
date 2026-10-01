@@ -36,6 +36,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
 from austere.tui import messages
 from austere.tui.blocks import block
 from austere.tui.console import AustereConsole, get_console
+from austere.tui.controls.select import ChoiceLabel
 from austere.tui.display import get_display
 from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name
 from austere.tui.menu_header import capture_menu_header
@@ -215,7 +216,7 @@ async def _request_bash_approval_choice(
             # 与截断共用 ELLIPSIS token 是一处已按不变量 8 复核过的耦合：
             # 同一字形两个用途，判定保留。
             hint = messages.text("approval.menu.remember.hint", pattern=label, ellipsis=ELLIPSIS)
-            choices.append(("remember", f"{messages.text('approval.menu.remember.label')}{LABEL_SEP}{hint}"))
+            choices.append(("remember", ChoiceLabel(messages.text("approval.menu.remember.label"), hint)))
         except ValueError:
             pass
     choices.append(("cancel_to_human", _menu_row("cancel")))
@@ -456,14 +457,13 @@ def _print_approval_decision(
         print_tool_renderable(panel, bullet_style=panel_bullet_style)
 
 
-def _menu_row(name: str) -> str:
-    """选单一行：`<label> · <hint>`。两半各是一条目录条目——同一行里它们各带
-    各的样式，合成一条带占位符的整句就没地方安放样式了。"""
+def _menu_row(name: str) -> ChoiceLabel:
+    """动作与说明分开传入，选中时只突出动作，不改变说明的字重。"""
     label = messages.text(f"approval.menu.{name}.label")
     # hint 走 `messages.hint`：plan 的 revise 一条提到 Ctrl+J，键位名只有
     # `keys.py` 一个来源（D22）。其余条目没有键位占位符，注入对它们是空操作。
     hint = messages.hint(f"approval.menu.{name}.hint")
-    return f"{label}{LABEL_SEP}{hint}"
+    return ChoiceLabel(label, hint)
 
 
 def _risk_resolution_detail(resolution: RiskResolution | None, arguments: dict[str, Any]) -> Text | None:

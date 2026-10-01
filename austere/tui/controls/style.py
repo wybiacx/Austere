@@ -40,6 +40,7 @@ PROMPT_STYLE = Style.from_dict(
         "menu.item": _CONTROL_QUIET,
         "menu.marker": _CONTROL_FOCUS,
         "menu.hint": _CONTROL_QUIET,
+        "menu.description": _CONTROL_QUIET,
         # ask_user_question wizard: the same gray/white scheme, family kept
         # separate in name only (values derive from the constants above).
         "wizard.title": _CONTROL_FOCUS,

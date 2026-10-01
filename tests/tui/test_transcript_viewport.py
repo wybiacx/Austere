@@ -172,6 +172,93 @@ def test_clear_and_retry_removal_leave_valid_anchor():
     assert _lines(viewport) == []
 
 
+@pytest.mark.parametrize("body_count", [0, 1, 30])
+def test_hidden_tail_is_outside_layout_and_navigation_without_mutating_store(body_count):
+    store = _store(body_count)
+    status = store.set_tail("status", ("working",))
+    tasks = store.set_tail("tasks", ("todo",))
+    modal = False
+    rendered = []
+
+    def render(block, width):
+        rendered.append(block.id)
+        return [[("", str(block.objects[0]))]]
+
+    viewport = TranscriptViewport(store, render, visible_count=lambda: store.body_count if modal else len(store.blocks))
+    assert _lines(viewport)[-2:] == ["working", "todo"]
+    versions = store.revision, store.content_revision, store.destructive_revision
+    modal = True
+    rendered.clear()
+    for navigate in (lambda: None, viewport.home, lambda: viewport.scroll(1000), viewport.end):
+        navigate()
+        lines = _lines(viewport)
+        assert "working" not in lines and "todo" not in lines
+        assert len(lines) == min(body_count, 10)
+    assert status not in rendered and tasks not in rendered
+    assert (store.revision, store.content_revision, store.destructive_revision) == versions
+    assert not viewport.unread
+    store.set_tail("status", ("new frame",), content=False)
+    store.set_tail("tasks", ("updated todo",))
+    assert _lines(viewport) == [f"line {index}" for index in range(max(0, body_count - 10), body_count)]
+    modal = False
+    assert _lines(viewport)[-2:] == ["new frame", "updated todo"]
+    assert [block.id for block in store.blocks[-2:]] == [status, tasks]
+
+
+def test_hidden_tail_keeps_detached_anchor_and_modal_scroll_position():
+    store = _store()
+    store.set_tail("status", ("working",))
+    store.set_tail("tasks", ("todo",))
+    modal = False
+    viewport = TranscriptViewport(store, visible_count=lambda: store.body_count if modal else len(store.blocks))
+    _lines(viewport)
+    viewport.scroll(-30)
+    before = _lines(viewport)
+    anchor = viewport.anchor
+    modal = True
+    assert _lines(viewport) == before
+    assert viewport.anchor == anchor and not viewport.following and not viewport.unread
+    viewport.scroll(-3)
+    before = _lines(viewport, width=60, height=5)
+    anchor = viewport.anchor
+    modal = False
+    assert _lines(viewport, width=60, height=5) == before
+    assert viewport.anchor == anchor and not viewport.following and not viewport.unread
+
+
+def test_hidden_tail_clamps_tail_anchor_and_shows_finished_status_as_history():
+    store = _store(2)
+    status = store.set_tail("status", ("working",))
+    store.set_tail("tasks", ("todo",))
+    modal = False
+    viewport = TranscriptViewport(store, visible_count=lambda: store.body_count if modal else len(store.blocks))
+    viewport.following, viewport.anchor = False, (status, 0)
+    modal = True
+    assert _lines(viewport, height=1) == ["line 1"]
+    store.finish_tail("status", ("finished",), {})
+    viewport.end()
+    assert _lines(viewport, height=1) == ["finished"]
+    store.set_tail("tasks", None)
+    modal = False
+    assert _lines(viewport, height=1) == ["finished"]
+
+
+def test_frame_freezes_visible_prefix_across_modal_close():
+    store = _store(2)
+    store.set_tail("status", ("working",))
+    store.set_tail("tasks", ("todo",))
+    modal = True
+    viewport = TranscriptViewport(store, visible_count=lambda: store.body_count if modal else len(store.blocks))
+    frame = viewport.layout(80, 10)
+    assert frame.commit()
+    modal = False
+    frozen = viewport.snapshot(frame)
+    frozen.end()
+    assert _lines(frozen) == ["line 0", "line 1"]
+    assert not frame.commit()
+    assert _lines(viewport)[-2:] == ["working", "todo"]
+
+
 def test_wheel_does_not_claim_clicks_or_input_focus():
     viewport = TranscriptViewport(_store())
     _lines(viewport)

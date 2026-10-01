@@ -33,6 +33,29 @@ async def test_selection_copies_the_displayed_detail_mode_only():
 
 
 @pytest.mark.asyncio
+async def test_selection_after_modal_close_copies_only_last_painted_prefix():
+    store = TranscriptStore()
+    store.append(("first",), {})
+    store.append(("second",), {})
+    store.set_tail("status", ("working",))
+    store.set_tail("tasks", ("todo",))
+    modal = True
+    viewport = TranscriptViewport(store, visible_count=lambda: store.body_count if modal else len(store.blocks))
+    assert viewport.layout(80, 10).commit()
+    modal = False
+    selection = TranscriptSelection(viewport, 0, 0)
+    selection.viewport.scroll(100)
+    frame = selection.viewport.layout(80, 10)
+    selection.present(frame)
+    selection.move(99, 99)
+    assert await selection.selected_range().text() == "first\nsecond"
+    assert viewport.layout(80, 10).commit()
+    selection = TranscriptSelection(viewport, 0, 0)
+    selection.move(99, 99)
+    assert await selection.selected_range().text() == "first\nsecond\nworking\ntodo"
+
+
+@pytest.mark.asyncio
 async def test_extraction_runs_rendering_outside_event_loop(monkeypatch):
     ui_thread = threading.get_ident()
     original = selection_module.render_copy_layout
