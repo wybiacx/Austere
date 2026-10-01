@@ -45,6 +45,7 @@ from austere.tui.stream import (
     flush_deferred_tool_call,
     hold_deferred_call_note,
     hold_execution_call,
+    is_read_only_batch_tool,
     print_tool_renderable,
     record_read_only_approval,
     suppress_next_denied_trace,
@@ -95,24 +96,11 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         title = head
 
     dangerous = _is_dangerous_safety_review(invocation.safety_review)
-    # Same neutral head + left-rule grammar as tool blocks (blank line
-    # after the head) — full-width horizontal rules and the accent orange
-    # broke the transcript's visual language. Shell commands drop the left
-    # rule entirely: the highlighted command reads better bare.
+    # Body rails belong to the tool's detail layout, not the approval boundary.
     rule_style = "left_rule.danger" if dangerous else "left_rule.tool"
-    top_rule: RenderableType | None = None
     if renderer.approval_detail_ruled:
         panel: RenderableType = block(title, detail, form="rule", rule_style=rule_style)
     else:
-        # Unruled details (shell commands) sit flush with the head: the
-        # tinted code strip provides the boundary, and a neutral top
-        # rule marks where the approval block begins.
-        #
-        # 顶线是 live region 的**边界**而不是块内容（D31），所以它单独走
-        # `margin=False` 而不是进 `panel`：进了就会被 OutputMargin 两边各缩 2
-        # 列，而常驻输入框上下那两条同族的线（`input_app` 的 `Window(char=…)`）
-        # 是封满整行的。边界线两种写法并存本身就是要消灭的分歧。
-        top_rule = Rule(style=rule_style, characters=GLYPHS["section_rule"])
         panel = block(title, detail, form="bare")
     # Approval context is transient; only the reviewed content is committed
     # after an accepted write, without the workspace-boundary explanation.
@@ -133,7 +121,10 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             resolved_target=scope_detail,
             write=invocation.tool_name in {"write_file", "update_file"},
         )
-        top_rule = None
+    # 顶线是区域边界（D31），独立走 margin=False，避免正文边距缩短它或留进决策记录。
+    top_rule: RenderableType | None = None
+    if not renderer.approval_detail_ruled or is_read_only_batch_tool(invocation.tool_name) or outside_workspace:
+        top_rule = Rule(style=rule_style, characters=GLYPHS["section_rule"])
     # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
     # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
     panel_bullet_style = renderer.approval_title_bullet_style(ctx)

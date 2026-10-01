@@ -29,6 +29,7 @@ from austere.tui.controls.modal import docked_modal_height, input_panel
 from austere.tui.controls.select import ChoiceLabel, build_select_panel
 from austere.tui.controls.transcript import ScrollableChoiceControl
 from austere.tui.controls.wizard import build_question_wizard_panel
+from austere.tui.theme import GLYPHS
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin, outside_approval_cases
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
 
@@ -547,6 +548,10 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
         try:
             grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
             assert "outside workspace" in grid
+            grid_lines = grid.splitlines()
+            rule = GLYPHS["section_rule"] * 80
+            assert grid_lines.count(rule) == 1
+            assert "outside workspace" in grid_lines[grid_lines.index(rule) + 1]
             assert "offset:" not in grid and "limit:" not in grid
             fullscreen = case == "update-long"
             assert controller.modal.fullscreen is fullscreen
@@ -556,6 +561,7 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
                 grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
                 assert "1. approve" in grid and "2. cancel" in grid
                 assert controller.modal.fullscreen is fullscreen
+                assert grid.splitlines().count(GLYPHS["section_rule"] * columns) == 1
                 if fullscreen:
                     await _send(controller, pipe, "\x1b[6~" * 100)
                     grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))

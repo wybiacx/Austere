@@ -41,10 +41,10 @@ from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.read_batch import (
     _find_read_only_batch_call,
     _flush_read_only_batch,
-    _is_read_only_batch_tool,
     _refresh_read_batch_overlay,
     _remove_read_only_batch_call,
     finish_single_read,
+    is_read_only_batch_tool,
 )
 from austere.tui.stream.retained import retained_tool, start_retained_tool, take_retained_tool, update_retained_tool
 from austere.tui.stream.state import _ReadOnlyToolCall, _ToolOutputWindow, get_event_stream_state
@@ -104,7 +104,7 @@ def _on_tool_call_started(event: Event) -> None:
     if get_renderer(ctx.name).suppress_call:
         _flush_read_only_batch()
         return
-    if _is_read_only_batch_tool(ctx.name):
+    if is_read_only_batch_tool(ctx.name):
         entry = _ReadOnlyToolCall(
             name=ctx.name,
             arguments=dict(ctx.arguments),
@@ -128,7 +128,7 @@ def _on_tool_call_started(event: Event) -> None:
 
 def _on_approval_required(event: Event) -> None:
     ctx = ToolRenderContext.from_payload({**event.payload, "run_id": event.run_id})
-    if not _is_read_only_batch_tool(ctx.name):
+    if not is_read_only_batch_tool(ctx.name):
         return
     index = _find_read_only_batch_call(ctx)
     if index is None:
@@ -149,7 +149,7 @@ def _on_tool_call_completed(event: Event) -> None:
     if _is_web_activity_tool(ctx.name):
         get_display().clear_web_activity()
 
-    if _is_read_only_batch_tool(ctx.name):
+    if is_read_only_batch_tool(ctx.name):
         ok = ctx.status == "ok" or ctx.status == ""
         index = _find_read_only_batch_call(ctx)
         batch = get_event_stream_state().read_only_batch
@@ -364,7 +364,7 @@ def _on_tool_denied(event: Event) -> None:
             note.append(LABEL_SEP + (reason or text or messages.text("stream.tool.no_reason")), style="muted")
         record_read_only_approval(ctx, approved=False, note=note)
         return
-    if _is_read_only_batch_tool(name) and finish_single_read(
+    if is_read_only_batch_tool(name) and finish_single_read(
         ToolRenderContext.from_payload({**payload, "status": "denied"}),
         include_call=True,
     ):
@@ -458,7 +458,7 @@ def _on_policy_decided(event: Event) -> None:
     get_display().hide()
     name = str(event.payload.get("name", "tool"))
     # Approval is an execution gate, not a boundary for the read-only batch.
-    if decision != "require_approval" or not _is_read_only_batch_tool(name):
+    if decision != "require_approval" or not is_read_only_batch_tool(name):
         _flush_read_only_batch()
 
     if decision == "require_approval" and event.payload.get("auto_approved"):

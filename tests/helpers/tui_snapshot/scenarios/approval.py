@@ -334,6 +334,18 @@ def _outside_read_fallback():
     _outside_approval("read_file", {"file_path": "/outside/target"}, tty=False)
 
 
+for _name, _arguments in (
+    ("read_file", {"file_path": "src/config.py", "offset": 3, "limit": 20}),
+    ("skill", {"name": "code-review"}),
+):
+    for _width in (80, 36):
+
+        @scenario(f"read-only-{_name}-{_width}", "approval", kind="fragments", width=_width, height=240)
+        def _read_only_panel(name=_name, arguments=_arguments):
+            with patch("sys.stdin", _TtyStdin()), patch("sys.stdout.isatty", return_value=True):
+                return _drive_approval(_invocation(name, arguments), "cancel_to_human")
+
+
 for _case, _inv in outside_approval_cases().items():
 
     @scenario(f"outside-detail-{_case}", "approval", kind="fragments", width=80, height=240)

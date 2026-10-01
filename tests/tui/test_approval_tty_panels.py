@@ -1,10 +1,44 @@
 from __future__ import annotations
 
 import pytest
+from prompt_toolkit.formatted_text import to_plain_text
 
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.tui import adapter as v2_adapter
+from austere.tui.theme import GLYPHS
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "arguments", "has_rule"),
+    [
+        ("bash", {"command": "echo hi"}, True),
+        ("web_search", {"query": "example"}, True),
+        ("web_fetch", {"url": "https://example.com", "query": "example"}, True),
+        ("write_file", {"file_path": "x.py", "content": "example"}, False),
+        ("update_file", {"file_path": "x.py", "old_string": "old", "new_string": "new"}, False),
+        ("exit_plan_mode", {"plan": "example"}, False),
+        ("custom_tool", {"input": "example"}, False),
+    ],
+)
+async def test_other_approval_top_rules_unchanged(recording_console, monkeypatch, name, arguments, has_rule):
+    captured = {}
+
+    async def select(self, title, choices, **kw):
+        captured.update(kw)
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    await _frontend().request_tool_approval(_invocation(name, arguments))
+    lines = to_plain_text(captured["header"]).splitlines()
+    rule = GLYPHS["section_rule"] * recording_console.width
+    assert lines.count(rule) == int(has_rule)
+    if has_rule:
+        assert lines[0] == rule
+    assert rule not in recording_console.export_text()
 
 
 @pytest.mark.asyncio

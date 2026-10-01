@@ -60,7 +60,7 @@ class _ReadOnlyTreeItem:
     detail: str = ""
 
 
-def _is_read_only_batch_tool(name: str) -> bool:
+def is_read_only_batch_tool(name: str) -> bool:
     return name in _READ_ONLY_BATCH_TOOLS
 
 
@@ -224,7 +224,7 @@ def format_subagent_action(action: str) -> str:
     if parsed is None:
         return action
     name, arguments = parsed
-    if not _is_read_only_batch_tool(name):
+    if not is_read_only_batch_tool(name):
         return action
     try:
         return _read_only_current_line(_ReadOnlyToolCall(name=name, arguments=arguments, display_arguments=arguments))

@@ -35,7 +35,7 @@ from austere.tui.stream.dispatch import (
     on_event_v2,
     reset_event_stream_v2,
 )
-from austere.tui.stream.read_batch import format_subagent_action, refresh_read_batch_history
+from austere.tui.stream.read_batch import format_subagent_action, is_read_only_batch_tool, refresh_read_batch_history
 from austere.tui.stream.replay import print_run_replay
 from austere.tui.stream.retained import refresh_retained_tools
 from austere.tui.stream.state import EventStreamState, get_event_stream_state
@@ -51,6 +51,7 @@ __all__ = [
     "get_event_stream_state",
     "hold_deferred_call_note",
     "hold_execution_call",
+    "is_read_only_batch_tool",
     "record_read_only_approval",
     "on_event_v2",
     "print_run_replay",

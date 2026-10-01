@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import pytest
+from prompt_toolkit.formatted_text import to_plain_text
 
 from austere.core.runtime.event import EventKind
 from austere.tui import adapter as v2_adapter
 from austere.tui.stream import flush_event_stream_v2, get_event_stream_state, on_event_v2
 from austere.tui.stream.read_batch import _READ_ONLY_BATCH_TOOLS
+from austere.tui.theme import GLYPHS
 from austere.tui.transcript.model import TranscriptStore
 from austere.tui.transcript.render import render_block
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
@@ -56,8 +58,13 @@ def _request(name, args):
 @pytest.mark.parametrize(("name", "args"), _READS)
 @pytest.mark.parametrize("choice", ["approve", "cancel_to_human"])
 async def test_read_only_approval_commits_one_decision_record(recording_console, monkeypatch, name, args, choice):
+    rule = GLYPHS["section_rule"] * recording_console.width
+
     async def select(self, title, choices, **kw):
         assert kw["header"] is not None
+        lines = to_plain_text(kw["header"]).splitlines()
+        assert lines[0] == rule
+        assert lines.count(rule) == 1
         return choice
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
@@ -75,6 +82,7 @@ async def test_read_only_approval_commits_one_decision_record(recording_console,
     out = recording_console.export_text()
     assert "approval ·" not in out
     assert "accepted" not in out
+    assert rule not in out
     assert out.strip()
     target = args.get("file_path") or args.get("path") or args.get("repo_path") or args["name"]
     if choice == "approve":
@@ -84,6 +92,34 @@ async def test_read_only_approval_commits_one_decision_record(recording_console,
         assert out.count(target) == 1
         assert out.count("canceled") == 1
         assert "denied" not in out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "args"), _READS)
+@pytest.mark.parametrize("tty", [True, False])
+async def test_read_only_top_rule_without_active_batch(recording_console, monkeypatch, name, args, tty):
+    recording_console.width = 36
+    recording_console.height = 240
+    captured = {}
+
+    async def select(self, title, choices, **kw):
+        captured.update(kw)
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: tty)
+    assert not get_event_stream_state().read_only_batch
+    await _frontend().request_tool_approval(_invocation(name, args))
+    if tty:
+        assert captured["header"] is not None
+        text = to_plain_text(captured["header"])
+    else:
+        assert captured["header"] is None
+        text = recording_console.export_text().lstrip("\n")
+    rule = GLYPHS["section_rule"] * recording_console.width
+    assert text.splitlines()[0] == rule
+    assert text.splitlines().count(rule) == 1
 
 
 def test_approval_cases_cover_every_batch_tool():

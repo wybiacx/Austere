@@ -17,6 +17,8 @@ from tests.helpers.tui_events import _event
 @pytest.mark.parametrize("name", ["read_file", "git_status", "write_file", "update_file"])
 @pytest.mark.parametrize("reason", [RiskReason.OUTSIDE_WORKSPACE, RiskReason.GIT_METADATA])
 async def test_scope_reason_is_only_in_transient_panel(recording_console, monkeypatch, name, reason):
+    from austere.tui.theme import GLYPHS
+
     headers = []
 
     async def select(self, title, choices, **kw):
@@ -54,6 +56,7 @@ async def test_scope_reason_is_only_in_transient_panel(recording_console, monkey
     else:
         assert "alias" in out
     assert expected not in out
+    assert GLYPHS["section_rule"] * recording_console.width not in out
     assert "/effective/target" not in out
     assert "approval ·" not in out
     if name == "write_file":
@@ -149,6 +152,11 @@ async def test_outside_panel_uses_compact_header_and_preserves_details(recording
     await _frontend().request_tool_approval(invocation)
     header = captured["header"]
     lines = to_plain_text(header).splitlines()
+    rule = GLYPHS["section_rule"] * recording_console.width
+    assert lines.count(rule) == 1
+    assert lines.pop(0) == rule
+    rule_styles = [style for style, text in to_formatted_text(header) if GLYPHS["section_rule"] in text]
+    assert rule_styles and all(PALETTE["subtle"] in style for style in rule_styles)
     target = original_args.get("file_path") or original_args.get("repo_path") or original_args["path"]
     assert lines[0].strip() == f"{display_tool_name(invocation.tool_name)} · {target} · outside workspace"
     assert to_plain_text(header).count("outside workspace") == 1
@@ -193,11 +201,15 @@ async def test_outside_panel_uses_compact_header_and_preserves_details(recording
         if case in {"git-diff", "git-show"}:
             assert "src/app.py" in to_plain_text(header)
     assert invocation.arguments == original_args
-    assert "outside workspace" not in recording_console.export_text()
+    out = recording_console.export_text()
+    assert "outside workspace" not in out
+    assert rule not in out
 
 
 @pytest.mark.asyncio
 async def test_outside_fallback_keeps_full_preview_without_duplicate_warning(recording_console, monkeypatch):
+    from austere.tui.theme import GLYPHS
+
     captured = {}
 
     async def select(self, title, choices, **kw):
@@ -209,6 +221,9 @@ async def test_outside_fallback_keeps_full_preview_without_duplicate_warning(rec
     await _frontend().request_tool_approval(outside_approval_cases()["update-long"])
     assert captured["header"] is None
     out = recording_console.export_text()
+    rule = GLYPHS["section_rule"] * recording_console.width
+    assert out.lstrip("\n").splitlines()[0] == rule
+    assert out.splitlines().count(rule) == 1
     assert out.count("outside workspace") == 1
     assert "80 occurrences" in out and "port_79" in out
     assert "8080" in out and "9090" in out
