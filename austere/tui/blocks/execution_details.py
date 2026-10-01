@@ -1,16 +1,20 @@
-"""Unclamped execution detail sources; file access belongs to the session port."""
+"""Unclamped tool detail sources; file access belongs to the session port."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from rich.console import Group, RenderableType
 from rich.padding import Padding
+from rich.syntax import Syntax
 from rich.text import Text
 
 from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
+from austere.tui.blocks.diff import render_review_diff
 from austere.tui.blocks.result import branch_row
+from austere.tui.markdown import CompactMarkdown
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,9 @@ class ExecutionDetails:
     reference_exit_code: bool = False
     # Persisted background logs omit the status header already present in inline/fallback text.
     reference_prefix: str = ""
+    body_format: Literal["text", "code", "diff", "markdown"] = "text"
+    language: str = "text"
+    truncated: bool = False
 
     def parts(self) -> tuple[RenderableType, ...]:
         header = (
@@ -33,9 +40,28 @@ class ExecutionDetails:
         if not self.ready:
             return header, branch_row(Text(messages.text("transcript.details.loading"), style="muted"))
         result: list[RenderableType] = [header]
-        for index, chunk in enumerate(self.chunks):
-            text = Text(chunk.removesuffix("\n"), style="body")
-            result.append(branch_row(text) if index == 0 else Padding(text, (0, 0, 0, 4)))
+        if self.body_format == "text":
+            for index, chunk in enumerate(self.chunks):
+                text = Text(chunk.removesuffix("\n"), style="body")
+                result.append(branch_row(text) if index == 0 else Padding(text, (0, 0, 0, 4)))
+        elif self.chunks:
+            text = "".join(self.chunks)
+            if self.body_format == "markdown":
+                body = CompactMarkdown(text)
+            elif self.body_format == "diff":
+                body = render_review_diff(text, lang=self.language)
+            else:
+                body = Syntax(
+                    text,
+                    self.language,
+                    theme="ansi_dark",
+                    background_color="default",
+                    line_numbers=True,
+                    word_wrap=True,
+                )
+            result.append(branch_row(body))
+        if self.truncated:
+            result.append(branch_row(Text(messages.text("transcript.details.truncated"), style="warning")))
         if self.error:
             result.append(
                 branch_row(Text(messages.text("transcript.details.unavailable", reason=self.error), style="warning"))

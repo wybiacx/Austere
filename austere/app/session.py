@@ -166,7 +166,13 @@ class AgentSession:
         Callers perform the blocking read off the UI thread. The run identity is
         checked on both sides because loading a different conversation can race it.
         """
-        result = read_output_page(self.runtime.tool_output_store, self.runtime.run.id, reference, offset)
+        result = read_output_page(
+            self.runtime.tool_output_store,
+            self.runtime.run.id,
+            reference,
+            offset,
+            subagent_store=getattr(self.runtime, "subagent_output_store", None),
+        )
         if self.runtime.run.id != reference.run_id:
             return ToolOutputPage(error="wrong_run")
         return result

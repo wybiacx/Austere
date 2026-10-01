@@ -966,8 +966,10 @@ history/journal。工具运行块原位更新并收敛为最终摘要；当前�
 只保留主动展开的后台任务面板。上翻后新内容不抢视口，显式回到底部或主动提交消息
 才恢复跟随；动画不产生未读提示。
 `ctrl+o` 在普通输入模式全局切换工具摘要／详情，Read 只展开完整调用明细，Bash 展开
-完整命令与可用结果；不重新执行工具或查看隐藏推理。超长结果通过
-`AgentSession.read_tool_output` 读取当前运行的已保存输出，TUI 不直接读磁盘；旧记录
+完整命令与可用结果；Write / Update 展开代码或 diff，WebFetch / Explore（含后台完成）
+展开答案 Markdown；默认摘要和审批记录不变，不重新执行工具或查看隐藏推理。超长结果通过
+`AgentSession.read_tool_output` 读取当前运行的 `tool-output` / `subagent` 已保存输出，
+校验运行身份及最终路径范围；TUI 不直接读磁盘。写入 diff 的引用走 UI 专用 metadata；旧记录
 缺数据或文件不可用时明确提示。文件读取与分块索引异步执行，取消须收尾物理工作，
 以运行身份／展示代数拒绝迟到结果。模式切换取消拖选但保留阅读锚点；clear／resume／
 rollback 回到摘要并同步末尾任务清单。重新索引的临时摘要不覆盖原详情锚点，复制与视口
@@ -1557,7 +1559,14 @@ exact string replacement. Multiple matches without `replace_all` are an error;
 0-match misses return recovery hints. `update_file` writes atomically while
 preserving mode; the LLM-visible result is a diff-less summary and the unified
 diff travels on `ToolResult.display_diff` (out of the LLM projection, but
-persisted so live and resume/replay both render it).
+persisted so live and resume/replay both render it). Write/update result previews
+remain capped at 65,536 characters. A larger execution-time diff travels transiently
+on `ToolResult.full_display_diff`; `ToolResultPreparer` saves it to the existing
+output store, clears the transient field, and retains only
+`display_metadata.diff_output` (persisted reference, preview_truncated, persist_error).
+This UI-only reference never uses `output.persisted`, whose metadata reaches the model.
+Rollback prunes these diff files; out-of-workspace writes never produce them. Missing
+storage or save failures preserve the successful write and its bounded preview.
 
 `read_file` reads images as well as text. A file whose leading bytes match a
 supported image magic (PNG/JPEG/GIF/WebP — content-authoritative, the

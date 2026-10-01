@@ -67,9 +67,10 @@ class SelectedRange:
                 parts = block.detail_layout.selected_pages(start, end)
             else:
                 parts = ((block.for_display(expanded), 0),)
+            page_sources = {}
             for part, base in parts:
                 check_cancelled(cancel)
-                layout = render_copy_layout(part, self.width, cancel=cancel)
+                layout = render_copy_layout(part, self.width, cancel=cancel, page_sources=page_sources)
                 stop = len(layout.rows) - 1 if end is None else min(end - base, len(layout.rows) - 1)
                 for row in range(max(0, start - base), stop + 1):
                     if row % 256 == 0:

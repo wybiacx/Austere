@@ -139,6 +139,31 @@ async def test_runtime_rollback_prunes_tool_outputs_after_checkpoint(tmp_path, r
     assert "file not found" in stale_read.text
 
 
+def test_rollback_prunes_ui_diff_without_touching_other_files(tmp_path):
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    from austere.app.runtime.rollback import prune_tool_outputs_after
+    from austere.core.persistence.tool_outputs import ToolOutputStore
+
+    store = ToolOutputStore(tmp_path / "runs")
+    saved = store.write_text(run_id="run-1", invocation_id="diff", text="complete diff")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep")
+    records = [
+        SimpleNamespace(
+            created_at=created,
+            result=ToolResult(status="ok", display_metadata={"diff_output": {"persisted": ref}}),
+        )
+        for created, ref in ((2, asdict(saved)), (3, {"path": str(outside)}))
+    ]
+    records[0].result.display_metadata["diff_output"]["persisted"]["path"] = str(saved.path)
+    runtime = SimpleNamespace(tool_output_store=store, tool_journal=SimpleNamespace(records_for_run=lambda _: records))
+    prune_tool_outputs_after(runtime, "run-1", created_after=1)
+    assert not saved.path.exists()
+    assert outside.read_text() == "keep"
+
+
 @pytest.mark.asyncio
 async def test_rollback_keeps_subagent_answers_out_of_tool_output_prune(tmp_path, caplog):
     # 同步 explore 落盘的 journal 形状:persisted.path 是真实答案路径、URI

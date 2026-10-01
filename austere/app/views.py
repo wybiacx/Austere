@@ -154,6 +154,8 @@ class SubagentNoticeTask:
     summary: str
     # ``outcome_cost_metadata`` 形状，包含完整计量及可选 failure_reason。
     cost: dict
+    summary_truncated: bool | None = None
+    answer_persisted: bool | None = None
 
 
 @dataclass(frozen=True)

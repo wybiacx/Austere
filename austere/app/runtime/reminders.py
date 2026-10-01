@@ -388,6 +388,8 @@ def build_subagent_completion_reminder(
                 "uri": uri,
                 "task": entry.task_brief,
                 "summary": body,
+                "summary_truncated": persisted and len(text) > _SUBAGENT_INLINE_MAX_CHARS,
+                "answer_persisted": persisted,
                 "cost": outcome_cost_metadata(entry.outcome),
             }
         )

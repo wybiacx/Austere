@@ -90,7 +90,7 @@ def render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text
     old number, added lines are green and show the new number. The approval
     panel and update_file results render uncapped (the review surface must show
     the whole change, and targeted edits stay small); write_file result blocks
-    pass a cap and rely on the journal / the file on disk for the full change.
+    pass a cap and expose the complete saved change through Ctrl+O.
     """
     rows = _parse_unified_rows(diff_text)
     if not rows:

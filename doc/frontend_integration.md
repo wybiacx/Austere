@@ -147,7 +147,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | --- | --- | --- | --- |
 | `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
 | `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
-| `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md`。TUI 头行显示任务标签、调用数、耗时，所有状态另起 `⎿` 行，异常原因接在状态之后；`cost.failure_reason` 为可选字段，旧记录回退摘要首个非空行。完整摘要、URI 和计量仍保留在事件中 |
+| `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost, summary_truncated?, answer_persisted?}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md`。TUI 头行显示任务标签、调用数、耗时，所有状态另起 `⎿` 行，异常原因接在状态之后；`cost.failure_reason` 为可选字段，旧记录回退摘要首个非空行。摘要、URI 和计量仍保留在事件中；新增可选布尔字段说明摘要是否截断、答案是否成功保存，旧记录缺字段时完整性未知。Ctrl+O 通过事件的父运行 ID 读取答案，不能使用 `cost.run_id` |
 | `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
 | `subagent_progress` | `task_id`、`phase`（spawned/tool_call/denied/node_failed/killing/finished/killed）、`action` | live-only，且**绝不进 `run.events`** | 可选：后台子代理实时面板；无 listener 时直接丢弃 |
 

@@ -103,3 +103,6 @@ class ToolResult:
     # tool node cancels the remaining calls in the batch. Transient — consumed
     # within the batch and intentionally not persisted by the snapshot codec.
     stop_batch: bool = False
+    # Execution-time UI source, consumed by ToolResultPreparer before either
+    # result projection is published. Never serialized or sent to the model.
+    full_display_diff: str | None = None

@@ -116,7 +116,7 @@ async def test_cancellation_joins_the_actual_extraction_worker(monkeypatch):
     finished = threading.Event()
     loop = asyncio.get_running_loop()
 
-    def render(block, width, *, cancel):
+    def render(block, width, *, cancel, page_sources=None):
         loop.call_soon_threadsafe(entered.set)
         try:
             assert cancel.wait(2)

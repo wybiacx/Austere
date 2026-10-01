@@ -15,6 +15,7 @@ from typing import Any
 from rich.console import RenderableType
 from rich.text import Text
 
+from austere.app.output_details import ToolOutputReference
 from austere.core.tools.contracts.provider import RiskResolution
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
@@ -73,6 +74,11 @@ class ToolRenderContext:
             display_diff=str(payload.get("display_diff", "") or ""),
             display_metadata=display_metadata,
         )
+
+    def output_reference(self, persisted: object = None) -> ToolOutputReference | None:
+        saved = self.output.get("persisted") if persisted is None else persisted
+        uri = saved.get("uri") if isinstance(saved, dict) else None
+        return ToolOutputReference(self.run_id, uri) if self.run_id and isinstance(uri, str) and uri else None
 
     @property
     def arguments_for_display(self) -> dict[str, Any]:

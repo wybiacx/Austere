@@ -8,6 +8,7 @@ from io import StringIO
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 
 from austere.tui.console import create_console
+from austere.tui.transcript.detail_page import PreparedDetailPage
 from austere.tui.transcript.model import TranscriptBlock
 
 Row = list[tuple[str, str]]
@@ -34,6 +35,10 @@ def ansi_rows(text: str) -> list[Row]:
 
 
 def render_block(block: TranscriptBlock, width: int) -> list[Row]:
+    if len(block.objects) == 1 and isinstance(page := block.objects[0], PreparedDetailPage):
+        if page.width != width:
+            raise ValueError("formatted detail page needs reindexing at this width")
+        return [list(row) for row in page.rows]
     console = create_console(file=StringIO(), width=max(1, width), force_terminal=True, color_system="truecolor")
     objects, options = block.render_inputs()
     with console.capture() as capture:

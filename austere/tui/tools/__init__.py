@@ -36,6 +36,7 @@ from austere.tui.tools.renderers.subagent import (
     is_explore_background_spawn,
     render_explore_spawn_batch,
     render_subagent_notice,
+    render_subagent_notice_details,
     subagent_cost_summary,
 )
 
@@ -48,6 +49,7 @@ __all__ = [
     "render_explore_spawn_batch",
     "render_reminder_notice",
     "render_subagent_notice",
+    "render_subagent_notice_details",
     "strip_exit_code",
     "subagent_cost_summary",
 ]

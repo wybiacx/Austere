@@ -365,6 +365,8 @@ _ALLOWED_NON_MESSAGE_TEXT = {
     "Final URL",
     "[exit code: ",
     r"^\[exit code: (-?\d+)\]\s*$",
+    # 旧持久化 diff 的协议尾标识别，不是展示文案，不能本地化。
+    r"\n\.\.\. \[diff truncated to \d+ chars\]$",
     # 审批模式的键：与 `AgentSession.approval_mode_label()` 的返回值同词汇，
     # 只翻字面量会让同一处的样式查表与显示值对不上。
     "auto edits",

@@ -6,6 +6,7 @@ import codecs
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from austere.core.persistence.subagent_outputs import SubagentOutputStore
 from austere.core.persistence.tool_outputs import ToolOutputStore
 
 OUTPUT_PAGE_BYTES = 64 * 1024
@@ -29,18 +30,27 @@ def read_output_page(
     current_run_id: str,
     reference: ToolOutputReference,
     offset: int = 0,
+    *,
+    subagent_store: SubagentOutputStore | None = None,
 ) -> ToolOutputPage:
     if current_run_id != reference.run_id:
         return ToolOutputPage(error="wrong_run")
-    if store is None:
-        return ToolOutputPage(error="unavailable")
     if not isinstance(reference.uri, str) or not isinstance(offset, int) or offset < 0:
         return ToolOutputPage(error="invalid_reference")
     try:
         uri = urlparse(reference.uri)
-        if uri.scheme != "austere" or uri.netloc != "tool-output" or uri.query or uri.fragment or uri.params:
+        if (
+            uri.scheme != "austere"
+            or uri.netloc not in {"tool-output", "subagent"}
+            or uri.query
+            or uri.fragment
+            or uri.params
+        ):
             return ToolOutputPage(error="invalid_reference")
-        path = store.resolve_output_path(reference.run_id, uri.path.removeprefix("/"))
+        source_store = subagent_store if uri.netloc == "subagent" else store
+        if source_store is None:
+            return ToolOutputPage(error="unavailable")
+        path = source_store.resolve_output_path(reference.run_id, uri.path.removeprefix("/"))
         with path.open("rb") as source:
             source.seek(offset)
             raw = source.read(OUTPUT_PAGE_BYTES)

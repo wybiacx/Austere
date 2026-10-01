@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 from rich.text import Text
 
 from austere.tui import messages
 from austere.tui.blocks import block, capped_code, guess_lang, render_review_diff, result_block
+from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.layout import count_phrase, format_byte_size, info_line, key_value_lines
 from austere.tui.theme import GLYPHS
 from austere.tui.tools.base import PathToolRenderer, ToolRenderer, preview_value, tool_head
@@ -13,14 +16,39 @@ from austere.tui.tools.registry import register
 
 # write_file result-block transcript caps. A write_file result is whole-file
 # material (a full rewrite's diff or a new file's entire content), so it gets a
-# capped preview — the full change lives in the approval panel (manual /
-# DANGEROUS-escalated calls), the tool journal, and the file on disk. Diff rows
+# capped preview — Ctrl+O loads the execution-time detail source; manual /
+# DANGEROUS approvals also show the whole preview in their panel. Diff rows
 # (context and gap rows included) get more room than a new file's full content,
 # which is model-authored text with low information density. update_file is
 # deliberately uncapped: its edits are small and targeted, and the diff is the
 # user's view of the change.
 _WRITE_RESULT_DIFF_LINES = 20
 _WRITE_RESULT_CONTENT_LINES = 10
+
+
+def _write_details(ctx):
+    path = str(ctx.arguments_for_display.get("file_path", "?"))
+    head = info_line(ctx.name, extra=path)
+    if ctx.status != "ok":
+        return ExecutionDetails(head, "", ctx.result_text)
+    metadata = ctx.display_metadata.get("diff_output")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    if ctx.display_diff or metadata:
+        legacy_truncated = re.search(r"\n\.\.\. \[diff truncated to \d+ chars\]$", ctx.display_diff)
+        return ExecutionDetails(
+            head,
+            "",
+            ctx.display_diff[: legacy_truncated.start()] if legacy_truncated else ctx.display_diff,
+            ctx.output_reference(metadata.get("persisted")),
+            body_format="diff",
+            language=guess_lang(path),
+            truncated=bool(metadata.get("preview_truncated") or legacy_truncated),
+            error=str(metadata.get("persist_error") or ""),
+        )
+    content = ctx.arguments.get("content")
+    if ctx.name == "write_file" and isinstance(content, str):
+        return ExecutionDetails(head, "", content, body_format="code", language=guess_lang(path))
+    return None
 
 
 class ReadFileRenderer(PathToolRenderer):
@@ -161,6 +189,9 @@ class WriteFileRenderer(ToolRenderer):
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
 
+    def render_details(self, ctx, *, note=None, duration_ms=None):
+        return _write_details(ctx)
+
     def render_result(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         if ctx.status != "ok":
@@ -243,6 +274,9 @@ class UpdateFileRenderer(ToolRenderer):
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
+
+    def render_details(self, ctx, *, note=None, duration_ms=None):
+        return _write_details(ctx)
 
     def render_result(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))

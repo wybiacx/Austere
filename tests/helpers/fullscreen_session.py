@@ -87,6 +87,42 @@ async def main():
                         )
                     )
                     frontend.print_info("TOOLS_READY")
+                elif submission.text.startswith("details-"):
+                    name = submission.text.removeprefix("details-")
+                    frontend._controller.transcript.clear()
+                    frontend.reset_run_events()
+                    text = "\n".join(f"row {index}" for index in range(30)) + "\nFORMATTED_DETAIL_LAST"
+                    payload = {"name": name, "status": "ok", "text": text, "arguments": {}}
+                    kind = EventKind.TOOL_CALL_COMPLETED
+                    if name == "write_file":
+                        payload.update(text="written", arguments={"file_path": "x.py", "content": text})
+                    elif name == "web_fetch":
+                        payload.update(
+                            arguments={"url": "https://example.com"},
+                            display_metadata={"web_fetch": {"url": "https://example.com"}},
+                        )
+                    elif name == "explore":
+                        payload.update(
+                            arguments={"task": "Inspect", "run_in_background": False},
+                            display_metadata={"subagent": {"status": "completed"}},
+                        )
+                    else:
+                        kind = EventKind.SUBAGENT_TASK_NOTIFIED
+                        payload = {
+                            "tasks": [
+                                {
+                                    "task_id": "answer",
+                                    "status": "completed",
+                                    "task": "Inspect",
+                                    "summary": text,
+                                    "summary_truncated": False,
+                                    "answer_persisted": False,
+                                }
+                            ]
+                        }
+                    frontend.on_event(Event("pty-run", "details", "tools", kind, payload))
+                    marker = ("write_file", "web_fetch", "explore", "background_explore").index(name) + 1
+                    frontend.print_info(str(marker) * 16)
                 elif submission.text == "copy-ssh":
                     controller = frontend._controller
                     controller.transcript.clear()

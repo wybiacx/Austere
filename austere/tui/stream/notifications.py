@@ -17,7 +17,7 @@ from austere.tui.layout import LABEL_SEP, display_tool_name
 from austere.tui.screens import print_info, print_wake_notice
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.read_batch import _flush_read_only_batch
-from austere.tui.tools import render_reminder_notice, render_subagent_notice
+from austere.tui.tools import render_reminder_notice, render_subagent_notice, render_subagent_notice_details
 
 
 def _on_reminder_notified(event: Event) -> None:
@@ -99,6 +99,12 @@ def _on_subagent_task_notified(event: Event) -> None:
                     task=str(task.get("task", "") or ""),
                     summary=str(task.get("summary", "") or ""),
                     cost=cost if isinstance(cost, dict) else {},
+                    summary_truncated=task.get("summary_truncated")
+                    if isinstance(task.get("summary_truncated"), bool)
+                    else None,
+                    answer_persisted=task.get("answer_persisted")
+                    if isinstance(task.get("answer_persisted"), bool)
+                    else None,
                 )
             )
     if not rows:
@@ -108,6 +114,7 @@ def _on_subagent_task_notified(event: Event) -> None:
         print_tool_renderable(
             render_subagent_notice(row),
             bullet_style="success" if row.status == "completed" else "danger",
+            details=render_subagent_notice_details(row, run_id=event.run_id),
         )
 
 

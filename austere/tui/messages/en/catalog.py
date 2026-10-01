@@ -232,6 +232,8 @@ MESSAGES: dict[str, str] = {
     "transcript.details.loading": "loading complete output",
     "transcript.details.earlier": "not buffered: {lines}; recheck after execution",
     "transcript.details.unavailable": "complete output unavailable: {reason}",
+    "transcript.details.truncated": "saved preview may be incomplete; the complete result is unavailable",
+    "transcript.details.inline_unsaved": "answer was not saved; showing the inline result",
     "transcript.details.background_prefix": "status: {status}\noutput:\n",
     "controls.input.details_expanded": "tool details expanded ({ctrl_o} to collapse)",
     "controls.input.details_collapsed": "tool summaries ({ctrl_o} to expand)",

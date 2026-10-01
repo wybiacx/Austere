@@ -64,6 +64,8 @@ def test_write_file_caps_persisted_overwrite_diff(tmp_path):
     assert target.read_text(encoding="utf-8") == "small\n"
     assert len(result.display_diff) == _MAX_PERSISTED_DIFF_CHARS
     assert result.display_diff.endswith(f"... [diff truncated to {_MAX_PERSISTED_DIFF_CHARS} chars]")
+    assert result.full_display_diff.endswith("+small")
+    assert len(result.full_display_diff) > _MAX_PERSISTED_DIFF_CHARS
 
 
 def test_update_file_replaces_exact_text_and_returns_diffless_summary(tmp_path):
@@ -108,6 +110,8 @@ def test_update_file_caps_persisted_diff(tmp_path):
     assert target.read_text(encoding="utf-8") == "small"
     assert len(result.display_diff) == _MAX_PERSISTED_DIFF_CHARS
     assert result.display_diff.endswith(f"... [diff truncated to {_MAX_PERSISTED_DIFF_CHARS} chars]")
+    assert result.full_display_diff.endswith("+small")
+    assert len(result.full_display_diff) > _MAX_PERSISTED_DIFF_CHARS
 
 
 def test_update_file_stops_if_target_changes_after_preparation(tmp_path, monkeypatch):
@@ -479,6 +483,8 @@ def test_out_of_scope_update_result_excludes_diff_and_old_content(tmp_path):
 
     assert outside.read_text(encoding="utf-8") == "SECRET_CONTEXT_LINE\nbaz bar\nANOTHER_SECRET\n"
     assert result.filesystem_effect.kind == FilesystemEffectKind.UNTRACKED
+    assert result.display_diff == ""
+    assert result.full_display_diff is None
     assert "SECRET_CONTEXT_LINE" not in result.text
     assert "ANOTHER_SECRET" not in result.text
     assert "outside the workspace; not auto-reversible" in result.text

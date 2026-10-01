@@ -30,6 +30,59 @@ from tests.helpers.web_fetch import _install_fake_web_fetch_client, _web_respons
 web_fetch_module = importlib.import_module("austere.core.tools.implementations.web.web_fetch")
 
 
+@pytest.mark.parametrize("tool_name", ["write_file", "update_file"])
+def test_full_diff_is_persisted_only_in_display_metadata(tmp_path, tool_name):
+    from austere.core.llm.messages import tool_observation_to_llm_message
+    from austere.core.persistence.codec import _decode_tool_result, _encode_tool_result
+    from austere.core.tools.contracts.observation import ToolObservation
+    from austere.core.tools.flow.result_preparer import ToolResultPreparer
+
+    store = ToolOutputStore(tmp_path)
+    full = "--- before\n+++ after\n@@ -1 +1 @@\n-" + "x" * 70_000 + "\n+DIFF_TAIL"
+    result = ToolResult(status="ok", text="updated", display_diff="bounded preview", full_display_diff=full)
+    invocation = ToolInvocation(tool_name, {}, run_id="run-1", node_id="tools")
+    context, journal = ToolResultPreparer(store).prepare(invocation, result, invocation_id="call-1")
+    for prepared in (context, journal):
+        assert prepared.full_display_diff is None
+        assert prepared.text == "updated"
+        assert prepared.display_diff == "bounded preview"
+        assert prepared.output.persisted is None
+        metadata = prepared.display_metadata["diff_output"]
+        assert metadata["preview_truncated"] is True
+        assert not metadata["persist_error"]
+        saved = metadata["persisted"]
+        assert store.resolve_output_path("run-1", saved["uri"].rsplit("/", 1)[1]).read_text() == full
+        encoded = _encode_tool_result(prepared)
+        assert "full_display_diff" not in encoded
+        restored = _decode_tool_result(encoded)
+        assert restored.display_metadata == prepared.display_metadata
+        message = tool_observation_to_llm_message(ToolObservation("call-1", tool_name, {}, restored))
+        assert "result_output" not in message.metadata
+        assert "DIFF_TAIL" not in str(message)
+        assert "diff_output" not in str(message)
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_diff_persistence_failure_keeps_success_and_bounded_preview(tmp_path, monkeypatch, available):
+    from austere.core.tools.flow.result_preparer import ToolResultPreparer
+
+    def fail(*args, **kwargs):
+        raise OSError("disk unavailable")
+
+    store = ToolOutputStore(tmp_path) if available else None
+    monkeypatch.setattr(ToolOutputStore, "write_text", fail)
+    result = ToolResult(status="ok", text="updated", display_diff="preview", full_display_diff="complete diff")
+    invocation = ToolInvocation("update_file", {}, run_id="run-1", node_id="tools")
+    context, journal = ToolResultPreparer(store).prepare(invocation, result, invocation_id="call-1")
+    for prepared in (context, journal):
+        assert prepared.status == "ok"
+        assert prepared.text == "updated"
+        assert prepared.display_diff == "preview"
+        assert prepared.full_display_diff is None
+        assert prepared.display_metadata["diff_output"]["persisted"] is None
+        assert prepared.display_metadata["diff_output"]["persist_error"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["bash", "shell"])
 async def test_executor_persists_long_execution_output_and_returns_readable_truncation(tmp_path, tool_name):

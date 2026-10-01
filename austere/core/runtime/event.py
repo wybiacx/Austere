@@ -58,6 +58,8 @@ class EventKind(StrEnum):
     # BACKGROUND_TASK_NOTIFIED（run scope 或工具批次的 step scope）。
     # payload 约定: {"tasks": [{"task_id": str, "status": str, "uri": str,
     # "task": str, "summary": str, "cost": {...}}]}；持久化、回放渲染完成块。
+    # Optional summary_truncated/answer_persisted distinguish an inline answer
+    # from a saved-answer preview; older recordings omit both fields.
     SUBAGENT_TASK_NOTIFIED = "subagent_task_notified"
     # 用户主动 kill 的后台任务(bash/subagent)通知注入模型历史时发射，
     # 语义与 scope 约定同 BACKGROUND_TASK_NOTIFIED。payload 约定:

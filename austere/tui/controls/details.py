@@ -84,7 +84,13 @@ def _prepare(source: ExecutionDetails, margin: OutputMargin, width: int, reader:
         # loaded foreground result still owns a framework exit-code trailer.
         _, last = strip_exit_code(chunks[-1])
         chunks = (*chunks[:-1], last) if last else chunks[:-1]
-    ready = replace(source, chunks=chunks, ready=True, error=error or source.error)
+    ready = replace(
+        source,
+        chunks=chunks,
+        ready=True,
+        error=error or source.error,
+        truncated=source.truncated and (source.reference is None or bool(error)),
+    )
     layout = index_details(ready, margin, width, cancel)
     return ready, layout
 
@@ -199,7 +205,7 @@ class DetailController:
             if current is None or self.store.blocks[current].version != block.version:
                 return
             original = self.loaded.get(block.id, (margin, 0))[0]
-            self.loaded[block.id] = (original, sum(map(len, ready.chunks)))
+            self.loaded[block.id] = (original, sum(map(len, ready.chunks)) + layout.prepared_chars)
             wrapper = OutputMargin(ready, margin.columns, marker=margin.marker, marker_style=margin.marker_style)
             self.store.publish_details(block.id, (wrapper,), layout)
             # Visible documents cannot be evicted just to meet the target: two

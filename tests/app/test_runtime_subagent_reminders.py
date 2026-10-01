@@ -74,6 +74,8 @@ def test_single_line_long_answer_preview_is_char_bounded(tmp_path, monkeypatch):
     [sub_event] = _subagent_notified_events(runtime.run)
     [task_payload] = sub_event.payload["tasks"]
     assert len(task_payload["summary"]) == 2048
+    assert task_payload["summary_truncated"] is True
+    assert task_payload["answer_persisted"] is True
 
 
 def test_unpersisted_answer_inlines_full_text(tmp_path, monkeypatch):
@@ -91,6 +93,10 @@ def test_unpersisted_answer_inlines_full_text(tmp_path, monkeypatch):
     assert "line 199: finding" in reminder_text
     assert "also saved at" not in reminder_text
     assert "read the full answer at" not in reminder_text
+    [event] = _subagent_notified_events(runtime.run)
+    [payload] = event.payload["tasks"]
+    assert payload["summary_truncated"] is False
+    assert payload["answer_persisted"] is False
 
 
 def test_empty_answer_reminder_marks_it(tmp_path, monkeypatch):

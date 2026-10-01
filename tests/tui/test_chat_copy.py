@@ -158,7 +158,7 @@ async def test_close_joins_real_range_renderer_without_late_clipboard_write(monk
     finished = threading.Event()
     loop = asyncio.get_running_loop()
 
-    def render(block, width, *, cancel):
+    def render(block, width, *, cancel, page_sources=None):
         loop.call_soon_threadsafe(entered.set)
         try:
             assert cancel.wait(2)

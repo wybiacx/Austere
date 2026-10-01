@@ -74,6 +74,21 @@ class SubagentOutputStore:
     def output_path(self, run_id: str, name: str) -> Path:
         return self.output_dir(run_id) / normalize_subagent_output_name(name)
 
+    def resolve_output_path(self, run_id: str, name: str) -> Path:
+        validate_run_id(run_id)
+        name = normalize_subagent_output_name(name)
+        if self._runs_root is None and self._fallback_root is None:
+            raise FileNotFoundError(name)
+        # Only the configured root is canonical: resolving either child directory
+        # would let a symlink move the containment boundary to another run.
+        directory = self._root() / run_id / "subagents"
+        path = (directory / name).resolve(strict=False)
+        try:
+            path.relative_to(directory)
+        except ValueError as exc:
+            raise ValueError("subagent output escapes its run directory") from exc
+        return path
+
     def list_names(self, run_id: str) -> list[str]:
         if self._runs_root is None and self._fallback_root is None:
             validate_run_id(run_id)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
 
 from austere.core.tools.contracts.invocation import ToolInvocation
@@ -81,6 +81,22 @@ class ToolResultPreparer:
         *,
         invocation_id: str | None,
     ) -> tuple[ToolResult, ToolResult]:
+        if result.full_display_diff is not None:
+            stored, error = self._store_output(
+                invocation, invocation_id, result.full_display_diff, label=f"{invocation.tool_name}-diff"
+            )
+            result = replace(
+                result,
+                full_display_diff=None,
+                display_metadata={
+                    **result.display_metadata,
+                    "diff_output": {
+                        "persisted": asdict(stored) if stored is not None else None,
+                        "preview_truncated": True,
+                        "persist_error": error or ("unavailable" if stored is None else ""),
+                    },
+                },
+            )
         persistence_kind = invocation.output_handling.persistence
         if persistence_kind == OutputPersistenceKind.WEB_FETCH:
             return self._prepare_web_fetch_result(invocation, result, invocation_id=invocation_id)
@@ -241,6 +257,8 @@ class ToolResultPreparer:
         invocation: ToolInvocation,
         invocation_id: str | None,
         text: str,
+        *,
+        label: str | None = None,
     ) -> tuple[PersistedToolOutput | None, str]:
         if self.output_store is None or not invocation_id:
             return None, ""
@@ -249,7 +267,7 @@ class ToolResultPreparer:
                 run_id=invocation.run_id,
                 invocation_id=invocation_id,
                 text=text,
-                label=_tool_output_label(invocation.tool_name),
+                label=label or _tool_output_label(invocation.tool_name),
             )
         except Exception as exc:
             return None, str(exc)

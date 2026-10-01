@@ -15,6 +15,7 @@ from rich.text import Text
 from austere.tui.console import AustereConsole
 from austere.tui.layout.copying import text_clusters
 from austere.tui.theme import ATELIER_THEME
+from austere.tui.transcript.detail_page import PreparedDetailPage
 from austere.tui.transcript.model import TranscriptBlock
 from austere.tui.transcript.render import Row, ansi_rows
 
@@ -142,8 +143,25 @@ class _CopyConsole(AustereConsole):
         return super()._render_buffer(segments())
 
 
-def render_copy_layout(block: TranscriptBlock, width: int, *, cancel: Event | None = None) -> CopyLayout:
+def render_copy_layout(
+    block: TranscriptBlock,
+    width: int,
+    *,
+    cancel: Event | None = None,
+    page_sources: dict[int, CopyLayout] | None = None,
+) -> CopyLayout:
     check_cancelled(cancel)
+    if len(block.objects) == 1 and isinstance(page := block.objects[0], PreparedDetailPage):
+        if width != page.width:
+            raise ValueError("formatted detail page needs reindexing at this width")
+        key = id(page.source)
+        layout = page_sources.get(key) if page_sources is not None else None
+        if layout is None:
+            layout = render_copy_layout(page.source, width, cancel=cancel)
+            if page_sources is not None:
+                page_sources[key] = layout
+        stop = page.start + len(page.rows)
+        return CopyLayout(layout.rows[page.start : stop], layout.characters[page.start : stop])
     objects, options = block.render_inputs()
     check_cancelled(cancel)
     console = _CopyConsole(width, cancel)

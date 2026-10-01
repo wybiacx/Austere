@@ -10,6 +10,7 @@ from rich.text import Text
 
 from austere.tui import messages
 from austere.tui.blocks import ClampedOutput, ClampedRenderable, block, result_block
+from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.layout import (
     LABEL_SEP,
     compact,
@@ -180,6 +181,26 @@ class WebFetchRenderer(ToolRenderer):
         if body.plain:
             return block(head, body)
         return head
+
+    def render_details(self, ctx, *, note=None, duration_ms=None):
+        metadata = ctx.display_metadata.get("web_fetch") or ctx.display_metadata.get("web_fetch_error")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        if not metadata:
+            # Legacy saved output contains only Markdown, not the [Fetch] header.
+            summary = _parse_web_fetch_result(ctx.result_text)
+            if summary is not None:
+                metadata = {"limitation": summary.get("Notice", "")}
+        context = [str(ctx.arguments.get(key) or "") for key in ("url", "query")]
+        context.extend(str(metadata[key]) for key in ("reason", "limitation", "persist_error") if metadata.get(key))
+        head = self._render_answer(ctx, metadata)
+        return ExecutionDetails(
+            head,
+            "\n".join(value for value in context if value),
+            ctx.result_text,
+            ctx.output_reference(),
+            body_format="markdown",
+            truncated=bool(ctx.output.get("context_truncated") or ctx.output.get("source_truncated")),
+        )
 
     def _render_answer(self, ctx, metadata):
         source = str(metadata.get("final_url") or metadata.get("url") or ctx.arguments.get("url") or "")

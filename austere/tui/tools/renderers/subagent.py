@@ -10,6 +10,7 @@ from __future__ import annotations
 from rich.console import Group, RenderableType
 from rich.text import Text
 
+from austere.app.output_details import ToolOutputReference
 from austere.app.views import SubagentNoticeTask
 from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_CALL_MARKER,
@@ -17,6 +18,7 @@ from austere.core.tools.implementations.subagent import (
 )
 from austere.tui import messages
 from austere.tui.blocks import ClampedRenderable, block, branch_row
+from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.layout import LABEL_SEP, READ_BATCH_RECENT_OPS, compact, count_phrase, format_turn_duration
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, tool_head
 from austere.tui.tools.registry import get_renderer, register
@@ -194,6 +196,21 @@ class ExploreRenderer(ToolRenderer):
         body = _completion_body(status, meta, ctx.result_text)
         return block(head, body, rule_style="left_rule.tool" if ok else "left_rule.danger")
 
+    def render_details(self, ctx, *, note=None, duration_ms=None):
+        if isinstance(ctx.display_metadata.get("subagent_background"), dict):
+            return None
+        meta = ctx.display_metadata.get("subagent")
+        fallback = {"uri": meta.get("uri")} if isinstance(meta, dict) else None
+        return ExecutionDetails(
+            self.render_merged_result(ctx, note=note, duration_ms=duration_ms),
+            str(ctx.arguments.get("task") or ""),
+            ctx.result_text,
+            ctx.output_reference() or ctx.output_reference(fallback),
+            body_format="markdown",
+            truncated=bool(ctx.output.get("context_truncated") or ctx.output.get("source_truncated")),
+            error=str(ctx.output.get("persist_error") or ""),
+        )
+
     @staticmethod
     def _cost_summary(ctx: ToolRenderContext, *, duration_ms: int | None = None) -> str:
         meta = ctx.display_metadata.get("subagent")
@@ -272,6 +289,23 @@ def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
         head.append(cost, style="muted")
     body = _completion_body(task.status, task.cost, task.summary)
     return block(head, body, rule_style="left_rule.tool" if ok else "left_rule.danger")
+
+
+def render_subagent_notice_details(task: SubagentNoticeTask, *, run_id: str) -> ExecutionDetails:
+    reference = (
+        ToolOutputReference(run_id, task.uri) if run_id and task.uri and task.answer_persisted is not False else None
+    )
+    head = render_subagent_notice(task)
+    if task.answer_persisted is False:
+        head = Group(head, branch_row(Text(messages.text("transcript.details.inline_unsaved"), style="warning")))
+    return ExecutionDetails(
+        head,
+        "",
+        task.summary,
+        reference,
+        body_format="markdown",
+        truncated=task.summary_truncated is not False,
+    )
 
 
 def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = None) -> str:

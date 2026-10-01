@@ -90,6 +90,16 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         send("\x0f")
         # prompt_toolkit preserves the unchanged "tool " prefix on screen.
         read_until(b"summaries (ctrl+o to expand)")
+        for index, tool in enumerate(("write_file", "web_fetch", "explore", "background_explore"), 1):
+            start = len(output)
+            send(f"details-{tool}\r")
+            # Every cell changes: the terminal may omit unchanged ready text.
+            read_until(str(index).encode() * 16)
+            assert b"FORMATTED_DETAIL_LAST" not in output[start:]
+            send("\x0f")
+            read_until(b"FORMATTED_DETAIL_LAST")
+            send("\x0f")
+            read_until(b"summaries (ctrl+o to expand)")
         send("copy-ssh\r" if remote else "copy\r")
         read_until(b"COPY_READY")
         send("\x1b[<0;1;1M\x1b[<32;5;1M\x1b[<0;5;1m")

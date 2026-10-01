@@ -74,6 +74,284 @@ async def _prepare(store, manager, width=80):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case", ["write_new", "write_diff", "update_file", "web_fetch", "explore", "background_explore"]
+)
+@pytest.mark.parametrize("expanded_before_completion", [False, True])
+@pytest.mark.parametrize("replay", ["live", "events", "history"])
+async def test_tool_completions_expand_full_content(
+    recording_console, tmp_path, case, expanded_before_completion, replay
+):
+    from austere.core.persistence.subagent_outputs import SubagentOutputStore
+    from austere.core.runtime.event import Event, EventKind
+    from austere.tui.stream import on_event_v2
+
+    outputs = ToolOutputStore(tmp_path)
+    subagents = SubagentOutputStore(tmp_path)
+    controller = _controller()
+    store = recording_console.transcript = controller.transcript
+    controller.details.reader = lambda ref, offset: read_output_page(
+        outputs, "run-1", ref, offset, subagent_store=subagents
+    )
+    content = "\n".join(f"line {index}" for index in range(40)) + "\nDETAIL_LAST_LINE"
+    payload = {"name": case, "status": "ok", "text": content, "arguments": {}, "run_id": "run-1"}
+    kind = EventKind.TOOL_CALL_COMPLETED
+    if case == "write_new":
+        payload.update(name="write_file", arguments={"file_path": "x.py", "content": content}, text="written")
+    elif case in {"write_diff", "update_file"}:
+        full = "--- x.py\n+++ x.py\n@@ -1 +1,41 @@\n-old\n" + "\n".join("+" + line for line in content.splitlines())
+        saved = outputs.write_text(run_id="run-1", invocation_id=case, text=full)
+        payload.update(
+            name="write_file" if case == "write_diff" else case,
+            arguments={"file_path": "x.py"},
+            text="updated",
+            display_diff="--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+preview",
+            display_metadata={"diff_output": {"persisted": {"uri": saved.uri}, "preview_truncated": True}},
+        )
+    elif case == "web_fetch":
+        saved = outputs.write_text(run_id="run-1", invocation_id=case, text=content)
+        payload.update(
+            text="preview",
+            arguments={"url": "https://example.com", "query": "Read"},
+            output={"persisted": {"uri": saved.uri}},
+            display_metadata={"web_fetch": {"url": "https://example.com"}},
+        )
+    elif case == "explore":
+        subagents.write_text("run-1", "answer", content)
+        payload.update(
+            text="preview",
+            arguments={"task": "Inspect", "run_in_background": False},
+            output={"persisted": {"uri": "austere://subagent/answer.md"}},
+            display_metadata={"subagent": {"status": "completed"}},
+        )
+    else:
+        subagents.write_text("run-1", "answer", content)
+        kind = EventKind.SUBAGENT_TASK_NOTIFIED
+        payload = {
+            "tasks": [
+                {
+                    "task_id": "answer",
+                    "status": "completed",
+                    "uri": "austere://subagent/answer.md",
+                    "task": "Inspect",
+                    "summary": "preview",
+                    "summary_truncated": True,
+                    "answer_persisted": True,
+                    "cost": {"run_id": "child-run"},
+                }
+            ]
+        }
+
+    def shown():
+        return "\n".join(
+            "".join(t for _, t in row)
+            for block in store.blocks
+            for row in render_block(block.for_display(store.expanded), 80)
+        )
+
+    try:
+        if expanded_before_completion:
+            _press(controller, "c-o")
+        event = Event("run-1", "", "tools", kind, payload)
+        if replay == "live":
+            on_event_v2(event)
+        else:
+            from austere.core.persistence.codec import _decode_tool_result
+
+            run = Run("run-1", HistoryStore())
+            if replay == "events" or case == "background_explore":
+                run.events.append(event)
+                view = build_replay_view(restore_run(snapshot_run(run)))
+            else:
+                result = _decode_tool_result(payload)
+                args = payload["arguments"]
+                run.history.append_tool_observation(ToolObservation("call", payload["name"], args, result))
+                restored = restore_run(snapshot_run(run))
+                record = ToolInvocationRecord(
+                    invocation_id="inv",
+                    run_id="run-1",
+                    step_id="step",
+                    node_id="tools",
+                    tool_call_id="call",
+                    batch_index=0,
+                    tool_name=payload["name"],
+                    arguments=args,
+                    status=ToolInvocationStatus.COMPLETED,
+                    result=result,
+                    created_at=1,
+                    updated_at=2,
+                )
+                view = build_replay_view(restored.history, tool_records=[record])
+            print_run_replay(view)
+        if not expanded_before_completion:
+            assert "DETAIL_LAST_LINE" not in shown()
+            _press(controller, "c-o")
+        await _prepare(store, controller.details)
+        assert "DETAIL_LAST_LINE" in shown()
+        _press(controller, "c-o")
+        assert "DETAIL_LAST_LINE" not in shown()
+    finally:
+        await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_legacy_web_fetch_details_keep_notice_after_loading_saved_markdown(tmp_path):
+    outputs = ToolOutputStore(tmp_path)
+    notice = "Source HTML truncated to 100 characters before extraction."
+    saved_markdown = "# Saved content\n\nSAVED_ANSWER_LAST"
+    invocation = ToolInvocation(
+        "web_fetch",
+        {"url": "https://example.com/huge"},
+        run_id="run-1",
+        node_id="tools",
+        output_handling=ToolOutputHandling(OutputPersistenceKind.WEB_FETCH),
+    )
+    result, _ = ToolResultPreparer(outputs).prepare(
+        invocation,
+        ToolResult(
+            status="ok",
+            text=f"[Fetch]\nStatus: 200\nContent-Truncated: true\nNotice: {notice}\n\n[Content]\nINLINE_PREVIEW",
+            output=ToolResultOutput(full_text=saved_markdown, source_truncated=True),
+        ),
+        invocation_id="legacy-fetch",
+    )
+    assert not result.display_metadata
+    assert result.output.persisted is not None
+    ctx = ToolRenderContext.from_payload(
+        {
+            "name": "web_fetch",
+            "arguments": invocation.arguments,
+            "run_id": invocation.run_id,
+            "status": result.status,
+            "text": result.text,
+            **_result_payload(result),
+        }
+    )
+    renderer = get_renderer("web_fetch")
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    block_id = console.print(renderer.render_result(ctx), details=renderer.render_details(ctx))
+    manager = DetailController(store, lambda ref, offset: read_output_page(outputs, "run-1", ref, offset))
+    store.set_expanded(True)
+    try:
+        for width in (80, 40):
+            await _prepare(store, manager, width)
+            block = store.blocks[store.positions[block_id]]
+            source = block.details[0].renderable
+            assert not source.error
+            assert not source.truncated
+            assert "".join(source.chunks) == saved_markdown
+            rendered = "\n".join("".join(text for _, text in row) for row in block.detail_layout.rows())
+            assert "SAVED_ANSWER_LAST" in rendered
+            assert "INLINE_PREVIEW" not in rendered
+            assert notice in " ".join(rendered.split())
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body_format", ["markdown", "code", "diff"])
+async def test_formatted_details_are_paged_off_thread_and_copy_matches_display(body_format, monkeypatch):
+    from rich.text import Text
+
+    from austere.tui.blocks.execution_details import ExecutionDetails
+    from austere.tui.transcript import detail_layout as detail_layout_module
+
+    lines = "\n".join(f"line_{index:04d} = '中文 value'" for index in range(320))
+    if body_format == "markdown":
+        table = "| name | value |\n| --- | --- |\n" + "\n".join(f"| table_{i:04d} | 中文 |" for i in range(180))
+        text = (
+            f"# Heading\n\n```python\n{lines}\n```\n\n{table}\n\n"
+            "- List item\n  - Nested item\n\n[reference][link]\n\n[link]: https://example.com"
+        )
+    elif body_format == "diff":
+        text = "--- a.py\n+++ b.py\n@@ -1 +1,320 @@\n-old\n" + "\n".join("+" + line for line in lines.splitlines())
+        text += "\n@@ -500 +601 @@\n-second old\n+LAST_HUNK"
+    else:
+        text = lines
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    source = ExecutionDetails(Text("formatted"), "", text, body_format=body_format, language="python")
+    block_id = console.print(Text("summary"), details=source)
+    ui_thread = threading.get_ident()
+    original_render = detail_layout_module.render_block
+
+    def render(part, width):
+        from austere.tui.transcript.detail_page import PreparedDetailPage
+
+        if not isinstance(part.objects[0], PreparedDetailPage):
+            assert threading.get_ident() != ui_thread
+        return original_render(part, width)
+
+    monkeypatch.setattr(detail_layout_module, "render_block", render)
+    manager = DetailController(store)
+    store.set_expanded(True)
+    try:
+        for width in (80, 37):
+            await _prepare(store, manager, width)
+            block = store.blocks[store.positions[block_id]]
+            rows = block.detail_layout.rows()
+            assert len(rows.layout.pages) > 2
+            # The display cache never needs to render the full document again.
+            assert list(rows) == render_block(block.for_display(True), width)
+            assert "line_0319" in "\n".join("".join(t for _, t in row) for row in rows)
+            selected = SelectedRange(
+                store.snapshot(), width, Position(block_id, 1, 0), Position(block_id, len(rows) - 1, 999)
+            )
+            copied = await selected.text()
+            assert "line_0319" in copied
+            if body_format == "markdown":
+                assert "```" not in copied
+                assert "[link]:" not in copied
+                assert "reference" in copied
+                assert "table_0179" in copied
+                assert "Nested item" in copied
+            else:
+                assert "320" in copied
+                if body_format == "diff":
+                    assert "601" in copied
+                    assert "LAST_HUNK" in copied
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_markdown_copy_preserves_soft_wraps_across_pages_and_maps_source_once(monkeypatch):
+    from rich.text import Text
+
+    from austere.tui.blocks.execution_details import ExecutionDetails
+    from austere.tui.transcript import copy_map
+
+    paragraph = " ".join(f"value{index}" for index in range(1100))
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    block_id = console.print("summary", details=ExecutionDetails(Text("head"), "", paragraph, body_format="markdown"))
+    manager = DetailController(store)
+    store.set_expanded(True)
+    try:
+        await _prepare(store, manager, 37)
+        block = store.blocks[store.positions[block_id]]
+        rows = block.detail_layout.rows()
+        assert len(rows.layout.pages) >= 4
+        calls = []
+        original = copy_map.render_copy_layout
+
+        def render(part, width, **kwargs):
+            calls.append(part)
+            return original(part, width, **kwargs)
+
+        monkeypatch.setattr(copy_map, "render_copy_layout", render)
+        selected = SelectedRange(store.snapshot(), 37, Position(block_id, 1, 0), Position(block_id, len(rows) - 1, 999))
+        assert await selected.text() == paragraph
+        assert len(calls) == 1
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
 async def test_ctrl_o_toggles_all_details_and_preserves_input_and_reading_position():
     controller = _controller()
     for index in range(20):
@@ -285,6 +563,107 @@ async def test_browsing_old_messages_does_not_load_offscreen_logs():
         assert not manager.jobs  # Measurement alone never starts filesystem work.
         frame.commit()
         assert manager.jobs
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["write_file", "update_file", "web_fetch", "explore"])
+@pytest.mark.parametrize("status", ["ok", "error", "timeout"])
+async def test_missing_tool_details_keep_available_content(tool_name, status):
+    from austere.tui.blocks.execution_details import ExecutionDetails
+
+    preview = "PARTIAL_FINDING"
+    metadata = {}
+    display_diff = ""
+    if tool_name in {"write_file", "update_file"}:
+        display_diff = "--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+PARTIAL_FINDING\n... [diff truncated to 65536 chars]"
+        metadata = {
+            "diff_output": {"persisted": {"uri": "austere://tool-output/missing.txt"}, "preview_truncated": True}
+        }
+    ctx = ToolRenderContext(
+        tool_name,
+        arguments={"file_path": "x.py", "task": "Inspect", "url": "https://example.com"},
+        status=status,
+        result_text=preview,
+        display_diff=display_diff,
+        display_metadata=metadata,
+        run_id="run-1",
+        output={"persisted": {"uri": "austere://tool-output/missing.txt"}, "context_truncated": True},
+    )
+    source = get_renderer(tool_name).render_details(ctx)
+    assert isinstance(source, ExecutionDetails)
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    block_id = console.print("summary", details=source)
+    manager = DetailController(store, lambda ref, offset: ToolOutputPage(error="missing"))
+    store.set_expanded(True)
+    try:
+        await _prepare(store, manager)
+        block = store.blocks[store.positions[block_id]]
+        rendered = "\n".join("".join(text for _, text in row) for row in block.detail_layout.rows())
+        assert "PARTIAL_FINDING" in rendered
+        if tool_name not in {"write_file", "update_file"} or status == "ok":
+            assert "complete output unavailable: missing" in rendered
+            assert "saved preview may be incomplete" in rendered
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "partial", "error", "timeout"])
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_background_details_without_saved_answer_keep_fallback(status, legacy):
+    from austere.app.views import SubagentNoticeTask
+    from austere.tui.tools import render_subagent_notice_details
+
+    row = SubagentNoticeTask(
+        "task",
+        status,
+        "",
+        "Inspect",
+        "PARTIAL_FINDING\n\nFALLBACK_LAST",
+        {},
+        summary_truncated=None if legacy else False,
+        answer_persisted=None if legacy else False,
+    )
+    source = render_subagent_notice_details(row, run_id="run-1")
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    block_id = console.print("summary", details=source)
+    manager = DetailController(store, lambda *_: pytest.fail("no saved answer to read"))
+    store.set_expanded(True)
+    try:
+        await _prepare(store, manager)
+        rows = store.blocks[store.positions[block_id]].detail_layout.rows()
+        rendered = "\n".join("".join(text for _, text in line) for line in rows)
+        assert "FALLBACK_LAST" in rendered
+        assert ("saved preview may be incomplete" in rendered) == legacy
+        assert ("answer was not saved" in rendered) != legacy
+        assert "complete output unavailable" not in rendered
+    finally:
+        await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_diff_without_reference_reports_missing_tail():
+    diff = "--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+PREFIX\n... [diff truncated to 65536 chars]"
+    ctx = ToolRenderContext("update_file", status="ok", display_diff=diff, arguments={"file_path": "x.py"})
+    store = TranscriptStore()
+    console = create_console()
+    console.transcript = store
+    block_id = console.print("summary", details=get_renderer("update_file").render_details(ctx))
+    manager = DetailController(store, lambda *_: pytest.fail("legacy result has no full diff reference"))
+    store.set_expanded(True)
+    try:
+        await _prepare(store, manager)
+        rows = store.blocks[store.positions[block_id]].detail_layout.rows()
+        rendered = "\n".join("".join(text for _, text in line) for line in rows)
+        assert "PREFIX" in rendered
+        assert "saved preview may be incomplete" in rendered
+        assert "diff truncated to" not in rendered
     finally:
         await manager.close()
 

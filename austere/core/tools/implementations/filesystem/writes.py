@@ -61,10 +61,18 @@ def _write_display_diff(before, content: str, display_path: str, encoding: str) 
         return ""
     if existing == content:
         return ""
-    # The old side is not bounded by the model's output limit, so cap the diff
-    # before it enters result, journal, event, and replay persistence.
-    diff, _ = _unified_file_diff(existing, content, display_path, _MAX_PERSISTED_DIFF_CHARS)
+    diff, _ = _unified_file_diff(existing, content, display_path, -1)
     return diff
+
+
+def _with_display_diff(result: ToolResult, diff: str) -> ToolResult:
+    if len(diff) > _MAX_PERSISTED_DIFF_CHARS:
+        marker = f"\n... [diff truncated to {_MAX_PERSISTED_DIFF_CHARS} chars]"
+        result.display_diff = diff[: _MAX_PERSISTED_DIFF_CHARS - len(marker)] + marker
+        result.full_display_diff = diff
+    else:
+        result.display_diff = diff
+    return result
 
 
 def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
@@ -109,12 +117,14 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
     if is_memory_resource:
         _ensure_project_memory_index(safe_path, file_path)
         text = f"Successfully wrote {len(content)} chars to {display_path}"
-        return ToolResult(
-            status="ok",
-            text=text,
-            data=text,
-            filesystem_effect=FilesystemEffect(FilesystemEffectKind.MEMORY_MUTATION, path=display_path),
-            display_diff=_write_display_diff(before, content, display_path, encoding),
+        return _with_display_diff(
+            ToolResult(
+                status="ok",
+                text=text,
+                data=text,
+                filesystem_effect=FilesystemEffect(FilesystemEffectKind.MEMORY_MUTATION, path=display_path),
+            ),
+            _write_display_diff(before, content, display_path, encoding),
         )
 
     try:
@@ -134,9 +144,8 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
     display_diff = _write_display_diff(before, content, display_path, encoding)
     # Always return a ToolResult so display_diff survives even on the untracked
     # (no checkpoint) path — a plain str would be wrapped without it (local.py).
-    if tracked:
-        return _tracked_tool_result(text, display_diff)
-    return ToolResult(status="ok", text=text, data=text, display_diff=display_diff)
+    result = _tracked_tool_result(text) if tracked else ToolResult(status="ok", text=text, data=text)
+    return _with_display_diff(result, display_diff)
 
 
 def update_file(
@@ -166,7 +175,7 @@ def update_file(
         new_string,
         replace_all,
         redact_content=out_of_scope,
-        max_diff_chars=_MAX_PERSISTED_DIFF_CHARS,
+        max_diff_chars=_MAX_PERSISTED_DIFF_CHARS if out_of_scope else -1,
     )
     if prepared.message:
         return _rollback_no_change_result(prepared.message)
@@ -214,15 +223,17 @@ def update_file(
     if _is_memory_resource_uri(file_path):
         _ensure_project_memory_index(prepared.safe_path, file_path)
         text = _format_replace_summary("Successfully updated", prepared)
-        return ToolResult(
-            status="ok",
-            text=text,
-            data=text,
-            filesystem_effect=FilesystemEffect(
-                FilesystemEffectKind.MEMORY_MUTATION,
-                path=prepared.display_path or file_path,
+        return _with_display_diff(
+            ToolResult(
+                status="ok",
+                text=text,
+                data=text,
+                filesystem_effect=FilesystemEffect(
+                    FilesystemEffectKind.MEMORY_MUTATION,
+                    path=prepared.display_path or file_path,
+                ),
             ),
-            display_diff=prepared.preview.diff,
+            prepared.preview.diff,
         )
 
     try:
@@ -244,9 +255,8 @@ def update_file(
     # -time diff (prepared re-read the file here), so it matches what was written.
     text = _format_replace_summary("Successfully updated", prepared)
     display_diff = prepared.preview.diff
-    if tracked:
-        return _tracked_tool_result(text, display_diff)
-    return ToolResult(status="ok", text=text, data=text, display_diff=display_diff)
+    result = _tracked_tool_result(text) if tracked else ToolResult(status="ok", text=text, data=text)
+    return _with_display_diff(result, display_diff)
 
 
 def preview_update(

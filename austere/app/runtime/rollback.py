@@ -63,25 +63,29 @@ def prune_tool_outputs_after(rt: AgentRuntimeV2, run_id: str, *, created_after: 
     for record in records:
         if record.created_at <= created_after or record.result is None:
             continue
+        outputs = []
         persisted = record.result.output.persisted
-        full_output_path = persisted.path if persisted is not None else ""
-        if not isinstance(full_output_path, str) or not full_output_path:
-            continue
-        # subagent 答案文件(同步 explore 落盘)刻意保留——与后台路径的
-        # rollback 结算一致(background.py: answer files already on disk
-        # are deliberately kept)。按 URI 命名空间显式跳过,而不是依赖
-        # persisted.path 为空之类的隐式形状。
-        if isinstance(persisted.uri, str) and persisted.uri.startswith(SUBAGENT_URI_PREFIX):
-            continue
-        try:
-            rt.tool_output_store.delete_output_path(run_id, full_output_path)
-        except Exception as exc:
-            logger.warning(
-                "Failed to prune tool output %r for run %s during rollback: %s",
-                full_output_path,
-                run_id,
-                exc,
-            )
+        if persisted is not None and not (
+            isinstance(persisted.uri, str) and persisted.uri.startswith(SUBAGENT_URI_PREFIX)
+        ):
+            # Explore answers deliberately outlive rollback, unlike execution logs.
+            outputs.append(persisted.path)
+        diff = record.result.display_metadata.get("diff_output")
+        saved_diff = diff.get("persisted") if isinstance(diff, dict) else None
+        if isinstance(saved_diff, dict):
+            outputs.append(saved_diff.get("path"))
+        for full_output_path in outputs:
+            if not isinstance(full_output_path, str) or not full_output_path:
+                continue
+            try:
+                rt.tool_output_store.delete_output_path(run_id, full_output_path)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to prune tool output %r for run %s during rollback: %s",
+                    full_output_path,
+                    run_id,
+                    exc,
+                )
 
 
 def unknown_side_effects_after(rt: AgentRuntimeV2, checkpoint: RunCheckpoint) -> list[str]:
