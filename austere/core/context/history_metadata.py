@@ -215,7 +215,7 @@ def plan_handoff_metadata(
 def _string(value: Any) -> str:
     if value is None:
         return ""
-    return value if isinstance(value, str) else str(value)
+    return str(value)
 
 
 def _bool(value: Any) -> bool:

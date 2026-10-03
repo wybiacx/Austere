@@ -4,7 +4,8 @@ from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.utils import get_cwidth
 
 from austere.tui.controls.transcript import TranscriptControl
-from austere.tui.transcript.model import TranscriptStore
+from austere.tui.transcript.detail_layout import DetailLayout, DetailRows
+from austere.tui.transcript.model import TranscriptBlock, TranscriptStore
 from austere.tui.transcript.viewport import TranscriptViewport
 from tests.helpers.tui_input_app import _controller, _press
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
@@ -52,6 +53,31 @@ def test_detail_toggle_reuses_identity_and_does_not_mark_content_unread():
     assert store.blocks[-1].id == target
     store.set_expanded(False)
     assert _lines(viewport)[-1] == "summary"
+
+
+def test_prepared_details_remain_lazy_across_viewport_cache_hits():
+    store = TranscriptStore()
+    block_id = store.append(("summary",), {})
+    pages = tuple(TranscriptBlock(index, 0, (f"detail {index}",), {}) for index in range(12))
+    store.publish_details(block_id, ("details",), DetailLayout(80, pages, tuple(range(1, 13))))
+    viewport = TranscriptViewport(store)
+    store.set_expanded(True)
+
+    rows = viewport._rows(0)
+    assert isinstance(rows, DetailRows)
+    assert len(rows) == 12
+    assert viewport._rows(0) is rows
+    assert not rows.cache
+    assert _lines(viewport, height=2) == ["detail 10", "detail 11"]
+    assert viewport.layout(80, 2).rows == [rows[10], rows[11]]
+    assert set(rows.cache) == {10, 11}
+
+    store.set_expanded(False)
+    assert _lines(viewport, height=2) == ["summary"]
+    store.set_expanded(True)
+    assert _lines(viewport, height=2) == ["detail 10", "detail 11"]
+    assert viewport._rows(0) is rows
+    assert set(rows.cache) == {10, 11}
 
 
 def test_status_animation_does_not_create_unread_content():

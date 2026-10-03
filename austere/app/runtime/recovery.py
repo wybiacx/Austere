@@ -181,7 +181,7 @@ def _record_matches_pending_tool_call(record: ToolInvocationRecord, call: ToolCa
     )
 
 
-def _tool_call_arguments(call: ToolCall) -> dict:
+def _tool_call_arguments(call: ToolCall) -> object:
     try:
         return json.loads(call.arguments or "{}")
     except json.JSONDecodeError:

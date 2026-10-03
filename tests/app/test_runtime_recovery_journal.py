@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle
@@ -15,6 +17,39 @@ from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import ToolResult, ToolTerminationKind
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from tests.helpers.runtime_recovery import _runtime_for_sqlite_journal, _save_pending_tool_run
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ('{"command": "test"}', {"command": "test"}),
+        ("[]", []),
+        ("42", 42),
+        ('"text"', "text"),
+        ("true", True),
+        ("null", None),
+        ("", {}),
+        ("invalid", {"_raw": "invalid"}),
+    ],
+)
+def test_recovery_argument_comparison_preserves_json_values(raw, expected):
+    from austere.app.runtime.recovery import _record_matches_pending_tool_call, _tool_call_arguments
+
+    call = ToolCall(id="call", name="test", arguments=raw)
+    decoded = _tool_call_arguments(call)
+    assert decoded == expected
+    assert type(decoded) is type(expected)
+    record = ToolInvocationRecord(
+        invocation_id="invocation",
+        run_id="run",
+        step_id="step",
+        node_id="tools",
+        tool_call_id=call.id,
+        batch_index=0,
+        tool_name=call.name,
+        arguments=expected if isinstance(expected, dict) else {},
+    )
+    assert _record_matches_pending_tool_call(record, call) is isinstance(expected, dict)
 
 
 def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(tmp_path):

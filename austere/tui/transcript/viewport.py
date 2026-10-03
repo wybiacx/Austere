@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from austere.tui.transcript.model import TranscriptBlock, TranscriptRevision, TranscriptStore
@@ -28,7 +28,7 @@ class TranscriptViewport:
         self.width = 80
         self.height = 1
         self._seen_revision = store.content_revision
-        self._cache: OrderedDict[tuple[int, int, int, bool], list[Row]] = OrderedDict()
+        self._cache: OrderedDict[tuple[int, int, int, bool], Sequence[Row]] = OrderedDict()
         self._cached_rows = 0
         self.presented: TranscriptFrame | None = None
 
@@ -40,7 +40,7 @@ class TranscriptViewport:
     def unread(self) -> bool:
         return not self.following and self._seen_revision != self.store.content_revision
 
-    def _rows(self, index: int) -> list[Row]:
+    def _rows(self, index: int) -> Sequence[Row]:
         block = self.store.blocks[index]
         key = (block.id, block.version, self.width, self.store.expanded)
         cached = self._cache.get(key)

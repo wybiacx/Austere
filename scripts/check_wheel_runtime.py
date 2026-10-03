@@ -19,6 +19,9 @@ def main() -> int:
         tool_output = _compiled_module("austere.tui.stream.tool_output")
         _check_model_selection(model_selection)
         _check_tool_output(tool_output)
+        _check_transcript(_compiled_module("austere.tui.transcript.viewport"))
+        _check_recovery(_compiled_module("austere.app.runtime.recovery"))
+        _check_history_metadata(_compiled_module("austere.core.context.history_metadata"))
         _compiled_module("austere.core.prompts.presets")
         _check_prompt_presets(_compiled_module("austere.app.config"))
         asyncio.run(_check_research())
@@ -26,7 +29,10 @@ def main() -> int:
     except Exception as exc:
         print(f"wheel runtime check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    print("wheel runtime checks passed (model selection, tool output, prompt presets, research graphs, Chrome skill)")
+    print(
+        "wheel runtime checks passed (model selection, tool output, transcript, recovery, "
+        "history metadata, prompt presets, research graphs, Chrome skill)"
+    )
     return 0
 
 
@@ -95,6 +101,83 @@ def _check_tool_output(module: ModuleType) -> None:
             _require(("latest 4 lines" in text) == latest, "tool output header lost its latest-lines label")
             _require(("error" in text) == (not ok), "tool output header lost its failure status")
             _require("runtime-check" in text, "tool output header lost its extra information")
+
+
+def _check_transcript(module: ModuleType) -> None:
+    model = _compiled_module("austere.tui.transcript.model")
+    detail = _compiled_module("austere.tui.transcript.detail_layout")
+    store = model.TranscriptStore()
+    block_id = store.append(("summary",), {})
+    pages = tuple(model.TranscriptBlock(index, 0, (f"detail {index}",), {}) for index in range(12))
+    store.publish_details(block_id, ("details",), detail.DetailLayout(80, pages, tuple(range(1, 13))))
+    viewport = module.TranscriptViewport(store)
+    store.set_expanded(True)
+    rows = viewport._rows(0)
+    _require(isinstance(rows, detail.DetailRows), "details were eagerly materialized")
+    _require(len(rows) == 12 and not rows.cache, "getting detail rows rendered pages")
+    _require(viewport._rows(0) is rows, "detail cache did not retain the lazy sequence")
+    visible = viewport.visible(80, 2)
+    _require(
+        ["".join(text for _style, text in row) for row in visible] == ["detail 10", "detail 11"],
+        "expanded viewport lost detail rows",
+    )
+    _require(viewport.layout(80, 2).rows == visible, "cached layout changed detail rows")
+    _require(set(rows.cache) == {10, 11}, "viewport rendered off-screen detail pages")
+    store.set_expanded(False)
+    _require(
+        ["".join(text for _style, text in row) for row in viewport.visible(80, 2)] == ["summary"],
+        "folded viewport lost its summary",
+    )
+    store.set_expanded(True)
+    _require(viewport.visible(80, 2) == visible, "re-expanding changed detail rows")
+    _require(viewport._rows(0) is rows and set(rows.cache) == {10, 11}, "re-expanding lost lazy caching")
+
+
+def _check_recovery(module: ModuleType) -> None:
+    from austere.core.tools.contracts.call import ToolCall
+    from austere.core.tools.flow.journal import ToolInvocationRecord
+
+    cases = (
+        ('{"command": "test"}', {"command": "test"}),
+        ("[]", []),
+        ("42", 42),
+        ('"text"', "text"),
+        ("true", True),
+        ("null", None),
+        ("", {}),
+        ("invalid", {"_raw": "invalid"}),
+    )
+    for raw, expected in cases:
+        call = ToolCall(id="call", name="test", arguments=raw)
+        decoded = module._tool_call_arguments(call)
+        _require(decoded == expected and type(decoded) is type(expected), "recovery changed decoded arguments")
+        record = ToolInvocationRecord(
+            invocation_id="invocation",
+            run_id="run",
+            step_id="step",
+            node_id="tools",
+            tool_call_id=call.id,
+            batch_index=0,
+            tool_name=call.name,
+            arguments=expected if isinstance(expected, dict) else {},
+        )
+        _require(
+            module._record_matches_pending_tool_call(record, call) is isinstance(expected, dict),
+            "recovery argument matching changed",
+        )
+
+
+def _check_history_metadata(module: ModuleType) -> None:
+    class StringSubclass(str):
+        pass
+
+    for value in ("approved", StringSubclass("approved"), module.PlanHandoffStatus.APPROVED, None, 123):
+        metadata = module.HistoryMetadata.from_dict({"run_id": value, "plan_handoff_status": value})
+        _require(type(metadata.run_id) is str, "metadata retained a string subclass")
+        _require(metadata.run_id == ("" if value is None else str(value)), "metadata string value changed")
+        expected_status = module.PlanHandoffStatus.APPROVED if value == "approved" else None
+        _require(metadata.plan_handoff_status == expected_status, "metadata status normalization changed")
+        _require(module.HistoryMetadata.from_dict(metadata.to_dict()) == metadata, "metadata round-trip changed")
 
 
 def _check_prompt_presets(module: ModuleType) -> None:
@@ -180,9 +263,10 @@ async def _check_research() -> None:
 
         def run(*args, data=None):
             process = subprocess.run(
-                [sys.executable, "-I", "-S", str(script), "--root", str(root), *args],
+                [sys.executable, "-I", "-S", "-X", "utf8", str(script), "--root", str(root), *args],
                 input=json.dumps(data) if data is not None else None,
                 text=True,
+                encoding="utf-8",
                 capture_output=True,
                 cwd=workspace,
             )

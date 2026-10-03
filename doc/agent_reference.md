@@ -600,8 +600,15 @@ Release artifacts are Cython platform wheels. The supported local build path is:
 uv run python scripts/build_wheel.py
 ```
 
-The build helper cleans stale build outputs, runs `uv build --wheel --out-dir
-dist`, then validates the result with `scripts/check_platform_wheel.py`.
+The build helper cleans stale build outputs and builds one wheel in an isolated
+temporary directory using its own Python interpreter. It validates the artifact
+with `scripts/check_platform_wheel.py`, creates a temporary virtual environment
+with the same interpreter, installs that wheel and its runtime dependencies, and
+runs `scripts/check_wheel_runtime.py` with `-I`. Only a successful check publishes
+the wheel to `dist` (or `--out-dir`); failures propagate and temporary resources
+are cleaned up without replacing the development or `uv tool` installation.
+Dependency installation may need network access and adds build time.
+`--skip-check` skips only content validation, not installed-wheel runtime checks.
 Temporary builds can use `--out-dir build/wheel-check`. Bare `uv build --wheel`
 does **not** trigger Cython compilation — it produces a pure-Python wheel
 unless `AUSTERE_BUILD_CYTHON=1` is set. To manually build a Cython wheel:

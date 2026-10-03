@@ -52,6 +52,20 @@ def test_history_metadata_round_trips_explicit_fields():
     assert metadata.to_dict() == raw
 
 
+class _StringSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize("value", ["approved", _StringSubclass("approved"), PlanHandoffStatus.APPROVED, None, 123])
+def test_history_metadata_normalizes_string_subclasses(value):
+    metadata = HistoryMetadata.from_dict({"run_id": value, "plan_handoff_status": value})
+
+    assert type(metadata.run_id) is str
+    assert metadata.run_id == ("" if value is None else str(value))
+    assert metadata.plan_handoff_status == (PlanHandoffStatus.APPROVED if value == "approved" else None)
+    assert HistoryMetadata.from_dict(metadata.to_dict()) == metadata
+
+
 def test_history_metadata_defaults_and_sparse_to_dict():
     metadata = HistoryMetadata.from_dict({})
 

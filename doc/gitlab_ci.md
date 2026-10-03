@@ -8,7 +8,7 @@
 
 真正的动机是**打包回归本地测不出来**：测试跑的是源码树，而发布物是 Cython 平台 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill 和角色 Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
 
-发布验证分为两层：`scripts/check_platform_wheel.py` 检查产物结构，包括 wheel 不是 `py3-none-any`、编译扩展存在且源码没有泄露、内置 skill 和角色数据文件完整、METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名；`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用编译模块，覆盖带 provider 配置的模型选择、工具输出标题、包内角色加载和无密钥角色列表。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线。
+发布验证分为两层：`scripts/check_platform_wheel.py` 检查产物结构，包括 wheel 不是 `py3-none-any`、编译扩展存在且源码没有泄露、内置 skill 和角色数据文件完整、METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名；`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用编译模块，覆盖模型选择、工具输出标题、详情视口与惰性分页、恢复参数解码、历史元数据归一化、角色加载及内置技能。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线和本地默认构建。
 
 编译一次要 3–8 分钟，所以 `build:wheel` **只在 tag 上自动跑**，MR 上是一个手动按钮。代价是明确的：打包回归默认要到发 tag 时才暴露，而那时 tag 已经推出去了，`verify:version` 又强制 tag 与 `pyproject.toml` 版本一致，没有原地重试的余地 —— 只能删 tag 重推或 bump 版本重打。因此**改动打包相关文件的 MR（`setup.py`、`pyproject.toml` 的 `[tool.setuptools.package-data]`、新增内置 skill 或角色数据文件）必须手动点一次 `build:wheel`**。这条约束靠人守，CI 不强制。
 
@@ -94,7 +94,9 @@ austere-0.6.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2
 
 ## 本地验证编译后的运行行为
 
-`scripts/build_wheel.py` 构建并检查 wheel 内容，但不会自动安装产物。需要另外创建临时环境、安装本次构建的 wheel，再执行运行检查。例如在 Linux/macOS 上，`WHEEL_PATH` 应指向本次产物，`SMOKE_DIR` 应为新建的临时环境目录：
+`uv run python scripts/build_wheel.py` 默认在独立临时目录构建本次 wheel，检查内容后，用相同 Python 创建干净临时环境，安装该 wheel 及运行依赖，再以 `-I` 执行运行检查。全部通过才将产物放入 `dist` 或 `--out-dir`；任一步失败则命令失败并清理临时环境，不替换开发环境或现有 `uv tool` 安装。依赖安装可能需要联网并增加构建时间。`--skip-check` 只跳过包内容检查，运行时检查仍会执行。
+
+也可以单独复查已有产物。例如在 Linux/macOS 上，`WHEEL_PATH` 应指向待检查的 wheel，`SMOKE_DIR` 应为新建的临时环境目录，并使用与 wheel ABI 匹配的 Python：
 
 ```bash
 python -m venv "$SMOKE_DIR"
@@ -104,7 +106,7 @@ python -m venv "$SMOKE_DIR"
 
 Windows 使用临时环境中的 `Scripts/python.exe` 和脚本绝对路径执行同样的 `-I` 检查。不要替换全局安装或开发环境。验证结束后只清理本次创建的临时环境和产物。
 
-`-I` 排除当前目录、`PYTHONPATH` 和用户 site-packages 的干扰；脚本还会验证目标模块实际来自 `.so`/`.pyd`，误用源码时明确失败。检查使用内存配置及临时 settings 文件，不需要 API key，不读取用户 `setting.json`，不调用模型服务，也不启动交互 REPL。它覆盖非空/空 provider 配置、候选过滤与初始选择保留，以及工具输出的最新行数文案、失败状态和附加说明。
+`-I` 排除当前目录、`PYTHONPATH` 和用户 site-packages 的干扰；脚本还会验证目标模块实际来自 `.so`/`.pyd`，误用源码时明确失败。检查使用内存配置及临时 settings 文件，不需要 API key，不读取用户 `setting.json`，不调用模型服务，也不启动交互 REPL。它覆盖非空/空 provider 配置、候选过滤与初始选择保留，以及工具输出的最新行数文案、失败状态和附加说明。详情视口检查使用真实 `DetailRows`，验证首次返回、缓存命中、展开/折叠和仅渲染可见页；恢复检查验证对象及非对象 JSON 的解码与参数匹配；元数据检查覆盖普通字符串、字符串子类和 `StrEnum` 的归一化。这些无头检查不替代安装包的实际终端按键演练。
 
 角色检查还会从安装包读取 `security`、`intelligence` 正文并验证 framework contract，解析只含内置 `prompts.active` 的临时配置，以及调用编译后的 CLI `--list-prompts`。CLI 检查注入临时配置，不读取真实用户配置或 `.env`，不初始化模型或会话。
 
