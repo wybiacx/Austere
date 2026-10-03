@@ -240,6 +240,7 @@ async def _request_bash_approval_choice(
             default_index=default_index,
             header=header,
             fixed_header=fixed_header,
+            presentation="auto",
         )
         if choice != "remember":
             return choice or "cancel_to_human"

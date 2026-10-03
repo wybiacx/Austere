@@ -13,6 +13,7 @@ from collections.abc import Callable
 from functools import lru_cache
 from io import StringIO
 
+from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 
 from austere.tui.console import AustereConsole, create_console, get_console, interactive_terminal
@@ -50,7 +51,14 @@ def capture_menu_header(render: Callable[[AustereConsole], None]) -> AnyFormatte
                 fragments.extend(row)
             return fragments
 
-        return lambda: at_width(console.width)
+        def fragments():
+            # Rich's detected/configured width can differ from the active viewport.
+            # Capture at the UI width so pre-wrapped rows are not cropped there.
+            app = get_app_or_none()
+            width = app.output.get_size().columns if app is not None else console.width
+            return at_width(width)
+
+        return fragments
     with console.capture() as capture:
         render(console)
     ansi = capture.get()

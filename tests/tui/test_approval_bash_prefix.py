@@ -15,6 +15,7 @@ async def test_bash_approval_shows_accept_remember_and_cancel(recording_console,
     async def fake_select(self, title, choices, default_index=0, **kw):
         captured["title"] = title
         captured["choices"] = [(value, str(label)) for value, label in choices]
+        assert kw["presentation"] == "auto"
         assert all(isinstance(label, ChoiceLabel) for _, label in choices)
         return "approve"
 

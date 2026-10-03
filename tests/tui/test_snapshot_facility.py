@@ -130,6 +130,23 @@ def test_auto_approval_over_half_screen_keeps_remaining_chat():
     assert "Approve" in lines[21] and "Deny" in lines[22]
 
 
+@pytest.mark.parametrize("name", ["approval-bash-over-half", "approval-bash-wrapped"])
+def test_bash_approval_snapshots_use_available_space_without_hiding_chat(name):
+    from austere.tui.theme import GLYPHS
+
+    snapshots = run_all(only=name)
+    text = snapshots[f"fullscreen/{name}"][f"{name}.txt"]
+    lines = text.splitlines()
+    assert "Review the operation before continuing." in text
+    assert 0 < lines.index(GLYPHS["section_rule"] * 60) < 12
+    assert "1. accept" in text and "2. remember" in text and "3. cancel" in text
+    if name == "approval-bash-over-half":
+        assert "echo item_0" in text and "echo item_5" in text
+    else:
+        assert text.count("x") == 240
+        assert "END_MARKER" in text
+
+
 def test_double_run_is_byte_identical():
     first = run_all()
     second = run_all()

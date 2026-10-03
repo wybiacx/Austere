@@ -260,6 +260,25 @@ async def _approval_activity_grid(tool, columns, rows, *, outcome=None, invocati
         console.transcript = previous
 
 
+@scenario("approval-bash-over-half", "fullscreen", kind="grid", width=60, height=24)
+def _approval_bash_over_half():
+    invocation = ToolInvocation(
+        "bash",
+        {"command": "\n".join(f"echo item_{i}" for i in range(6)), "prefix": "echo"},
+        "snapshot",
+        "tools",
+    )
+    return asyncio.run(_approval_activity_grid("bash", 60, 24, invocation=invocation))
+
+
+@scenario("approval-bash-wrapped", "fullscreen", kind="grid", width=60, height=24)
+def _approval_bash_wrapped():
+    invocation = ToolInvocation(
+        "bash", {"command": "echo " + "x" * 240 + "END_MARKER", "prefix": "echo"}, "snapshot", "tools"
+    )
+    return asyncio.run(_approval_activity_grid("bash", 60, 24, invocation=invocation))
+
+
 for _tool in ("web_search", "bash", "write_file", "update_file", "exit_plan_mode"):
     for _columns, _rows in ((80, 24), (60, 12), (36, 8)):
 

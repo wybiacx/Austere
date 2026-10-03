@@ -648,10 +648,13 @@ async def test_bash_approval_rule_yields_to_actions_and_returns_after_resize(rec
             assert resize(80, 24).count(GLYPHS["section_rule"] * 80) == 1
             lines = resize(24, 2)
             assert "1. accept" in "\n".join(lines)
+            assert lines.count(GLYPHS["section_rule"] * 24) == 1
+            lines = resize(24, 1)
+            assert "1. accept" in "\n".join(lines)
             assert "Window too small" not in "\n".join(lines)
             assert GLYPHS["section_rule"] * 24 not in lines
             await _send(controller, pipe, "\x1b[B")
-            assert "2. cancel" in "\n".join(resize(24, 2))
+            assert "2. cancel" in "\n".join(resize(24, 1))
             lines = resize(80, 24)
             assert lines.count(GLYPHS["section_rule"] * 80) == 1
             assert f"{GLYPHS['menu_cursor']} 2. cancel" in "\n".join(lines)
@@ -678,7 +681,7 @@ async def test_approval_top_rule_stays_fixed_while_scrolling(recording_console, 
         task = asyncio.create_task(frontend.request_tool_approval(invocation))
         await asyncio.sleep(0)
         try:
-            assert controller.modal.fullscreen is (tool == "update_file")
+            assert controller.modal.fullscreen
             preview_window = next(
                 window
                 for window in walk(controller.modal.panel.container)
