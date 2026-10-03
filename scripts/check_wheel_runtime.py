@@ -22,10 +22,11 @@ def main() -> int:
         _compiled_module("austere.core.prompts.presets")
         _check_prompt_presets(_compiled_module("austere.app.config"))
         asyncio.run(_check_research())
+        asyncio.run(_check_chrome_screenshot())
     except Exception as exc:
         print(f"wheel runtime check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    print("wheel runtime checks passed (model selection, tool output, prompt presets, and research graphs)")
+    print("wheel runtime checks passed (model selection, tool output, prompt presets, research graphs, Chrome skill)")
     return 0
 
 
@@ -305,6 +306,64 @@ async def _check_research() -> None:
         )
         run("render", key, "--format", "html", "--output", str(workspace / "counterfactual.html"))
         run("graph", "list")
+
+
+async def _check_chrome_screenshot() -> None:
+    import shutil
+    import subprocess
+
+    from austere.core.resources import AustereResourceResolver
+    from austere.core.skills import SkillRegistry, builtin_skills_root
+    from austere.core.skills.tool import build_skill_provider
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.flow.executor import ToolExecutor
+    from austere.core.tools.implementations.filesystem import build_filesystem_provider
+
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    skill = registry.get("chrome-screenshot")
+    _require(skill is not None, "Chrome screenshot skill missing")
+    loaded = (
+        await ToolExecutor(build_skill_provider(registry)).execute(
+            ToolInvocation(tool_name="skill", arguments={"name": "chrome-screenshot"}, run_id="wheel", node_id="tools")
+        )
+    ).result
+    _require("Execution path:" in loaded.text and "Python interpreter:" in loaded.text, "Chrome script paths missing")
+    with TemporaryDirectory(prefix="austere-chrome-wheel-") as directory:
+        workspace = Path(directory)
+        resolver = AustereResourceResolver.for_runtime(
+            tool_output_store=None, current_run_id=lambda: "wheel", skill_registry=registry
+        )
+        provider = build_filesystem_provider(mode="host", workspace=[str(workspace)], resource_resolver=resolver)
+        for name in ("SKILL.md", "scripts/screenshot.py"):
+            result = (
+                await ToolExecutor(provider).execute(
+                    ToolInvocation(
+                        tool_name="read_file",
+                        arguments={"file_path": "austere://skills/chrome-screenshot/" + name, "limit": 3},
+                        run_id="wheel",
+                        node_id="tools",
+                    )
+                )
+            ).result
+            _require(result.status == "ok" and not result.text.startswith("Error"), result.text)
+        script = workspace / "screenshot.py"
+        shutil.copyfile(skill.root_path / "scripts/screenshot.py", script)
+        command = [sys.executable, "-I", "-S", str(script)]
+        help_result = subprocess.run([*command, "--help"], cwd=workspace, capture_output=True, text=True, timeout=10)
+        _require(help_result.returncode == 0 and "--wait-selector" in help_result.stdout, "isolated Chrome help failed")
+        page = workspace / "page.html"
+        page.write_text("<h1>Local page</h1>", encoding="utf-8")
+        result = subprocess.run(
+            [*command, str(page), "--output", str(workspace / "shot.png")],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        _require(result.returncode == 1, "Chrome helper did not fail cleanly without optional dependencies")
+        data = json.loads(result.stdout)
+        _require(data["stage"] == "dependency" and "austere[browser]" in data["error"], "missing dependency hint lost")
+        _require(data["cleanup_ok"] and not data["image_written"], "missing dependency created a browser artifact")
 
 
 def _require(condition: bool, message: str) -> None:

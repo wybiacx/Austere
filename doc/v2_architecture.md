@@ -279,7 +279,9 @@ skill 是按需加载的指令手册（on-demand instruction manuals）。每个
 
 built-in/global skill root 位于 workspace 之外，所以 `AgentRuntimeV2._filesystem_readonly_roots()` 把它们暴露为只读 filesystem roots，让 `read_file` 能加载 skill 的 bundled files。project skill 已经在 workspace 内，不需要（也不应该）额外暴露——那会让它们变得不可写。
 
-当前随包发布的 built-in skill：`code-review`（审查代码改动，产出按严重性排序、带 file:line 证据的发现报告，report-only）、`skill-creator`（创建新 Austere skill）和 `skill-installer`（从本地路径/git/URL 安装外部 skill）。
+当前随包发布的 built-in skill：`code-review`（审查代码改动，产出按严重性排序、带 file:line 证据的发现报告，report-only）、`skill-creator`（创建新 Austere skill）、`skill-installer`（从本地路径/git/URL 安装外部 skill）、`research-graph`（证据与研究图）和 `chrome-screenshot`（本地 HTML/开发服务视口截图）。
+
+`chrome-screenshot` 通过现有 bash/shell 调用随包 Python 脚本，使用可选 `browser` extra 中的 Playwright 与已安装 Chrome，不新增运行时工具或 MCP。临时 profile/context 与用户日常浏览器隔离，显式启用 Chrome 自身沙箱；macOS 外层 Seatbelt 不兼容时仍走原有逐次授权路径。脚本分开报告图片写出与清理状态，只有二者均成功才退出 0；完整契约见 `doc/agent_reference.md` 的 Built-in skills。
 
 ## 子 Agent（explore）
 

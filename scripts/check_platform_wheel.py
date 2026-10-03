@@ -31,6 +31,8 @@ COMPILED_EXACT = {
 KEPT_ENTRY_FILES: set[str] = set()
 # 内置 skill 与角色以 package-data 形式发布；防止资源静默丢失。
 REQUIRED_DATA_FILES = (
+    "austere/core/skills/builtin/chrome-screenshot/SKILL.md",
+    "austere/core/skills/builtin/chrome-screenshot/scripts/screenshot.py",
     "austere/core/skills/builtin/code-review/SKILL.md",
     "austere/core/skills/builtin/skill-creator/SKILL.md",
     "austere/core/skills/builtin/skill-installer/SKILL.md",

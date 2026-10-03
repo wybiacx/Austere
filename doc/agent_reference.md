@@ -2297,9 +2297,41 @@ command behavior.
 The package ships `research-graph` (evidence-backed event/causal/inference chains),
 `code-review` (review code changes and produce a
 severity-ordered, report-only findings report), `skill-creator` (author a new
-Austere skill), and `skill-installer` (install an external skill from a local
-path, git repository, or remote URL) as built-in skills via package-data, with
+Austere skill), `skill-installer` (install an external skill from a local
+path, git repository, or remote URL), and `chrome-screenshot` (local viewport
+screenshots using installed Chrome) as built-in skills via package-data, with
 a wheel-content guard against regressions.
+
+`chrome-screenshot/scripts/screenshot.py` is a standalone Python helper, not a
+new runtime tool or MCP server. The optional `browser` extra supplies Playwright
+(`uv sync --extra browser` in a source checkout); ordinary installations do not
+install it. Installed distributions should add `austere[browser]` using their
+existing package manager/environment without upgrading Austere implicitly. The
+helper never installs browsers: it launches the installed `channel="chrome"`
+with `chromium_sandbox=True`, a temporary profile and an isolated context, never
+the user's daily profile. macOS Seatbelt launches require the existing
+human-approved `sandbox=false` path; neither approvals nor the shell sandbox
+profile is changed by this skill.
+
+Inputs are local files/file URLs or loopback HTTP(S) entry URLs; this restriction
+is not a network boundary for redirects or subresources. Outputs are new PNG
+files in an existing directory (no overwrite), viewport-only at device scale 1.
+CLI: `screenshot.py TARGET --output PATH [--width 1440] [--height 1000]
+[--timeout 30] [--wait-selector SELECTOR]`. Readiness waits for load, an optional
+visible selector, fonts and rendering frames, not network-idle. Playwright's
+`animations="disabled"` makes static captures deterministic for finite
+animations, but does not establish arbitrary application readiness.
+
+The work deadline defaults to 30 seconds, with a separate 10-second cleanup
+budget; the outer shell timeout should be at least 45 seconds. Context, browser
+and driver closure are attempted on success, failure and handled cancellation.
+The JSON result separates `image_written` from `cleanup_ok`; exit 0 requires both.
+A cleanup error remains a nonzero exit even with an existing image. Hard kills
+and host crashes cannot guarantee cleanup. The skill requires visual inspection
+with `read_file`, or explicit disclosure when vision is unavailable. Real-browser
+tests are opt-in with `AUSTERE_TEST_CHROME=1`; the validated baseline is macOS
+arm64 / Chrome 154.0.8037.95 / Playwright 1.63.0. This does not promise cleanup or
+rollback of Chrome's shared Crashpad/updater state.
 
 ### Filesystem roots
 
