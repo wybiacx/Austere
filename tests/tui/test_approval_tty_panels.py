@@ -60,6 +60,8 @@ async def test_other_approval_top_rules_unchanged(
 async def test_fixed_approval_rule_preserves_style_on_resize(recording_console, monkeypatch, dangerous):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("COLORTERM", "truecolor")
+    # The fixture's console has already read NO_COLOR during initialization.
+    monkeypatch.setattr(recording_console, "no_color", False)
     captured = {}
 
     async def select(self, title, choices, **kw):
