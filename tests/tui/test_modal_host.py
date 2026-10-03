@@ -27,7 +27,7 @@ from austere.core.tools.implementations.filesystem.provider import build_filesys
 from austere.tui.controls.input_app import ReplInputController
 from austere.tui.controls.modal import docked_modal_height, input_panel
 from austere.tui.controls.select import ChoiceLabel, build_select_panel
-from austere.tui.controls.transcript import ScrollableChoiceControl
+from austere.tui.controls.transcript import ScrollableChoiceControl, ScrollableTextControl
 from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.theme import GLYPHS
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin, outside_approval_cases
@@ -50,11 +50,15 @@ async def _start(controller):
     await asyncio.wait_for(rendered.wait(), 2)
 
 
-async def _send(controller, pipe, text):
+async def _send(controller, pipe, text, *, key_count=1):
     handled = asyncio.Event()
+    remaining = key_count
 
     def after_key(_processor):
-        handled.set()
+        nonlocal remaining
+        remaining -= 1
+        if remaining == 0:
+            handled.set()
 
     controller._app.key_processor.after_key_press += after_key
     try:
@@ -367,7 +371,8 @@ async def test_long_preview_scrolls_without_hiding_approval_choices(presentation
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (60, 12), (36, 8), (24, 4), (24, 2)])
-async def test_action_menu_gap_yields_to_selected_action_in_small_windows(columns, rows):
+@pytest.mark.parametrize("fixed_header", [None, GLYPHS["section_rule"]])
+async def test_action_menu_gap_yields_to_selected_action_in_small_windows(columns, rows, fixed_header):
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(columns, rows)):
         controller = _controller()
         await _start(controller)
@@ -378,6 +383,7 @@ async def test_action_menu_gap_yields_to_selected_action_in_small_windows(column
                 ("cancel", ChoiceLabel("cancel", "return to user")),
             ],
             header="SHORT_PREVIEW",
+            fixed_header=fixed_header * columns if fixed_header else None,
         )
         task = asyncio.create_task(controller.show_modal(panel))
         await asyncio.sleep(0)
@@ -563,16 +569,126 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
                 assert controller.modal.fullscreen is fullscreen
                 assert grid.splitlines().count(GLYPHS["section_rule"] * columns) == 1
                 if fullscreen:
-                    await _send(controller, pipe, "\x1b[6~" * 100)
+                    preview = next(
+                        window.content
+                        for window in walk(controller.modal.panel.container)
+                        if isinstance(window, Window) and isinstance(window.content, ScrollableTextControl)
+                    )
+                    rule_row = grid.splitlines().index(GLYPHS["section_rule"] * columns)
+                    await _send(controller, pipe, "\x1b[6~" * preview.line_count, key_count=preview.line_count)
                     grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
                     assert "port_79" in grid
-                    await _send(controller, pipe, "\x1b[5~" * 100)
+                    assert grid.splitlines().count(GLYPHS["section_rule"] * columns) == 1
+                    assert grid.splitlines()[rule_row] == GLYPHS["section_rule"] * columns
+                    await _send(controller, pipe, "\x1b[5~" * preview.line_count, key_count=preview.line_count)
             pipe.send_text("\r" if approved else "2")
             result = await asyncio.wait_for(task, 2)
             assert result.approved is approved
             assert not controller.modal.active
             restored = "\n".join(render_app_grid(controller._app, columns=80, rows=24))
             assert "outside workspace" not in restored
+        finally:
+            if not task.done():
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_rule_yields_to_actions_and_returns_after_resize(recording_console, monkeypatch):
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        task = asyncio.create_task(frontend.request_tool_approval(_invocation("bash", {"command": "echo hi"})))
+        await asyncio.sleep(0)
+        try:
+
+            def resize(columns, rows):
+                controller._app.output._size = Size(rows=rows, columns=columns)
+                recording_console.width = columns
+                return render_app_grid(controller._app, columns=columns, rows=rows)
+
+            assert not controller.modal.fullscreen
+            assert resize(80, 24).count(GLYPHS["section_rule"] * 80) == 1
+            lines = resize(24, 2)
+            assert "1. accept" in "\n".join(lines)
+            assert "Window too small" not in "\n".join(lines)
+            assert GLYPHS["section_rule"] * 24 not in lines
+            await _send(controller, pipe, "\x1b[B")
+            assert "2. cancel" in "\n".join(resize(24, 2))
+            lines = resize(80, 24)
+            assert lines.count(GLYPHS["section_rule"] * 80) == 1
+            assert f"{GLYPHS['menu_cursor']} 2. cancel" in "\n".join(lines)
+            pipe.send_text("\r")
+            assert not (await asyncio.wait_for(task, 2)).approved
+            assert not controller.modal.active
+        finally:
+            if not task.done():
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["bash", "update_file"])
+@pytest.mark.parametrize("scroll_input", ["keyboard", "mouse"])
+async def test_approval_top_rule_stays_fixed_while_scrolling(recording_console, monkeypatch, tool, scroll_input):
+    invocation = (
+        _invocation("bash", {"command": "\n".join(f"echo preview_{index}" for index in range(80))})
+        if tool == "bash"
+        else outside_approval_cases()["update-long"]
+    )
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        task = asyncio.create_task(frontend.request_tool_approval(invocation))
+        await asyncio.sleep(0)
+        try:
+            assert controller.modal.fullscreen is (tool == "update_file")
+            preview_window = next(
+                window
+                for window in walk(controller.modal.panel.container)
+                if isinstance(window, Window) and isinstance(window.content, ScrollableTextControl)
+            )
+            preview = preview_window.content
+
+            async def scroll(down, *, to_end=False):
+                if scroll_input == "keyboard":
+                    sequence = "\x1b[6~" if down else "\x1b[5~"
+                else:
+                    controller._app._redraw()
+                    screen = controller._app.renderer._last_screen
+                    y = screen.visible_windows_to_write_positions[preview_window].ypos
+                    sequence = f"\x1b[<{65 if down else 64};1;{y + 1}M"
+                count = preview.line_count if to_end else 1
+                await _send(controller, pipe, sequence * count, key_count=count)
+
+            def assert_rule(columns, rows, expected_row=None):
+                grid = render_app_grid(controller._app, columns=columns, rows=rows)
+                rule = GLYPHS["section_rule"] * columns
+                assert grid.count(rule) == 1
+                row = grid.index(rule)
+                if expected_row is not None:
+                    assert row == expected_row
+                assert "1. " in "\n".join(grid) and "2. cancel" in "\n".join(grid)
+                return row
+
+            rule_row = assert_rule(80, 40)
+            await scroll(True)
+            assert preview.offset > 0
+            assert_rule(80, 40, rule_row)
+            await scroll(True, to_end=True)
+            assert preview.offset == preview.line_count - preview.height
+            assert_rule(80, 40, rule_row)
+            for columns, rows in ((36, 8), (60, 12), (80, 24)):
+                controller._app.output._size = Size(rows=rows, columns=columns)
+                recording_console.width = columns
+                rule_row = assert_rule(columns, rows)
+                await scroll(False, to_end=True)
+                assert preview.offset == 0
+                assert_rule(columns, rows, rule_row)
+                await scroll(True, to_end=True)
+                assert_rule(columns, rows, rule_row)
+            pipe.send_text("2")
+            assert not (await asyncio.wait_for(task, 2)).approved
+            assert not controller.modal.active
+            assert GLYPHS["section_rule"] * 80 not in recording_console.export_text()
         finally:
             if not task.done():
                 task.cancel()

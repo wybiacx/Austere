@@ -59,7 +59,7 @@ from austere.tui.controls import (
     run_question_wizard_fallback,
 )
 from austere.tui.controls.modal import ModalPresentation, input_panel
-from austere.tui.controls.select import ChoiceLabel, build_select_panel
+from austere.tui.controls.select import ChoiceLabel, build_select_panel, run_select_fallback
 from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.display import get_display
 from austere.tui.live import (
@@ -832,6 +832,7 @@ class TerminalAdapter(TerminalScreens):
         cancel_hint: str | None = None,
         leading_blank: bool = False,
         header: AnyFormattedText | None = None,
+        fixed_header: AnyFormattedText | None = None,
         page_size: int | None = None,
         presentation: ModalPresentation = "docked",
     ) -> str | None:
@@ -846,6 +847,7 @@ class TerminalAdapter(TerminalScreens):
             cancel_hint=cancel_hint,
             leading_blank=leading_blank,
             header=header,
+            fixed_header=fixed_header,
             page_size=page_size,
             presentation=presentation,
         )
@@ -855,18 +857,4 @@ class TerminalAdapter(TerminalScreens):
         return await app.run_async()
 
     async def _select_fallback(self, title: str, choices: list[tuple[str, str | ChoiceLabel]]) -> str | None:
-        labels = " ".join(f"[{value if value.isdecimal() else value[0]}]{label}" for value, label in choices)
-        valid = {value for value, _ in choices}
-        shortcuts = {value[0]: value for value, _ in choices if value}
-
-        while True:
-            try:
-                answer = (await self.read_prompt(f"{title} {labels}")).strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                return None
-            if not answer:
-                continue
-            if answer in valid:
-                return answer
-            if answer in shortcuts:
-                return shortcuts[answer]
+        return await run_select_fallback(title, choices, self.read_prompt)

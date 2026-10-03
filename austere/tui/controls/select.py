@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from prompt_toolkit.data_structures import Point
@@ -44,6 +45,7 @@ def build_select_panel(
     show_hint: bool = True,
     leading_blank: bool = False,
     header: AnyFormattedText | None = None,
+    fixed_header: AnyFormattedText | None = None,
     page_size: int | None = None,
     separate_header: bool = True,
     presentation: ModalPresentation = "docked",
@@ -52,8 +54,9 @@ def build_select_panel(
 
     `header` is transient context rendered above the menu inside the same
     dynamic region (e.g. an approval panel), erased together with the menu on
-    exit. Pass prompt_toolkit formatted text — Rich content goes through
-    `ANSI(...)` first.
+    exit. `fixed_header` is a single boundary row outside that scroll region.
+    Pass prompt_toolkit formatted text — Rich content goes through `ANSI(...)`
+    first.
     """
     action_menu = any(isinstance(label, ChoiceLabel) for _, label in choices)
     selected = max(0, min(default_index, len(choices) - 1))
@@ -206,16 +209,23 @@ def build_select_panel(
                 return
             panel.complete(event, visible[index][1][0])
 
+    # Favor actions over the preview when the boundary consumes a row,
+    # so it does not crowd out the cancel row.
     menu = Window(
-        content=control, always_hide_cursor=True, style="class:menu", dont_extend_height=True, height=Dimension(min=1)
+        content=control,
+        always_hide_cursor=True,
+        style="class:menu",
+        dont_extend_height=True,
+        height=Dimension(min=1, weight=2 if fixed_header is not None else 1),
     )
-    container = menu
+    sections = []
+    if fixed_header is not None:
+        sections.append(Window(FormattedTextControl(fixed_header), height=Dimension(min=0, preferred=1, max=1)))
     if separate_header and header is not None:
         preview = ScrollableTextControl(header)
-        sections = [Window(preview, height=None)]
+        sections.append(Window(preview, height=None))
         if action_menu:
             sections.append(Window(height=Dimension(min=0, preferred=1, max=1)))
-        container = HSplit([*sections, menu])
 
         @kb.add("pageup")
         def _preview_up(event):
@@ -227,8 +237,31 @@ def build_select_panel(
             preview.scroll(max(1, preview.height - 1))
             event.app.invalidate()
 
+    container = HSplit([*sections, menu]) if sections else menu
     panel = ModalPanel(container, control, kb, presentation=presentation)
     return panel
+
+
+async def run_select_fallback(
+    title: str,
+    choices: list[tuple[str, str | ChoiceLabel]],
+    read_prompt: Callable[[str], Awaitable[str]],
+) -> str | None:
+    labels = " ".join(f"[{value if value.isdecimal() else value[0]}]{label}" for value, label in choices)
+    valid = {value for value, _ in choices}
+    shortcuts = {value[0]: value for value, _ in choices if value}
+
+    while True:
+        try:
+            answer = (await read_prompt(f"{title} {labels}")).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if not answer:
+            continue
+        if answer in valid:
+            return answer
+        if answer in shortcuts:
+            return shortcuts[answer]
 
 
 def build_select_app(title, choices, default_index=0, *, input=None, output=None, erase_when_done=True, **kwargs):

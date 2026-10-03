@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
-from prompt_toolkit.formatted_text import to_plain_text
+from prompt_toolkit.formatted_text import to_formatted_text, to_plain_text
 
 from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.tui import adapter as v2_adapter
-from austere.tui.theme import GLYPHS
+from austere.tui.theme import GLYPHS, PALETTE
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
 
 
@@ -22,7 +25,10 @@ from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
         ("custom_tool", {"input": "example"}, False),
     ],
 )
-async def test_other_approval_top_rules_unchanged(recording_console, monkeypatch, name, arguments, has_rule):
+@pytest.mark.parametrize("active_transcript", [False, True])
+async def test_other_approval_top_rules_unchanged(
+    recording_console, monkeypatch, name, arguments, has_rule, active_transcript
+):
     captured = {}
 
     async def select(self, title, choices, **kw):
@@ -32,13 +38,51 @@ async def test_other_approval_top_rules_unchanged(recording_console, monkeypatch
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
     monkeypatch.setattr("sys.stdin", _TtyStdin())
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
-    await _frontend().request_tool_approval(_invocation(name, arguments))
+    frontend = _frontend()
+    if active_transcript:
+        monkeypatch.setattr(recording_console, "transcript", frontend.presentation.store)
+    await frontend.request_tool_approval(_invocation(name, arguments))
     lines = to_plain_text(captured["header"]).splitlines()
     rule = GLYPHS["section_rule"] * recording_console.width
-    assert lines.count(rule) == int(has_rule)
-    if has_rule:
-        assert lines[0] == rule
+    if active_transcript:
+        assert rule not in lines
+        assert to_plain_text(captured["fixed_header"]) == (rule if has_rule else "")
+    else:
+        assert captured["fixed_header"] is None
+        assert lines.count(rule) == int(has_rule)
+        if has_rule:
+            assert lines[0] == rule
     assert rule not in recording_console.export_text()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dangerous", [False, True])
+async def test_fixed_approval_rule_preserves_style_on_resize(recording_console, monkeypatch, dangerous):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("COLORTERM", "truecolor")
+    captured = {}
+
+    async def select(self, title, choices, **kw):
+        captured.update(kw)
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", select)
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    frontend = _frontend()
+    monkeypatch.setattr(recording_console, "transcript", frontend.presentation.store)
+    invocation = _invocation()
+    if dangerous:
+        invocation = replace(
+            invocation, safety_review=SafetyReviewResult(verdict=SafetyVerdict.DANGEROUS, reason="risk")
+        )
+    await frontend.request_tool_approval(invocation)
+    for width in (80, 36, 100):
+        recording_console.width = width
+        assert to_plain_text(captured["fixed_header"]) == GLYPHS["section_rule"] * width
+        styles = [style for style, text in to_formatted_text(captured["fixed_header"]) if text]
+        assert styles and all(PALETTE["danger" if dangerous else "subtle"] in style for style in styles)
+        assert GLYPHS["section_rule"] not in to_plain_text(captured["header"])
 
 
 @pytest.mark.asyncio

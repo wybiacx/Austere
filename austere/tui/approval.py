@@ -128,12 +128,14 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     # 面板是「值」：被测宽、capture 成 pt 头、打 scrollback、决策后重打。
     # marker 不预先烘进去——每个打印点用 print 的 marker 参数带上 ● 头。
     panel_bullet_style = renderer.approval_title_bullet_style(ctx)
-    # The panel is transient interaction context: it lives in the dynamic
-    # region with the menu and is erased with it. Scrollback gets only the
-    # decision record. Fallback to the scrollback print when there is no
-    # dynamic region (non-tty) or the content is taller than the viewport
-    # (review needs terminal scrollback then).
-    header = _approval_panel_header(panel, panel_bullet_style, top_rule=top_rule)
+    # The full-screen host keeps the boundary outside the scrolling preview.
+    # Both are transient; only the decision record enters the transcript.
+    # Legacy standalone menus still capture them together and fall back to
+    # scrollback when too tall; non-tty output prints the complete panel.
+    fixed_header = None
+    if top_rule is not None and get_console().transcript is not None:
+        fixed_header = capture_menu_header(lambda console: console.print(top_rule, margin=False))
+    header = _approval_panel_header(panel, panel_bullet_style, top_rule=None if fixed_header is not None else top_rule)
     panel_in_scrollback = header is None
     if panel_in_scrollback:
         console = get_console()
@@ -146,10 +148,12 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     menu_title = messages.text("approval.menu.title") if header is None else ""
     feedback = ""
     if _is_bash_approval_invocation(invocation):
-        choice = await _request_bash_approval_choice(ui, invocation, header=header, menu_title=menu_title)
+        choice = await _request_bash_approval_choice(
+            ui, invocation, header=header, fixed_header=fixed_header, menu_title=menu_title
+        )
     elif invocation.tool_name == EXIT_PLAN_MODE_TOOL:
         choice, feedback = await _request_exit_plan_approval_choice(
-            ui, invocation, header=header, menu_title=menu_title
+            ui, invocation, header=header, fixed_header=fixed_header, menu_title=menu_title
         )
         if choice == "approve_auto_edits":
             # The restored status row carries the new mode, so the switch
@@ -166,6 +170,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             ],
             default_index=1 if dangerous else 0,
             header=header,
+            fixed_header=fixed_header,
             presentation="auto" if invocation.tool_name in {"write_file", "update_file"} else "docked",
         )
         choice = choice or "cancel_to_human"
@@ -208,6 +213,7 @@ async def _request_bash_approval_choice(
     invocation: ToolInvocation,
     *,
     header: AnyFormattedText | None = None,
+    fixed_header: AnyFormattedText | None = None,
     menu_title: str = "",
 ) -> str:
     choices = [("approve", _menu_row("accept"))]
@@ -233,6 +239,7 @@ async def _request_bash_approval_choice(
             choices,
             default_index=default_index,
             header=header,
+            fixed_header=fixed_header,
         )
         if choice != "remember":
             return choice or "cancel_to_human"
@@ -254,6 +261,7 @@ async def _request_exit_plan_approval_choice(
     invocation: ToolInvocation,
     *,
     header: AnyFormattedText | None = None,
+    fixed_header: AnyFormattedText | None = None,
     menu_title: str = "",
 ) -> tuple[str, str]:
     # Plan review is this tool's approval. "approve + auto-edits" closes
@@ -273,6 +281,7 @@ async def _request_exit_plan_approval_choice(
                 ],
                 default_index=0,
                 header=header,
+                fixed_header=fixed_header,
                 presentation="fullscreen",
             )
             or "cancel_to_human"

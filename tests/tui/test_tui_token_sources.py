@@ -213,7 +213,7 @@ _REVIEW_LINE_THRESHOLD = 800
 #: 下沉到 `live/` 与 `controls/`，审批分支下沉到 `approval.py`。下一次它再长
 #: 就只能拆类了——所以上限钉在当前实际行数，任何增长
 #: 都必须先把它降下来。
-_LINE_BUDGET_EXEMPTIONS = {f"{_PREFIX}.adapter": 872}
+_LINE_BUDGET_EXEMPTIONS = {f"{_PREFIX}.adapter": 860}
 
 
 def test_no_tui_module_exceeds_the_review_threshold():
