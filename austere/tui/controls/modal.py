@@ -33,9 +33,11 @@ class _ModalContainer(HSplit):
 
     def preferred_height(self, width: int, max_available_height: int) -> Dimension:
         natural = super().preferred_height(width, max_available_height)
-        if self.host.fullscreen:
+        presentation = self.host.panel.presentation if self.host.panel is not None else "docked"
+        if presentation == "fullscreen":
             return Dimension(preferred=natural.preferred)
-        height = min(natural.preferred, docked_modal_height(max_available_height))
+        limit = max_available_height if presentation == "auto" else docked_modal_height(max_available_height)
+        height = min(natural.preferred, limit)
         return Dimension(max=height, preferred=height)
 
 
@@ -76,8 +78,20 @@ class ModalHost:
         self.future: asyncio.Future | None = None
         self.empty = Window()
         self.empty_keys = KeyBindings()
-        self.fullscreen = False
+        self._app: Application | None = None
         self.display = _ModalContainer(self)
+
+    @property
+    def fullscreen(self) -> bool:
+        panel = self.panel
+        if panel is None:
+            return False
+        if panel.presentation == "auto" and self._app is not None:
+            size = self._app.output.get_size()
+            with set_app(self._app):
+                height = panel.container.preferred_height(size.columns, size.rows).preferred
+            return height >= size.rows
+        return panel.presentation == "fullscreen"
 
     @property
     def active(self) -> bool:
@@ -92,16 +106,10 @@ class ModalHost:
     async def show(self, app: Application, panel: ModalPanel):
         if self.active:
             raise RuntimeError("a modal interaction is already active")
-        fullscreen = panel.presentation == "fullscreen"
-        if panel.presentation == "auto":
-            size = app.output.get_size()
-            with set_app(app):
-                height = panel.container.preferred_height(size.columns, size.rows).preferred
-            fullscreen = height > docked_modal_height(size.rows)
         future = asyncio.get_running_loop().create_future()
         previous_focus = app.layout.current_control
         self.panel, self.future = panel, future
-        self.fullscreen = fullscreen
+        self._app = app
 
         def finish(result) -> None:
             if not future.done():
@@ -117,7 +125,7 @@ class ModalHost:
                 panel.on_close()
             panel.on_result = None
             self.panel, self.future = None, None
-            self.fullscreen = False
+            self._app = None
             app.layout.focus(previous_focus)
             app.invalidate()
 

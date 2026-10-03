@@ -89,6 +89,32 @@ def _approval_long():
     return asyncio.run(_grid(60, 12, modal=True))
 
 
+async def _adaptive_approval_grid():
+    controller = _controller()
+    controller._app.output = SizedDummyOutput(80, 24)
+    controller.transcript.append(("CHAT_CONTEXT",), {})
+    panel = build_select_panel(
+        "",
+        [("approve", "Approve"), ("deny", "Deny")],
+        header="\n".join(f"preview {index}" for index in range(10)),
+        show_hint=False,
+        presentation="auto",
+    )
+    task = asyncio.create_task(controller.show_modal(panel))
+    await asyncio.sleep(0)
+    try:
+        return render_app_grid(controller._app, columns=80, rows=24)
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+@scenario("approval-auto-over-half", "fullscreen", kind="grid", width=80, height=24)
+def _adaptive_approval():
+    return asyncio.run(_adaptive_approval_grid())
+
+
 async def _status_grid(presentation=None):
     frontend = TerminalAdapter()
     frontend.apply_status(
@@ -118,7 +144,6 @@ async def _status_grid(presentation=None):
             presentation=presentation,
         )
         controller.modal.panel = panel
-        controller.modal.fullscreen = presentation == "fullscreen"
         controller._app.layout.focus(panel.focus)
     return render_app_grid(controller._app, columns=100, rows=24)
 

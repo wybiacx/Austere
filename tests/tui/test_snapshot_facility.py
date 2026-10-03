@@ -120,6 +120,16 @@ def test_active_approval_snapshots_hide_tail_and_show_numbered_actions():
             assert "Window too small" not in text
 
 
+def test_auto_approval_over_half_screen_keeps_remaining_chat():
+    snapshots = run_all(only="approval-auto-over-half")
+    text = snapshots["fullscreen/approval-auto-over-half"]["approval-auto-over-half.txt"]
+    lines = text.splitlines()
+    assert "CHAT_CONTEXT" in text
+    assert lines[11] == "preview 0"
+    assert lines[20] == "preview 9"
+    assert "Approve" in lines[21] and "Deny" in lines[22]
+
+
 def test_double_run_is_byte_identical():
     first = run_all()
     second = run_all()

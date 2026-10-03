@@ -257,13 +257,15 @@ async def test_modal_and_destructive_history_change_cancel_selection():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("presentation", ["docked", "fullscreen"])
-async def test_modal_mouse_routing_blocks_chat_drag_and_preserves_preview_scroll(presentation):
+@pytest.mark.parametrize(
+    ("presentation", "preview_lines"), [("docked", 100), ("fullscreen", 100), ("auto", 100), ("auto", 3)]
+)
+async def test_modal_mouse_routing_blocks_chat_drag_and_preserves_preview_scroll(presentation, preview_lines):
     async with _running() as (controller, pipe, _output):
         panel = build_select_panel(
             "",
             [("approve", "Approve"), ("deny", "Deny")],
-            header="\n".join(f"preview {i}" for i in range(100)),
+            header="\n".join(f"preview {i}" for i in range(preview_lines)),
             presentation=presentation,
         )
         modal = asyncio.create_task(controller.show_modal(panel))
@@ -274,7 +276,7 @@ async def test_modal_mouse_routing_blocks_chat_drag_and_preserves_preview_scroll
             preview = preview_window.content
             screen = controller._app.renderer._last_screen
             preview_y = screen.visible_windows_to_write_positions[preview_window].ypos
-            if presentation == "docked":
+            if presentation == "docked" or preview_lines == 3:
                 _dispatch(controller, MouseEventType.MOUSE_DOWN, 0, 0)
                 assert not controller.chat_selection.active
                 anchor = controller.viewport.anchor
@@ -285,7 +287,7 @@ async def test_modal_mouse_routing_blocks_chat_drag_and_preserves_preview_scroll
                 assert controller.chat_selection.frame is None
             anchor = controller.viewport.anchor
             _dispatch(controller, MouseEventType.SCROLL_DOWN, 0, preview_y)
-            assert preview.offset == 3
+            assert preview.offset == (3 if preview_lines == 100 else 0)
             assert controller.viewport.anchor == anchor
             assert controller._app.layout.current_control is panel.focus
             assert controller._buffer.text == "draft"

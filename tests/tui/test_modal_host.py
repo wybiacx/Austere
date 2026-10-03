@@ -333,7 +333,7 @@ async def test_cancelled_dialog_restores_focus_and_does_not_leave_pending_future
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("presentation", ["docked", "fullscreen"])
+@pytest.mark.parametrize("presentation", ["docked", "fullscreen", "auto"])
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (60, 12), (36, 8)])
 async def test_long_preview_scrolls_without_hiding_approval_choices(presentation, columns, rows):
     output = SizedDummyOutput(columns, rows)
@@ -372,7 +372,8 @@ async def test_long_preview_scrolls_without_hiding_approval_choices(presentation
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (60, 12), (36, 8), (24, 4), (24, 2)])
 @pytest.mark.parametrize("fixed_header", [None, GLYPHS["section_rule"]])
-async def test_action_menu_gap_yields_to_selected_action_in_small_windows(columns, rows, fixed_header):
+@pytest.mark.parametrize("presentation", ["docked", "auto"])
+async def test_action_menu_gap_yields_to_selected_action_in_small_windows(columns, rows, fixed_header, presentation):
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(columns, rows)):
         controller = _controller()
         await _start(controller)
@@ -384,6 +385,7 @@ async def test_action_menu_gap_yields_to_selected_action_in_small_windows(column
             ],
             header="SHORT_PREVIEW",
             fixed_header=fixed_header * columns if fixed_header else None,
+            presentation=presentation,
         )
         task = asyncio.create_task(controller.show_modal(panel))
         await asyncio.sleep(0)
@@ -442,9 +444,9 @@ def test_docked_modal_height_uses_space_without_status_row(rows, height):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("presentation", "preview_lines", "fullscreen"),
-    [("docked", 100, False), ("fullscreen", 1, True), ("auto", 9, False), ("auto", 10, True)],
+    [("docked", 100, False), ("fullscreen", 1, True)],
 )
-async def test_modal_presentation_is_chosen_once(presentation, preview_lines, fullscreen):
+async def test_explicit_modal_presentation_is_stable_on_resize(presentation, preview_lines, fullscreen):
     output = SizedDummyOutput(80, 24)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         controller = _controller()
@@ -470,6 +472,40 @@ async def test_modal_presentation_is_chosen_once(presentation, preview_lines, fu
             pipe.send_text("\x1b")
             assert await asyncio.wait_for(task, 2) is None
             assert not controller.modal.fullscreen
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preview_lines", [8, 9, 10, 20, 21, 22, 100])
+async def test_auto_modal_height_tracks_content_and_available_rows(preview_lines):
+    output = SizedDummyOutput(80, 24)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        controller = _controller()
+        controller.transcript.append(("CHAT_CONTEXT",), {})
+        await _start(controller)
+        panel = build_select_panel(
+            "",
+            [("approve", "Approve"), ("deny", "Deny")],
+            header="\n".join(f"preview {index}" for index in range(preview_lines)),
+            show_hint=False,
+            presentation="auto",
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            for rows in (24, 12, 40, 24):
+                output._size = Size(rows=rows, columns=80)
+                lines = render_app_grid(controller._app, columns=80, rows=rows)
+                grid = "\n".join(lines)
+                # Two choices and their trailing line accompany the preview.
+                chat_height = max(0, rows - (preview_lines + 3))
+                assert next(i for i, line in enumerate(lines) if "preview 0" in line) == chat_height
+                assert ("CHAT_CONTEXT" in grid) is (chat_height > 0)
+                assert "Approve" in grid and "Deny" in grid
+                assert "Window too small" not in grid
+            pipe.send_text("\x1b")
+            assert await asyncio.wait_for(task, 2) is None
         finally:
             await controller.stop()
 
@@ -566,9 +602,11 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
                 recording_console.width = columns
                 grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
                 assert "1. approve" in grid and "2. cancel" in grid
-                assert controller.modal.fullscreen is fullscreen
+                expected_fullscreen = case == "update-long" or (case == "write-create" and rows == 8)
+                assert controller.modal.fullscreen is expected_fullscreen
+                assert ("CHAT_CONTEXT" in grid) is not expected_fullscreen
                 assert grid.splitlines().count(GLYPHS["section_rule"] * columns) == 1
-                if fullscreen:
+                if case == "update-long":
                     preview = next(
                         window.content
                         for window in walk(controller.modal.panel.container)
@@ -951,11 +989,14 @@ async def test_modal_hides_status_without_clearing_transient_hints(recording_con
     ("tool", "change", "fullscreen"),
     [
         ("write_file", "create_short", False),
+        ("write_file", "create_medium", False),
         ("write_file", "create_long", True),
         ("write_file", "create_large", True),
         ("write_file", "edit_short", False),
+        ("write_file", "edit_medium", False),
         ("write_file", "edit_long", True),
         ("update_file", "edit_short", False),
+        ("update_file", "edit_medium", False),
         ("update_file", "edit_long", True),
     ],
 )
@@ -969,6 +1010,11 @@ async def test_file_approval_mode_uses_rendered_changes_not_file_size(
         target.write_text(before, encoding="utf-8")
     old = "line 500" if change == "edit_short" else before
     count = 3000 if change == "create_large" else 100
+    if change == "edit_medium":
+        old = "\n".join(f"line {i}" for i in range(500, 508))
+        count = 8
+    elif change == "create_medium":
+        count = 24
     new = "changed" if change.endswith("short") else "\n".join(f"new {i}" for i in range(count))
     arguments = (
         {"file_path": str(target), "content": before.replace(old, new) if change.startswith("edit") else new}
@@ -984,6 +1030,10 @@ async def test_file_approval_mode_uses_rendered_changes_not_file_size(
         _assert_modal_status(controller)
         assert ("CHAT_CONTEXT" in grid) is not fullscreen
         assert "cancel" in grid
+        if change.endswith("medium"):
+            chat_height = controller.chat_selection.window.bounds.height
+            assert 0 < chat_height < 20
+            assert "new 0" in grid and f"new {count - 1}" in grid
         if fullscreen:
             await _send(controller, pipe, "\x1b[6~" * 150)
             grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
