@@ -1,9 +1,18 @@
 from __future__ import annotations
 
-import pytest
-from rich.control import Control
+from io import StringIO
 
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin
+import pytest
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+from rich.color import Color, ColorSystem
+from rich.console import Console
+from rich.control import Control
+from rich.segment import Segment
+from rich.style import Style
+from rich.text import Text
+
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, create_console
+from austere.tui.theme import PALETTE
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
@@ -92,3 +101,69 @@ def test_key_value_lines_keeps_brackets_in_both_columns(recording_console):
     rendered = recording_console.export_text()
     assert "/skill [list | <name> [task]]:" in rendered
     assert "[boxed]" in rendered
+
+
+@pytest.mark.parametrize("systems", [("256", "truecolor"), ("truecolor", "256")])
+@pytest.mark.parametrize("style_kind", ["theme", "explicit", "combined", "already_rendered"])
+def test_console_styles_do_not_share_ansi_between_color_systems(systems, style_kind):
+    style = Style(color=PALETTE["subtle"])
+    if style_kind == "theme":
+        style = "left_rule.tool"
+    elif style_kind == "combined":
+        style += Style(bold=True)
+    elif style_kind == "already_rendered":
+        style.render("seed", color_system=ColorSystem.EIGHT_BIT)
+
+    consoles = [
+        create_console(file=StringIO(), force_terminal=True, color_system=system, no_color=False) for system in systems
+    ]
+    for index in (0, 1, 0, 1):
+        console = consoles[index]
+        with console.capture() as captured:
+            console.print(Text("sample", style=style), margin=False)
+        color_system = ColorSystem.EIGHT_BIT if systems[index] == "256" else ColorSystem.TRUECOLOR
+        expected = Color.parse(PALETTE["subtle"]).downgrade(color_system).get_truecolor().hex
+        styles = [value for value, text in to_formatted_text(ANSI(captured.get())) if text.strip()]
+        assert styles and all(expected in value for value in styles)
+        if style_kind == "combined":
+            assert all("bold" in value for value in styles)
+
+
+def test_console_serialization_preserves_source_segments_and_style_data(monkeypatch):
+    style = Style(color=PALETTE["subtle"], bold=True, link="https://example.com", meta={"copy": False})
+    style.render("seed", color_system=ColorSystem.EIGHT_BIT)
+    before = style.render("sample", color_system=ColorSystem.TRUECOLOR)
+    segments = [Segment("first", style), Segment("second", style), Control.home().segment]
+    captured = []
+    original = Console._render_buffer
+
+    def inspect_buffer(self, buffer):
+        buffer = list(buffer)
+        captured.extend(buffer)
+        return original(self, buffer)
+
+    monkeypatch.setattr(Console, "_render_buffer", inspect_buffer)
+    console = create_console(file=StringIO(), force_terminal=True, color_system="truecolor", no_color=False)
+    output = console._render_buffer(segments)
+    first, second, last = captured
+    assert first.text == "first" and second.text == "second"
+    assert first.style is second.style and first.style is not style
+    assert first.style == style
+    assert first.style.link == style.link and first.style.meta == style.meta
+    assert last == segments[-1]
+    assert segments[0].style is style and segments[1].style is style
+    assert style.render("sample", color_system=ColorSystem.TRUECOLOR) == before
+    assert "https://example.com" in output and "\x1b[H" in output
+    assert ";".join(Color.parse(PALETTE["subtle"]).get_ansi_codes()) in output
+
+
+@pytest.mark.parametrize("force_terminal", [False, True])
+def test_console_isolated_styles_preserve_no_color_and_recording(force_terminal):
+    console = create_console(
+        file=StringIO(), force_terminal=force_terminal, color_system="truecolor", no_color=True, record=True
+    )
+    console.print(Text("sample", style=Style(color=PALETTE["subtle"], bold=True)), margin=False)
+    styles = [style for style, text in to_formatted_text(ANSI(console.file.getvalue())) if text.strip()]
+    assert styles and all("#" not in style for style in styles)
+    assert console.export_text(clear=False) == "sample\n"
+    assert PALETTE["subtle"] in to_formatted_text(ANSI(console.export_text(styles=True)))[0][0]

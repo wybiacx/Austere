@@ -85,6 +85,32 @@ async def test_fixed_approval_rule_preserves_style_on_resize(recording_console, 
         assert GLYPHS["section_rule"] not in to_plain_text(captured["header"])
 
 
+@pytest.mark.parametrize("no_color", [False, True])
+def test_fullscreen_menu_header_keeps_intermediate_color_depth(recording_console, monkeypatch, no_color):
+    from rich.rule import Rule
+
+    from austere.tui.menu_header import capture_menu_header
+
+    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    recording_console.no_color = no_color
+    monkeypatch.setattr(recording_console, "transcript", _frontend().presentation.store)
+    header = capture_menu_header(
+        lambda console: console.print(Rule(style="left_rule.tool", characters=GLYPHS["section_rule"]), margin=False)
+    )
+    for width in (80, 36, 100):
+        recording_console.width = width
+        assert to_plain_text(header) == GLYPHS["section_rule"] * width
+        styles = [style for style, text in to_formatted_text(header) if text]
+        assert styles
+        if no_color:
+            assert all("#" not in style for style in styles)
+        else:
+            assert all(PALETTE["subtle"] in style for style in styles)
+
+
 @pytest.mark.asyncio
 async def test_tty_approval_panel_moves_to_menu_header_not_scrollback(recording_console, monkeypatch):
     captured = {}

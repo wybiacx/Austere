@@ -1,6 +1,7 @@
 """Real multiplexers must deliver one intact OSC 52 request to their outer PTY."""
 
 import os
+import re
 import select
 import shutil
 import struct
@@ -17,6 +18,68 @@ from austere.tui.osc52 import build_sequence
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX multiplexer PTY test")
 
 
+def _require_supported_tmux():
+    try:
+        result = subprocess.run(["tmux", "-V"], capture_output=True, text=True, check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        pytest.fail(f"Cannot check tmux version: {error}", pytrace=False)
+    version = result.stdout.strip()
+    match = re.fullmatch(r"tmux (?:next-)?(\d+)\.(\d+)[a-z]?", version)
+    if match is None:
+        pytest.fail(f"Cannot recognize tmux version: {version!r}", pytrace=False)
+    if tuple(map(int, match.groups())) < (3, 3):
+        pytest.fail(
+            f"OSC52 multiplexer tests require tmux >= 3.3; found {version!r}. "
+            "Use a supported tmux on PATH and rerun tests/tui/test_osc52_multiplexers.py. "
+            "Older versions lack the allow-passthrough option and are not the long-payload test baseline.",
+            pytrace=False,
+        )
+
+
+@pytest.mark.parametrize("version", ["tmux 3.3", "tmux 3.3a", "tmux 3.6a", "tmux 4.0", "tmux next-3.6"])
+def test_tmux_version_accepts_supported_releases(monkeypatch, version):
+    def run(command, **kwargs):
+        assert command == ["tmux", "-V"]
+        assert kwargs == {"capture_output": True, "text": True, "check": True, "timeout": 5}
+        return subprocess.CompletedProcess(command, 0, stdout=version + "\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    _require_supported_tmux()
+
+
+@pytest.mark.parametrize("version", ["tmux 2.9a", "tmux 3.2a"])
+def test_tmux_version_rejects_old_releases(monkeypatch, version):
+    monkeypatch.setattr(
+        subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=version)
+    )
+    with pytest.raises(pytest.fail.Exception, match=r"require tmux >= 3\.3") as error:
+        _require_supported_tmux()
+    assert version in str(error.value)
+    assert "PATH" in str(error.value)
+
+
+@pytest.mark.parametrize("version", ["", "tmux next", "not tmux 3.3", "tmux 3.3 unknown"])
+def test_tmux_version_rejects_unrecognized_output(monkeypatch, version):
+    monkeypatch.setattr(
+        subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=version)
+    )
+    with pytest.raises(pytest.fail.Exception, match="Cannot recognize tmux version"):
+        _require_supported_tmux()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [OSError("unavailable"), subprocess.CalledProcessError(1, ["tmux", "-V"]), subprocess.TimeoutExpired("tmux", 5)],
+)
+def test_tmux_version_reports_command_errors(monkeypatch, error):
+    def run(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(pytest.fail.Exception, match="Cannot check tmux version"):
+        _require_supported_tmux()
+
+
 @pytest.mark.parametrize(
     "route",
     [(), ("tmux",), ("screen",), ("tmux", "tmux"), ("screen", "screen"), ("tmux", "screen"), ("screen", "tmux")],
@@ -26,6 +89,8 @@ def test_real_multiplexer_route(route, length):
     for program in route:
         if not shutil.which(program):
             pytest.skip(f"{program} is not installed")
+    if "tmux" in route:
+        _require_supported_tmux()
     import fcntl
     import termios
 

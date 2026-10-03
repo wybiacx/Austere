@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from typing import Any
 
@@ -15,6 +15,7 @@ from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.control import Control
 from rich.segment import Segment
+from rich.style import Style
 
 from austere.tui import messages
 from austere.tui.layout.copying import COPY_DECORATION
@@ -39,6 +40,24 @@ class AustereConsole(Console):
         super().__init__(*args, **kwargs)
         self.transcript: TranscriptStore | None = None
         self._capture_depth = 0
+
+    def _render_buffer(self, buffer: Iterable[Segment]) -> str:
+        # Rich caches ANSI on Style without a color-system key, including in
+        # copy(). Keep that cache local to serialization, not shared themes or
+        # renderables used by both terminal and truecolor off-screen consoles.
+        def isolated_segments() -> Iterator[Segment]:
+            copies: dict[int, tuple[Style, Style]] = {}
+            for text, style, control in buffer:
+                if style:
+                    key = id(style)
+                    if key not in copies:
+                        local = style.copy()
+                        local._ansi = None
+                        copies[key] = (style, local)
+                    style = copies[key][1]
+                yield Segment(text, style, control)
+
+        return super()._render_buffer(isolated_segments())
 
     def begin_capture(self) -> None:
         self._capture_depth += 1

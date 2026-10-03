@@ -38,7 +38,9 @@ def capture_menu_header(render: Callable[[AustereConsole], None]) -> AnyFormatte
 
         @lru_cache(maxsize=1)
         def at_width(width: int):
-            offscreen = create_console(file=StringIO(), width=width, force_terminal=True)
+            offscreen = create_console(
+                file=StringIO(), width=width, force_terminal=True, color_system="truecolor", no_color=console.no_color
+            )
             with offscreen.capture() as captured:
                 render(offscreen)
             fragments = []

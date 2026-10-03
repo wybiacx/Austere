@@ -68,9 +68,9 @@ verify:test:
   extends: .uv-env
   stage: verify
   script:
-    # Execute the exported HTML reader's JavaScript regression tests; no npm dependencies.
+    # Exercise the HTML reader and real OSC52 multiplexers, not dependency skips.
     - apt-get update -qq
-    - apt-get install -y --no-install-recommends nodejs
+    - apt-get install -y --no-install-recommends nodejs tmux screen
     # 不需要任何 API key：没有测试依赖真实 provider，git 测试自带 repo-local user 配置。
     - uv run pytest -q
 

@@ -100,6 +100,10 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
 由 `test_chat_copy.py`、`test_remote_copy_output.py`、`test_chat_selection.py` 覆盖。
 `test_fullscreen_pty.py` 验证实际拖选产生的 OSC 52 不进入聊天记录、退出后不再发送。
 真实复用器测试使用隔离配置/会话，验证外层 PTY 字节，**不等于**真实客户端系统剪贴板验收。
+完整运行需安装 tmux 3.3+ 与 screen；测试会在启动 PTY 前拒绝已安装但过旧或版本无法识别的 tmux，
+而不是跳过或等待启动超时。tmux 3.2a 不作为长文本及嵌套链的完整验收基线；版本门槛仅是必要条件，
+新版仍必须通过原有短/长文本、单层/嵌套链的完整字节断言。CI 显式安装这两个复用器，不能用缺失依赖的
+跳过结果替代完整验收；真实客户端仍需手工验证系统剪贴板。
 
 ## 动态工具历史、末尾状态与详情
 
