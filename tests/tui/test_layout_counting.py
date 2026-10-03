@@ -89,6 +89,18 @@ def test_read_only_tally_routes_labels_to_actions_and_nouns():
     assert read_only_tally_verb("SomeMcpTool", past=True) == "SomeMcpTool"
 
 
+def test_plan_tallies_count_calls_not_distinct_files():
+    for label, present, past in (
+        ("WritePlan", "Writing plan", "Wrote plan"),
+        ("UpdatePlan", "Updating plan", "Updated plan"),
+    ):
+        assert read_only_tally_noun_key(label) == "time"
+        assert read_only_tally_verb(label, past=False) == present
+        assert read_only_tally_verb(label, past=True) == past
+    assert count_phrase(1, "time") == "1 time"
+    assert count_phrase(2, "time") == "2 times"
+
+
 def test_every_tally_key_is_in_the_catalog():
     # `test_tui_structure` 的穷尽守卫只静态收**字面量** noun；这两处的 noun 由
     # `read_only_tally_noun_key(label)` 算出来，它看不见。缺键时 `_plural_form`

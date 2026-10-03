@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.runtime.event import EventKind
 from austere.tui import display as v2_display
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
@@ -215,6 +217,71 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
     bash_line = next(i for i, line in enumerate(lines) if "Bash" in line)
     assert lines[tool_line + 1] == ""  # breathing room before the block
     assert bash_line == tool_line + 2
+
+
+@pytest.mark.parametrize("mode", ["text", "retained", "replay"])
+@pytest.mark.parametrize("width", [48, 120])
+@pytest.mark.parametrize("task_count", [0, 1, 2])
+@pytest.mark.parametrize("next_tool", ["bash_output", "list_directory"])
+def test_background_notice_separates_following_tool(recording_console, monkeypatch, mode, width, task_count, next_tool):
+    from austere.app.views import ReplayEvent, ReplayView
+    from austere.tui.stream import print_run_replay, reset_event_stream_v2
+    from austere.tui.transcript.model import TranscriptStore
+    from austere.tui.transcript.render import render_block
+
+    recording_console.width = width
+    store = TranscriptStore() if mode == "retained" else None
+    if store is not None:
+        monkeypatch.setattr(recording_console, "transcript", store)
+    events = []
+    read_args = {"file_path": "before.py"}
+    for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
+        events.append(_event(kind, node_id="tools", name="read_file", arguments=read_args, status="ok", text="ok"))
+    events.append(
+        _event(
+            EventKind.BACKGROUND_TASK_NOTIFIED,
+            tasks=[{"task_id": f"task-{i}", "command": "pytest", "exit_code": 0} for i in range(task_count)],
+        )
+    )
+    arguments = {"task_id": "task-0"} if next_tool == "bash_output" else {"path": "."}
+    for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
+        events.append(
+            _event(
+                kind,
+                node_id="tools",
+                name=next_tool,
+                arguments=arguments,
+                status="ok",
+                text="status: exited with code 0\noutput:\npassed",
+            )
+        )
+    events.append(_event(EventKind.RUN_PAUSED))
+
+    if mode == "replay":
+        print_run_replay(ReplayView(entries=tuple(ReplayEvent(event) for event in events), event_backed=True))
+    else:
+        for event in events:
+            on_event_v2(event)
+            if event.kind == EventKind.BACKGROUND_TASK_NOTIFIED:
+                reset_event_stream_v2()  # The notice's gap must also survive a turn boundary.
+
+    if store is not None:
+        lines = [
+            "".join(text for _style, text in row)
+            for block in store.blocks
+            for row in render_block(block.for_display(store.expanded), width)
+        ]
+    else:
+        lines = recording_console.export_text().splitlines()
+    read = next(i for i, line in enumerate(lines) if "Read 1 file" in line)
+    assert not lines[read + 1].strip()
+    assert "background" in lines[read + 2].lower()
+    label = "BashOutput" if next_tool == "bash_output" else "Listed 1 dir"
+    following = next(i for i, line in enumerate(lines) if label in line)
+    assert not lines[following - 1].strip()
+    assert lines[following - 2].strip()
+    notice_tail = "exit 0" if task_count else "background task finished"
+    assert notice_tail in lines[following - 2]
 
 
 def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console):

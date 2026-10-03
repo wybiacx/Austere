@@ -430,12 +430,12 @@ class DisplayManager:
     def transcript_gap_before_tool(self, compact: bool) -> bool:
         """Decide the separating blank before a tool block; update the tail.
 
-        紧凑摘要行之间紧排；大块（命令/结果体/diff）前后各留一个空行；正文
-        与工具之间的空行由流收尾（hide）负责，这里不重复。
+        紧凑摘要行之间紧排；大块（命令/结果体/diff）前后各留一个空行。
+        正文流收尾（hide）会补空行并清账；仍留下的 text 是静态通知等未清偿的尾部。
         """
         tail = self._transcript_tail
         self._transcript_tail = "tool_compact" if compact else "tool_block"
-        if tail == "tool_block":
+        if tail in ("tool_block", "text"):
             return True
         return tail == "tool_compact" and not compact
 

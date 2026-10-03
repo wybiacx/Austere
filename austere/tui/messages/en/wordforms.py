@@ -41,6 +41,7 @@ PLURALS: dict[str, dict[str, str]] = {
     "skill": {"one": "skill", "other": "skills"},
     "step": {"one": "step", "other": "steps"},
     "subagent": {"one": "subagent", "other": "subagents"},
+    "time": {"one": "time", "other": "times"},
     "token": {"one": "token", "other": "tokens"},
     "tool": {"one": "tool", "other": "tools"},
     "word": {"one": "word", "other": "words"},
@@ -59,6 +60,8 @@ TENSES: dict[str, tuple[str, str]] = {
     "read": ("Reading", "Read"),
     "run": ("Running", "Ran"),
     "search": ("Searching", "Searched"),
+    "update_plan": ("Updating plan", "Updated plan"),
+    "write_plan": ("Writing plan", "Wrote plan"),
 }
 
 

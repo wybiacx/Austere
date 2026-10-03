@@ -26,6 +26,8 @@ _READS = [
     ("git_show", {"repo_path": "/outside/repo", "ref": "HEAD"}),
     ("git_refs", {"repo_path": "/outside/repo"}),
     ("skill", {"name": "code-review"}),
+    ("write_plan", {"name": "plan-fix.md", "content": "Draft plan"}),
+    ("update_plan", {"old_string": "Before revision", "new_string": "After revision"}),
 ]
 _SUMMARIES = {
     "read_file": "Read 1 file",
@@ -40,6 +42,8 @@ _SUMMARIES = {
     "git_show": "Ran GitShow 1 command",
     "git_refs": "Ran GitRefs 1 command",
     "skill": "Loaded 1 skill",
+    "write_plan": "Wrote plan 1 time",
+    "update_plan": "Updated plan 1 time",
 }
 _IMAGE = {"image": {"mime_type": "image/png", "width": 2557, "height": 1437, "size_bytes": 2097152}}
 
@@ -84,7 +88,9 @@ async def test_read_only_approval_commits_one_decision_record(recording_console,
     assert "accepted" not in out
     assert rule not in out
     assert out.strip()
-    target = args.get("file_path") or args.get("path") or args.get("repo_path") or args["name"]
+    target = (
+        args.get("file_path") or args.get("path") or args.get("repo_path") or args.get("name") or "austere://plans/"
+    )
     if choice == "approve":
         assert out.strip() == _SUMMARIES[name]
         assert target not in out
@@ -163,7 +169,9 @@ async def test_repeated_approved_calls_keep_batch_identity_and_details(recording
     assert store.blocks[0].id == identity
     assert "approval" not in _transcript_text(store)
     store.set_expanded(True)
-    target = args.get("file_path") or args.get("path") or args.get("repo_path") or args["name"]
+    target = (
+        args.get("file_path") or args.get("path") or args.get("repo_path") or args.get("name") or args["old_string"]
+    )
     assert _transcript_text(store).count(target) == 2
 
 
@@ -351,10 +359,13 @@ def test_mixed_approved_tools_keep_one_batch(recording_console, mode):
     from austere.app.views import ReplayEvent, ReplayView
     from austere.tui.stream import print_run_replay
 
+    recording_console.width = 140
     calls = [
         ("skill", {"name": "code-review"}, False),
         ("read_file", {"file_path": "inside.txt"}, False),
+        ("write_plan", {"name": "plan-fix.md", "content": "Draft plan"}, False),
         ("rg", {"path": "/outside", "pattern": "needle"}, True),
+        ("update_plan", {"old_string": "Before revision", "new_string": "After revision"}, True),
         ("git_log", {"repo_path": "/outside/repo"}, True),
         ("read_file", {"file_path": "/outside/file.txt"}, True),
     ]
@@ -386,7 +397,8 @@ def test_mixed_approved_tools_keep_one_batch(recording_console, mode):
             on_event_v2(event)
         flush_event_stream_v2()
     assert recording_console.export_text().strip() == (
-        "Loaded 1 skill · Read 2 files · Searched 1 pattern · Ran GitLog 1 command"
+        "Loaded 1 skill · Read 2 files · Wrote plan 1 time · Searched 1 pattern · "
+        "Updated plan 1 time · Ran GitLog 1 command"
     )
 
 
@@ -399,6 +411,12 @@ def test_mixed_approved_tools_keep_one_batch(recording_console, mode):
         ("read_file", {"file_path": "/outside/file.txt"}, "Read 2 files"),
         ("rg", {"path": "/outside", "pattern": "needle"}, "Read 1 file · Searched 1 pattern"),
         ("git_status", {"repo_path": "/outside/repo"}, "Read 1 file · Ran GitStatus 1 command"),
+        ("write_plan", {"name": "plan-fix.md", "content": "Draft body"}, "Read 1 file · Wrote plan 1 time"),
+        (
+            "update_plan",
+            {"old_string": "Before revision", "new_string": "After revision"},
+            "Read 1 file · Updated plan 1 time",
+        ),
     ],
 )
 async def test_real_modal_preserves_batch_and_draft(
@@ -440,7 +458,8 @@ async def test_real_modal_preserves_batch_and_draft(
             assert controller.modal.active
             assert get_event_stream_state().read_batch_block_id == identity
             grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=24))
-            assert "/outside" in grid
+            target = args.get("name") or args.get("old_string") or "/outside"
+            assert target in grid
             pipe.send_text("\r" if approve else "2")
             result = await asyncio.wait_for(task, 2)
             assert result.approved is approve
@@ -459,7 +478,7 @@ async def test_real_modal_preserves_batch_and_draft(
             text = _transcript_text(store)
             if approve:
                 assert text.strip() == summary
-                assert "/outside" not in text
+                assert target not in text
             else:
                 assert text.count("canceled") == 1
                 assert "Read 1 file" in text

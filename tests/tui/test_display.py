@@ -271,6 +271,15 @@ def test_turn_boundary_reset_does_not_re_owe_a_gap_the_stream_already_paid(recor
     assert not display_module.get_display().owes_transcript_gap()
 
 
+@pytest.mark.parametrize("compact", [True, False])
+def test_tool_settles_static_text_gap_once(compact):
+    dm = DisplayManager()
+    dm.end_screen()
+
+    assert dm.transcript_gap_before_tool(compact)
+    assert dm.transcript_gap_before_tool(compact=True) is (not compact)
+
+
 def test_turn_boundary_reset_carries_a_blank_less_marker_tail(recording_console):
     # The debt the turn marker leaves behind is the one that MUST survive.
     display_module.get_display().note_transcript_text()

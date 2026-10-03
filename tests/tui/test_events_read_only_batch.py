@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.runtime.event import EventKind
 from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _event
@@ -122,6 +124,126 @@ def test_failed_skill_leaves_batch_and_keeps_name_error_and_hint(recording_conso
     assert out.index("Loaded 1 skill") < out.index("Skill · missing-skill")
     assert "unknown skill" in out and "Hint: check available skills" in out
     assert "manual body" not in out
+
+
+def test_plan_drafts_join_reads_and_keep_content_only_in_details(recording_console):
+    from austere.tui.display import get_display
+    from austere.tui.stream import get_event_stream_state
+    from austere.tui.transcript.model import TranscriptStore
+    from austere.tui.transcript.render import render_block
+
+    store = recording_console.transcript = TranscriptStore()
+    calls = [
+        ("read_file", {"file_path": "src/main.py"}),
+        ("write_plan", {"name": "plan-fix.md", "content": "Private draft body"}),
+        ("update_plan", {"old_string": "before", "new_string": "Private revision body"}),
+        ("read_file", {"file_path": "src/test.py"}),
+        ("update_plan", {"old_string": "before", "new_string": "Private revision body"}),
+    ]
+    identity = None
+    for name, arguments in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        if identity is None:
+            identity = get_event_stream_state().read_batch_block_id
+        assert get_event_stream_state().read_batch_block_id == identity
+        on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", name=name, decision="allow"))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text="private result",
+                display_diff="private diff",
+            )
+        )
+        on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+        recent = get_display().read_batch_view().recent
+        if name == "write_plan":
+            assert recent[-1] == "Writing plan · plan-fix.md"
+        elif name == "update_plan":
+            assert recent[-1] == "Updating plan"
+
+    view = get_display().read_batch_view()
+    assert view.summary == (("Read", 2), ("WritePlan", 1), ("UpdatePlan", 2))
+    assert view.overflow == 3
+    live = "\n".join("".join(text for _style, text in row) for row in render_block(store.blocks[0], 140))
+    assert "Reading 2 files · Writing plan 1 time · Updating plan 2 times" in live
+    on_event_v2(_event(EventKind.RUN_PAUSED))
+    assert len(store.blocks) == 1
+    assert store.blocks[0].id == identity
+    summary = "\n".join("".join(text for _style, text in row) for row in render_block(store.blocks[0], 140))
+    assert summary.strip() == "Read 2 files · Wrote plan 1 time · Updated plan 2 times"
+    narrow = render_block(store.blocks[0], 36)
+    assert len(narrow) == 1
+    assert "".join(text for _style, text in narrow[0]).rstrip().endswith("…")
+    details = "\n".join(
+        "".join(text for _style, text in row) for row in render_block(store.blocks[0].for_display(True), 140)
+    )
+    for hidden in ("Private draft body", "Private revision body", "plan-fix.md", "src/main.py"):
+        assert hidden not in live and hidden not in summary
+        assert hidden in details
+    assert "private result" not in summary and "private diff" not in summary
+
+
+@pytest.mark.parametrize("name", ["write_plan", "update_plan"])
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("prior", [False, True])
+@pytest.mark.parametrize("outcome", ["error", "denied", "interrupted"])
+def test_unsuccessful_plan_draft_stays_out_of_success_tally(recording_console, name, retained, prior, outcome):
+    from austere.tui.display import get_display
+    from austere.tui.stream import flush_event_stream_v2, get_event_stream_state
+    from austere.tui.transcript.model import TranscriptStore
+    from austere.tui.transcript.render import render_block
+
+    store = recording_console.transcript = TranscriptStore() if retained else None
+    if prior:
+        for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
+            on_event_v2(_event(kind, node_id="tools", name="read_file", arguments={"file_path": "a.py"}, status="ok"))
+    arguments = (
+        {"name": "plan-fix.md", "content": "Draft body"}
+        if name == "write_plan"
+        else {"old_string": "before", "new_string": "after"}
+    )
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+    on_event_v2(_event(EventKind.APPROVAL_REQUIRED, node_id="tools", name=name, arguments=arguments))
+    if outcome != "interrupted":
+        on_event_v2(
+            _event(
+                EventKind.TOOL_DENIED if outcome == "denied" else EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="error",
+                text="User denied execution. Reason: no interaction port" if outcome == "denied" else "plan failed",
+            )
+        )
+    flush_event_stream_v2()
+    if store is not None:
+        out = "\n".join(
+            "".join(text for _style, text in row) for block in store.blocks for row in render_block(block, 140)
+        )
+    else:
+        out = recording_console.export_text()
+    assert "Wrote plan" not in out and "Updated plan" not in out
+    assert out.count("plan-fix.md" if name == "write_plan" else "austere://plans/") == 1
+    assert {"error": "plan failed", "denied": "no interaction port", "interrupted": "interrupted"}[outcome] in out
+    if prior:
+        assert out.index("Read 1 file") < out.index("WritePlan" if name == "write_plan" else "UpdatePlan")
+    assert not get_event_stream_state().read_only_batch
+    assert get_event_stream_state().deferred_call_block is None
+    assert get_display().read_batch_view() is None
+
+
+@pytest.mark.parametrize("boundary", ["bash", "write_file", "enter_plan_mode", "exit_plan_mode"])
+def test_plan_draft_batch_ends_at_non_batch_tool(recording_console, boundary):
+    arguments = {"old_string": "before", "new_string": "after"}
+    for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
+        on_event_v2(_event(kind, node_id="tools", name="update_plan", arguments=arguments, status="ok"))
+    assert recording_console.export_text() == ""
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=boundary, arguments={}))
+    assert recording_console.export_text().strip() == "Updated plan 1 time"
 
 
 def test_single_read_only_call_uses_same_2b_line(recording_console):

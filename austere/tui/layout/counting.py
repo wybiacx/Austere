@@ -72,6 +72,8 @@ _READ_ONLY_TALLY = {
     "Find": ("find", "glob"),
     "Search": ("search", "pattern"),
     "Skill": ("load", "skill"),
+    "WritePlan": ("write_plan", "time"),
+    "UpdatePlan": ("update_plan", "time"),
 }
 
 #: git_* subcommands keep their distinct display label and take the generic run
