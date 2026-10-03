@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import string
+from dataclasses import replace
 from io import StringIO
 
 import pytest
@@ -10,6 +11,37 @@ from austere.tui.blocks import ClampedOutput
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
+
+
+@pytest.mark.parametrize("details", [False, True])
+def test_bash_colored_panel_fits_available_width(details):
+    from rich.panel import Panel
+    from rich.text import Text
+
+    from austere.tui.console import OutputMargin
+    from austere.tui.transcript.model import TranscriptBlock
+    from austere.tui.transcript.render import render_block
+
+    output = StringIO()
+    Console(file=output, width=140, force_terminal=True, color_system="truecolor").print(
+        Panel(
+            "[green]PASS[/green]  [yellow]RUNNING[/yellow]  [cyan]INFO[/cyan]  " + "preview " * 10,
+            title="TUI preview",
+            border_style="cyan",
+            padding=(0, 1),
+        )
+    )
+    raw = output.getvalue()
+    visible = Text.from_ansi(raw).plain.splitlines()
+    assert len(visible) == 3
+    renderer = get_renderer("bash")
+    ctx = ToolRenderContext("bash", status="ok", result_text=raw, arguments={"command": "preview"})
+    body = renderer.render_result(ctx)
+    if details:
+        body = replace(renderer.render_details(ctx), ready=True, chunks=(raw,))
+    rows = render_block(TranscriptBlock(1, 0, (OutputMargin(body, 2),), {}), 152)[2:]
+    assert ["".join(value for _, value in row)[6:] for row in rows] == visible
+    assert any("ansigreen" in style or "#008000" in style for row in rows for style, _ in row)
 
 
 def test_run_bash_result_extracts_exit_code(recording_console):

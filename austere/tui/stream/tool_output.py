@@ -15,6 +15,7 @@ from rich.text import Text
 from austere.tui import messages
 from austere.tui.blocks import ClampedOutput, block, branch_row_body_options
 from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name
+from austere.tui.layout.ansi import OutputDecoder, output_lines
 from austere.tui.stream.state import _ToolOutputWindow, get_event_stream_state
 from austere.tui.tools import get_renderer
 
@@ -34,26 +35,30 @@ def _tool_output_key(payload: dict[str, Any]) -> str:
 
 
 def _append_tool_output(window: _ToolOutputWindow, stream: str, text: str) -> None:
-    if window.pending_text:
-        if stream == window.pending_stream:
-            text = window.pending_text + text
-        else:
-            _append_tool_output_line(window, window.pending_text)
+    ansi = get_renderer(window.name).ansi_output
+    if window.pending_text and stream != window.pending_stream:
+        _append_tool_output_line(window, window.pending_text, window.pending_styled if ansi else None)
         window.pending_text = ""
+        window.pending_styled = Text()
+    window.pending_stream = stream
+    decoder = None
+    if ansi:
+        if stream not in window.decoders:
+            window.decoders[stream] = OutputDecoder()
+        decoder = window.decoders[stream]
 
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    parts = normalized.split("\n")
-    for line in parts[:-1]:
-        _append_tool_output_line(window, line)
-    if normalized.endswith("\n"):
-        window.pending_text = ""
-        window.pending_stream = stream
-    else:
-        window.pending_text = parts[-1]
-        window.pending_stream = stream
+    parts = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for index, part in enumerate(parts):
+        window.pending_text += part
+        if decoder is not None:
+            window.pending_styled.append_text(decoder.feed(part))
+        if index < len(parts) - 1:
+            _append_tool_output_line(window, window.pending_text, window.pending_styled if ansi else None)
+            window.pending_text = ""
+            window.pending_styled = Text()
 
 
-def _append_tool_output_line(window: _ToolOutputWindow, line: str) -> None:
+def _append_tool_output_line(window: _ToolOutputWindow, line: str, styled: Text | None = None) -> None:
     # The one place complete lines converge, so the one place to tally them.
     # The subagent's sync path has no channel to the frontend other than this
     # stream, so its live head's `N tools` is counted here from the marker the
@@ -63,8 +68,12 @@ def _append_tool_output_line(window: _ToolOutputWindow, line: str) -> None:
     if marker and line.startswith(marker):
         window.tool_calls += 1
     window.lines.append(line)
+    if styled is not None:
+        window.styled_lines.append(styled)
     while len(window.lines) > _TOOL_OUTPUT_RAW_LINE_LIMIT:
         window.lines.pop(0)
+        if window.styled_lines:
+            window.styled_lines.pop(0)
         window.omitted += 1
 
 
@@ -92,6 +101,18 @@ def _tool_output_window_lines(window: _ToolOutputWindow) -> list[str]:
     lines = list(window.lines)
     if window.pending_text:
         lines.append(window.pending_text)
+    return lines
+
+
+def _tool_output_styled_lines(window: _ToolOutputWindow) -> tuple[Text, ...] | None:
+    if not get_renderer(window.name).ansi_output:
+        return None
+    # A directly constructed window may contain historical lines, not deltas.
+    if not window.decoders:
+        return tuple(output_lines(_tool_output_window_lines(window)))
+    lines = tuple(window.styled_lines)
+    if window.pending_text:
+        lines = (*lines, window.pending_styled.copy())
     return lines
 
 
@@ -134,7 +155,7 @@ class _ToolOutputRenderable:
         # losses, so the footer counts everything the reader cannot see, not
         # just what this render dropped.
         body = ClampedOutput(
-            lines,
+            _tool_output_styled_lines(self.window) or lines,
             max_lines=body_budget,
             tail=True,
             extra_omitted=self.window.omitted,

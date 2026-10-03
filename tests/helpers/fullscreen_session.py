@@ -40,6 +40,38 @@ async def main():
                     for index in range(100):
                         frontend.print_info(f"history item {index}")
                     frontend.print_info("HISTORY_READY")
+                elif submission.text == "ansi-panel":
+                    from io import StringIO
+
+                    from rich.console import Console
+                    from rich.panel import Panel
+
+                    frontend._controller.transcript.clear()
+                    frontend.reset_run_events()
+                    output = StringIO()
+                    Console(file=output, width=140, force_terminal=True, color_system="truecolor").print(
+                        Panel(
+                            "[green]PASS[/green]  [yellow]RUNNING[/yellow]  " + "preview " * 10,
+                            title="ANSI_PANEL",
+                            border_style="cyan",
+                            padding=(0, 1),
+                        )
+                    )
+                    frontend.on_event(
+                        Event(
+                            "pty-run",
+                            "ansi",
+                            "tools",
+                            EventKind.TOOL_CALL_COMPLETED,
+                            {
+                                "name": "bash",
+                                "status": "ok",
+                                "text": output.getvalue(),
+                                "arguments": {"command": "preview"},
+                            },
+                        )
+                    )
+                    frontend.print_info("8888888888888888")
                 elif submission.text == "tools":
                     frontend.reset_run_events()
                     args = {"command": "printf 'PTY command'", "explanation": "PTY tool fixture"}

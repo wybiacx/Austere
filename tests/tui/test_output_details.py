@@ -794,3 +794,29 @@ async def test_detail_pages_match_full_render_across_blank_lines_and_unicode():
     viewport.on_present = manager.presented
     assert viewport.visible(37, 5)
     await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_ansi_details_keep_cross_chunk_color_and_copy_after_resize():
+    content = "\n".join(f"  line {index:04d} 中文 " + "word " * 20 for index in range(200))
+    raw = "\x1b[38;2;12;34;56m" + content + "\x1b[0m"
+    store = TranscriptStore()
+    block_id = _put(store, raw)
+    manager = DetailController(store)
+    store.set_expanded(True)
+    try:
+        for width in (152, 40, 80):
+            await _prepare(store, manager, width)
+            block = store.blocks[store.positions[block_id]]
+            source = block.details[0].renderable
+            assert "".join(source.chunks) == raw
+            assert len(source.chunks) > 1
+            rows = list(block.detail_layout.rows())
+            assert rows == render_block(block.for_display(True), width)
+            assert all("#0c2238" in style for row in rows[2:] for style, text in row if "line" in text)
+            chosen = SelectedRange(
+                store.snapshot(), width, Position(block_id, 2, 0), Position(block_id, len(rows) - 1, 1000)
+            )
+            assert await chosen.text() == content
+    finally:
+        await manager.close()

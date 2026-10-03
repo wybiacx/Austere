@@ -14,6 +14,7 @@ from rich.segment import Segment
 from rich.text import Text
 
 from austere.tui.layout import ELLIPSIS, omitted_earlier_note, omitted_more_note
+from austere.tui.layout.ansi import output_lines
 from austere.tui.layout.copying import reverse_text_clusters, text_clusters
 
 
@@ -95,13 +96,14 @@ class ClampedOutput:
 
     def __init__(
         self,
-        text: str | Sequence[str],
+        text: str | Sequence[str | Text],
         *,
         max_lines: int,
         style: str = "body",
         tail: bool = False,
         extra_omitted: int = 0,
         bounded: bool = False,
+        ansi_output: bool = False,
     ) -> None:
         # A caller that already HAS its lines (the streamed output window's ring
         # buffer) passes the sequence instead of rejoined text: `str.splitlines`
@@ -109,7 +111,8 @@ class ClampedOutput:
         # (\r\n → \n only) never treats as line ends. Re-splitting would cut a
         # buffered line in two — dropping its head off the tail window — and
         # make the footer count lines the buffer never held.
-        self.lines = (text or "").splitlines() if isinstance(text, str) else list(text)
+        lines = (text or "").splitlines() if isinstance(text, str) else list(text)
+        self.lines = output_lines(lines) if ansi_output else lines
         self.max_lines = max_lines
         self.style = style
         self.tail = tail
@@ -148,10 +151,19 @@ class ClampedOutput:
             remaining = self.max_lines - len(shown)
             if remaining <= 0:
                 break
+            plain = line.plain if isinstance(line, Text) else line
             preview, cropped = (
-                _preview_window(line, options.max_width * remaining, tail=self.tail) if self.bounded else (line, False)
+                _preview_window(plain, options.max_width * remaining, tail=self.tail)
+                if self.bounded
+                else (plain, False)
             )
-            wrapped = console.render_lines(Text(preview, style=self.style), options, pad=False) or [[]]
+            if isinstance(line, Text):
+                start = len(plain) - len(preview) if self.tail else 0
+                styled = line[start : start + len(preview)]
+                styled.style = self.style
+            else:
+                styled = Text(preview, style=self.style)
+            wrapped = console.render_lines(styled, options, pad=False) or [[]]
             consumed += 1
             if cropped or len(wrapped) > remaining:
                 # Crop the line the budget cuts through, freeing a cell for the

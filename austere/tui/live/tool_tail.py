@@ -12,11 +12,14 @@ from austere.tui.blocks import ClampedCommand
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
 from austere.tui.display import ToolTail
 from austere.tui.layout import display_tool_name, format_turn_duration, truncate
+from austere.tui.layout.ansi import clip_output_line, output_lines
 from austere.tui.live.animation import _pulse_bullet_fragment
 from austere.tui.live.head import _live_head, _tool_count_segments
 from austere.tui.stream import format_subagent_action
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import get_renderer
+from austere.tui.transcript.model import TranscriptBlock
+from austere.tui.transcript.render import render_block
 
 # Columns the committed transcript reserves around the command text: 2 left +
 # 2 right output margins plus a 2-column Padding indent. The live tail renders
@@ -77,7 +80,19 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
     # gives its own reads. Gated on the tool, never on the line's shape: another
     # tool's stdout may legitimately contain the same glyph.
     subagent_trail = tail.name == SUBAGENT_TOOL_NAME
+    styled = tail.styled_lines
+    if styled is None and get_renderer(tail.name).ansi_output:
+        styled = tuple(output_lines(tail.lines))
     for index, line in enumerate(tail.lines):
+        if styled is not None:
+            clipped = clip_output_line(styled[index], width - 6)
+            rendered = render_block(TranscriptBlock(0, 0, (clipped,), {}), max(1, width - 6))
+            fragments = [
+                (f"class:toolbar.tool.line {style}".strip(), value) for row in rendered for style, value in row
+            ]
+            prefix = [("", "    "), ("class:toolbar.tool.line", f"{branch} ")] if index == 0 else [("", "      ")]
+            rows.append([*prefix, *fragments])
+            continue
         if subagent_trail:
             line = format_subagent_action(line)
         # Raw output is ONE block: the ⎿ connector at col 4 on its first line,

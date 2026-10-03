@@ -12,6 +12,7 @@ from austere.tui.blocks.activity import ToolActivity
 from austere.tui.console import OutputMargin, get_console
 from austere.tui.layout import LABEL_SEP, count_phrase, format_turn_duration
 from austere.tui.layout.animation import pulse_bullet_fragment
+from austere.tui.layout.ansi import output_lines
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.read_batch import format_subagent_action
 from austere.tui.stream.state import _RetainedTool, get_event_stream_state
@@ -59,6 +60,7 @@ def _activity(record: _RetainedTool, elapsed: float, *, expanded=False) -> ToolA
         lines=lines,
         separate_lines=ctx.name == "explore",
         output_max_lines=None if expanded else (renderer.live_output_max_lines or 6),
+        styled_lines=record.styled_detail_lines if expanded else record.styled_lines,
     )
 
 
@@ -80,12 +82,23 @@ def start_retained_tool(ctx: ToolRenderContext, *, label: str = "", pending=Fals
 
 
 def update_retained_tool(
-    ctx: ToolRenderContext, lines: tuple[str, ...], tool_calls: int = 0, *, detail_lines=()
+    ctx: ToolRenderContext,
+    lines: tuple[str, ...],
+    tool_calls: int = 0,
+    *,
+    detail_lines=(),
+    styled_lines: tuple[Text, ...] | None = None,
+    styled_detail_lines: tuple[Text, ...] | None = None,
 ) -> None:
     record = start_retained_tool(ctx)
     if record is not None:
         record.lines, record.tool_calls = lines, tool_calls
         record.detail_lines = detail_lines
+        if get_renderer(ctx.name).ansi_output:
+            record.styled_lines = styled_lines if styled_lines is not None else tuple(output_lines(lines))
+            record.styled_detail_lines = (
+                styled_detail_lines if styled_detail_lines is not None else tuple(output_lines(detail_lines))
+            )
         _refresh(record, content=True)
 
 

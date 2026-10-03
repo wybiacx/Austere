@@ -89,6 +89,7 @@ class ToolRenderer:
     """所有 renderer 的基类。子类至少覆盖 `name`。"""
 
     name: str = "generic"
+    ansi_output: bool = False
     quiet_result_on_ok: bool = False
     # Skip the call block (args preview) in the timeline. Used by tools whose
     # detail is surfaced elsewhere — e.g. task tools render to the pinned task

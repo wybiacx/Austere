@@ -116,6 +116,7 @@ def result_block(
     lang: str | None = None,
     branch: bool = False,
     max_lines: int | None = None,
+    ansi_output: bool = False,
 ) -> RenderableType | None:
     """Keeps the FIRST preview lines, with a `… N more lines` footer below.
 
@@ -155,7 +156,7 @@ def result_block(
     else:
         # 正文恒 body（D28）：失败已由头行与 `left_rule.danger` 轨道各说一遍，
         # 第三遍的代价是最该读的诊断文字最难读。
-        body = ClampedOutput(body_text, max_lines=limit)
+        body = ClampedOutput(body_text, max_lines=limit, ansi_output=ansi_output)
 
     return block(head, body, form="branch" if branch else "rule", rule_style=rule_style)
 

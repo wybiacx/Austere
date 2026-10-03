@@ -23,6 +23,7 @@ class ToolActivity:
     shimmer: bool = False
     separate_lines: bool = False
     output_max_lines: int | None = 6
+    styled_lines: tuple[Text, ...] | None = None
 
     def __rich_console__(self, console, options):
         head = Text(self.heading, style="tool_text")
@@ -50,9 +51,10 @@ class ToolActivity:
             return
         body = None
         if self.lines:
+            lines = self.styled_lines if self.styled_lines is not None else self.lines
             body = (
-                Text("\n".join(self.lines), style="body")
+                Text("\n", style="body").join(lines)
                 if self.output_max_lines is None
-                else ClampedOutput(self.lines, max_lines=self.output_max_lines, tail=True, bounded=True)
+                else ClampedOutput(lines, max_lines=self.output_max_lines, tail=True, bounded=True)
             )
         yield block(head, body)

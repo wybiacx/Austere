@@ -54,6 +54,7 @@ from austere.tui.stream.tool_output import (
     _exit_code_from_text,
     _render_tool_output_window,
     _tool_output_key,
+    _tool_output_styled_lines,
     _tool_output_tail_lines,
     _tool_output_window_lines,
 )
@@ -287,24 +288,30 @@ def _on_tool_output_delta(event: Event) -> None:
         state.tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
+    tail = tuple(_tool_output_tail_lines(window))
+    styled = _tool_output_styled_lines(window)
+    styled_tail = styled[-len(tail) :] if styled is not None and tail else styled
     display.show_tool_output_lines(
         window.name,
-        _tool_output_tail_lines(window),
+        tail,
         command=window.command,
         head_suffix=window.head_suffix,
         tool_calls=window.tool_calls,
+        styled_lines=styled_tail,
     )
     detail_lines = tuple(_tool_output_window_lines(window))
     if window.omitted:
-        detail_lines = (
-            messages.text("transcript.details.earlier", lines=count_phrase(window.omitted, "line")),
-            *detail_lines,
-        )
+        notice = messages.text("transcript.details.earlier", lines=count_phrase(window.omitted, "line"))
+        detail_lines = (notice, *detail_lines)
+        if styled is not None:
+            styled = (Text(notice), *styled)
     update_retained_tool(
         ToolRenderContext.from_payload(payload),
-        tuple(_tool_output_tail_lines(window)),
+        tail,
         window.tool_calls,
         detail_lines=detail_lines,
+        styled_lines=styled_tail,
+        styled_detail_lines=styled,
     )
 
 

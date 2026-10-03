@@ -28,6 +28,7 @@ class RunBashRenderer(ToolRenderer):
     result_supersedes_call = True
     merged_execution = True
     syntax_lang = "bash"
+    ansi_output = True
 
     def render_call(self, ctx):
         return Group(
@@ -141,6 +142,7 @@ class RunBashRenderer(ToolRenderer):
             body or "",
             reference,
             reference_exit_code=True,
+            ansi_output=self.ansi_output,
         )
 
     def render_result(self, ctx):
@@ -175,6 +177,7 @@ class RunBashRenderer(ToolRenderer):
                 body_text,
                 max_lines=_EXEC_RESULT_PREVIEW_LINES,
                 tail=not ok,
+                ansi_output=self.ansi_output,
             )
             rows.append(branch_row(body, rule_style=glyph_style))
         return Group(*rows)
@@ -229,7 +232,12 @@ class BackgroundTaskCompanionRenderer(ToolRenderer):
         ):
             prefix = messages.text("transcript.details.background_prefix", status=background_status)
         return ExecutionDetails(
-            tool_head(ctx.name, self._task_id(ctx)), "", ctx.result_text, reference, reference_prefix=prefix
+            tool_head(ctx.name, self._task_id(ctx)),
+            "",
+            ctx.result_text,
+            reference,
+            reference_prefix=prefix,
+            ansi_output=self.ansi_output,
         )
 
     def render_result(self, ctx):
@@ -245,15 +253,18 @@ class BackgroundTaskCompanionRenderer(ToolRenderer):
             kind=kind,
             branch=True,
             max_lines=_EXEC_RESULT_PREVIEW_LINES,
+            ansi_output=self.ansi_output,
         )
 
 
 class BashOutputRenderer(BackgroundTaskCompanionRenderer):
     name = "bash_output"
+    ansi_output = True
 
 
 class ShellOutputRenderer(BackgroundTaskCompanionRenderer):
     name = "shell_output"
+    ansi_output = True
 
 
 class BashKillRenderer(BackgroundTaskCompanionRenderer):

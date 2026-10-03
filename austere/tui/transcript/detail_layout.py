@@ -61,7 +61,7 @@ class DetailRows(Sequence):
 def index_details(source: ExecutionDetails, margin: OutputMargin, width: int, cancel: Event) -> DetailLayout:
     pages, ends = [], []
     count = prepared_chars = 0
-    for index, part in enumerate(source.parts()):
+    for index, part in enumerate(source.parts(check=lambda: check_cancelled(cancel))):
         check_cancelled(cancel)
         wrapped = OutputMargin(
             part, margin.columns, marker=margin.marker if index == 0 else None, marker_style=margin.marker_style

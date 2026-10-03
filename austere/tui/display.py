@@ -36,6 +36,8 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from rich.text import Text
+
 from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name, rotate_word
@@ -97,6 +99,7 @@ class ToolTail:
     # Tool calls counted so far in this tool's own output (the exploration
     # subagent's `→ …` trail); 0 for every tool that has no countable stream.
     tool_calls: int = 0
+    styled_lines: tuple[Text, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,7 @@ class DisplayManager:
         self._tool_output_started: float | None = None
         self._tool_output_name: str = "tool"
         self._tool_output_lines: list[str] = []
+        self._tool_output_styled_lines: tuple[Text, ...] | None = None
         self._tool_output_command: str = ""
         self._tool_output_head_suffix: str = ""
         self._tool_output_tool_calls: int = 0
@@ -274,6 +278,7 @@ class DisplayManager:
         command: str = "",
         head_suffix: str = "",
         tool_calls: int = 0,
+        styled_lines: tuple[Text, ...] | None = None,
     ) -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
@@ -287,6 +292,7 @@ class DisplayManager:
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
+        self._tool_output_styled_lines = styled_lines
         # Both identifiers latch: only the first call (the held call block) knows
         # them, and the output deltas that follow must not blank them out.
         if command:
@@ -331,6 +337,7 @@ class DisplayManager:
             final_markdown = self._md_buffer.rstrip("\n")
         self._md_buffer = ""
         self._tool_output_lines = []
+        self._tool_output_styled_lines = None
         self._tool_output_command = ""
         self._tool_output_head_suffix = ""
         self._tool_output_tool_calls = 0
@@ -425,6 +432,11 @@ class DisplayManager:
             command=self._tool_output_command,
             head_suffix=self._tool_output_head_suffix,
             tool_calls=self._tool_output_tool_calls,
+            styled_lines=(
+                self._tool_output_styled_lines[-_TOOL_TAIL_LINES:]
+                if self._tool_output_styled_lines is not None
+                else None
+            ),
         )
 
     def transcript_gap_before_tool(self, compact: bool) -> bool:

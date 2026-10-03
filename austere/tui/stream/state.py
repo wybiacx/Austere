@@ -16,6 +16,7 @@ from typing import Any
 
 from rich.text import Text
 
+from austere.tui.layout.ansi import OutputDecoder
 from austere.tui.tools import ToolRenderContext
 
 
@@ -38,6 +39,8 @@ class _RetainedTool:
     tool_calls: int = 0
     pending: bool = False
     detail_lines: tuple[str, ...] = ()
+    styled_lines: tuple[Text, ...] | None = None
+    styled_detail_lines: tuple[Text, ...] | None = None
 
 
 @dataclass
@@ -52,6 +55,9 @@ class _ToolOutputWindow:
     # otherwise the pending line is closed first.
     pending_stream: str = "stdout"
     pending_text: str = ""
+    styled_lines: list[Text] = field(default_factory=list)
+    pending_styled: Text = field(default_factory=Text)
+    decoders: dict[str, OutputDecoder] = field(default_factory=dict)
     # The running command, sourced from the held call block at first delta so
     # the live toolbar tail can show what is executing.
     command: str = ""

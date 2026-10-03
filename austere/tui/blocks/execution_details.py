@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -14,6 +15,7 @@ from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
 from austere.tui.blocks.diff import render_review_diff
 from austere.tui.blocks.result import branch_row
+from austere.tui.layout.ansi import OutputDecoder
 from austere.tui.markdown import CompactMarkdown
 
 
@@ -32,8 +34,9 @@ class ExecutionDetails:
     body_format: Literal["text", "code", "diff", "markdown"] = "text"
     language: str = "text"
     truncated: bool = False
+    ansi_output: bool = False
 
-    def parts(self) -> tuple[RenderableType, ...]:
+    def parts(self, *, check: Callable[[], None] | None = None) -> tuple[RenderableType, ...]:
         header = (
             Group(self.head, Padding(Text(self.command, style="body"), (0, 0, 0, 2))) if self.command else self.head
         )
@@ -41,8 +44,13 @@ class ExecutionDetails:
             return header, branch_row(Text(messages.text("transcript.details.loading"), style="muted"))
         result: list[RenderableType] = [header]
         if self.body_format == "text":
+            decoder = OutputDecoder(check=check) if self.ansi_output else None
             for index, chunk in enumerate(self.chunks):
-                text = Text(chunk.removesuffix("\n"), style="body")
+                if check is not None:
+                    check()
+                value = chunk.removesuffix("\n")
+                text = decoder.feed(value) if decoder is not None else Text(value)
+                text.style = "body"
                 result.append(branch_row(text) if index == 0 else Padding(text, (0, 0, 0, 4)))
         elif self.chunks:
             text = "".join(self.chunks)
