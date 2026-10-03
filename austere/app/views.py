@@ -65,6 +65,9 @@ class ReasoningOptionsView:
     options: tuple[str, ...] = ()
     selected: str = "default"
     default_reasoning: str = "default"
+    accepts_native: bool = False
+    source: str = ""
+    disabled_reason: str = ""
     issue: str = ""
     error_type: str = ""
 
@@ -79,6 +82,8 @@ class ModelSwitchView:
     provider: str = ""
     operation: Literal["model", "effort"] = "model"
     options: tuple[str, ...] = ()
+    reasoning_unverified: bool = False
+    effort_repair: bool = False
 
 
 @dataclass(frozen=True)

@@ -17,10 +17,11 @@ class Session:
         self.options_issue = ""
         self.options = ("default", "high", "Quick pass", "two  spaces", "off")
         self.selected = "default"
+        self.accepts_native = False
         self.reasoning = "medium"
         self.result_code = "changed"
 
-    def models_view(self):
+    def models_view(self, *, effort=False):
         return ModelsView(
             models=(ModelRow("other", "alias", "actual-model"), self.current),
             reasoning=self.reasoning,
@@ -33,6 +34,7 @@ class Session:
             model=self.current,
             options=self.options,
             selected=self.selected,
+            accepts_native=self.accepts_native,
             default_reasoning="medium",
             issue=self.options_issue,
             error_type="ValueError" if self.options_issue else "",
@@ -117,6 +119,27 @@ async def test_direct_option_preserves_name_and_skips_menu(option):
     assert ui.status.reasoning == session.reasoning
     if option == "off":
         assert ui.status.reasoning == "none"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["xhigh", "future-value", "HIGH"])
+async def test_native_input_does_not_require_menu_membership(option):
+    session, ui = Session(), UI()
+    session.accepts_native = True
+    await _handle_command(f"/effort {option}", session, ui)
+    assert session.calls == [("active", "alias", option)]
+    assert ui.results[-1].reasoning_unverified
+    assert not ui.menus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["high extra", "'high'", '"high"'])
+async def test_native_input_still_rejects_invalid_tokens(option):
+    session, ui = Session(), UI()
+    session.accepts_native = True
+    await _handle_command(f"/effort {option}", session, ui)
+    assert not session.calls
+    assert ui.results[-1].code == "invalid_option"
 
 
 @pytest.mark.asyncio
@@ -214,7 +237,7 @@ async def test_switch_outcomes_remain_truthful_and_refresh_status(code):
 async def test_exceptions_are_redacted_and_interruptions_preserve_settings(monkeypatch, stage, error, code):
     session, ui = Session(), UI()
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise error("sensitive-provider-data")
 
     async def async_fail(*args):

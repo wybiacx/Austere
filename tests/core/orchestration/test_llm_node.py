@@ -367,7 +367,9 @@ async def test_llm_node_mid_stream_non_retryable_error_pauses_without_retry():
     assert llm.calls == 1
     assert result.stop is True
     assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
-    assert "HTTP 400" in result.message_metadata[0].reason
+    assert result.message_metadata[0].reason == "model request parameters were rejected"
+    interrupted = next(payload for kind, payload in events if kind == EventKind.LLM_STREAM_INTERRUPTED)
+    assert interrupted["request_rejection"] == {"status_code": 400, "parameter": "", "partial": True}
     assert [kind for kind, _payload in events if kind == EventKind.LLM_RETRYING] == []
 
 

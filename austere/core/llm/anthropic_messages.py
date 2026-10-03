@@ -67,8 +67,10 @@ class AnthropicStreamParseState:
 
 
 class AnthropicStreamError(LLMProviderStreamError):
-    def __init__(self, error_type: str, message: str):
-        super().__init__(message or ("" if error_type else "Anthropic stream error"), error_type=error_type)
+    def __init__(self, error_type: str, message: str, *, param: str = ""):
+        super().__init__(
+            message or ("" if error_type else "Anthropic stream error"), error_type=error_type, param=param
+        )
 
 
 def build_anthropic_messages_request(
@@ -370,7 +372,9 @@ def parse_anthropic_stream_event(
             state.usage = _merge_anthropic_usage(state.usage, message["usage"])
     elif event_type == "error":
         error = raw.get("error") if isinstance(raw.get("error"), dict) else {}
-        raise AnthropicStreamError(str(error.get("type") or ""), str(error.get("message") or ""))
+        raise AnthropicStreamError(
+            str(error.get("type") or ""), str(error.get("message") or ""), param=str(error.get("param") or "")
+        )
     elif event_type == "content_block_start":
         index = int(raw.get("index") or 0)
         block = raw.get("content_block") if isinstance(raw.get("content_block"), dict) else {}
@@ -486,6 +490,7 @@ def _stream_error_from_status(exc: anthropic.APIStatusError) -> AnthropicStreamE
     return AnthropicStreamError(
         str(error.get("type") or ""),
         str(error.get("message") or "") or str(exc),
+        param=str(error.get("param") or ""),
     )
 
 

@@ -7,9 +7,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from austere.app.config import DEFAULT_MODELS, resolve_config, resolve_reasoning_display, resolve_runtime_settings
-from austere.app.reasoning import apply_reasoning_option, builtin_reasoning_options
+from austere.app.reasoning import ReasoningControls, apply_reasoning_option, native_reasoning_patch, reasoning_controls
 from austere.app.settings_file import Settings
-from austere.core.llm.capabilities import ModelCapabilities
 
 
 def model_source_id(config: dict, provider_alias: str = "") -> str:
@@ -115,22 +114,23 @@ class ModelSelection:
         return resolve_config(choice.provider, choice.model, settings=self._settings)
 
     def options(self, choice: ModelChoice) -> dict[str, dict]:
-        return self._options(choice, self._config(choice))
+        return self.controls(choice).options
 
-    def _options(self, choice: ModelChoice, config: dict) -> dict[str, dict]:
-        caps = config.get("capabilities")
-        if isinstance(caps, ModelCapabilities) and caps.reasoning is False:
-            return {}
+    def controls(self, choice: ModelChoice) -> ReasoningControls:
+        return self._controls(choice, self._config(choice))
+
+    def _controls(self, choice: ModelChoice, config: dict) -> ReasoningControls:
         provider = self._settings.provider(choice.provider) if self._settings else None
         entry = provider.models.get(choice.model) if provider else None
-        if entry is not None and entry.reasoning_options is not None:
-            return deepcopy(entry.reasoning_options)
-        return builtin_reasoning_options(config)
+        return reasoning_controls(config, entry.reasoning_options if entry else None)
 
     def resolve(self, choice: ModelChoice, option: str = "default") -> ResolvedModelChoice:
         config = self._config(choice)
         if option != "default":
-            patch = self._options(choice, config).get(option)
+            controls = self._controls(choice, config)
+            patch = controls.options.get(option)
+            if patch is None and controls.accepts_native:
+                patch = native_reasoning_patch(config, option)
             if patch is None:
                 raise ValueError("the selected reasoning option is not available for this model")
             config = apply_reasoning_option(config, patch)

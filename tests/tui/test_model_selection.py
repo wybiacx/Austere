@@ -17,6 +17,29 @@ from austere.tui.screens import print_help
 from tests.helpers.tui_approval import _frontend, _TtyStdin
 
 
+@pytest.mark.parametrize("code", ["effort_rejected", "parameters_rejected"])
+@pytest.mark.parametrize("repair", [False, True])
+def test_remote_rejection_shows_current_setting_and_truthful_recovery(recording_console, code, repair):
+    selection.print_model_result(
+        _frontend(),
+        ModelSwitchView(
+            code=code,
+            operation="effort",
+            model="test-model",
+            reasoning="xhigh",
+            effort_repair=repair,
+        ),
+    )
+    text = recording_console.export_text()
+    assert "test-model" in text and "xhigh" in text
+    if code == "parameters_rejected":
+        assert "does not establish" in text
+    if repair:
+        assert "/effort default" in text and "/resume" in text
+    else:
+        assert "not eligible" in text and "/resume" not in text
+
+
 def _models():
     return ModelsView(
         models=(
@@ -62,6 +85,23 @@ async def test_reasoning_menu_marks_current_option_and_default_means_config(reco
     assert captured["default_index"] == 2
     assert captured["choices"][0][1] == "configured default (medium)"
     assert "allow_approval_mode_cycle" not in captured
+
+
+@pytest.mark.asyncio
+async def test_protocol_menu_explains_unverified_native_input(recording_console, monkeypatch):
+    async def select(self, title, choices, **kwargs):
+        return "2"
+
+    monkeypatch.setattr(adapter_module.TerminalAdapter, "_select_prompt", select)
+    view = ReasoningOptionsView(
+        model=_models().models[0],
+        options=("default", "xhigh"),
+        source="protocol",
+        accepts_native=True,
+    )
+    assert await _frontend().select_reasoning(view) == "xhigh"
+    text = recording_console.export_text()
+    assert "not verified" in text and "/effort <value>" in text
 
 
 @pytest.mark.asyncio

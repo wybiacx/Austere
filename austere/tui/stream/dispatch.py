@@ -177,7 +177,11 @@ def _on_llm_retrying(event: Event) -> None:
 def _on_llm_stream_interrupted(event: Event) -> None:
     _flush_read_only_batch()
     get_display().hide()
-    message = str(event.payload.get("message") or messages.text("stream.llm.interrupted.message"))
+    message = (
+        messages.text("stream.llm.parameter_rejection")
+        if event.payload.get("request_rejection")
+        else str(event.payload.get("message") or messages.text("stream.llm.interrupted.message"))
+    )
     reason = str(event.payload.get("reason") or "")
     text = Text("llm", style="label")
     text.append(LABEL_SEP, style="muted")

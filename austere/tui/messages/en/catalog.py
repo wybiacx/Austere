@@ -46,6 +46,35 @@ MESSAGES: dict[str, str] = {
     "adapter.model.default_only": (
         "No adjustable reasoning options are declared for this model; its configured parameters will be preserved."
     ),
+    "adapter.model.reasoning_disabled": "This model explicitly disables reasoning controls; nothing changed.",
+    "adapter.model.options_disabled": "reasoning_options is empty; adjustable reasoning is disabled by configuration.",
+    "adapter.model.budget_only": "This model uses a token budget; configure named reasoning_options to adjust it.",
+    "adapter.model.protocol_effort": (
+        "Protocol suggestions are not verified for this model. Selection changes local settings without a probe; "
+        "the next request may be rejected or the setting ignored by the provider."
+    ),
+    "adapter.model.native_effort": "Use /effort <value> to enter a native effort value outside this menu.",
+    "adapter.effort.result.rejected": (
+        "The provider rejected a reasoning parameter for {model}. Current reasoning: {reasoning}; "
+        "the local setting has not been reverted."
+    ),
+    "adapter.effort.result.parameters_rejected": (
+        "The provider rejected request parameters for {model}. Current reasoning: {reasoning}; "
+        "check the effort setting, but this error does not establish that effort caused the rejection."
+    ),
+    "adapter.effort.repair_hint": (
+        "Use /effort <value> or /effort default to change reasoning, then /resume to retry the failed node. "
+        "No automatic fallback or retry was performed."
+    ),
+    "adapter.effort.repair_blocked": (
+        "This paused request is not eligible for direct effort repair; resolve the interrupted turn before "
+        "using /effort. No automatic fallback or retry was performed."
+    ),
+    "stream.llm.parameter_rejection": (
+        "The provider rejected request parameters after output began. This turn has ended; "
+        "reasoning settings were not reverted. Check /effort and send a new message to continue."
+    ),
+    "adapter.effort.resume": "Reasoning updated for the paused request. Use /resume to retry the failed node.",
     "adapter.model.confirm": "use {provider} / {model} with reasoning {reasoning} for this process?",
     "adapter.model.apply": "apply",
     "adapter.model.vision_unknown": (

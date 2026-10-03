@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from austere.app.attachments import AttachmentInput, AttachmentSpec, PromptSubmission, validate_attachment_spec
+from austere.app.reasoning import is_native_effort
 from austere.app.session import AgentSession, SessionCommandResult, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
@@ -32,6 +33,7 @@ from austere.app.views import (
     ToolsView,
     build_rollback_preview_view,
 )
+from austere.core.llm.errors import request_rejection
 from austere.core.llm.retry import LLMRetryExhaustedError
 
 
@@ -156,7 +158,7 @@ async def repl_v2(
         except Exception as exc:
             if session.history_length > history_len:
                 pending_attachments.clear()
-            repl_ui.print_error(_format_repl_error(exc))
+            _print_repl_error(exc, session, repl_ui)
         # A failure before the user message entered history (e.g. ingest of a
         # deleted file reference) keeps the pending list; pasted specs must not
         # ride the NEXT message — or poison every one after it. /attach specs
@@ -219,7 +221,7 @@ async def _handle_command(
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:
-            repl_ui.print_error(_format_repl_error(exc))
+            _print_repl_error(exc, session, repl_ui)
         return None
     if cmd == "/summary":
         repl_ui.print_summary(session.summary_view())
@@ -255,7 +257,7 @@ async def _handle_command(
         except Exception as exc:
             if pending_attachments is not None and session.history_length > history_len:
                 pending_attachments.clear()
-            repl_ui.print_error(_format_repl_error(exc))
+            _print_repl_error(exc, session, repl_ui)
         return None
     if cmd == "/tools":
         repl_ui.print_tools(session.tools_view())
@@ -300,7 +302,7 @@ async def _handle_command(
                 if result is not None:
                     _print_command_result(result, repl_ui)
             except Exception as exc:
-                repl_ui.print_error(_format_repl_error(exc))
+                _print_repl_error(exc, session, repl_ui)
             return None
         runs = session.resume_candidates_view()
         if not runs.runs:
@@ -365,7 +367,7 @@ async def _handle_effort_command(user_input: str, session: AgentSession, repl_ui
 async def _effort_command_result(session: AgentSession, repl_ui: ReplUI, option: str | None) -> ModelSwitchView:
     view = ModelSwitchView()
     try:
-        models = session.models_view()
+        models = session.models_view(effort=True)
         view = replace(view, reasoning=models.reasoning)
         if models.issue:
             return replace(view, code=models.issue)
@@ -379,14 +381,19 @@ async def _effort_command_result(session: AgentSession, repl_ui: ReplUI, option:
             return replace(view, code=options.issue, error_type=options.error_type)
         if option is None:
             if options.options == ("default",):
-                return replace(view, code="default_only")
+                return replace(view, code=options.disabled_reason or "default_only")
             option = await repl_ui.select_reasoning(options)
             if option is None:
                 return replace(view, code="canceled")
-        if option not in options.options:
+        if option not in options.options and not (options.accepts_native and is_native_effort(option)):
             return replace(view, code="invalid_option")
         result = await session.set_model(current.provider, current.model, option)
-        return replace(result.view, options=options.options)
+        return replace(
+            result.view,
+            options=options.options,
+            reasoning_unverified=option != "default"
+            and (options.source == "protocol" or option not in options.options),
+        )
     except (EOFError, KeyboardInterrupt):
         return replace(view, code="canceled")
     except Exception as exc:
@@ -432,7 +439,7 @@ async def _handle_skill_command(
     except Exception as exc:
         if pending_attachments is not None and session.history_length > history_len:
             pending_attachments.clear()
-        repl_ui.print_error(_format_repl_error(exc))
+        _print_repl_error(exc, session, repl_ui)
 
 
 def _discard_unconsumed_submission_attachments(
@@ -460,6 +467,13 @@ def _discard_unconsumed_submission_attachments(
         "Paste again (Ctrl+V) with the message that should carry them."
     )
     repl_ui.print_blank()
+
+
+def _print_repl_error(exc: Exception, session: AgentSession, repl_ui: ReplUI) -> None:
+    if request_rejection(exc) is not None:
+        repl_ui.print_model_result(session.request_rejection_view(exc))
+    else:
+        repl_ui.print_error(_format_repl_error(exc))
 
 
 def _format_repl_error(exc: Exception) -> str:
@@ -649,7 +663,7 @@ async def _load_and_maybe_resume(session: AgentSession, run_id: str, repl_ui: Re
         if result is not None:
             _print_command_result(result, repl_ui)
     except Exception as exc:
-        repl_ui.print_error(_format_repl_error(exc))
+        _print_repl_error(exc, session, repl_ui)
 
 
 def _replace_transcript(view: ReplayView | None, repl_ui: ReplUI) -> None:
@@ -751,7 +765,7 @@ async def _run_wake_turn(session: AgentSession, repl_ui: ReplUI) -> None:
         # Same guard as the message path in repl_v2: a wake turn fires
         # unattended, so a failed turn must surface as a printed error, never
         # escape and kill the REPL (repl_v2 only catches EOF/KeyboardInterrupt).
-        repl_ui.print_error(_format_repl_error(exc))
+        _print_repl_error(exc, session, repl_ui)
     finally:
         end_display = getattr(repl_ui, "end_wake_turn_display", None)
         if end_display is not None:

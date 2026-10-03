@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 
 from austere.app.factory import InMemoryRunStore
 from austere.app.model_selection import ModelSelection
-from austere.app.repl import _handle_command
+from austere.app.repl import _handle_command, _print_repl_error
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.runtime.assembly import build_safety_reviewer
 from austere.app.session import AgentSession
@@ -16,7 +18,9 @@ from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import LLMFactory, SingleModelRouter, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.messages import ImageBlock, LLMMessage, ReasoningContent, TextBlock
+from austere.core.llm.errors import LLMRequestRejected, LLMStreamInterrupted
+from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolCall, ReasoningContent, TextBlock
+from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
@@ -95,6 +99,197 @@ def _session(tmp_path, monkeypatch, *, fixed_reviewer=False, small_window=64000,
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(create))
     session = AgentSession(runtime, model="large", reasoning="medium", model_selection=selection)
     return session, created
+
+
+def _parameter_error(parameter="reasoning_effort"):
+    response = httpx.Response(400, request=httpx.Request("POST", "https://test.invalid"))
+    body = {"param": parameter, "message": "sensitive-provider-data"}
+    return openai.BadRequestError("sensitive-provider-data", response=response, body=body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["message", "compact", "after_tool"])
+@pytest.mark.parametrize("option", ["high", "default"])
+async def test_rejected_effort_can_be_repaired_then_resumed_without_replaying_tools(
+    tmp_path, monkeypatch, mode, option
+):
+    session, created = _session(tmp_path, monkeypatch)
+    rt = session.runtime
+    await session.set_model("test", "large", "xhigh")
+    requests, tool_calls = [], []
+    rt.provider.register(
+        "count", "count once", {"type": "object", "properties": {}}, lambda: tool_calls.append(1) or "ok"
+    )
+
+    async def rejected(messages, tools=None, **kwargs):
+        requests.append(messages)
+        if mode == "after_tool" and len(requests) == 1:
+            yield StreamChunk(
+                delta_type="done",
+                message=LLMMessage(
+                    role="assistant",
+                    tool_calls=[LLMToolCall(id="once", name="count", arguments={})],
+                ),
+            )
+            return
+        raise _parameter_error()
+
+    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    if mode == "compact":
+        rt.history.append_message(LLMMessage(role="user", content=[TextBlock("keep original")]))
+    try:
+        with pytest.raises(LLMRequestRejected) as caught:
+            await (session.compact() if mode == "compact" else session.submit_message("hello"))
+        assert len(requests) == (2 if mode == "after_tool" else 1)
+        assert session.models_view().issue == "paused"
+        assert session.models_view(effort=True).issue == ""
+        assert (await session.set_model("test", "small", "high")).view.code == "paused"
+        view = session.request_rejection_view(caught.value)
+        assert view.code == "effort_rejected" and view.effort_repair and view.reasoning == "xhigh"
+        original_config = session.model_selection._config
+        with monkeypatch.context() as changed_environment:
+            changed_environment.setattr(
+                session.model_selection,
+                "_config",
+                lambda choice: {**original_config(choice), "base_url": "https://different.invalid"},
+            )
+            assert (await session.set_model("test", "large", option)).view.code == "paused"
+        history = list(rt.history.items())
+        steps = tuple(step.id for step in rt.run.state.steps)
+        results = []
+        ui = SimpleNamespace(print_model_result=results.append, apply_status=lambda _: None, print_blank=lambda: None)
+        _print_repl_error(caught.value, session, ui)
+        assert results == [view]
+        await _handle_command(f"/effort {option}", session, ui)
+        assert results[-1].code == "changed" and results[-1].effort_repair
+        assert session.reasoning == ("medium" if option == "default" else "high")
+        assert list(rt.history.items()) == history
+        assert tuple(step.id for step in rt.run.state.steps) == steps
+        assert (await session.resume_current()).status == "ok"
+        assert len(created[-1].calls) == 1
+        assert tuple(step.id for step in rt.run.state.steps[: len(steps)]) == steps
+        assert tool_calls == ([1] if mode == "after_tool" else [])
+        assert session._effort_repair is None
+        assert "sensitive-provider-data" not in repr(rt.snapshot().state)
+        failed = next(event for event in rt.run.events if event.kind == EventKind.NODE_FAILED)
+        assert failed.payload["request_rejection"] == {
+            "status_code": 400,
+            "parameter": "reasoning_effort",
+            "partial": False,
+        }
+        assert "sensitive-provider-data" not in repr(failed.payload)
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", ["pending", "stop", "stale_step", "new_turn", "clear", "load", "rollback"])
+async def test_repair_qualification_cannot_escape_its_failed_request(tmp_path, monkeypatch, blocker):
+    session, _ = _session(tmp_path, monkeypatch)
+    rt = session.runtime
+
+    async def rejected(messages, tools=None, **kwargs):
+        raise _parameter_error("temperature")
+        yield
+
+    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    try:
+        with pytest.raises(LLMRequestRejected) as caught:
+            await session.submit_message("hello")
+        assert session.request_rejection_view(caught.value).code == "parameters_rejected"
+        assert session._can_repair_effort()
+        if blocker == "pending":
+            rt.run.state.pending_tool_calls = [ToolCall(id="pending", name="count", arguments={})]
+        elif blocker == "stop":
+            session._stop_requested = True
+        elif blocker == "stale_step":
+            rt.run.state.steps[-1].id = "other-step"
+        elif blocker == "new_turn":
+
+            async def other_failure():
+                raise RuntimeError("different failure")
+
+            with pytest.raises(RuntimeError):
+                await session._run_turn(other_failure)
+        elif blocker == "clear":
+            session.clear_conversation()
+        elif blocker == "load":
+            session.save_run()
+            await session.load_run(rt.run.id)
+        else:
+            monkeypatch.setattr(rt, "preview_rollback", lambda _: SimpleNamespace(conflicts=()))
+            monkeypatch.setattr(rt, "rollback", lambda *a, **kw: SimpleNamespace(applied=True, restored_paths=()))
+            session.rollback("checkpoint", restore_workspace=False)
+        assert not session._can_repair_effort()
+        if rt.can_resume():
+            assert (await session.set_model("test", "large", "high")).view.code == "paused"
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_parameter_rejection_does_not_allow_repair(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path, monkeypatch)
+    rt = session.runtime
+
+    async def rejected(messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text="partial")
+        raise _parameter_error()
+
+    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    try:
+        await session.submit_message("hello")
+        assert not session._can_repair_effort()
+        assert rt.run.state.done and not rt.can_resume()
+        assert session.models_view(effort=True).issue == ""
+        assert (await session.set_model("test", "large", "high")).status == "ok"
+        event = next(event for event in rt.run.events if event.kind == EventKind.LLM_STREAM_INTERRUPTED)
+        assert event.payload["request_rejection"]["partial"]
+        assert "sensitive-provider-data" not in repr(event.payload)
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_summary_rejection_preserves_pause_and_blocks_effort_repair(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path, monkeypatch)
+    rt = session.runtime
+    rt.history.append_message(LLMMessage(role="user", content=[TextBlock("source")]))
+    original = list(rt.history.items())
+
+    async def rejected(messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text="partial summary")
+        raise _parameter_error()
+
+    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    try:
+        with pytest.raises(LLMStreamInterrupted) as caught:
+            await session.compact()
+        assert not session._can_repair_effort()
+        assert not session.request_rejection_view(caught.value).effort_repair
+        assert rt.run.state.current_node == "compact" and rt.can_resume()
+        assert session.models_view(effort=True).issue == "paused"
+        assert (await session.set_model("test", "large", "high")).view.code == "paused"
+        assert list(rt.history.items()) == original
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
+async def test_native_effort_is_shown_when_reopening_menu_and_default_restores(tmp_path, monkeypatch):
+    session, _ = _session(tmp_path, monkeypatch)
+    try:
+        result = await session.set_model("test", "large", "future-effort")
+        assert result.status == "ok"
+        view = session.reasoning_options_view("test", "large")
+        assert view.options == ("default", "high", "future-effort")
+        assert view.selected == "future-effort" and view.source == "protocol"
+        assert view.accepts_native
+        await session.set_model("test", "large", "default")
+        assert session.reasoning == "medium"
+        assert session.reasoning_options_view("test", "large").options == ("default", "high")
+    finally:
+        await session.runtime.close()
 
 
 @pytest.mark.asyncio
@@ -284,7 +479,7 @@ async def test_local_failure_is_atomic_and_does_not_echo_sdk_secrets(tmp_path, m
 
         monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(bad))
     result = await session.set_model(
-        "test", "absent" if failure == "choice" else "small", "bad" if failure == "option" else "default"
+        "test", "absent" if failure == "choice" else "small", "bad option" if failure == "option" else "default"
     )
     assert result.status == "error"
     assert "sensitive-sdk-message" not in repr(result.view)

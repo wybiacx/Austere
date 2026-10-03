@@ -53,7 +53,12 @@ async def select_reasoning(ui, view: ReasoningOptionsView) -> str | None:
     if view.model is None or not view.options:
         return None
     if len(view.options) == 1:
-        ui.print_info(messages.text("adapter.model.default_only"))
+        key = view.disabled_reason or "default_only"
+        ui.print_info(messages.text(f"adapter.model.{key}"))
+    if view.source == "protocol":
+        ui.print_info(messages.text("adapter.model.protocol_effort"))
+    if view.accepts_native:
+        ui.print_info(messages.text("adapter.model.native_effort"))
     choices = [
         (
             str(index),
@@ -107,6 +112,11 @@ def print_model_result(ui, view: ModelSwitchView) -> None:
                 "cleanup_warning": "adapter.effort.result.cleanup_warning",
                 "default_only": "adapter.effort.result.default_only",
                 "invalid_option": "adapter.effort.result.invalid_option",
+                "reasoning_disabled": "adapter.model.reasoning_disabled",
+                "options_disabled": "adapter.model.options_disabled",
+                "budget_only": "adapter.model.budget_only",
+                "effort_rejected": "adapter.effort.result.rejected",
+                "parameters_rejected": "adapter.effort.result.parameters_rejected",
             }
         )
     text = messages.text(
@@ -121,6 +131,13 @@ def print_model_result(ui, view: ModelSwitchView) -> None:
         ui.print_info(text)
     else:
         ui.print_error(text)
+    if view.code in {"effort_rejected", "parameters_rejected"}:
+        key = "adapter.effort.repair_hint" if view.effort_repair else "adapter.effort.repair_blocked"
+        ui.print_info(messages.text(key))
+    if view.code in {"changed", "unchanged", "cleanup_warning"} and view.reasoning_unverified:
+        ui.print_info(messages.text("adapter.model.protocol_effort"))
+    if view.code in {"changed", "unchanged", "cleanup_warning"} and view.effort_repair:
+        ui.print_info(messages.text("adapter.effort.resume"))
     if view.vision_unknown:
         ui.print_info(messages.text("adapter.model.vision_unknown"))
 

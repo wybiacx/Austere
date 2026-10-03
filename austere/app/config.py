@@ -570,6 +570,8 @@ def resolve_reasoning_display(llm_config: dict) -> str:
         return "none"
 
     reasoning_effort = llm_config.get("reasoning_effort")
+    if isinstance(extra_body, dict) and llm_config.get("provider") in {"chat_completions", "deepseek", "openrouter"}:
+        reasoning_effort = extra_body.get("reasoning_effort", reasoning_effort)
     if reasoning_effort:
         return str(reasoning_effort)
 

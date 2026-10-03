@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 from austere.core.llm.anthropic_messages import DEFAULT_MAX_TOKENS
 from austere.core.llm.capabilities import ModelCapabilities
@@ -15,7 +15,7 @@ _CONTROL_KEYS = {
     "reasoning": {"effort", "max_tokens", "enabled"},
     "thinking": {"type", "budget_tokens"},
     "output_config": {"effort"},
-    "extra_body": {"reasoning", "thinking"},
+    "extra_body": {"reasoning", "thinking", "reasoning_effort"},
 }
 
 
@@ -34,7 +34,7 @@ def parse_reasoning_options(value: object) -> dict[str, dict[str, Any]]:
 
 
 def _validate_patch(patch: dict[str, Any], *, extra: bool = False) -> None:
-    allowed = {"reasoning", "thinking"} if extra else _CONTROL_KEYS.keys()
+    allowed = _CONTROL_KEYS["extra_body"] if extra else _CONTROL_KEYS.keys()
     if patch.keys() - allowed:
         raise ValueError("reasoning options may only change reasoning parameters")
     for key, value in patch.items():
@@ -79,6 +79,16 @@ def _apply_patch(base: dict, patch: dict) -> dict:
         else:
             result[key] = value
     return result
+
+
+def only_reasoning_changes(before: dict, after: dict) -> bool:
+    reset = {
+        key: None if fields is None else dict.fromkeys(fields)
+        for key, fields in _CONTROL_KEYS.items()
+        if key != "extra_body"
+    }
+    reset["extra_body"] = {key: reset[key] for key in _CONTROL_KEYS["extra_body"]}
+    return _apply_patch(before, reset) == _apply_patch(after, reset)
 
 
 def apply_reasoning_option(config: dict, patch: dict) -> dict:
@@ -138,51 +148,137 @@ def _validate_effective_controls(config: dict) -> None:
             raise ValueError("disabled thinking cannot include reasoning_effort")
 
 
-def builtin_reasoning_options(config: dict) -> dict[str, dict]:
-    """Conservative, exact-name catalog; unknown models keep configured defaults.
+_COMMON_EFFORTS = ("low", "medium", "high", "xhigh")
+_DEEPSEEK_EFFORTS = {
+    "deepseek-v4-pro": ("off", "high", "max"),
+    "deepseek-v4-flash": ("off", "high", "max"),
+    "deepseek-flash": ("off", "low", "high", "max"),
+}
 
-    Sources (2026-09-17): DeepSeek guides/thinking_mode, OpenAI models/gpt-5.4-mini,
-    OpenRouter guides/best-practices/reasoning-tokens, Claude build-with-claude/effort.
-    """
+
+@dataclass(frozen=True)
+class ReasoningControls:
+    options: dict[str, dict]
+    accepts_native: bool = False
+    source: str = ""
+    disabled_reason: str = ""
+
+
+def is_native_effort(value: str) -> bool:
+    return (
+        bool(value)
+        and value != "default"
+        and all(char.isprintable() and not char.isspace() and char not in "\"'" for char in value)
+    )
+
+
+def _native_route(config: dict) -> str:
     provider = config["provider"]
-    model = config["model_name"]
-    options: dict[str, dict] = {}
-    if provider == "deepseek" and urlsplit(config.get("base_url", "")).hostname == "api.deepseek.com":
-        efforts = {
-            "deepseek-v4-pro": ("high", "max"),
-            "deepseek-v4-flash": ("high", "max"),
-            "deepseek-flash": ("low", "high", "max"),
-        }.get(model)
-        if efforts:
-            options["off"] = {
+    extra = config.get("extra_body") or {}
+    groups = [config.get("reasoning") or {}, extra.get("reasoning") or {}]
+    thinking = [config.get("thinking") or {}, extra.get("thinking") or {}]
+    # A token budget is an explicit choice, not an implicit low/medium/high scale.
+    if any(group.get("max_tokens") is not None for group in groups) or any(
+        group.get("budget_tokens") is not None for group in thinking
+    ):
+        return ""
+    if provider == "anthropic_messages":
+        return "adaptive" if config["model_name"] == "claude-sonnet-4-6" else "anthropic"
+    if provider == "openai_responses":
+        values = [config.get("reasoning_effort"), groups[0].get("effort")]
+        route = "responses"
+    elif provider in {"chat_completions", "deepseek", "openrouter"}:
+        values = [extra.get("reasoning_effort", config.get("reasoning_effort")), groups[1].get("effort")]
+        if provider == "openrouter" or groups[1].get("effort"):
+            route = "router"
+        elif (
+            provider == "deepseek"
+            or config["model_name"] in _DEEPSEEK_EFFORTS
+            or thinking[1].get("type") in {"enabled", "disabled"}
+        ):
+            route = "deepseek"
+        else:
+            route = "chat"
+    else:
+        return ""
+    if len({value for value in values if value is not None}) > 1:
+        raise ValueError("conflicting reasoning effort parameters")
+    return route
+
+
+def native_reasoning_patch(config: dict, effort: str) -> dict:
+    if not is_native_effort(effort):
+        raise ValueError("native effort must be a single unquoted token")
+    route = _native_route(config)
+    if route == "deepseek":
+        return {
+            "reasoning_effort": None if effort == "off" else effort,
+            "extra_body": {
                 "reasoning_effort": None,
-                "extra_body": {"thinking": {"type": "disabled", "budget_tokens": None}},
-            }
-            for effort in efforts:
-                options[effort] = {
-                    "reasoning_effort": effort,
-                    "extra_body": {"thinking": {"type": "enabled", "budget_tokens": None}},
-                }
-    elif provider == "openrouter":
-        efforts = {
-            "openai/gpt-5.4-mini": ("none", "low", "medium", "high", "xhigh"),
-            "anthropic/claude-sonnet-4.6": ("low", "medium", "high"),
-        }.get(model, ())
-        for effort in efforts:
-            options[effort] = {
+                "thinking": {"type": "disabled" if effort == "off" else "enabled", "budget_tokens": None},
+            },
+        }
+    if route == "router":
+        return {
+            "reasoning_effort": None,
+            "extra_body": {
                 "reasoning_effort": None,
-                "extra_body": {"reasoning": {"effort": effort, "enabled": None, "max_tokens": None}},
-            }
-    elif provider in {"chat_completions", "openai_responses"} and model in {"gpt-5.4-mini", "gpt-5.4-mini-2026-03-17"}:
-        for effort in ("none", "low", "medium", "high", "xhigh"):
-            if provider == "openai_responses":
-                options[effort] = {"reasoning_effort": None, "reasoning": {"effort": effort, "max_tokens": None}}
-            else:
-                options[effort] = {"reasoning_effort": effort}
-    elif provider == "anthropic_messages" and model == "claude-sonnet-4-6":
-        for effort in ("low", "medium", "high"):
-            options[effort] = {
-                "thinking": {"type": "adaptive", "budget_tokens": None},
-                "output_config": {"effort": effort},
-            }
-    return options
+                "reasoning": {"effort": effort, "enabled": None, "max_tokens": None},
+            },
+        }
+    if route == "responses":
+        return {"reasoning_effort": None, "reasoning": {"effort": effort, "max_tokens": None, "enabled": None}}
+    if route == "chat":
+        # The SDK overlays extra_body onto the final JSON after its named args.
+        return {"reasoning_effort": effort, "extra_body": {"reasoning_effort": None}}
+    if route in {"anthropic", "adaptive"}:
+        patch = {"output_config": {"effort": effort}}
+        if route == "adaptive":
+            patch["thinking"] = {"type": "adaptive", "budget_tokens": None}
+        return patch
+    raise ValueError("the selected model requires explicit reasoning options")
+
+
+def reasoning_controls(config: dict, explicit: dict[str, dict] | None = None) -> ReasoningControls:
+    caps = config.get("capabilities")
+    if isinstance(caps, ModelCapabilities) and caps.reasoning is False:
+        return ReasoningControls({}, disabled_reason="reasoning_disabled")
+    if explicit == {}:
+        return ReasoningControls({}, disabled_reason="options_disabled")
+    if explicit is not None:
+        # Named patches may intentionally repair conflicting defaults. Only raw
+        # input requires an unambiguous native parameter path beforehand.
+        try:
+            route = _native_route(config)
+        except ValueError:
+            route = ""
+        return ReasoningControls(deepcopy(explicit), bool(route), "custom")
+    route = _native_route(config)
+    if not route:
+        return ReasoningControls({}, disabled_reason="budget_only")
+    provider, model = config["provider"], config["model_name"]
+    # Model names refine recommendations; they never gate native effort input.
+    known = None
+    if route == "deepseek":
+        known = _DEEPSEEK_EFFORTS.get(model)
+        fallback = ("off", "high", "max")
+    else:
+        fallback = _COMMON_EFFORTS
+        if provider == "openrouter":
+            known = {
+                "openai/gpt-5.4-mini": ("none", "low", "medium", "high", "xhigh"),
+                "anthropic/claude-sonnet-4.6": ("low", "medium", "high"),
+            }.get(model)
+        elif provider in {"chat_completions", "openai_responses"} and model in {
+            "gpt-5.4-mini",
+            "gpt-5.4-mini-2026-03-17",
+        }:
+            known = ("none", "low", "medium", "high", "xhigh")
+        elif route == "adaptive":
+            known = ("low", "medium", "high")
+    options = {effort: native_reasoning_patch(config, effort) for effort in known or fallback}
+    return ReasoningControls(options, True, "builtin" if known else "protocol")
+
+
+def builtin_reasoning_options(config: dict) -> dict[str, dict]:
+    return reasoning_controls(config).options

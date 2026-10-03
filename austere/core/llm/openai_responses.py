@@ -510,7 +510,8 @@ def parse_openai_responses_stream_event(
     elif event_type in {"response.failed", "error"}:
         raise OpenAIResponsesStreamError(
             _openai_responses_stream_error_message(raw),
-            error_code=_openai_responses_stream_error_code(raw),
+            error_code=_openai_responses_stream_error_field(raw, "code"),
+            param=_openai_responses_stream_error_field(raw, "param"),
         )
     return chunks
 
@@ -649,11 +650,11 @@ def _openai_responses_stream_error_message(raw: dict[str, Any]) -> str:
     )
 
 
-def _openai_responses_stream_error_code(raw: dict[str, Any]) -> str:
+def _openai_responses_stream_error_field(raw: dict[str, Any], field: str) -> str:
     error = raw.get("error") if isinstance(raw.get("error"), dict) else {}
     response = raw.get("response") if isinstance(raw.get("response"), dict) else {}
     response_error = response.get("error") if isinstance(response.get("error"), dict) else {}
-    return str(error.get("code") or response_error.get("code") or raw.get("code") or "")
+    return str(error.get(field) or response_error.get(field) or raw.get(field) or "")
 
 
 def finish_openai_responses_stream(state: OpenAIResponsesStreamParseState) -> StreamChunk:
@@ -779,6 +780,7 @@ class OpenAIResponsesLLM(BaseLLM):
                     str(exc),
                     error_type=str(exc.type or ""),
                     error_code=str(exc.code or ""),
+                    param=str(exc.param or ""),
                 ) from exc
             raise
 
