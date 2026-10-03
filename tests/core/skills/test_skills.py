@@ -147,13 +147,30 @@ def test_builtin_skills_are_present_and_loadable():
     registry = SkillRegistry(builtin_root=builtin_skills_root())
     by_name = {d.name: d for d in registry.descriptors()}
 
-    for name in ("code-review", "skill-creator", "skill-installer", "research-graph"):
+    for name in ("code-review", "skill-creator", "skill-installer", "research-graph", "chrome-screenshot"):
         assert name in by_name, f"missing built-in skill: {name}"
         descriptor = by_name[name]
         assert descriptor.source == "builtin"
         assert descriptor.description.strip()
         loaded = load_skill_body(descriptor)
         assert loaded.body.strip()
+
+
+def test_chrome_screenshot_skill_exposes_script_and_safety_contract():
+    from austere.core.skills.loader import render_skill_body
+
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    descriptor = registry.get("chrome-screenshot")
+    assert descriptor is not None
+    loaded = load_skill_body(descriptor)
+    rendered = render_skill_body(loaded)
+    script = descriptor.root_path / "scripts/screenshot.py"
+    assert script.is_file()
+    assert "austere://skills/chrome-screenshot/scripts/screenshot.py" in rendered
+    assert f"Execution path: {script.resolve()}" in rendered
+    assert "Python interpreter:" in rendered
+    for text in ("sandbox=false", "--no-sandbox", "browser", "image_written", "cleanup_ok", "read_file"):
+        assert text in loaded.body
 
 
 def test_code_review_skill_keeps_severity_rubric_and_gates():
