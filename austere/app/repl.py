@@ -324,7 +324,6 @@ async def _handle_model_command(session: AgentSession, repl_ui: ReplUI) -> None:
     view = await _model_command_result(session, repl_ui)
     repl_ui.print_model_result(view)
     _refresh_session_status(session, repl_ui)
-    repl_ui.print_blank()
 
 
 async def _model_command_result(session: AgentSession, repl_ui: ReplUI) -> ModelSwitchView:
@@ -361,11 +360,11 @@ async def _handle_effort_command(user_input: str, session: AgentSession, repl_ui
     view = await _effort_command_result(session, repl_ui, option)
     repl_ui.print_model_result(replace(view, operation="effort"))
     _refresh_session_status(session, repl_ui)
-    repl_ui.print_blank()
 
 
 async def _effort_command_result(session: AgentSession, repl_ui: ReplUI, option: str | None) -> ModelSwitchView:
     view = ModelSwitchView()
+    menu_shown = option is None
     try:
         models = session.models_view(effort=True)
         view = replace(view, reasoning=models.reasoning)
@@ -391,6 +390,7 @@ async def _effort_command_result(session: AgentSession, repl_ui: ReplUI, option:
         return replace(
             result.view,
             options=options.options,
+            reasoning_menu_shown=menu_shown,
             reasoning_unverified=option != "default"
             and (options.source == "protocol" or option not in options.options),
         )

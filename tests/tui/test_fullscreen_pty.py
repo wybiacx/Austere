@@ -63,6 +63,28 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
 
     try:
         read_until(b"SESSION_READY")
+        send("/effort\r")
+        read_until(b"select reasoning")
+        send("4")
+        read_until(b"SWITCH_CLEAN_1")
+        send("/model\r")
+        read_until(b"select model")
+        send("2")
+        read_until(b"select reasoning")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 60, 0, 0))
+        os.kill(process.pid, signal.SIGWINCH)
+        send("4")
+        read_until(b"confirm model")
+        send("1")
+        read_until(b"SWITCH_CLEAN_2")
+        send("/model\r")
+        read_until(b"select model")
+        send("\x1b")
+        read_until(b"SWITCH_CLEAN_3")
+        assert b"model selection canceled" not in output
+        assert b"This model's vision capability" not in output
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        os.kill(process.pid, signal.SIGWINCH)
         send("review\r")
         read_until(b"REVIEW_READY")
         send("2")

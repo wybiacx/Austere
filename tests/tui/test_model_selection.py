@@ -70,6 +70,46 @@ async def test_model_menu_uses_numbered_values_and_provider_identity(recording_c
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("panel", ["model", "reasoning", "confirm"])
+@pytest.mark.parametrize("interactive", [False, True])
+async def test_model_panels_share_approval_top_rule(recording_console, monkeypatch, panel, interactive):
+    from prompt_toolkit.formatted_text import to_formatted_text, to_plain_text
+
+    from austere.tui.theme import GLYPHS, PALETTE
+
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: interactive))
+    monkeypatch.setattr("sys.stdout.isatty", lambda: interactive)
+    monkeypatch.setattr(recording_console, "no_color", False)
+    ui = _frontend()
+    if interactive:
+        recording_console.transcript = ui.presentation.store
+    captured = {}
+
+    async def select(self, title, choices, **kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(adapter_module.TerminalAdapter, "_select_prompt", select)
+    if panel == "model":
+        await ui.select_model(_models())
+    elif panel == "reasoning":
+        await ui.select_reasoning(ReasoningOptionsView(model=_models().models[0], options=("default", "high")))
+    else:
+        await ui.confirm_model(ModelSwitchView(model="example", reasoning="high"))
+    if interactive:
+        for width in (80, 36, 100):
+            recording_console.width = width
+            assert to_plain_text(captured["fixed_header"]) == GLYPHS["section_rule"] * width
+            styles = [style for style, text in to_formatted_text(captured["fixed_header"]) if text]
+            assert styles and all(PALETTE["subtle"] in style for style in styles)
+            assert GLYPHS["section_rule"] not in to_plain_text(captured["header"])
+        assert ui.presentation.store.blocks == []
+    else:
+        assert captured.get("fixed_header") is None
+        assert GLYPHS["section_rule"] not in recording_console.export_text()
+
+
+@pytest.mark.asyncio
 async def test_reasoning_menu_marks_current_option_and_default_means_config(recording_console, monkeypatch):
     captured = {}
 
@@ -88,8 +128,21 @@ async def test_reasoning_menu_marks_current_option_and_default_means_config(reco
 
 
 @pytest.mark.asyncio
-async def test_protocol_menu_explains_unverified_native_input(recording_console, monkeypatch):
+@pytest.mark.parametrize("interactive", [False, True])
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
+async def test_protocol_menu_explains_unverified_native_input(recording_console, monkeypatch, interactive, locale):
+    from prompt_toolkit.formatted_text import to_formatted_text
+
+    monkeypatch.setattr(messages, "resolve_locale", lambda requested=None: locale)
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: interactive))
+    monkeypatch.setattr("sys.stdout.isatty", lambda: interactive)
+    ui = _frontend()
+    if interactive:
+        recording_console.transcript = ui.presentation.store
+    captured = {}
+
     async def select(self, title, choices, **kwargs):
+        captured.update(kwargs)
         return "2"
 
     monkeypatch.setattr(adapter_module.TerminalAdapter, "_select_prompt", select)
@@ -99,9 +152,112 @@ async def test_protocol_menu_explains_unverified_native_input(recording_console,
         source="protocol",
         accepts_native=True,
     )
-    assert await _frontend().select_reasoning(view) == "xhigh"
+    assert await ui.select_reasoning(view) == "xhigh"
+    if interactive:
+        assert ui.presentation.store.blocks == []
+        text = "".join(fragment[1] for fragment in to_formatted_text(captured["header"]))
+    else:
+        text = recording_console.export_text()
+    assert "".join(messages.text("adapter.model.protocol_effort").split()) in "".join(text.split())
+    assert "/effort" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/effort", "/effort future-effort"])
+async def test_text_effort_protocol_notice_is_not_duplicated(recording_console, monkeypatch, tmp_path, command):
+    from austere.app.repl import _handle_command
+    from tests.helpers.model_switch import _session
+
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
+    session, _ = _session(tmp_path, monkeypatch)
+    await session.set_model("test", "small")
+    ui = _frontend()
+
+    async def read(label="", **kwargs):
+        return "4"
+
+    monkeypatch.setattr(ui, "read_prompt", read)
+    await _handle_command(command, session, ui)
     text = recording_console.export_text()
-    assert "not verified" in text and "/effort <value>" in text
+    assert text.count("Protocol suggestions") == 1
+    assert "this process only" in text
+    assert session.reasoning == ("high" if command == "/effort" else "future-effort")
+    await session.runtime._llm.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disabled", ["reasoning_disabled", "options_disabled", "budget_only"])
+async def test_model_default_only_explanation_stays_in_panel(recording_console, monkeypatch, disabled):
+    from prompt_toolkit.formatted_text import to_formatted_text
+
+    monkeypatch.setattr("sys.stdin", _TtyStdin())
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    ui = _frontend()
+    recording_console.transcript = ui.presentation.store
+    captured = {}
+
+    async def select(self, title, choices, **kwargs):
+        captured.update(kwargs)
+        return "1"
+
+    monkeypatch.setattr(adapter_module.TerminalAdapter, "_select_prompt", select)
+    view = ReasoningOptionsView(model=_models().models[0], options=("default",), disabled_reason=disabled)
+    assert await ui.select_reasoning(view) == "default"
+    assert ui.presentation.store.blocks == []
+    text = "".join(fragment[1] for fragment in to_formatted_text(captured["header"]))
+    assert "".join(messages.text(f"adapter.model.{disabled}").split()) in "".join(text.split())
+    assert "Protocol suggestions" not in text and "/effort" not in text
+
+
+@pytest.mark.parametrize("operation", ["model", "effort"])
+@pytest.mark.parametrize("code", ["changed", "unchanged", "canceled"])
+def test_fullscreen_normal_results_leave_no_transcript_blocks(recording_console, operation, code):
+    ui = _frontend()
+    recording_console.transcript = ui.presentation.store
+    ui.print_model_result(
+        ModelSwitchView(
+            code=code,
+            operation=operation,
+            model="example",
+            reasoning="high",
+            reasoning_unverified=True,
+            vision_unknown=True,
+        )
+    )
+    assert ui.presentation.store.blocks == []
+
+
+@pytest.mark.parametrize("operation", ["model", "effort"])
+@pytest.mark.parametrize("code", ["prepare_error", "cleanup_warning", "paused", "effort_rejected"])
+def test_fullscreen_exception_results_remain_visible(recording_console, operation, code):
+    from tests.helpers.tui_transcript import _text
+
+    ui = _frontend()
+    recording_console.transcript = ui.presentation.store
+    ui.print_model_result(ModelSwitchView(code=code, operation=operation, model="example", reasoning="high"))
+    assert _text(ui.presentation.store).strip()
+
+
+@pytest.mark.parametrize("code", ["changed", "unchanged"])
+def test_fullscreen_repair_shows_only_next_step(recording_console, code):
+    from tests.helpers.tui_transcript import _text
+
+    ui = _frontend()
+    recording_console.transcript = ui.presentation.store
+    ui.print_model_result(
+        ModelSwitchView(
+            code=code,
+            operation="effort",
+            model="example",
+            reasoning="high",
+            effort_repair=True,
+            reasoning_unverified=True,
+            vision_unknown=True,
+        )
+    )
+    text = _text(ui.presentation.store)
+    assert "high" in text and text.count("/resume") == 1
+    assert "this process only" not in text and "not verified" not in text
 
 
 @pytest.mark.asyncio

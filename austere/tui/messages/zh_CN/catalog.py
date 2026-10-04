@@ -29,20 +29,20 @@ MESSAGES: dict[str, str] = {
     "tools.web.fetch.failed": "失败",
     "tools.web.fetch.timed_out": "超时",
     "tools.web.fetch.cache_hit": "网页缓存命中",
-    "adapter.model.title": "选择模型（当前推理强度：{reasoning}）",
+    "adapter.model.title": "选择模型",
+    "adapter.model.current_context": "当前：{provider} / {model}{sep}推理强度：{reasoning}",
+    "adapter.model.target_context": "{provider} / {model}{sep}推理强度：{reasoning}",
+    "adapter.model.scope": "仅当前进程生效，不探测或验证远端模型能力。",
     "adapter.model.choice": "{provider} / {alias}{sep}{model}{current}",
     "adapter.model.current": "（当前）",
-    "adapter.model.reasoning_title": "选择 {model} 的推理强度",
+    "adapter.model.reasoning_title": "选择推理强度",
     "adapter.model.default": "配置默认值（{reasoning}）",
     "adapter.model.default_only": "此模型未声明可调节的推理选项，将保留它的配置参数。",
     "adapter.model.reasoning_disabled": "此模型明确禁用推理控制，设置未改变。",
     "adapter.model.options_disabled": "reasoning_options 为空，配置已关闭可调节的推理选项。",
     "adapter.model.budget_only": "此模型使用 token 预算，请通过自定义 reasoning_options 调整。",
-    "adapter.model.protocol_effort": (
-        "这些协议建议档位尚未验证该模型支持。选择仅修改本地配置，不发送探测请求；"
-        "下一次请求可能被远端拒绝，设置也可能被忽略。"
-    ),
-    "adapter.model.native_effort": "可用 /effort <值> 直接输入菜单外的原生档位。",
+    "adapter.model.protocol_effort": "协议建议未经远端验证，服务端可能拒绝或忽略。",
+    "adapter.model.native_effort": "其他原生档位：/effort <值>",
     "adapter.effort.result.rejected": ("远端拒绝了 {model} 的推理参数。当前推理设置：{reasoning}；本地设置尚未撤销。"),
     "adapter.effort.result.parameters_rejected": (
         "远端拒绝了 {model} 的请求参数。当前推理设置：{reasoning}；可检查 effort，但尚不能确定错误由 effort 引起。"
@@ -56,8 +56,8 @@ MESSAGES: dict[str, str] = {
     "stream.llm.parameter_rejection": (
         "远端在输出开始后拒绝了请求参数。本轮已结束，推理设置未撤销；可检查 /effort，再发送新消息继续。"
     ),
-    "adapter.effort.resume": "已更新暂停请求的推理设置。请用 /resume 重试失败节点。",
-    "adapter.model.confirm": "在当前进程使用 {provider} / {model}，推理强度设为 {reasoning}？",
+    "adapter.effort.resume": "当前推理强度：{reasoning}。请用 /resume 重试暂停的请求。",
+    "adapter.model.confirm": "确认模型",
     "adapter.model.apply": "应用",
     "adapter.model.vision_unknown": "此模型未明确声明视觉能力，图片支持尚未验证。",
     "adapter.model.result.changed": "模型：{model}{sep}推理强度：{reasoning}（仅当前进程）",

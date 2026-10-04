@@ -7,6 +7,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from prompt_toolkit.formatted_text import AnyFormattedText
+from rich.rule import Rule
+from rich.text import Text
+
 from austere.app.views import (
     CheckpointsView,
     ModelRow,
@@ -19,6 +23,32 @@ from austere.app.views import (
 from austere.tui import messages
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP
+from austere.tui.menu_header import capture_menu_header
+from austere.tui.theme import GLYPHS
+
+
+def _selection_rule(ui) -> AnyFormattedText | None:
+    if not ui.interactive:
+        return None
+    return capture_menu_header(
+        lambda console: console.print(Rule(style="left_rule.tool", characters=GLYPHS["section_rule"]), margin=False)
+    )
+
+
+def _selection_header(ui, lines: list[str]) -> AnyFormattedText | None:
+    if not lines:
+        return None
+    header = None
+    if ui.interactive:
+        header = capture_menu_header(lambda console: console.print(Text("\n".join(lines), style="muted")))
+    if header is None:
+        for line in lines:
+            ui.print_info(line)
+    return header
+
+
+def _model_context(key: str, provider: str, model: str, reasoning: str) -> str:
+    return messages.text(key, provider=provider, model=model, reasoning=reasoning, sep=LABEL_SEP)
 
 
 async def select_model(ui, view: ModelsView) -> ModelRow | None:
@@ -39,11 +69,19 @@ async def select_model(ui, view: ModelsView) -> ModelRow | None:
     ]
     if not choices:
         return None
+    current = next((row for row in view.models if row.current), None)
+    lines = (
+        [_model_context("adapter.model.current_context", current.provider, current.model_name, view.reasoning)]
+        if current
+        else []
+    )
     selected = await ui._select_prompt(
-        messages.text("adapter.model.title", reasoning=view.reasoning),
+        messages.text("adapter.model.title"),
         choices,
         default_index=next((i for i, row in enumerate(view.models) if row.current), 0),
         page_size=7,
+        header=_selection_header(ui, lines),
+        fixed_header=_selection_rule(ui),
     )
     return dict(zip((value for value, _ in choices), view.models, strict=True)).get(selected)
 
@@ -52,13 +90,15 @@ async def select_reasoning(ui, view: ReasoningOptionsView) -> str | None:
     get_display().hide()
     if view.model is None or not view.options:
         return None
+    reasoning = view.default_reasoning if view.selected == "default" else view.selected
+    lines = [_model_context("adapter.model.target_context", view.model.provider, view.model.model_name, reasoning)]
     if len(view.options) == 1:
         key = view.disabled_reason or "default_only"
-        ui.print_info(messages.text(f"adapter.model.{key}"))
+        lines.append(messages.text(f"adapter.model.{key}"))
     if view.source == "protocol":
-        ui.print_info(messages.text("adapter.model.protocol_effort"))
+        lines.append(messages.text("adapter.model.protocol_effort"))
     if view.accepts_native:
-        ui.print_info(messages.text("adapter.model.native_effort"))
+        lines.append(messages.text("adapter.model.native_effort"))
     choices = [
         (
             str(index),
@@ -67,23 +107,40 @@ async def select_reasoning(ui, view: ReasoningOptionsView) -> str | None:
         for index, option in enumerate(view.options, start=1)
     ]
     selected = await ui._select_prompt(
-        messages.text("adapter.model.reasoning_title", model=view.model.model_name),
+        messages.text("adapter.model.reasoning_title"),
         choices,
         default_index=view.options.index(view.selected) if view.selected in view.options else 0,
         page_size=7,
+        header=_selection_header(ui, lines),
+        fixed_header=_selection_rule(ui),
     )
     return dict(zip((value for value, _ in choices), view.options, strict=True)).get(selected)
 
 
 async def confirm_model(ui, view: ModelSwitchView) -> bool:
     selected = await ui._select_prompt(
-        messages.text("adapter.model.confirm", model=view.model, reasoning=view.reasoning, provider=view.provider),
+        messages.text("adapter.model.confirm"),
         [("apply", messages.text("adapter.model.apply")), ("cancel", messages.text("controls.select.cancel"))],
+        fixed_header=_selection_rule(ui),
+        header=_selection_header(
+            ui,
+            [
+                _model_context("adapter.model.target_context", view.provider, view.model, view.reasoning),
+                messages.text("adapter.model.scope"),
+            ],
+        ),
     )
     return selected == "apply"
 
 
 def print_model_result(ui, view: ModelSwitchView) -> None:
+    retained = ui.presentation.retained
+    applied = view.code in {"changed", "unchanged", "cleanup_warning"}
+    repair = applied and view.effort_repair
+    if retained and view.code in {"changed", "unchanged", "canceled"}:
+        if repair:
+            ui.print_info(messages.text("adapter.effort.resume", reasoning=view.reasoning))
+        return
     keys = {
         "changed": "adapter.model.result.changed",
         "unchanged": "adapter.model.result.unchanged",
@@ -134,11 +191,11 @@ def print_model_result(ui, view: ModelSwitchView) -> None:
     if view.code in {"effort_rejected", "parameters_rejected"}:
         key = "adapter.effort.repair_hint" if view.effort_repair else "adapter.effort.repair_blocked"
         ui.print_info(messages.text(key))
-    if view.code in {"changed", "unchanged", "cleanup_warning"} and view.reasoning_unverified:
+    if not retained and applied and view.reasoning_unverified and not view.reasoning_menu_shown:
         ui.print_info(messages.text("adapter.model.protocol_effort"))
-    if view.code in {"changed", "unchanged", "cleanup_warning"} and view.effort_repair:
-        ui.print_info(messages.text("adapter.effort.resume"))
-    if view.vision_unknown:
+    if repair:
+        ui.print_info(messages.text("adapter.effort.resume", reasoning=view.reasoning))
+    if not retained and view.vision_unknown:
         ui.print_info(messages.text("adapter.model.vision_unknown"))
 
 

@@ -83,6 +83,7 @@ class ModelSwitchView:
     operation: Literal["model", "effort"] = "model"
     options: tuple[str, ...] = ()
     reasoning_unverified: bool = False
+    reasoning_menu_shown: bool = False
     effort_repair: bool = False
 
 

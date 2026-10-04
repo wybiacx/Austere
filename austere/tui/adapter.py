@@ -213,7 +213,9 @@ class TerminalAdapter(TerminalScreens):
             self._end_turn()
             submission = await self._controller.next_submission()
             self._begin_turn()
-            static_renderer.print_user_message(submission.text)
+            command = submission.text.lower().split(maxsplit=1)
+            if not (self.presentation.retained and command and command[0] in {"/model", "/effort"}):
+                static_renderer.print_user_message(submission.text)
             return submission
         text = await self.read_prompt(allow_rollback_shortcut=allow_rollback_shortcut)
         return PromptSubmission(text=text)
@@ -402,19 +404,7 @@ class TerminalAdapter(TerminalScreens):
         self.apply_status(session.status())
 
     def apply_status(self, status: SessionStatus) -> None:
-        self._status.update(
-            {
-                "model": status.model,
-                "reasoning": status.reasoning,
-                "mcp": status.mcp_enabled,
-                "context_tokens": status.context_tokens,
-                "context_limit_tokens": status.context_limit_tokens,
-                "context_overflow_tokens": status.context_overflow_tokens,
-                "task_panel": status.tasks,
-                "plan_active": status.plan_active,
-            }
-        )
-        self.presentation.update_tasks(status.tasks)
+        terminal_session.apply_status(self, status)
 
     def approval_mode_label(self) -> str:
         if self.session is not None:

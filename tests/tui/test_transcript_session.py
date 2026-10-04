@@ -18,13 +18,9 @@ from austere.tui.adapter import TerminalAdapter
 from austere.tui.console import interactive_terminal
 from austere.tui.session import TerminalPresentation, routed_output
 from austere.tui.transcript.model import TranscriptStore
-from austere.tui.transcript.render import render_block
 from tests.helpers.repl_commands import _runtime
 from tests.helpers.tui_input_app import _controller
-
-
-def _text(store):
-    return "\n".join("".join(text for _style, text in row) for block in store.blocks for row in render_block(block, 80))
+from tests.helpers.tui_transcript import _text
 
 
 @pytest.mark.asyncio
@@ -146,6 +142,42 @@ async def test_clear_restores_startup_home_and_drops_queued_input(recording_cons
     assert _text(store) == home
     controller._submit("fresh prompt")
     assert await controller.next_submission() == PromptSubmission(text="fresh prompt")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command,hidden",
+    [
+        ("/model", True),
+        (" /MODEL ", True),
+        ("/model invalid", True),
+        ("/effort", True),
+        (" /EFFORT   Quick pass ", True),
+        ("/effort high extra", True),
+        ("/models", False),
+        ("/effortless", False),
+        ("discuss /effort", False),
+        ("/help", False),
+    ],
+)
+async def test_model_commands_only_hide_their_fullscreen_echo(recording_console, monkeypatch, command, hidden):
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    frontend = TerminalAdapter()
+    store = recording_console.transcript = frontend.presentation.store
+    controller = frontend._controller = _controller(transcript=store)
+    attachment = AttachmentSpec(data=b"image", kind="image", mime_type="image/png")
+    submission = PromptSubmission(text=command, attachments=(attachment,))
+    controller._submit(submission)
+    try:
+        assert await frontend.read_submission() == submission
+    finally:
+        frontend._end_turn()
+    if hidden:
+        assert store.blocks == []
+    else:
+        assert command in _text(store)
+    assert controller.pending() == []
 
 
 @pytest.mark.asyncio

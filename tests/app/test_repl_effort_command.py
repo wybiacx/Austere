@@ -105,7 +105,7 @@ async def test_menu_selects_current_model_without_model_menu_or_confirmation():
     assert ui.results[-1].operation == "effort"
     assert ui.results[-1].code == "changed"
     assert (ui.status.model, ui.status.reasoning) == ("actual-model", "high")
-    assert ui.blank_count == 1
+    assert ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -149,7 +149,7 @@ async def test_menu_cancellation_does_not_change_settings():
     assert not session.calls
     assert ui.results[-1].code == "canceled"
     assert ui.results[-1].operation == "effort"
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -162,7 +162,7 @@ async def test_invalid_option_lists_exact_available_options_without_submission(o
     assert view.code == "invalid_option" and view.operation == "effort"
     assert view.options == session.options
     assert (view.model, view.reasoning) == ("actual-model", "medium")
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -192,7 +192,7 @@ async def test_blocked_session_never_opens_menu_or_submits(command, issue):
     await _handle_command(command, session, ui)
     assert not session.calls and not ui.menus
     assert ui.results[-1].code == issue and ui.results[-1].operation == "effort"
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -226,7 +226,7 @@ async def test_switch_outcomes_remain_truthful_and_refresh_status(code):
     assert session.calls == [("active", "alias", "high")]
     assert ui.results[-1].code == code and ui.results[-1].operation == "effort"
     assert ui.status.reasoning == ("high" if code == "cleanup_warning" else "medium")
-    assert ui.blank_count == 1
+    assert ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -251,4 +251,4 @@ async def test_exceptions_are_redacted_and_interruptions_preserve_settings(monke
     if code == "prepare_error":
         assert ui.results[-1].error_type == "RuntimeError"
     assert "sensitive-provider-data" not in repr(ui.results)
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
