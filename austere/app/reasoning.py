@@ -189,7 +189,7 @@ def _native_route(config: dict) -> str:
         route = "responses"
     elif provider in {"chat_completions", "deepseek", "openrouter"}:
         values = [extra.get("reasoning_effort", config.get("reasoning_effort")), groups[1].get("effort")]
-        if provider == "openrouter" or groups[1].get("effort"):
+        if provider == "openrouter" or isinstance(extra.get("reasoning"), dict):
             route = "router"
         elif (
             provider == "deepseek"

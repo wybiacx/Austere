@@ -18,7 +18,14 @@ from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import LLMFactory, SingleModelRouter, StreamChunk
 from austere.core.llm.errors import LLMRequestRejected, LLMStreamInterrupted
-from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolCall, ReasoningContent, TextBlock
+from austere.core.llm.messages import (
+    ImageBlock,
+    LLMMessage,
+    LLMToolCall,
+    ReasoningContent,
+    TextBlock,
+    serialize_llm_messages_to_openai_chat,
+)
 from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.flow.executor import ToolExecutor
@@ -33,14 +40,27 @@ def _parameter_error(parameter="reasoning_effort"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["message", "compact", "after_tool"])
+@pytest.mark.parametrize(
+    "mode,with_reasoning", [("message", False), ("compact", False), ("after_tool", False), ("after_tool", True)]
+)
 @pytest.mark.parametrize("option", ["high", "default"])
 async def test_rejected_effort_can_be_repaired_then_resumed_without_replaying_tools(
-    tmp_path, monkeypatch, mode, option
+    tmp_path, monkeypatch, mode, with_reasoning, option
 ):
     session, created = _session(tmp_path, monkeypatch)
     rt = session.runtime
     await session.set_model("test", "large", "xhigh")
+    reasoning = None
+    if with_reasoning:
+        reasoning = ReasoningContent(
+            text="need a tool",
+            metadata={"wire_format": "chat_completions", "wire_reasoning_field": "reasoning_content"},
+        )
+        rt.history.append_message(LLMMessage(role="user", content=[TextBlock("earlier question")]))
+        rt.history.append_message(
+            LLMMessage(role="assistant", content=[TextBlock("earlier answer")], reasoning=reasoning),
+            metadata=HistoryMetadata(model_source=rt.model_source()),
+        )
     requests, tool_calls = [], []
     rt.provider.register(
         "count", "count once", {"type": "object", "properties": {}}, lambda: tool_calls.append(1) or "ok"
@@ -54,6 +74,7 @@ async def test_rejected_effort_can_be_repaired_then_resumed_without_replaying_to
                 message=LLMMessage(
                     role="assistant",
                     tool_calls=[LLMToolCall(id="once", name="count", arguments={})],
+                    reasoning=reasoning,
                 ),
             )
             return
@@ -92,6 +113,17 @@ async def test_rejected_effort_can_be_repaired_then_resumed_without_replaying_to
         assert tuple(step.id for step in rt.run.state.steps) == steps
         assert (await session.resume_current()).status == "ok"
         assert len(created[-1].calls) == 1
+        if with_reasoning:
+            before = serialize_llm_messages_to_openai_chat(requests[-1])
+            sent = serialize_llm_messages_to_openai_chat(created[-1].calls[0])
+            assert [m for m in sent if m["role"] in {"assistant", "tool"}] == [
+                m for m in before if m["role"] in {"assistant", "tool"}
+            ]
+            assistants = [m for m in sent if m["role"] == "assistant"]
+            assert len(assistants) == 2
+            assert all(m["reasoning_content"] == "need a tool" for m in assistants)
+            assert assistants[-1]["tool_calls"][0]["id"] == "once"
+            assert next(m for m in sent if m["role"] == "tool")["tool_call_id"] == "once"
         assert tuple(step.id for step in rt.run.state.steps[: len(steps)]) == steps
         assert tool_calls == ([1] if mode == "after_tool" else [])
         assert session._effort_repair is None

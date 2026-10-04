@@ -408,7 +408,7 @@ need `"capabilities": {"vision": true}` in setting.json to opt in.
 
 ### 会话内模型与强度切换（`/model`、`/effort`）
 
-`app/model_selection.py` 管理启动配置快照、启用模型目录、当前选择与 CLI 显式 runtime 覆盖；`app/reasoning.py` 的 `ReasoningControls` 分开描述推荐菜单、原生直接输入能力、来源和禁用原因。模型名只细化推荐，不再门控原生 effort：未知模型回退为 `low/medium/high/xhigh`，DeepSeek 控制路径为 `off/high/max`（不推荐 `xhigh`），代理域名不构成限制。菜单和直接输入复用 `native_reasoning_patch`；优先兼容的显式参数路径，然后已知模型配套规则，再协议默认。`ModelEntry.reasoning_options` 非空时整体替换菜单，仍允许无歧义的原生直接输入；`{}` 明确关闭调整，`capabilities.reasoning=false` 优先禁用。含 thinking/reasoning token budget 的配置仅接受显式命名补丁，不推断预算分档。自定义补丁可以修复互相冲突的默认字段，不受自动映射失败阻挡。`default` 恢复模型配置默认值，补丁的 `null` 删除语义不影响普通 `params`。
+`app/model_selection.py` 管理启动配置快照、启用模型目录、当前选择与 CLI 显式 runtime 覆盖；`app/reasoning.py` 的 `ReasoningControls` 分开描述推荐菜单、原生直接输入能力、来源和禁用原因。模型名只细化推荐，不再门控原生 effort：未知模型回退为 `low/medium/high/xhigh`，DeepSeek 控制路径为 `off/high/max`（不推荐 `xhigh`），代理域名不构成限制。菜单和直接输入复用 `native_reasoning_patch`；优先兼容的显式参数路径，然后已知模型配套规则，再协议默认。Chat Completions 配置中显式的 `extra_body.reasoning` 对象即选用 reasoning 对象路径，包括仅有 `enabled`、`exclude` 或空对象的情况；改档复用 router 补丁清除 `enabled` 和两处 `reasoning_effort`，保留无关字段。缺失或 null 不作为路径证据，token budget 仍先于路由判断。`ModelEntry.reasoning_options` 非空时整体替换菜单，仍允许无歧义的原生直接输入；`{}` 明确关闭调整，`capabilities.reasoning=false` 优先禁用。含 thinking/reasoning token budget 的配置仅接受显式命名补丁，不推断预算分档。自定义补丁可以修复互相冲突的默认字段，不受自动映射失败阻挡。`default` 恢复模型配置默认值，补丁的 `null` 删除语义不影响普通 `params`。
 
 `/effort` 是固定当前 provider/model 的快捷入口：无参数时复用强度菜单，有参数时先精确匹配完整命名选项（保留大小写与内部空格，不解析 shell 引号），否则在允许原生输入时接受单个可打印、无空白/引号的 effort 值。两者直接调用同一 `AgentSession.set_model`，不二次确认。当前直接输入的扩展值加入当前菜单，协议建议明确标记未验证。仅有 `default` 时解释具体禁用/预算原因；显式 `default` 仍走恢复路径。命令通过 `models_view(effort=True)` 的当前行及 `reasoning_options_view` 查询，不读取 runtime 内部配置；`ModelSwitchView.operation` 区分命令文案，`options` 用于非法输入提示。`/model` 保留原有选择和确认流程；不增加新的用户必填配置或持久化选择。
 
@@ -416,7 +416,7 @@ need `"capabilities": {"vision": true}` in setting.json to opt in.
 
 切换不制造对话轮次、不发探测请求。本地准备失败或取消保持旧设置；提交后的资源清理失败报告“已切换但清理未完成”，旧 client 留在进程内退休列表，关闭 runtime 时再次清理。默认 reviewer 在提交后清空懒缓存，独立 reviewer 不变；探索 executor 通过 getter 在每次 spawn 开始时取得当前 provider/model，已运行或独立配置的子代理不变，临时主会话强度不额外继承。
 
-`ContextWindow.model_source` 和 `HistoryMetadata.model_source` 记录请求来源（provider 选择、adapter、模型与实际推理设置），不含鉴权值。LLM 节点通过 `NodeResult.message_metadata` 写历史来源；投影按当前来源剔除不匹配的私有 reasoning，并移除 Responses raw-item 快捷回放，使目标 adapter 从普通文本/工具调用重建请求。原始历史与审计保留。未标记来源的旧历史在未显式切换时沿用旧兼容行为；显式切换后不把这些无法验证的私有推理内容送给新模型。来源字段也参与校准筛选，在 full/metadata/SQLite step 编码中保持一致；它们不用于恢复模型选择。
+`ContextWindow.model_source` 和 `HistoryMetadata.model_source` 记录请求来源（provider 选择、adapter、模型与实际推理设置），不含鉴权值。LLM 节点通过 `NodeResult.message_metadata` 写历史来源；投影按当前来源剔除不匹配的私有 reasoning，并移除 Responses raw-item 快捷回放，使目标 adapter 从普通文本/工具调用重建请求。窄例外：来源均为有效四字符串数组，provider 选择、Chat Completions adapter 和模型相同，且旧、新推理设置均非 `off`/`none` 时，允许明确标记为 `chat_completions` + `reasoning_content`、有文本且无非空 details 的推理跨档位回放，覆盖工具续接和已完成的历史消息；Responses raw items 仍移除，结构化、签名、加密或未标记格式的推理不适用此例外。完整来源标记不变，校准仍精确匹配全部字段。原始历史与审计保留。未标记来源的旧历史在未显式切换时沿用旧兼容行为；显式切换后不把这些无法验证的私有推理内容送给新模型。来源字段也参与校准筛选，在 full/metadata/SQLite step 编码中保持一致；它们不用于恢复模型选择。
 
 选择只在当前进程生效，`/clear`、`/resume`、`/rollback` 不撤销；新进程仍使用启动配置。菜单只消费 app views，文案在 TUI messages 目录；查询不把凭证或完整配置交给 UI。用法与自定义档位示例见 `doc/setting_json/README.md`。
 

@@ -310,7 +310,8 @@ async def test_context_builder_calibrates_against_recorded_llm_usage():
 
 
 @pytest.mark.asyncio
-async def test_context_calibration_relearns_after_model_change_and_uses_live_instance():
+@pytest.mark.parametrize("change", ["model", "effort"])
+async def test_context_calibration_relearns_after_model_or_effort_change(change):
     from types import SimpleNamespace
 
     from austere.core.runtime.step import Step, StepOutput, Usage
@@ -328,7 +329,11 @@ async def test_context_calibration_relearns_after_model_change_and_uses_live_ins
     )
     calibrated = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
     assert calibrated.truncation_report.calibration_ratio == 2.0
-    runtime._llm = SimpleNamespace(model_name="new-model")
+    original_config = runtime.llm_config
+    if change == "model":
+        runtime._llm = SimpleNamespace(model_name="new-model")
+    else:
+        runtime.llm_config = {**original_config, "reasoning_effort": "max"}
     fresh = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
     assert fresh.model_source != baseline.model_source
     assert fresh.calibrated_tokens is None
@@ -345,6 +350,7 @@ async def test_context_calibration_relearns_after_model_change_and_uses_live_ins
     assert relearned.truncation_report.calibration_ratio == 3.0
     assert relearned.estimated_tokens == fresh.estimated_tokens
     runtime._llm = None
+    runtime.llm_config = original_config
     back = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
     assert back.truncation_report.calibration_ratio == 2.0
 

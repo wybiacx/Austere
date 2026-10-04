@@ -16,7 +16,7 @@ from austere.app.reasoning import (
     only_reasoning_changes,
     reasoning_controls,
 )
-from austere.app.settings_file import SettingsError, load_settings
+from austere.app.settings_file import ModelEntry, ProviderEntry, Settings, SettingsError, load_settings
 from austere.core.llm.anthropic_messages import build_anthropic_messages_request
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.chat_completions_compatible import build_chat_completion_kwargs
@@ -362,6 +362,81 @@ async def test_native_effort_clears_extra_body_override_in_final_http_body(provi
     assert sent["provider"] == default["provider"] == {"order": ["A"]}
     assert only_reasoning_changes(config, resolved)
     assert config == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reasoning", [{"enabled": False}, {"enabled": True}, {}, {"exclude": True}])
+@pytest.mark.parametrize("overrides", [False, True])
+async def test_reasoning_object_without_effort_keeps_its_path_in_http_and_default(reasoning, overrides):
+    params = {"extra_body": {"reasoning": reasoning, "provider": {"order": ["A"]}}}
+    if overrides:
+        params["reasoning_effort"] = "medium"
+        params["extra_body"]["reasoning_effort"] = "low"
+    original = deepcopy(params)
+    settings = Settings(
+        providers={
+            "gateway": ProviderEntry(
+                alias="gateway",
+                type="chat_completions",
+                api_key="test-only",
+                base_url="https://test.invalid/v1",
+                models={"model": ModelEntry(alias="model", model_name="unknown", params=params)},
+            )
+        }
+    )
+    selection = ModelSelection(settings=settings, provider="gateway", model="model")
+    default = selection.resolve(selection.current)
+    controls = selection.controls(selection.current)
+    assert controls.options["high"] == native_reasoning_patch(default.config, "high")
+    high = selection.resolve(selection.current, "high")
+    selection.commit(high)
+    restored = selection.resolve(selection.current, "default")
+    assert high.reasoning == "high"
+    assert restored.config == default.config
+    if reasoning.get("enabled") is False and not overrides:
+        assert restored.reasoning == "off"
+    assert settings.providers["gateway"].models["model"].params == original
+    bodies = []
+
+    def capture(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"id": "test", "object": "chat.completion", "created": 0, "model": "unknown", "choices": []}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
+        async with openai.AsyncOpenAI(
+            api_key="test-only", base_url="https://test.invalid/v1", http_client=http
+        ) as client:
+            for config in (high.config, restored.config):
+                await client.chat.completions.create(
+                    **build_chat_completion_kwargs(
+                        model_name="unknown",
+                        default_kwargs={
+                            key: config[key] for key in ("extra_body", "reasoning_effort") if key in config
+                        },
+                        messages=[{"role": "user", "content": "hello"}],
+                    )
+                )
+    sent, reset = bodies
+    assert sent["reasoning"] == {
+        **{key: value for key, value in reasoning.items() if key != "enabled"},
+        "effort": "high",
+    }
+    assert "reasoning_effort" not in sent
+    assert "reasoning_effort" not in high.config.get("extra_body", {})
+    assert sent["provider"] == reset["provider"] == {"order": ["A"]}
+    assert reset["reasoning"] == reasoning
+    assert only_reasoning_changes(default.config, high.config)
+
+
+@pytest.mark.parametrize("reasoning", [None, "absent"])
+def test_absent_reasoning_object_keeps_chat_effort_path(reasoning):
+    config = {"provider": "chat_completions", "model_name": "unknown"}
+    if reasoning is None:
+        config["extra_body"] = {"reasoning": None}
+    result = apply_reasoning_option(config, native_reasoning_patch(config, "high"))
+    assert result["reasoning_effort"] == "high"
 
 
 def test_explicit_patch_can_repair_conflicting_default_effort_paths():
