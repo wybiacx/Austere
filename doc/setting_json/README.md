@@ -24,27 +24,38 @@ uv run python -m austere --prompt intelligence
 
 ```text
 /effort                 打开当前模型的强度菜单，选择后立即应用
-/effort high            直接应用该模型声明的 high 选项
+/effort high            应用命名选项或设置原生 high 档位
+/effort xhigh           直接设置扩展档位，不要求菜单中已有此项
 /effort default         恢复该模型的配置默认值
 ```
 
 - 两种入口使用相同的选项目录与切换机制。`/effort` 不改变当前 provider/model，也不会打开模型选择或确认菜单；`/model` 的确认步骤保持不变。
-- 选项名按配置精确匹配、区分大小写，不将 `off`、`none` 等名称自动互换。自定义名称含空格时直接输入整个名称，例如 `/effort Quick pass`，无需添加引号；命令名本身不区分大小写。
-- 无效名称会列出可用选项，不改变设置。没有可调选项时，单独输入 `/effort` 只显示提示及当前强度，不弹菜单；`/effort default` 仍可显式恢复配置默认值。
+- 全屏界面中，模型、档位和操作说明在临时面板内展示；成功、未变更和取消只更新状态栏，不在聊天中留下命令回显、回执或空行。直接 `/effort <值>` 也遵循此规则。输入历史仍可调出命令；错误、无法调整的原因、清理异常和需要 `/resume` 的提示继续保留。非全屏文本模式仍输出精简说明与结果。
+- 先精确匹配自定义选项名，保留大小写与内部空格，例如 `/effort Quick pass`，无需添加引号；未匹配时，原生 effort 模型接受任意单个、不带引号或控制字符的档位值。不会把 `off`、`none`、`xhigh`、`max` 自动互换；命令名本身不区分大小写。
+- 未识别模型按协议提供 `low / medium / high / xhigh` 建议档位；DeepSeek 原生控制路径提供 `off / high / max`，不推荐 `xhigh`。已知模型保留更精确的推荐列表。协议建议不保证远端支持，仍允许直接输入扩展值；当前扩展值会出现在再次打开的菜单中。
+- 非法输入会列出选项，不改变设置。明确禁用推理、`reasoning_options={}` 或仅配置 token 预算且没有自定义选项时，`/effort` 分别解释原因、不弹菜单；`/effort default` 仍可显式恢复配置默认值。
 - `default` 不固定代表 `medium`；调整到与当前实际配置相同的设置时不重建客户端。取消菜单保持原设置。
 
 以下作用域与切换限制同时适用于 `/model` 和 `/effort`：
 
 - 候选使用启动时已加载的、已启用的模型配置；无配置文件时列出现有内置 preset 的默认模型。不会联网发现模型，也不会重新读取你刚编辑的配置文件。
-- 保留对话、计划状态、工具、审批策略与后台任务，下一轮请求及上下文压缩使用新模型。仅在完整轮次之间切换，活动轮次、待执行工具或等待恢复的中断轮次会阻止切换。
+- 保留对话、计划状态、工具、审批策略与后台任务，下一轮请求及上下文压缩使用新模型。通常仅在完整轮次之间切换，活动轮次、待执行工具或等待恢复的中断轮次会阻止切换。唯一窄例外：当前主模型/摘要请求在输出任何 delta 前被参数错误拒绝、且没有待执行工具时，可用 `/effort` 修改同一模型的推理参数，再显式 `/resume` 重试失败节点；不放开 `/model`，不重复执行已完成的工具。
 - 只对当前进程有效。`/clear`、同进程 `/resume` 和 `/rollback` 不撤销选择；退出重启后恢复启动配置，不将这次选择保存为全局或会话默认。
-- 当前有效上下文含用户图片、目标模型明确 `vision=false` 时拒绝切换。如可接受文字摘要代替图片，可先执行 `/compact` 再重试；不会自动压缩或删除图片。能力未声明时会提示尚未验证。
+- 当前有效上下文含用户图片、目标模型明确 `vision=false` 时拒绝切换。如可接受文字摘要代替图片，可先执行 `/compact` 再重试；不会自动压缩或删除图片。全屏确认面板说明远端模型能力未经验证；非全屏模式在能力未声明时输出对应提示。
 - 未独立配置的后续探索子代理跟随新的 provider/model，但其生成参数仍取该模型的文件配置，不继承主会话临时调整的强度；运行中的子代理不变。独立配置的子代理和安全审查模型不变，默认回退主模型的安全审查则使用新配置。
 - 切换不发付费探测请求。本地参数解析/构造失败保留原模型；远端权限、配额或兼容性错误仍可能在下一次请求出现，不会自动切回。切模型也可能失去供应商的提示缓存。
 
+### 远端拒绝与恢复
+
+切换成功只表示本地配置已更新。下一次正常请求若返回 400/422 或流内 invalid-request，界面只展示安全的错误分类与当前推理设置；只有错误明确指向推理字段时才归因于推理参数，否则提示尚不能确定是否与 effort 有关。不会自动回退、试档或重试其他档位；鉴权、限流和网络错误不会被误报为 effort 拒绝。
+
+满足上述修复条件时，可输入 `/effort high` 或 `/effort default`，再 `/resume`。修复资格仅当前进程有效，绑定当前运行和失败步骤；新轮次、加载运行记录、clear 或 rollback 后不保留。主 LLM 已有部分输出再被拒绝时，沿用既有行为结束本轮，可调整 `/effort` 后发送新消息；摘要在部分输出后失败则保留暂停限制和原历史，不能使用这个改档例外。
+
 ### 自定义可选推理档位
 
-常见模型有保守的内置选项表，按接入方式和确切模型名匹配，而非所有模型共享一组档位。未知模型不猜支持范围，仍可切换模型，但只能沿用配置默认值。可在模型条目中声明 `reasoning_options`，为 `/model` 和 `/effort` 提供命名的原生参数补丁：
+内置模型表只细化推荐档位，不再作为允许调整的白名单。DeepSeek 代理地址或已知 DeepSeek 的 Chat Completions 接入不因域名而失去选项。默认映射分别为 Chat Completions/DeepSeek 的 `reasoning_effort`、Responses 的 `reasoning.effort`、OpenRouter 的 `extra_body.reasoning.effort` 和 Anthropic 的 `output_config.effort`。已配置兼容的原生路径优先；多套冲突值拒绝自动推断，但仍可用显式补丁清除冲突。Chat Completions 系接口的 `extra_body.reasoning_effort` 会覆盖顶层同名值，默认强度显示遵循该优先级；自动改档时清除这个旧覆盖值，保证最终请求与显示一致，同时保留其他路由字段。未知 Anthropic 模型不会被擅自切成 adaptive thinking。
+
+配置了 `budget_tokens` 或 reasoning `max_tokens` 的模型不自动转换成 effort 档位。可在模型条目中声明 `reasoning_options`，为 `/model` 和 `/effort` 提供命名的原生参数补丁：
 
 ```jsonc
 "models": {
@@ -69,10 +80,10 @@ uv run python -m austere --prompt intelligence
 }
 ```
 
-- 未写 `reasoning_options`：使用内置表（若有）；写 `{}`：关闭内置可调选项；非空对象：整体替代内置表。
+- 未写 `reasoning_options`：使用已知模型推荐或协议级回退；写 `{}`：明确关闭可调选项及原生直接输入；非空对象：整体替代推荐菜单，但不阻止具备明确原生 effort 路径的模型接收菜单外的直接输入。预算模型仍只接受显式命名补丁。
 - 菜单保留的 `default` 是**该模型的配置默认值**，不是供应商默认值；不能在配置中重定义。上例的配置默认值仍是 `medium`。
 - 每次从原始模型配置重新应用补丁，不累积上次调整。仅在此补丁里，`null` 表示删除键；普通 `params` 的合并语义不变。字典递归合并，其他路由参数不被清空。
-- 只允许推理参数：`reasoning_effort`、`reasoning`、`thinking`、`output_config.effort` 和 `extra_body` 下的 `reasoning`/`thinking`。不能通过选项更换 endpoint、凭证、模型、能力声明或 runtime 预算。
+- 只允许推理参数：`reasoning_effort`、`reasoning`、`thinking`、`output_config.effort` 和 `extra_body` 下的 `reasoning`/`thinking`/`reasoning_effort`。不能通过选项更换 endpoint、凭证、模型、能力声明或 runtime 预算。
 - 参数形状必须匹配接入 API。Anthropic 的 manual thinking 可声明离散 `budget_tokens` 选项，至少 1024 且必须小于有效 `max_tokens`；选择 effort 与预算时需显式清除互斥设置。不存在通用的“同名档位就代表同样预算”保证。
 - `capabilities.reasoning=false` 的模型不提供强度调整。
 

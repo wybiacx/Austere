@@ -13,8 +13,9 @@ from typing import Literal
 from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
 from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
-from austere.app.model_selection import ModelSelection
+from austere.app.model_selection import ModelChoice, ModelSelection
 from austere.app.output_details import ToolOutputPage, ToolOutputReference, read_output_page
+from austere.app.reasoning import only_reasoning_changes
 from austere.app.runners import (
     resume_manual_compact_v2,
     resume_react_v2,
@@ -57,6 +58,7 @@ from austere.app.views import (
     build_task_panel_rows,
     build_tools_view,
 )
+from austere.core.llm.errors import request_rejection
 from austere.core.persistence import PersistenceError, RunCheckpoint
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import is_waiting_for_human
@@ -150,6 +152,7 @@ class AgentSession:
         self.background_wake = background_wake
         self.model_selection = model_selection
         self._model_switching = False
+        self._effort_repair: tuple[Run, str, ModelChoice] | None = None
         self._active_task: asyncio.Task[object] | None = None
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
@@ -179,17 +182,45 @@ class AgentSession:
 
     # Commands
 
-    def _model_switch_issue(self) -> str:
+    def request_rejection_view(self, exc: Exception) -> ModelSwitchView:
+        rejection = request_rejection(exc)
+        return ModelSwitchView(
+            code="effort_rejected" if rejection and rejection.parameter else "parameters_rejected",
+            operation="effort",
+            model=self.model,
+            reasoning=self.reasoning,
+            effort_repair=self._can_repair_effort(),
+        )
+
+    def _can_repair_effort(self) -> bool:
+        if self._effort_repair is None or self.model_selection is None or self._stop_requested:
+            return False
+        run, step_id, choice = self._effort_repair
+        state = self.runtime.run.state
+        return (
+            run is self.runtime.run
+            and choice == self.model_selection.current
+            and bool(state.steps)
+            and state.steps[-1].id == step_id
+            and state.current_node == state.steps[-1].node_id
+            and state.current_node in {"llm", "compact"}
+            and not state.pending_tool_calls
+            and self.runtime.can_resume()
+        )
+
+    def _model_switch_issue(self, *, effort: bool = False) -> str:
         if self.model_selection is None:
             return "unavailable"
         if self._turn_active():
             return "busy"
-        if self.runtime.run.state.pending_tool_calls or self.runtime.can_resume():
+        if self.runtime.run.state.pending_tool_calls or (
+            self.runtime.can_resume() and not (effort and self._can_repair_effort())
+        ):
             return "paused"
         return ""
 
-    def models_view(self) -> ModelsView:
-        issue = self._model_switch_issue()
+    def models_view(self, *, effort: bool = False) -> ModelsView:
+        issue = self._model_switch_issue(effort=effort)
         if issue:
             return ModelsView(reasoning=self.reasoning, issue=issue)
         selection = self.model_selection
@@ -208,15 +239,24 @@ class AgentSession:
         if choice is None:
             return ReasoningOptionsView(issue="config_error")
         try:
-            options = selection.options(choice)
+            controls = selection.controls(choice)
             default = selection.resolve(choice)
         except Exception as exc:
             return ReasoningOptionsView(issue="config_error", error_type=type(exc).__name__)
+        options = ("default", *controls.options)
+        selected = selection.option if choice == selection.current else "default"
+        source = controls.source
+        if selected not in options and controls.accepts_native:
+            options = (*options, selected)
+            source = "protocol"
         return ReasoningOptionsView(
             model=ModelRow(choice.provider, choice.model, choice.model_name, choice == selection.current),
-            options=("default", *options),
-            selected=selection.option if choice == selection.current else "default",
+            options=options,
+            selected=selected,
             default_reasoning=default.reasoning,
+            accepts_native=controls.accepts_native,
+            source=source,
+            disabled_reason=controls.disabled_reason,
         )
 
     def preview_model(self, provider: str, model: str, option: str) -> ModelSwitchView:
@@ -247,11 +287,14 @@ class AgentSession:
                 error_type=error_type,
                 vision_unknown=vision_unknown,
                 provider=self.model_selection.current.provider if self.model_selection else "",
+                effort_repair=self._can_repair_effort(),
             ),
         )
 
     async def set_model(self, provider: str, model: str, option: str = "default") -> ModelSwitchResult:
-        issue = self._model_switch_issue()
+        current = self.model_selection.current if self.model_selection else None
+        same_model = current is not None and (provider, model) == (current.provider, current.model)
+        issue = self._model_switch_issue(effort=same_model)
         if issue:
             return self._model_result("blocked", issue)
         selection = self.model_selection
@@ -264,6 +307,8 @@ class AgentSession:
                 resolved = selection.resolve(choice, option)
             except Exception as exc:
                 return self._model_result("error", "config_error", error_type=type(exc).__name__)
+            if self._can_repair_effort() and not only_reasoning_changes(self.runtime.llm_config, resolved.config):
+                return self._model_result("blocked", "paused")
             if choice == selection.current and resolved.config == self.runtime.llm_config:
                 selection.commit(resolved)
                 return self._model_result("noop", "unchanged")
@@ -501,6 +546,7 @@ class AgentSession:
         except PersistenceError as exc:
             return SessionCommandResult("error", f"saved run could not be loaded: {exc}")
 
+        self._effort_repair = None
         status = _snapshot_status(self.runtime, snapshot)
         node = snapshot.state.get("current_node") or "-"
         messages = [f"loaded run: {snapshot.run_id} ({status}, node={node})"]
@@ -528,6 +574,7 @@ class AgentSession:
             return ClearConversationResult("blocked", "model selection is being changed", self.runtime.run)
         dropped = self._pending_kill_task_ids()
         self.runtime.clear_history()
+        self._effort_repair = None
         message = "conversation cleared."
         note = self._dropped_kill_notice_note(dropped)
         if note:
@@ -648,6 +695,7 @@ class AgentSession:
                 self.runtime.run,
             )
         result = self.runtime.rollback(checkpoint_id, restore_workspace=restore_workspace, force=force)
+        self._effort_repair = None
         if not result.applied:
             details = "\n".join(result.errors)
             message = "rollback failed." if not details else f"rollback failed.\n{details}"
@@ -790,6 +838,7 @@ class AgentSession:
             return SessionCommandResult("blocked", "a run is already active", self.runtime.run)
         self._stop_requested = False
         self._stop_reason = ""
+        self._effort_repair = None
         self._active_graph_name = graph_name
         started = time.monotonic()
         steps_before = len(self.runtime.run.state.steps)
@@ -817,7 +866,20 @@ class AgentSession:
                 self._finish_turn("stopped", started, graph_name=graph_name, checkpoint=False)
                 return SessionCommandResult("stopped", run=self.runtime.run)
             raise
-        except Exception:
+        except Exception as exc:
+            rejection = request_rejection(exc)
+            state = self.runtime.run.state
+            if (
+                rejection is not None
+                and not rejection.partial
+                and self.model_selection is not None
+                and not self._stop_requested
+                and not state.pending_tool_calls
+                and len(state.steps) > steps_before
+                and state.current_node in {"llm", "compact"}
+                and state.steps[-1].node_id == state.current_node
+            ):
+                self._effort_repair = (self.runtime.run, state.steps[-1].id, self.model_selection.current)
             self._finish_turn("error", started, graph_name=graph_name)
             raise
         finally:

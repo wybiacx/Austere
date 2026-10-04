@@ -382,6 +382,7 @@ class ChatCompletionsCompatibleLLM(BaseLLM):
                     str(exc),
                     error_type=str(exc.type or ""),
                     error_code=str(exc.code or ""),
+                    param=str(exc.param or ""),
                 ) from exc
             raise
 

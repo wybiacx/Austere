@@ -10,7 +10,12 @@ from typing import Any
 import httpx
 
 from austere.core.llm.base import StreamChunk
-from austere.core.llm.errors import LLMProviderStreamError, LLMStreamInterrupted
+from austere.core.llm.errors import (
+    LLMProviderStreamError,
+    LLMRequestRejected,
+    LLMStreamInterrupted,
+    classify_request_rejection,
+)
 
 # Fast start absorbs the common one-shot blips (connection reset, single
 # 5xx), then escalates for sustained provider overload. The schedule length
@@ -113,6 +118,12 @@ async def generate_stream_with_retries(
             raise
         except Exception as exc:
             if not is_retryable_llm_error(exc):
+                rejection = classify_request_rejection(exc, status_code=_status_code(exc), partial=yielded_model_delta)
+                if rejection is not None:
+                    safe_error = LLMRequestRejected(rejection)
+                    if yielded_model_delta:
+                        raise LLMStreamInterrupted(str(safe_error), request_rejection=rejection) from exc
+                    raise safe_error from exc
                 if yielded_model_delta:
                     raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
                 raise

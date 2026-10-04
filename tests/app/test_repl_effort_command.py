@@ -17,10 +17,11 @@ class Session:
         self.options_issue = ""
         self.options = ("default", "high", "Quick pass", "two  spaces", "off")
         self.selected = "default"
+        self.accepts_native = False
         self.reasoning = "medium"
         self.result_code = "changed"
 
-    def models_view(self):
+    def models_view(self, *, effort=False):
         return ModelsView(
             models=(ModelRow("other", "alias", "actual-model"), self.current),
             reasoning=self.reasoning,
@@ -33,6 +34,7 @@ class Session:
             model=self.current,
             options=self.options,
             selected=self.selected,
+            accepts_native=self.accepts_native,
             default_reasoning="medium",
             issue=self.options_issue,
             error_type="ValueError" if self.options_issue else "",
@@ -103,7 +105,7 @@ async def test_menu_selects_current_model_without_model_menu_or_confirmation():
     assert ui.results[-1].operation == "effort"
     assert ui.results[-1].code == "changed"
     assert (ui.status.model, ui.status.reasoning) == ("actual-model", "high")
-    assert ui.blank_count == 1
+    assert ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -120,13 +122,34 @@ async def test_direct_option_preserves_name_and_skips_menu(option):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["xhigh", "future-value", "HIGH"])
+async def test_native_input_does_not_require_menu_membership(option):
+    session, ui = Session(), UI()
+    session.accepts_native = True
+    await _handle_command(f"/effort {option}", session, ui)
+    assert session.calls == [("active", "alias", option)]
+    assert ui.results[-1].reasoning_unverified
+    assert not ui.menus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["high extra", "'high'", '"high"'])
+async def test_native_input_still_rejects_invalid_tokens(option):
+    session, ui = Session(), UI()
+    session.accepts_native = True
+    await _handle_command(f"/effort {option}", session, ui)
+    assert not session.calls
+    assert ui.results[-1].code == "invalid_option"
+
+
+@pytest.mark.asyncio
 async def test_menu_cancellation_does_not_change_settings():
     session, ui = Session(), UI(None)
     await _handle_command("/effort", session, ui)
     assert not session.calls
     assert ui.results[-1].code == "canceled"
     assert ui.results[-1].operation == "effort"
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -139,7 +162,7 @@ async def test_invalid_option_lists_exact_available_options_without_submission(o
     assert view.code == "invalid_option" and view.operation == "effort"
     assert view.options == session.options
     assert (view.model, view.reasoning) == ("actual-model", "medium")
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -169,7 +192,7 @@ async def test_blocked_session_never_opens_menu_or_submits(command, issue):
     await _handle_command(command, session, ui)
     assert not session.calls and not ui.menus
     assert ui.results[-1].code == issue and ui.results[-1].operation == "effort"
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -203,7 +226,7 @@ async def test_switch_outcomes_remain_truthful_and_refresh_status(code):
     assert session.calls == [("active", "alias", "high")]
     assert ui.results[-1].code == code and ui.results[-1].operation == "effort"
     assert ui.status.reasoning == ("high" if code == "cleanup_warning" else "medium")
-    assert ui.blank_count == 1
+    assert ui.blank_count == 0
 
 
 @pytest.mark.asyncio
@@ -214,7 +237,7 @@ async def test_switch_outcomes_remain_truthful_and_refresh_status(code):
 async def test_exceptions_are_redacted_and_interruptions_preserve_settings(monkeypatch, stage, error, code):
     session, ui = Session(), UI()
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise error("sensitive-provider-data")
 
     async def async_fail(*args):
@@ -228,4 +251,4 @@ async def test_exceptions_are_redacted_and_interruptions_preserve_settings(monke
     if code == "prepare_error":
         assert ui.results[-1].error_type == "RuntimeError"
     assert "sensitive-provider-data" not in repr(ui.results)
-    assert ui.status.reasoning == "medium" and ui.blank_count == 1
+    assert ui.status.reasoning == "medium" and ui.blank_count == 0

@@ -1,14 +1,26 @@
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 
+import httpx
+import openai
 import pytest
 
 from austere.app.config import resolve_config, resolve_reasoning_display
 from austere.app.model_selection import ModelChoice, ModelSelection
-from austere.app.reasoning import apply_reasoning_option, builtin_reasoning_options
+from austere.app.reasoning import (
+    apply_reasoning_option,
+    builtin_reasoning_options,
+    native_reasoning_patch,
+    only_reasoning_changes,
+    reasoning_controls,
+)
 from austere.app.settings_file import SettingsError, load_settings
+from austere.core.llm.anthropic_messages import build_anthropic_messages_request
 from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.chat_completions_compatible import build_chat_completion_kwargs
+from austere.core.llm.openai_responses import build_openai_responses_request
 from tests.helpers.settings_file import _write
 
 
@@ -167,16 +179,16 @@ def test_cli_runtime_overrides_survive_switch(tmp_path):
 def test_explicit_options_replace_builtins_and_empty_disables_them(tmp_path):
     catalog = _catalog(tmp_path, model={"reasoning_options": {"quick": {"reasoning_effort": "high"}}})
     assert set(catalog.options(catalog.current)) == {"quick"}
-    with pytest.raises(ValueError, match="not available"):
-        catalog.resolve(catalog.current, "max")
+    assert catalog.resolve(catalog.current, "max").config["reasoning_effort"] == "max"
     empty = _catalog(tmp_path, model={"reasoning_options": {}})
     assert empty.options(empty.current) == {}
     assert empty.resolve(empty.current).option == "default"
 
 
-def test_unknown_model_and_reasoning_false_have_no_inferred_controls(tmp_path):
+def test_unknown_model_has_protocol_fallback_but_reasoning_false_disables_it(tmp_path):
     unknown = _catalog(tmp_path, model={"model_name": "unknown"})
-    assert unknown.options(unknown.current) == {}
+    assert tuple(unknown.options(unknown.current)) == ("off", "high", "max")
+    assert unknown.controls(unknown.current).source == "protocol"
     disabled = _catalog(tmp_path, model={"capabilities": {"reasoning": False}})
     assert disabled.options(disabled.current) == {}
     assert disabled.resolve(disabled.current).reasoning == "off"
@@ -208,7 +220,10 @@ def test_patch_tombstones_preserve_unrelated_routing_without_mutation():
         },
     }
     before = deepcopy(config)
-    result = apply_reasoning_option(config, builtin_reasoning_options(config)["high"])
+    assert builtin_reasoning_options(config) == {}  # A budget is not an inferred effort scale.
+    result = apply_reasoning_option(
+        config, {"extra_body": {"reasoning": {"effort": "high", "max_tokens": None, "enabled": None}}}
+    )
     assert result["extra_body"] == {"provider": {"order": ["A"]}, "reasoning": {"effort": "high", "exclude": True}}
     assert config == before
 
@@ -231,13 +246,14 @@ def test_builtins_use_native_request_shape(provider, model, expected):
     assert actual == {**config, **expected}
 
 
-def test_builtin_deepseek_does_not_claim_custom_endpoints():
-    assert (
-        builtin_reasoning_options(
-            {"provider": "deepseek", "model_name": "deepseek-v4-pro", "base_url": "https://local.example/v1"}
-        )
-        == {}
-    )
+@pytest.mark.parametrize("provider", ["deepseek", "chat_completions"])
+def test_builtin_deepseek_works_through_compatible_endpoints(provider):
+    config = {"provider": provider, "model_name": "deepseek-v4-pro", "base_url": "https://local.example/v1"}
+    options = builtin_reasoning_options(config)
+    assert tuple(options) == ("off", "high", "max")
+    result = apply_reasoning_option(config, options["max"])
+    assert result["reasoning_effort"] == "max"
+    assert result["extra_body"]["thinking"] == {"type": "enabled"}
 
 
 @pytest.mark.parametrize(
@@ -265,6 +281,150 @@ def test_builtin_deepseek_does_not_claim_custom_endpoints():
 def test_invalid_effective_controls_are_rejected(config, patch):
     with pytest.raises(ValueError):
         apply_reasoning_option(config, patch)
+
+
+@pytest.mark.parametrize(
+    "provider,key,group",
+    [
+        ("chat_completions", "reasoning_effort", None),
+        ("openai_responses", "effort", "reasoning"),
+        ("openrouter", "effort", "extra_body"),
+        ("anthropic_messages", "effort", "output_config"),
+    ],
+)
+def test_unknown_native_models_offer_xhigh_and_accept_extensions(provider, key, group):
+    config = {"provider": provider, "model_name": "unknown"}
+    controls = reasoning_controls(config)
+    assert tuple(controls.options) == ("low", "medium", "high", "xhigh")
+    assert controls.source == "protocol" and controls.accepts_native
+    for value in ("xhigh", "future-effort"):
+        result = apply_reasoning_option(config, native_reasoning_patch(config, value))
+        kwargs = {key: item for key, item in result.items() if key not in {"provider", "model_name"}}
+        if provider == "anthropic_messages":
+            wire = build_anthropic_messages_request(model_name="unknown", default_kwargs=kwargs, messages=[]).payload
+        elif provider == "openai_responses":
+            wire = build_openai_responses_request(model_name="unknown", default_kwargs=kwargs, messages=[]).payload
+        else:
+            wire = build_chat_completion_kwargs(model_name="unknown", default_kwargs=kwargs, messages=[])
+        target = wire if group is None else wire[group]
+        if group == "extra_body":
+            target = target["reasoning"]
+        assert target[key] == value
+    if provider == "anthropic_messages":
+        assert "thinking" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,effort", [("chat_completions", "high"), ("deepseek", "max"), ("deepseek", "off"), ("openrouter", "high")]
+)
+async def test_native_effort_clears_extra_body_override_in_final_http_body(provider, effort):
+    config = {
+        "provider": provider,
+        "model_name": "unknown",
+        "reasoning_effort": "medium",
+        "extra_body": {"reasoning_effort": "low", "provider": {"order": ["A"]}},
+    }
+    original = deepcopy(config)
+    resolved = apply_reasoning_option(config, native_reasoning_patch(config, effort))
+    bodies = []
+
+    def capture(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"id": "test", "object": "chat.completion", "created": 0, "model": "unknown", "choices": []}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
+        async with openai.AsyncOpenAI(
+            api_key="test-only", base_url="https://test.invalid/v1", http_client=http
+        ) as client:
+            for current in (resolved, config):
+                kwargs = {key: value for key, value in current.items() if key not in {"provider", "model_name"}}
+                await client.chat.completions.create(
+                    **build_chat_completion_kwargs(
+                        model_name="unknown",
+                        default_kwargs=kwargs,
+                        messages=[{"role": "user", "content": "hello"}],
+                    )
+                )
+    sent, default = bodies
+    if provider == "openrouter":
+        assert sent["reasoning"]["effort"] == effort
+        assert "reasoning_effort" not in sent
+    elif effort == "off":
+        assert sent["thinking"]["type"] == "disabled"
+        assert "reasoning_effort" not in sent
+    else:
+        assert sent["reasoning_effort"] == effort
+    assert resolve_reasoning_display(resolved) == ("none" if effort == "off" else effort)
+    assert default["reasoning_effort"] == resolve_reasoning_display(config) == "low"
+    assert sent["provider"] == default["provider"] == {"order": ["A"]}
+    assert only_reasoning_changes(config, resolved)
+    assert config == original
+
+
+def test_explicit_patch_can_repair_conflicting_default_effort_paths():
+    config = {
+        "provider": "openrouter",
+        "model_name": "unknown",
+        "reasoning_effort": "high",
+        "extra_body": {"reasoning": {"effort": "low"}},
+    }
+    patch = {"reasoning_effort": None, "extra_body": {"reasoning": {"effort": "medium"}}}
+    controls = reasoning_controls(config, {"fixed": patch})
+    assert not controls.accepts_native and controls.options == {"fixed": patch}
+    result = apply_reasoning_option(config, controls.options["fixed"])
+    assert "reasoning_effort" not in result
+    assert result["extra_body"]["reasoning"]["effort"] == "medium"
+
+
+def test_existing_extra_body_path_is_preserved_and_conflicts_are_rejected():
+    config = {
+        "provider": "chat_completions",
+        "model_name": "unknown",
+        "extra_body": {"provider": {"order": ["A"]}, "reasoning": {"effort": "low", "exclude": True}},
+    }
+    result = apply_reasoning_option(config, native_reasoning_patch(config, "xhigh"))
+    assert "reasoning_effort" not in result
+    assert result["extra_body"] == {
+        "provider": {"order": ["A"]},
+        "reasoning": {"effort": "xhigh", "exclude": True},
+    }
+    with pytest.raises(ValueError, match="conflicting"):
+        reasoning_controls({**config, "reasoning_effort": "high"})
+
+
+@pytest.mark.parametrize("value", ["", "high extra", "high\n", "'high'", '"high"', "default", "high\x00"])
+def test_raw_effort_rejects_non_tokens_without_affecting_custom_names(tmp_path, value):
+    catalog = _catalog(tmp_path)
+    with pytest.raises(ValueError):
+        native_reasoning_patch(catalog.resolve(catalog.current).config, value)
+    custom = _catalog(tmp_path, model={"reasoning_options": {"Quick pass": {"reasoning_effort": "high"}}})
+    assert custom.resolve(custom.current, "Quick pass").reasoning == "high"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"thinking": {"type": "enabled", "budget_tokens": 1024}},
+        {"extra_body": {"reasoning": {"max_tokens": 1024}}},
+    ],
+)
+def test_budget_models_require_explicit_options(params):
+    config = {"provider": "anthropic_messages", "model_name": "unknown", **params}
+    controls = reasoning_controls(config)
+    assert controls.disabled_reason == "budget_only" and not controls.accepts_native
+    assert not controls.options
+    custom = reasoning_controls(config, {"small": {"thinking": {"type": "enabled", "budget_tokens": 2048}}})
+    assert tuple(custom.options) == ("small",) and not custom.accepts_native
+
+
+@pytest.mark.parametrize("model", [{"reasoning_options": {}}, {"capabilities": {"reasoning": False}}])
+def test_explicit_disable_cannot_be_bypassed_by_native_input(tmp_path, model):
+    catalog = _catalog(tmp_path, model=model)
+    with pytest.raises(ValueError, match="not available"):
+        catalog.resolve(catalog.current, "future-effort")
 
 
 def test_manual_thinking_display_and_budget_validation():

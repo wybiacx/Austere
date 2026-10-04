@@ -862,6 +862,108 @@ async def test_modal_status_restores_latest_state(recording_console, monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command,cancel_at",
+    [
+        ("/effort", ""),
+        ("/effort high", ""),
+        ("/effort", "reasoning"),
+        ("/model", ""),
+        ("/model", "model"),
+        ("/model", "reasoning"),
+        ("/model", "confirm"),
+    ],
+)
+async def test_model_commands_leave_only_updated_status(recording_console, monkeypatch, tmp_path, command, cancel_at):
+    from austere.app.repl import _handle_command
+    from tests.helpers.model_switch import _session
+
+    session, _ = _session(tmp_path, monkeypatch)
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        frontend._turn_executed = False
+        frontend._end_turn()
+        frontend.bind_session(session)
+        before = tuple(controller.transcript.blocks)
+        for _ in range(2):
+            read = asyncio.create_task(frontend.read_submission())
+            pipe.send_text(command + "\r")
+            submission = await asyncio.wait_for(read, 2)
+            task = asyncio.create_task(_handle_command(submission.text, session, frontend))
+            stages = [("model", "select model", "2")] if command == "/model" else []
+            if command in {"/model", "/effort"}:
+                stages.append(("reasoning", "select reasoning", "4" if command == "/model" else "2"))
+            if command == "/model":
+                stages.append(("confirm", "confirm model", "1"))
+            for stage, title, answer in stages:
+                await asyncio.sleep(0)
+                grid = "\n".join(render_app_grid(controller._app, columns=80, rows=30))
+                assert title in grid
+                lines = grid.splitlines()
+                rule = GLYPHS["section_rule"] * 80
+                assert lines.count(rule) == 1
+                assert lines.index(rule) < next(i for i, line in enumerate(lines) if title in line)
+                assert tuple(controller.transcript.blocks) == before
+                await _send(controller, pipe, "\x1b" if stage == cancel_at else answer)
+                if stage == cancel_at:
+                    break
+            await asyncio.wait_for(task, 2)
+            frontend._end_turn()
+            assert tuple(controller.transcript.blocks) == before
+            expected_model = "small" if command == "/model" and not cancel_at else "large"
+            expected_reasoning = "medium" if cancel_at else "high"
+            status = "".join(text for _style, text in controller._status_fragments())
+            assert expected_model in status and expected_reasoning in status
+            assert (session.model, session.reasoning) == (expected_model, expected_reasoning)
+            assert not controller.modal.active
+        assert command in controller._buffer.history.get_strings()
+        # Buffer.reset reloads history asynchronously on the next input repaint.
+        render_app_grid(controller._app, columns=80, rows=30)
+        assert controller._buffer._load_history_task is not None
+        await controller._buffer._load_history_task
+        await _send(controller, pipe, "\x1b[A")
+        assert controller._buffer.text == command
+    await session.runtime._llm.close()
+
+
+@pytest.mark.asyncio
+async def test_effort_panel_wraps_and_scrolls_without_transcript_fallback(recording_console, monkeypatch):
+    from austere.tui import messages
+
+    async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        before = tuple(controller.transcript.blocks)
+        view = ReasoningOptionsView(
+            model=ModelRow("provider", "alias", "very-long-model-" * 8),
+            options=("default", "low", "medium", "high", "xhigh", "custom-a", "custom-b", "custom-c"),
+            selected="high",
+            source="protocol",
+            accepts_native=True,
+        )
+        task = asyncio.create_task(frontend.select_reasoning(view))
+        await asyncio.sleep(0)
+        for width, height in [(80, 30), (36, 12), (100, 30)]:
+            controller._app.output = controller._app.renderer.output = SizedDummyOutput(width, height)
+            grid = "\n".join(render_app_grid(controller._app, columns=width, rows=height))
+            assert "high" in grid
+            assert grid.splitlines().count(GLYPHS["section_rule"] * width) == 1
+            if height == 30:
+                assert "".join(messages.text("adapter.model.protocol_effort").split()) in "".join(grid.split())
+                # The fixed boundary consumes a row; long context remains scrollable below it.
+                rule_row = grid.splitlines().index(GLYPHS["section_rule"] * width)
+                await _send(controller, pipe, "\x1b[6~")
+                scrolled = "\n".join(render_app_grid(controller._app, columns=width, rows=height))
+                assert "/effort <value>" in scrolled
+                assert scrolled.splitlines()[rule_row] == GLYPHS["section_rule"] * width
+                await _send(controller, pipe, "\x1b[5~")
+            assert tuple(controller.transcript.blocks) == before
+        await _send(controller, pipe, "\x1b[C")
+        grid = "\n".join(render_app_grid(controller._app, columns=36, rows=12))
+        assert "custom-c" in grid
+        await _send(controller, pipe, "\r")
+        assert await asyncio.wait_for(task, 2) == "custom-c"
+        assert tuple(controller.transcript.blocks) == before
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("initial_mode", [ApprovalMode.MANUAL, ApprovalMode.AUTO_EDITS])
 @pytest.mark.parametrize("kind", ["model", "reasoning", "rollback", "question", "input"])
 async def test_adapter_modals_hide_status_and_do_not_switch_mode(recording_console, monkeypatch, kind, initial_mode):

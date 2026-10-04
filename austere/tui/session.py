@@ -255,6 +255,24 @@ def reset_conversation(ui, status: SessionStatus) -> bool:
     return True
 
 
+def apply_status(ui, status: SessionStatus) -> None:
+    ui._status.update(
+        {
+            "model": status.model,
+            "reasoning": status.reasoning,
+            "mcp": status.mcp_enabled,
+            "context_tokens": status.context_tokens,
+            "context_limit_tokens": status.context_limit_tokens,
+            "context_overflow_tokens": status.context_overflow_tokens,
+            "task_panel": status.tasks,
+            "plan_active": status.plan_active,
+        }
+    )
+    ui.presentation.update_tasks(status.tasks)
+    if ui._controller is not None:
+        ui._controller.invalidate()
+
+
 @asynccontextmanager
 async def interactive_session(ui, session=None):
     if session is not None:

@@ -139,8 +139,10 @@ async def test_mid_stream_non_retryable_error_becomes_stream_interrupted():
         yield StreamChunk(delta_type="text", text="partial")
         raise LLMProviderStreamError("bad request", error_type="invalid_request_error")
 
-    with pytest.raises(LLMStreamInterrupted, match="invalid_request_error"):
+    with pytest.raises(LLMStreamInterrupted, match="parameters were rejected") as caught:
         [_ async for _ in generate_stream_with_retries(lambda: stream())]
+    assert caught.value.request_rejection.partial
+    assert caught.value.request_rejection.parameter == ""
 
 
 @pytest.mark.asyncio

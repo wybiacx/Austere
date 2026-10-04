@@ -2,8 +2,9 @@
 
 import asyncio
 
-from austere.app.session import SessionStatus
-from austere.app.views import ResumeHintView
+from austere.app.repl import _handle_command
+from austere.app.session import ModelSwitchResult, SessionStatus
+from austere.app.views import ModelRow, ModelsView, ModelSwitchView, ReasoningOptionsView, ResumeHintView
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.controls import chat_copy
@@ -11,12 +12,60 @@ from austere.tui.controls.select import ChoiceLabel
 from austere.tui.display import get_display
 
 
+class ModelPanelSession:
+    """Local choices only; exercise the real REPL handlers without provider access."""
+
+    def __init__(self):
+        self.model = "PTY_MODEL_ONE"
+        self.reasoning = "medium"
+        self.selected = "default"
+
+    def models_view(self, *, effort=False):
+        return ModelsView(
+            models=tuple(
+                ModelRow("pty", name, name, name == self.model) for name in ("PTY_MODEL_ONE", "PTY_MODEL_TWO")
+            ),
+            reasoning=self.reasoning,
+        )
+
+    def reasoning_options_view(self, provider, model):
+        return ReasoningOptionsView(
+            model=ModelRow(provider, model, model, model == self.model),
+            options=("default", "low", "medium", "high", "xhigh"),
+            selected=self.selected if model == self.model else "default",
+            default_reasoning="medium",
+            source="protocol",
+            accepts_native=True,
+        )
+
+    def preview_model(self, provider, model, option):
+        return ModelSwitchView(
+            code="preview", provider=provider, model=model, reasoning="medium" if option == "default" else option
+        )
+
+    async def set_model(self, provider, model, option):
+        view = self.preview_model(provider, model, option)
+        self.model, self.reasoning, self.selected = model, view.reasoning, option
+        return ModelSwitchResult(
+            "ok",
+            view=ModelSwitchView(
+                code="changed", provider=provider, model=model, reasoning=self.reasoning, vision_unknown=True
+            ),
+        )
+
+    def status(self):
+        return SessionStatus("react-v2", self.model, self.reasoning, False, 0, 100_000, 0, ())
+
+
 async def main():
     frontend = TerminalAdapter()
+    model_session = ModelPanelSession()
+    switch_count = 0
     with frontend.output_session():
         async with frontend.interactive_session():
             frontend.print_info("SESSION_READY")
             while True:
+                before = tuple(frontend.presentation.store.blocks)
                 submission = await frontend.read_submission()
                 if submission.text == "exit":
                     frontend.print_exit_hint(ResumeHintView(run_id="pty-run", resumable=False))
@@ -26,6 +75,12 @@ async def main():
                 if submission.text == "/clear":
                     status = SessionStatus("react-v2", "PTY_HOME_MODEL", "high", False, 0, 100_000, 0, ())
                     assert frontend.reset_conversation(status)
+                elif submission.text in {"/model", "/effort"}:
+                    await _handle_command(submission.text, model_session, frontend)
+                    frontend._end_turn()
+                    assert tuple(frontend.presentation.store.blocks) == before
+                    switch_count += 1
+                    frontend.print_info(f"SWITCH_CLEAN_{switch_count}")
                 elif submission.text == "review":
                     result = await frontend._select_prompt(
                         "REVIEW_READY",

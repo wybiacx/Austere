@@ -127,7 +127,10 @@ class LLMNode:
             raise
         except LLMStreamInterrupted as exc:
             reason = str(exc) or InterruptReason.STREAM_INTERRUPTED.value
-            ctx.emit(EventKind.LLM_STREAM_INTERRUPTED, _stream_interrupted_event_payload(content, reason))
+            payload = _stream_interrupted_event_payload(content, reason)
+            if exc.request_rejection is not None:
+                payload["request_rejection"] = exc.request_rejection.to_dict()
+            ctx.emit(EventKind.LLM_STREAM_INTERRUPTED, payload)
             message = _stream_interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
             return NodeResult(
                 llm_messages=[message],

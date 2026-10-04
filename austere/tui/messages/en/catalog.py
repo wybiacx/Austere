@@ -38,15 +38,44 @@ MESSAGES: dict[str, str] = {
     "adapter.select.rollback.preview.target": "rollback target",
     "adapter.select.rollback.title": "select rollback scope",
     "adapter.select.run.title": "select run to load/resume",
-    "adapter.model.title": "select model (current reasoning: {reasoning})",
+    "adapter.model.title": "select model",
+    "adapter.model.current_context": "current: {provider} / {model}{sep}reasoning: {reasoning}",
+    "adapter.model.target_context": "{provider} / {model}{sep}reasoning: {reasoning}",
+    "adapter.model.scope": "This process only; remote model capabilities are not probed or verified.",
     "adapter.model.choice": "{provider} / {alias}{sep}{model}{current}",
     "adapter.model.current": " (current)",
-    "adapter.model.reasoning_title": "reasoning for {model}",
+    "adapter.model.reasoning_title": "select reasoning",
     "adapter.model.default": "configured default ({reasoning})",
     "adapter.model.default_only": (
         "No adjustable reasoning options are declared for this model; its configured parameters will be preserved."
     ),
-    "adapter.model.confirm": "use {provider} / {model} with reasoning {reasoning} for this process?",
+    "adapter.model.reasoning_disabled": "This model explicitly disables reasoning controls; nothing changed.",
+    "adapter.model.options_disabled": "reasoning_options is empty; adjustable reasoning is disabled by configuration.",
+    "adapter.model.budget_only": "This model uses a token budget; configure named reasoning_options to adjust it.",
+    "adapter.model.protocol_effort": "Protocol suggestions are not verified; the provider may reject or ignore them.",
+    "adapter.model.native_effort": "Other native values: /effort <value>",
+    "adapter.effort.result.rejected": (
+        "The provider rejected a reasoning parameter for {model}. Current reasoning: {reasoning}; "
+        "the local setting has not been reverted."
+    ),
+    "adapter.effort.result.parameters_rejected": (
+        "The provider rejected request parameters for {model}. Current reasoning: {reasoning}; "
+        "check the effort setting, but this error does not establish that effort caused the rejection."
+    ),
+    "adapter.effort.repair_hint": (
+        "Use /effort <value> or /effort default to change reasoning, then /resume to retry the failed node. "
+        "No automatic fallback or retry was performed."
+    ),
+    "adapter.effort.repair_blocked": (
+        "This paused request is not eligible for direct effort repair; resolve the interrupted turn before "
+        "using /effort. No automatic fallback or retry was performed."
+    ),
+    "stream.llm.parameter_rejection": (
+        "The provider rejected request parameters after output began. This turn has ended; "
+        "reasoning settings were not reverted. Check /effort and send a new message to continue."
+    ),
+    "adapter.effort.resume": "Current reasoning: {reasoning}. Use /resume to retry the paused request.",
+    "adapter.model.confirm": "confirm model",
     "adapter.model.apply": "apply",
     "adapter.model.vision_unknown": (
         "This model's vision capability is unspecified; image support has not been verified."

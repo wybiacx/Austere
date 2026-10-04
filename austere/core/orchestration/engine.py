@@ -20,6 +20,7 @@ from austere.core.context.runtime_reminders import (
 )
 from austere.core.context.window import ContextUsageSnapshot, ContextWindow
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+from austere.core.llm.errors import request_rejection
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext, NodeResult, ToolBatchProgress
@@ -309,10 +310,11 @@ class GraphEngine:
         else:
             run.state.done = False
         error_text = f"{type(exc).__name__}: {exc}"
-        emit(
-            EventKind.NODE_FAILED,
-            {"error": error_text, "duration_ms": duration_ms, "context_build_ms": context_build_ms},
-        )
+        payload = {"error": error_text, "duration_ms": duration_ms, "context_build_ms": context_build_ms}
+        rejection = request_rejection(exc)
+        if rejection is not None:
+            payload["request_rejection"] = rejection.to_dict()
+        emit(EventKind.NODE_FAILED, payload)
         # A node exception may carry the token usage its failed LLM calls
         # consumed (e.g. SummaryComplianceError); record it so /stats and
         # SDK accounting still cover failed attempts.

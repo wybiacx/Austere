@@ -12,7 +12,7 @@ from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.errors import LLMProviderStreamError
+from austere.core.llm.errors import LLMProviderStreamError, LLMRequestRejected
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE
@@ -92,8 +92,12 @@ async def test_rejected_input_is_not_split_or_retried_and_history_is_unchanged(w
         model.generate_stream = rejected
     run = _run("source " * 3000)
     original = list(run.history.items())
-    with pytest.raises(LLMProviderStreamError if wire_error == "stream" else openai.BadRequestError):
+    with pytest.raises(LLMProviderStreamError if wire_error == "stream" else LLMRequestRejected) as caught:
         await GraphEngine().run(_graph(model), run)
+    if wire_error != "stream":
+        assert caught.value.request_rejection.status_code == 400
+        assert caught.value.request_rejection.parameter == ""
+        assert not caught.value.request_rejection.partial
     assert len(model.calls) == 1
     assert list(run.history.items()) == original
     assert run.state.current_node == "compact"

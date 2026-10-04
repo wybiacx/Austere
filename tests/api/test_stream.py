@@ -78,8 +78,9 @@ async def test_stream_error_delivers_terminal_partial_before_raising(monkeypatch
                 async for event in turn:
                     events.append(event)
             assert caught.value.code == "stream_interrupted"
-            assert "bad request" in str(caught.value)
-            assert "invalid_request_error" in caught.value.partial_result.error.message
+            assert str(caught.value) == "model request parameters were rejected"
+            assert "bad request" not in repr(events)
+            assert "bad request" not in caught.value.partial_result.error.message
             assert caught.value.partial_result.error.message == str(caught.value)
             assert events[-1].type == "turn_finished"
             assert events[-1].result is caught.value.partial_result

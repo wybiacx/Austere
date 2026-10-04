@@ -408,11 +408,11 @@ need `"capabilities": {"vision": true}` in setting.json to opt in.
 
 ### 会话内模型与强度切换（`/model`、`/effort`）
 
-`app/model_selection.py` 管理启动配置快照、启用模型目录、当前选择与 CLI 显式 runtime 覆盖；`app/reasoning.py` 提供按模型匹配的原生参数补丁。`ModelEntry.reasoning_options` 可以覆盖内置表，`default` 恢复模型配置默认值。补丁的 `null` 删除语义不影响普通 `params`。
+`app/model_selection.py` 管理启动配置快照、启用模型目录、当前选择与 CLI 显式 runtime 覆盖；`app/reasoning.py` 的 `ReasoningControls` 分开描述推荐菜单、原生直接输入能力、来源和禁用原因。模型名只细化推荐，不再门控原生 effort：未知模型回退为 `low/medium/high/xhigh`，DeepSeek 控制路径为 `off/high/max`（不推荐 `xhigh`），代理域名不构成限制。菜单和直接输入复用 `native_reasoning_patch`；优先兼容的显式参数路径，然后已知模型配套规则，再协议默认。`ModelEntry.reasoning_options` 非空时整体替换菜单，仍允许无歧义的原生直接输入；`{}` 明确关闭调整，`capabilities.reasoning=false` 优先禁用。含 thinking/reasoning token budget 的配置仅接受显式命名补丁，不推断预算分档。自定义补丁可以修复互相冲突的默认字段，不受自动映射失败阻挡。`default` 恢复模型配置默认值，补丁的 `null` 删除语义不影响普通 `params`。
 
-`/effort` 是固定当前 provider/model 的快捷入口：无参数时复用强度菜单，有参数时精确匹配完整选项名（保留大小写与内部空格，不解析 shell 引号），两者均直接调用同一 `AgentSession.set_model`，不二次确认。仅有 `default` 时无参数命令只显示当前强度和提示；显式 `default` 仍走恢复路径。命令通过 `models_view` 的当前行及 `reasoning_options_view` 查询，不读取 runtime 内部配置；`ModelSwitchView.operation` 区分命令文案，`options` 用于非法输入提示。`/model` 保留原有选择和确认流程，`/effort` 不增加供应商参数或新的持久化状态。
+`/effort` 是固定当前 provider/model 的快捷入口：无参数时复用强度菜单，有参数时先精确匹配完整命名选项（保留大小写与内部空格，不解析 shell 引号），否则在允许原生输入时接受单个可打印、无空白/引号的 effort 值。两者直接调用同一 `AgentSession.set_model`，不二次确认。当前直接输入的扩展值加入当前菜单，协议建议明确标记未验证。仅有 `default` 时解释具体禁用/预算原因；显式 `default` 仍走恢复路径。命令通过 `models_view(effort=True)` 的当前行及 `reasoning_options_view` 查询，不读取 runtime 内部配置；`ModelSwitchView.operation` 区分命令文案，`options` 用于非法输入提示。`/model` 保留原有选择和确认流程；不增加新的用户必填配置或持久化选择。
 
-`AgentSession.set_model` 是命令边界：活动 turn、pending tools 或可恢复的中断轮次拒绝切换；准备阶段由 `app/runtime/model_switch.py` 构建新 client/router 并预检有效投影中的用户图片。目标明确不支持视觉且仍含用户图片时拒绝，不自动删图或压缩。提交无 await，同时更新 LLM、router、实际配置、预算、重试参数及显示状态。工具 provider/executor、run、history、审批策略、MCP 与任务 registry 不换实例。主模型参数重算保留 CLI 显式覆盖，不能沿用被旧窗口截断后的 budget。
+`AgentSession.set_model` 是命令边界：活动 turn、pending tools 或可恢复的中断轮次通常拒绝切换。唯一窄例外是主模型/摘要在任何 delta 前被结构化参数错误拒绝且无 pending tools：Session 保存仅进程内、绑定 Run 实例/失败 step id/ModelChoice 的修复资格，允许同一 provider/model 的推理参数调整，再由用户显式 `/resume` 重试失败节点；`/model` 的暂停门控不放开。新轮次、load、clear、rollback 清除资格；部分输出、用户停止、其他错误不能获得资格。主 LLM 部分输出后中断原本会结束本轮，此时仍可在正常轮次边界改档再发送新消息；摘要部分输出失败保持原暂停限制。准备阶段由 `app/runtime/model_switch.py` 构建新 client/router 并预检有效投影中的用户图片。目标明确不支持视觉且仍含用户图片时拒绝，不自动删图或压缩。提交无 await，同时更新 LLM、router、实际配置、预算、重试参数及显示状态。工具 provider/executor、run、history、审批策略、MCP 与任务 registry 不换实例。主模型参数重算保留 CLI 显式覆盖，不能沿用被旧窗口截断后的 budget。
 
 切换不制造对话轮次、不发探测请求。本地准备失败或取消保持旧设置；提交后的资源清理失败报告“已切换但清理未完成”，旧 client 留在进程内退休列表，关闭 runtime 时再次清理。默认 reviewer 在提交后清空懒缓存，独立 reviewer 不变；探索 executor 通过 getter 在每次 spawn 开始时取得当前 provider/model，已运行或独立配置的子代理不变，临时主会话强度不额外继承。
 
@@ -422,11 +422,16 @@ need `"capabilities": {"vision": true}` in setting.json to opt in.
 
 ### Stream Retry / Restart / Pause
 
+参数拒绝的安全投影：在原有不可重试分支，HTTP 400/422 或规范化的流内 `invalid_request_error` 被映射为 `LLMRequestRejected`；仅携带 `RequestRejection(status_code, parameter, partial)`，parameter 从固定字段标识集合提取。原始响应/SDK 文本不进入错误字符串、事件或快照。输出后仍使用 `LLMStreamInterrupted`，同时保留该结构化信息；`NODE_FAILED` 与 `LLM_STREAM_INTERRUPTED` 的可选 `request_rejection` 字段用于界面反馈，重试/停止决策不改变。REPL 通过 Session 生成拒绝视图，TUI 目录提供本地化提示；仅字段证据明确时归因推理，否则使用不确定措辞。401/403/429 与网络错误不进入该分类。不发探测、不自动降档，也不自动重放工具。
+
 `austere.core.llm.retry.generate_stream_with_retries` is the single owner of
 all retry decisions. Provider adapters only NORMALIZE: an in-band error
 arriving on an established (HTTP 200) stream becomes an
 `LLMProviderStreamError` subclass carrying the provider's structured
-`error_type` / `error_code` — they never convert to `LLMStreamInterrupted`
+`error_type` / `error_code` / `param` — preserve a supplied `param` at every
+SDK and native-event normalization boundary, even when it names a non-reasoning
+field; rejection classification must prefer it over incidental message text.
+Providers never convert to `LLMStreamInterrupted`
 and never track whether deltas were yielded. SDK shapes to know: the openai
 SDK raises the *bare* `APIError` class (no `status_code`) for gateway-style
 top-level `{"error": ...}` SSE payloads on both the chat-completions and
