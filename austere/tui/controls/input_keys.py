@@ -11,9 +11,12 @@ App 级绑定压过 prompt_toolkit 的默认绑定（合并后的注册表把它
 
 from __future__ import annotations
 
+from prompt_toolkit.application.current import get_app
 from prompt_toolkit.filters import Condition, has_selection
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
+
+from austere.tui.controls.input_compat import is_shift_enter
 
 
 def build_input_key_bindings(controller) -> KeyBindings:
@@ -279,6 +282,15 @@ def build_input_key_bindings(controller) -> KeyBindings:
         controller._buffer.reset()
         event.app.invalidate()
 
+    @Condition
+    def shift_enter_in_input():
+        app = get_app()
+        keys = app.key_processor.key_buffer
+        # Filter before dispatch: returning from an Enter handler would swallow
+        # ordinary Enter rather than letting the library's accept binding run.
+        return app.layout.current_buffer is controller._buffer and bool(keys) and is_shift_enter(keys[0])
+
+    @kb.add("enter", filter=~chip_focused & ~panel_open & shift_enter_in_input)
     @kb.add("c-j", filter=~panel_open)
     def _insert_newline(event):
         controller._buffer.insert_text("\n")

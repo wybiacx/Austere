@@ -64,7 +64,7 @@ _COMMAND_ROWS = (
 # 一条覆盖一个绑定，包括横幅上说不下的那几个（↓ 聚焦 chip、面板三键）。
 _KEY_ROWS = (
     (("enter",), "send"),
-    (("ctrl_j",), "newline"),
+    (("shift_enter", "ctrl_j"), "newline"),
     (("ctrl_l",), "clear_input"),
     (("ctrl_o",), "tool_details"),
     (("page_up", "page_down"), "chat_scroll"),

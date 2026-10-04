@@ -139,6 +139,15 @@ def test_help_recommends_alt_v_for_windows_terminal(recording_console):
     assert "use alt+v in Windows Terminal" in output
 
 
+def test_help_limits_shift_enter_support_and_keeps_fallback(recording_console):
+    print_help()
+
+    output = " ".join(recording_console.export_text().split())
+    assert "shift+enter / ctrl+j" in output
+    assert "shift+enter needs distinct terminal input" in output
+    assert "ctrl+j is the fallback" in output
+
+
 def test_info_status_prints_without_transcript_margin(recording_console):
     print_info("loaded run: run_1")
 

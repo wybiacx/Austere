@@ -36,11 +36,16 @@ def digit_range(count: int) -> str:
     return f"1-{max(1, count)}"
 
 
+# Wire encodings normalized to ControlM by input_compat; there is no "s-enter".
+SHIFT_ENTER_SEQUENCES = ("\x1b[27;2;13~", "\x1b[13;2u")
+
+
 KEY_NAMES: dict[str, str] = {
     "esc": "esc",
     # 双击 esc 开 /rollback：两次按键之间是空格，不是 `+`——`+` 表示同时按下。
     "esc_esc": "esc esc",
     "enter": "enter",
+    "shift_enter": "shift+enter",
     "space": "space",
     "shift_tab": "shift+tab",
     "ctrl_c": "ctrl+c",
@@ -72,6 +77,8 @@ KEY_BINDINGS: dict[str, tuple[tuple[str, ...], ...]] = {
     "esc": (("escape",),),
     "esc_esc": (("escape", "escape"),),
     "enter": (("enter",),),
+    # input_keys additionally filters the wire data / native modifier marker.
+    "shift_enter": (("enter",),),
     "space": ((" ",),),
     "shift_tab": (("s-tab",),),
     "ctrl_c": (("c-c",),),

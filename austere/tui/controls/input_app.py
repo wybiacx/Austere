@@ -65,6 +65,7 @@ from austere.tui.controls.completion import V2CommandCompleter
 from austere.tui.controls.details import DetailController, OutputReader
 from austere.tui.controls.history import create_input_history
 from austere.tui.controls.input_keys import build_input_key_bindings
+from austere.tui.controls.input_terminal import terminal_input
 from austere.tui.controls.modal import ModalHost, ModalPanel
 from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.controls.transcript import TranscriptControl, execution_cursor
@@ -525,7 +526,8 @@ class ReplInputController:
                 break
             self.chat_copy.open()
             try:
-                await self._app.run_async(set_exception_handler=False)
+                with terminal_input(self._app):
+                    await self._app.run_async(set_exception_handler=False)
             except _PauseSignal:
                 continue
             except (EOFError, KeyboardInterrupt) as exc:

@@ -314,7 +314,10 @@ MESSAGES: dict[str, str] = {
     "screens.help.key.digits": "jump to the Nth row and take it (the task panel only moves the selection)",
     "screens.help.key.eof": "exit the repl",
     "screens.help.key.interrupt": "stop the turn; on an idle prompt clear the line, press again to exit",
-    "screens.help.key.newline": "insert a newline",
+    "screens.help.key.newline": (
+        "insert a newline (compatible terminals are detected automatically; "
+        "{shift_enter} needs distinct terminal input; {ctrl_j} is the fallback)"
+    ),
     "screens.help.key.panel_kill": "task panel: kill the selected task (press twice)",
     "screens.help.key.panel_select": "task panel: select a row",
     "screens.help.key.panel_switch": "task panel: switch groups",

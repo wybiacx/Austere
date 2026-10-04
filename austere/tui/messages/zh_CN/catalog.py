@@ -98,6 +98,7 @@ MESSAGES: dict[str, str] = {
         "{model} 不支持此推理选项。请使用 /effort 或 /effort <选项名>。可用选项：{options}"
     ),
     "screens.help.effort": "调整当前模型的推理强度（仅当前进程）",
+    "screens.help.key.newline": "插入换行（自动探测兼容终端；{shift_enter} 需要可区分的按键编码，否则使用 {ctrl_j}）",
     # ── controls / 问答 wizard ─────────────────────────────────────────
     "controls.wizard.confirm_title": "确认提交",
     "controls.wizard.custom_row": "输入你的看法",

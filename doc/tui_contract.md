@@ -7,6 +7,50 @@
 「附录：裁决表」里——源码与测试注释按 `D<n>` 编号引用它。统一重构的阶段台账
 （原 `doc/tui_unification.md`）在重构收尾后已删除，过程记录留在 git history。
 
+## 主输入框的 Shift+Enter 与键盘协议
+
+- Enter 发送，Ctrl+J 换行回退，`Buffer(multiline=False)` 不变。Shift+Enter
+  仅在主输入框编辑时换行；草稿、附件及队列不被提交或清空，任务标签、任务面板、
+  模态继续拥有原有 Enter 语义。`keys.py` 统一管理快捷键 token。
+- `controls/input_terminal.py` 在当前 Application 的备用屏幕进入/退出边界管理
+  Kitty 协商；仅真实 VT TTY 输入/输出且非 `TERM=dumb` 时发起。先发 `CSI ? u`
+  和 DA1 查询，以有序 DA1 响应作为查询批次边界；有能力响应（包括 flags=0）才
+  push flag 1，随后再次查询确认。整个协商预算 250ms，首屏及输入不等待协商；
+  不支持、无响应或确认失败时回退，确认失败撤销本次 push。
+- 只启用消歧义 flag 1，不开启按键释放、全键上报等增强，不叠加 modifyOtherKeys，
+  不以终端名称作能力白名单，也不修改用户终端配置。退出备用屏幕前只 pop 本应用
+  实际 push 的一次状态，主屏幕及备用屏幕的独立键盘栈不混用。暂停/恢复重新协商；
+  正常退出、取消、异常（含首次渲染失败）均清理模式、计时器和实例挂钩。
+- `controls/input_compat.py` 在现有输入实例上分帧，`input_keyboard.py` 将 CSI-u、
+  xterm 修改键编码映射到现有按键模型。Shift+Enter 使用独立标记且 data 为普通
+  回车；Esc、Ctrl、Alt、功能键和数字键盘保留可表达的现有语义。未知扩展键安全
+  消费；不修改全局 ANSI_SEQUENCES/前缀缓存，不新增读取者，不读取系统 Shift。
+  Kitty 的 Shift 文本转换优先使用显式 shifted-key；flag 1 未提供该字段时，
+  ASCII 标点采用美式布局回退，不能据此保证所有键盘布局。xterm 已转换的字符
+  和数字键盘字符不再次套用该映射；Alt+Shift+逗号/句号保留历史首尾跳转语义。
+- 查询响应（含迟到响应）不交给 KeyProcessor，协议前缀跨 Escape flush 隔离，
+  有 128 字符上限和 250ms 前缀期限；过期响应尾部消费到终止字符。普通 VT 序列
+  仍交原解析器处理，保留 Escape 超时。括号粘贴正文完全绕过协议解码，Windows
+  原生输入仍从原事件保留 Shift，合批粘贴不得含合成序列。
+- `/help` 说明自动探测与 Ctrl+J 回退。无法传输不同编码的终端无法识别 Shift；
+  macOS Terminal 不承诺原生 Shift+Enter。tmux/SSH 根据最终输入链路实测，不能
+  根据外层终端或设置 SSH 环境变量就声称支持；不使用透传绕过中间层。
+- 协议依据：[Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)。
+  自动测试分别覆盖解析、真实 KeyProcessor 分派、Application 生命周期及 PTY
+  模拟终端响应；这些均不能代替真实终端按键验证。实测入口为
+  `uv run python -m tests.playground.keyboard_probe --output /tmp/austere-keyboard.json`，
+  直接在目标终端运行且不重定向 stdout。输入 A、Shift+Enter、B、Ctrl+J、C、Enter，
+  支持时应收到单条 `A\nB\nC`；再用 `/quit` 正常退出或 `/crash` 检查异常恢复。
+  报告记录测试输入、协商输出与提交内容，只应输入可公开的测试文本。
+
+当前验证边界（2026-10-04）：本机安装 iTerm2 3.6.10、Terminal 2.15、tmux 3.5a；
+GUI 工具拒绝访问两个终端，故终端实际按键编码及物理按键实测均**未验证**。
+隔离的 tmux 3.5a 会话已验证：只返回 DA1，没有 Kitty 响应，未启用扩展模式，
+Ctrl+J 回退正常；输入由 tmux send-keys 注入，不代表外层终端物理按键验证。
+SSH 实际链路和 Windows 原生实测亦未验证；Windows 平台专属测试在 macOS 跳过。
+若 Terminal 中 Shift+Enter 与 Enter 均为回车，应使用 Ctrl+J；不得把注入编码测试
+写成原生 Shift+Enter 已支持。
+
 ## 全屏会话与历史视口
 
 交互入口要求 stdin、stdout 均为 TTY，且 `TERM` 不是 `dumb`；否则使用普通文本输出。

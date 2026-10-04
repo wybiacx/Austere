@@ -81,6 +81,8 @@ async def main():
                     assert tuple(frontend.presentation.store.blocks) == before
                     switch_count += 1
                     frontend.print_info(f"SWITCH_CLEAN_{switch_count}")
+                elif submission.text == "SHIFT_A\nSHIFT_B\nSHIFT_C":
+                    frontend.print_info("SHIFT_ENTER_OK")
                 elif submission.text == "review":
                     result = await frontend._select_prompt(
                         "REVIEW_READY",

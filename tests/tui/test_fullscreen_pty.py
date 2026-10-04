@@ -63,6 +63,8 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
 
     try:
         read_until(b"SESSION_READY")
+        send("SHIFT_A\x1b[27;2;13~SHIFT_B\x1b[13;2uSHIFT_C\r")
+        read_until(b"SHIFT_ENTER_OK")
         send("/effort\r")
         read_until(b"select reasoning")
         send("4")
