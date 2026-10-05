@@ -3,9 +3,8 @@
 `tests/` 的目录决策、归属口径和隐式继承面。目的只有一个：新增或移动测试时，
 知道它该落在哪里、会自动继承什么、哪些看起来该去重的东西不能去重。
 
-> 这份文档原是模块化迁移的长期台账（阶段 0–12，2026-08-10 收尾于 `a96a5a38`）。
-> 迁移已完成，逐阶段的基线、node ID 等价性核对和执行记录已从本文档删除；需要时查
-> git 历史。保留下来的是迁移**确立的规则**和它踩出来的坑。
+执行规模见 [AGENTS 验证规范](../AGENTS.md#verification-policy)，发布产物验证见
+[CI 文档](gitlab_ci.md)。本页保留当前归属与隔离规则，迁移过程和当时基线查 git 历史。
 
 ## 目录结构
 
@@ -20,6 +19,7 @@ tests/
 ├── tui/          # 自带 conftest.py
 ├── helpers/      # 多消费者共享的无状态测试基建
 ├── playground/   # 交互式脚本，非测试；pytest 不收集
+├── test_build_wheel.py  # scripts/ 下发布构建 helper 的测试
 ├── __init__.py
 └── conftest.py   # 全局 HOME 隔离入口
 ```
@@ -35,7 +35,7 @@ app runtime/runner，要么在 core orchestration node，不为凑目录名强�
 1. 按**主要被测行为**归属，而不是按 import 了哪些模块；跨包契约与端到端进
    `tests/integration/`。
 2. 文件名指向被测符号或行为簇，不带历史阶段/版本前缀。
-3. 单个文件超过约 800 行就要拆，或写明保持内聚的理由。
+3. 单文件接近或超过约 800 行时复核职责，必要时拆分；保持大文件需说明内聚理由，不设机械行数棘轮。
 4. 只有存在 ≥2 个稳定消费者时才把 helper 提进 `tests/helpers/`；场景型 fake 留在
    使用它的测试文件里。
 5. 不要让一个测试模块 import 另一个测试模块（helper 只从 `tests.helpers.*`
@@ -54,8 +54,10 @@ app runtime/runner，要么在 core orchestration node，不为凑目录名强�
   改测试名会静默让条目失效）。放进 `tests/tui/` 的新文件自动落入其作用域。
 - `tests/api/conftest.py`：`isolate_default_settings_path` autouse（monkeypatch
   `DEFAULT_SETTINGS_PATH` + 设 dummy `DEEPSEEK_API_KEY`）。
-- 其余目录**没有**目录级 conftest，这是刻意的：迁移期两次评估过用 conftest 收敛
-  重复 fixture，结论都是那会改变目录内既有文件的隔离语义。
+- `tests/core/skills/chrome_screenshot/conftest.py`：按需加载独立截图脚本，提供
+  `screenshot` / `options` fixture，仅作用于该技能测试。
+- 新增目录级 conftest 前检查继承面；不能仅为消除重复就把场景 fixture 提升为 autouse，
+  这会改变目录内原有测试的隔离语义。目录树和 fixture 清单以受版本控制的源码为准，忽略残留缓存目录。
 - `tests.helpers.*` 可导入靠的是 `pyproject.toml` 的
   `[tool.pytest.ini_options] pythonpath = ["."]`；`tests/playground/` 的脚本不经
   pytest 运行，必须用 `python -m tests.playground.<name>`，而不是
@@ -95,13 +97,13 @@ import，测试照常通过但**静默失去隔离**。
 - 新增测试前指出它能发现的具体回归与现有覆盖差异。删减后同时报告净代码行、测试函数
   和实际收集用例数，移动与合并不冒充删除；保留 fixture 隔离和平台条件。
 
-## 已知欠账
+## 规模检查
 
-- `tests/app/test_subagent_executor.py` 967 行，超过落位规则第 3 条的 800 行阈值，
-  且没有记录保持内聚的理由。这是待偿的拆分账，不是获批的例外。
+按当前文件的职责和消费者复核内聚性，不维护冻结的行数欠账表。
+行数只是触发评审的信号；移动或合并测试不等于减少重复覆盖，不能据此弱化隔离与断言。
 
 ## 未覆盖的验证
 
-整个迁移与后续维护都在 macOS 上完成。全仓的平台 skip（`tests/tui/test_clipboard.py`
-的 Windows PowerShell 剪贴板控制流）以及散落的 `win32` / `os.name == "nt"` / `darwin`
-条件分支、无 sandbox backend 主机与无 git 主机的 skip 路径，均未在对应平台复验。
+历史迁移的 macOS 验收不能证明所有平台行为。每次改动需报告实际平台、通过范围和 skip 原因，
+尤其 Windows 剪贴板、symlink 权限、无 sandbox backend 或无 git 环境；mock 与条件跳过不是实机验证。
+当前 CI 配置的范围见 [CI 文档](gitlab_ci.md#覆盖范围)，配置了某个平台也不等于本次流水线已运行通过。

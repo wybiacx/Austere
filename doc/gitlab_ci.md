@@ -4,13 +4,15 @@
 
 ## 为什么需要这条流水线
 
-不是为了"跑测试" —— 全量 `uv run pytest` 只要 30 秒，本地随时能跑。
+源码测试通过不能代替发布物验证；执行耗时取决于机器、依赖和测试规模，不在本文冻结秒数。
 
 真正的动机是**打包回归本地测不出来**：测试跑的是源码树，而发布物是 Cython 平台 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill 和角色 Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
 
 发布验证分为两层：`scripts/check_platform_wheel.py` 检查产物结构，包括 wheel 不是 `py3-none-any`、编译扩展存在且源码没有泄露、内置 skill 和角色数据文件完整、METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名；`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用编译模块，覆盖模型选择、工具输出标题、详情视口与惰性分页、恢复参数解码、历史元数据归一化、角色加载及内置技能。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线和本地默认构建。
 
-编译一次要 3–8 分钟，所以 `build:wheel` **只在 tag 上自动跑**，MR 上是一个手动按钮。代价是明确的：打包回归默认要到发 tag 时才暴露，而那时 tag 已经推出去了，`verify:version` 又强制 tag 与 `pyproject.toml` 版本一致，没有原地重试的余地 —— 只能删 tag 重推或 bump 版本重打。因此**改动打包相关文件的 MR（`setup.py`、`pyproject.toml` 的 `[tool.setuptools.package-data]`、新增内置 skill 或角色数据文件）必须手动点一次 `build:wheel`**。这条约束靠人守，CI 不强制。
+编译与隔离安装比源码检查更昂贵，`build:wheel` **只在 tag 上自动跑**，MR 上手动触发。
+因此**修改 setup.py、package-data 或随包技能/角色的 MR 必须手动运行 build:wheel**，否则回归可能到发布时才暴露。
+这条流程要求目前不由 CI 自动强制；瞬态失败可重试同一 job，源码或版本问题需走正常修复/发布流程，不默认删除重推已发布 tag。
 
 ## 覆盖范围
 
@@ -29,9 +31,12 @@ CI 只产出 **Linux x86_64** wheel。macOS 与 Windows wheel 仍由本地 `uv r
 | release | `release:upload` | 仅 tag | wheel 上传 generic package registry |
 | release | `release:create` | 仅 tag | 建 GitLab Release 并挂下载链接 |
 
-verify 阶段是秒级的，build 阶段要编译约 200 个模块（`austere/` 下 237 个 `.py` 扣掉保持纯 Python 的 `__init__.py` 等），预计 3–8 分钟。所以 MR 与默认分支的 pipeline 默认只有 verify，秒级反馈；build 只有 tag 才自动跑。
+MR 与默认分支默认运行 verify，build 仅 tag 自动执行。编译范围以 setup.py 为准，
+`__init__.py` 和随包 skill scripts 等有明确豁免；不在本文维护会随源码增长失效的模块数量与耗时。
 
-MR 上手动触发的 `build:wheel` 与 tag 上自动跑的是**同一个 job、完全相同的构建路径**，所以手动验证过的 MR 不会出现"MR 绿了但发版挂了"。未点的手动 job 带 `allow_failure: true`，不会把 MR pipeline 卡在 blocked 状态。
+MR 手动构建与 tag 自动构建复用同一 job，能提前发现同一路径的打包回归；
+不保证后续提交、依赖或外部服务变化不会导致发布失败。手动 job 的 `allow_failure: true`
+避免未点击时 pipeline 被阻塞，也意味着维护者必须检查手动构建本身的结果。
 
 ## 首次接入：装 Runner
 
@@ -75,8 +80,8 @@ tag pipeline 会先校验版本号，再编译、上传、建 Release。版本�
 
 CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关测试自带 repo-local 的 `user.email` / `user.name`（见 `tests/helpers/git_tools.py`），镜像里有 `git` 二进制即可。
 
-`verify:test` 安装 Node.js，执行导出 HTML 阅读器的 JavaScript 交互回归（最小 DOM 测试环境，无 npm 依赖）。
-本地未安装 Node.js 时，这组测试会明确跳过；Node.js 只用于测试，研究技能本身仍只依赖 Python 标准库。
+`verify:test` 安装 Node.js、tmux 和 screen：分别覆盖 HTML 阅读器 JavaScript 交互与真实复用器 OSC 52 回归。
+本地缺相应依赖会产生明确跳过，不能把跳过当平台验收。Node.js 无 npm 依赖，只用于测试；研究脚本仍依赖 Python 标准库。
 
 ## build job 里三条不能改的约束
 
@@ -84,7 +89,7 @@ CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关�
 
 **二、`auditwheel repair` 不能省。** `uv build` 产出的 wheel 标签是 `linux_x86_64`，pip 不会从索引安装这种标签的 wheel。repair 会把它重写成 manylinux 标签。
 
-**三、wheel 文件名不可硬编码。** repair 产出的是**多标签**文件名：
+**三、wheel 文件名不可硬编码。** repair 可产出多标签文件名，例如下面的历史形状（不是当前版本承诺）：
 
 ```
 austere-0.6.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
@@ -122,10 +127,11 @@ Windows 使用临时环境中的 `Scripts/python.exe` 和脚本绝对路径执�
 
 **`release-cli` 镜像拉不到**：`.gitlab-ci.yml` 末尾注释里给了等价的纯 curl 写法（直接调 Releases API）。删掉 `release:create`，把那段追加到 `release:upload` 的 script 末尾即可，不依赖任何外部镜像。
 
-**`verify:version` 失败**：tag 与 `pyproject.toml` 的版本不一致。要么提 version 再重新打 tag，要么按报错提示重命名 tag。校验逻辑在 `scripts/check_version_tag.py`，本地可直接跑：
+**`verify:version` 失败**：核对 tag 与 `pyproject.toml`，按正常版本流程修复，不默认重写已发布 tag。
+本地先将 `TAG` 设为待校验的 tag，再运行同一检查：
 
 ```bash
-uv run python scripts/check_version_tag.py v0.6.0
+uv run python scripts/check_version_tag.py "$TAG"
 ```
 
 ## 有意不做的事

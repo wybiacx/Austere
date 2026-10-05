@@ -1,78 +1,65 @@
 # Austere
 
-**审批、回滚、恢复、计划审阅是运行时契约，不是 UI 功能。**
+Austere 是终端里的 LLM agent，也是 runtime-first 的 agent 框架。
+同一套核心驱动 CLI 和 Python SDK，通过 `ClientConfig`、`Client` 支持流式输出、
+异步审批／问答、停止／超时和存档恢复。
 
-Austere 是一个跑在终端里的 LLM agent，也是一个 runtime-first 的 agent 框架：
-同一套核心既驱动 CLI REPL，也能通过 Python SDK headless 嵌入。
-公共 SDK 支持 `ClientConfig`、多轮与流式输出、异步审批／问答、停止／超时和存档恢复；
-用法见独立的 [SDK 使用示例](doc/sdk_examples.md)，接口契约见 [SDK API](doc/agent_reference.md#sdk-api)。
-
-[English → README.md](README.md)
+[English](README.md)
 
 ## 快速开始
 
-需要 Python ≥ 3.12 和 [uv](https://docs.astral.sh/uv/)。
-
-**1. 安装 uv**
-
-```bash
-# macOS / Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Windows PowerShell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-**2. 安装依赖** —— 在 Austere 仓库目录执行：
+源码开发需要 Python ≥ 3.12 和 [uv](https://docs.astral.sh/uv/)。在 Austere 仓库中执行：
 
 ```bash
 uv sync
 ```
 
-**3. 配置 API key** —— Austere 读取**当前工作目录**下的 `.env`（优先级高于 shell 环境变量）。
-`.env` 只放 API key 和 base URL，模型参数写在 `~/.austere/setting.json`。
+在**目标项目**的 `.env` 或 shell 环境中配置凭据：
 
 ```dotenv
-DEEPSEEK_API_KEY=sk-...
-# OPENROUTER_API_KEY=sk-or-...   ANTHROPIC_API_KEY=sk-ant-...   OPENAI_API_KEY=sk-...
+DEEPSEEK_API_KEY=replace-with-your-key
 ```
 
-**4. 在你想让 agent 操作的项目目录里启动** —— 工作目录就是默认 workspace：
+CLI 从当前工作目录加载 `.env`，文件值覆盖已有同名 shell 值。
+模型和生成参数写在 `~/.austere/setting.json`，不再使用旧参数类环境变量；不要提交真实 key。
+
+在希望 agent 操作的项目目录中运行：
 
 ```bash
-cd path/to/your/project
-austere                                  # 或：uv run --project path/to/Austere austere
+cd /path/to/your/project
+uv run --project /absolute/path/to/Austere austere
 ```
 
-启动后直接对话。`/help` 列出所有命令，`/exit` 退出。
+将路径替换为实际目录。`uv sync` 只准备仓库环境，不安装全局命令。
+如果已经用 `uv tool install` 安装兼容的平台 wheel，则可直接使用 `austere`。
 
-> 执行工具不是安全边界。OS 沙箱把写入限制在 workspace 内，但不隔离网络；host 模式则完全没有隔离——
-> 真正的防线是逐条人工审批。
+启动后直接对话。`/help` 列出命令和快捷键，`/exit` 退出。
+
+> OS 沙箱限制写入，不隔离网络或所有读取；host 模式没有 OS 隔离。
+> 审批模式也会影响保护：`auto` 省略普通人工审批，LLM 安全审查不是安全边界。
 
 ## 文档
 
-| 文档 | 内容 |
+| 读者／任务 | 阅读入口 |
 |---|---|
-| [`release_note/v0.7.0/user_guide.md`](release_note/v0.7.0/user_guide.md) | 用户指南：安装、`setting.json`、REPL 命令、快捷键、审批模式、工具、后台任务、SDK、常见问题 |
-| [`doc/setting_json/README.md`](doc/setting_json/README.md) | `setting.json` 完整 schema、preset、capabilities 与可直接复制的模板 |
-| [`doc/v2_architecture.md`](doc/v2_architecture.md) | 分层、图与数据流、工具策略、TUI 事件、持久化、沙箱 |
-| [`doc/agent_reference.md`](doc/agent_reference.md) | 环境、LLM、SDK API、构建发布、持久化、上下文投影、工具/MCP、skills、memory |
-| [`doc/frontend_integration.md`](doc/frontend_integration.md) | `RunEventSink` 生命周期、事件目录、非终端前端接入 |
-| [`doc/tui_contract.md`](doc/tui_contract.md) | `austere/tui/` 分层、token 层、i18n 契约、渲染快照流程 |
-| [`doc/test_suite_layout.md`](doc/test_suite_layout.md) · [`doc/gitlab_ci.md`](doc/gitlab_ci.md) | 测试归属规则 · CI 流水线与发布流程 |
-| [`AGENTS.md`](AGENTS.md) | 注入给编码 agent 的仓库约束，以及常用命令 |
-| [`doc/notes/`](doc/notes/) | 非权威归档：设计笔记与已完成的计划，留存当时的决策——记录历史，不代表当前行为 |
-| [`release_note/`](release_note/) | 各版本更新日志（中英文） |
+| CLI 用户 | [当前用户指南](doc/user_guide.md)：安装、命令、模型、审批、恢复与后台工作 |
+| 配置 | [setting.json](doc/setting_json/README.md)、[MCP 配置](config/README.md) |
+| Python 嵌入 | [SDK 示例](doc/sdk_examples.md)、[SDK 契约](doc/agent_reference.md#sdk-api) |
+| 项目开发 | [架构](doc/v2_architecture.md)、[按任务查阅的运行时参考](doc/agent_reference.md)、[AGENTS.md](AGENTS.md) |
+| 前端 | [会话与事件接入](doc/frontend_integration.md)、[TUI 契约](doc/tui_contract.md) |
+| Prompt 与研究 | [Prompt 治理](doc/prompt_governance.md)、[研究图](doc/research_graph.md) |
+| 验证与发布 | [测试布局](doc/test_suite_layout.md)、[CI 与 wheel 构建](doc/gitlab_ci.md) |
+| 历史背景 | [版本日志与指南](release_note/)、[设计笔记](doc/notes/README.md)；它们是快照，不代表当前行为 |
 
 ## 项目结构
 
 ```text
 austere/
-├─ core/   纯运行时：runtime · orchestration · context · llm · tools · persistence · agents · skills
-├─ api/    公共 Python SDK 边界：austere.ask / austere.Client
-├─ app/    装配与会话协议：CLI · REPL · runners · AgentSession
-└─ tui/    终端适配器：Rich + prompt_toolkit，只消费 view models 与事件
+├─ core/   runtime · orchestration · context · llm · tools · persistence · prompts · resources · skills
+├─ api/    公共 SDK：ClientConfig / ask / Client / 结果与事件
+├─ app/    CLI · REPL · 装配 · AgentSession · ports 与 view models
+└─ tui/    终端适配器：Rich + prompt_toolkit，消费 typed events 与 views
 ```
 
-只有 CLI 入口 `austere/app/cli.py` 会构造终端适配器，因此 headless、Web 和 SDK 嵌入
-都能复用同一份 `app` 层。
+只有 `austere/app/cli.py` 构造终端适配器。其他前端和 SDK 嵌入复用 app/core 边界，
+不依赖终端渲染实现。

@@ -1,6 +1,12 @@
 # GUI / WebUI 集成边界
 
-本文记录未来 GUI、WebUI、IDE 插件或其他非终端前端接入 Austere runtime 时应遵守的边界。目标是让新前端复用现有 app/core 能力，而不是复用终端 REPL 或 TUI 实现细节。
+本文记录 GUI、WebUI、IDE 插件等前端接入现有 app/core 的边界，不表示仓库已提供 HTTP 服务。
+常规嵌入先看 [SDK 示例](sdk_examples.md)；需要底层控制时按以下入口阅读。
+
+- [接入结构](#推荐接入结构)与 [AgentSession](#agentsession-使用约束)。
+- [事件桥](#event-bridge)、[事件目录](#事件目录)与[交互桥](#interaction-bridge)。
+- [命令查询](#slash-commands)与[边界测试](#应保留的边界测试)。
+- 终端专属细则在 [TUI 契约](tui_contract.md)，运行时状态机在[开发参考](agent_reference.md)。
 
 ## 总体原则
 
@@ -70,7 +76,8 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 
 这些属于前端 orchestration 关注点。core graph runner 不应感知 HTTP、WebSocket、GUI toolkit 或终端概念。
 
-## Event Bridge
+<a id="event-bridge"></a>
+## 事件桥
 
 `RunEventSink.on_event(event)` 目前按同步接口设计。WebSocket、SSE 和 GUI toolkit 通常需要 async 或绑定特定线程的投递方式，因此前端实现不应在 `on_event()` 中直接执行网络发送或 GUI 渲染。
 
@@ -158,13 +165,28 @@ emit 闭包是 step scope——消费方两种都要认。`explanation` 是 UI-o
 `exit_code` 在 kill 的确认宽限内未观测到退出时是 `null`，**不得当作真实退出
 码**。
 
+### 会话提醒
+
+| 事件 | payload | 持久化 | 前端 |
+| --- | --- | --- | --- |
+| `reminder_due` | `reminders: [{id, message, notifications_delivered, max_notifications, scheduled_due_at, delivered_at, is_final}]` | durable | 展示实际投递时间、次数与最后一次标记；消息按数据原样渲染 |
+| `reminder_invalidated` | `reminders: [{id, message, notifications_delivered, max_notifications, reason}]` | durable | 说明旧计时器失效且不会再通知；不自动重建 |
+
+发射形状由 `app/runtime/scheduled_reminders.py::_build_notice` 构造，经已有提醒投递路径发射，
+也可能是 run 或工具 step scope。时间是带本地 UTC 偏移的 ISO 8601；scheduled_due_at 为原定时间，
+delivered_at 为进入模型历史的时间，不是模型完成后续工作的时间。失效事件没有 due 专属字段。
+旧 due 记录可能缺时间/is_final；不能补造时间，仅在次数有效时回退推断最后一次。
+这些事件供展示与回放，不表示恢复了 timer；完整生命周期见
+[会话提醒契约](agent_reference.md#session-reminders)。
+
 ### 非流式回退
 
 | 事件 | payload | 持久化 | 前端 |
 | --- | --- | --- | --- |
 | `content` | `text` | 进程内 | 可忽略：非流式路径的完整输出；与 `text_delta` 重复渲染会出双份，TUI 有意不处理 |
 
-## Interaction Bridge
+<a id="interaction-bridge"></a>
+## 交互桥
 
 `UserInteractionPort` 是 runtime 请求用户决策的唯一平台无关入口。
 
@@ -190,7 +212,8 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 
 无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现；若无人值守的 run 有自己的预算兜底、且希望在一次拒绝后继续存活（如 explore 子 run），用 `DenyContinueUserInteractionPort`（拒绝以 observation 回流，图不终结）。
 
-## Slash Commands
+<a id="slash-commands"></a>
+## 命令查询
 
 `repl.py` 当前拥有终端 slash-command parsing 和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
 

@@ -14,42 +14,23 @@ uv run python -m austere --prompt security
 uv run python -m austere --prompt intelligence
 ```
 
-解析逻辑见 `austere/app/settings_file.py`;选择/参数解析见 `austere/app/config.py`。
+解析逻辑见 `austere/app/settings_file.py`，选择/参数解析见 `austere/app/config.py`。
+
+按需阅读：[顶层结构](#顶层结构) → [键的类别](#键的四个类别) → [优先级](#优先级)；
+命令操作看[当前指南](../user_guide.md#model-switching)，内部机制看[运行时参考](../agent_reference.md)。
 
 ## 会话内切换：`/model` 与 `/effort`
 
-在 TUI 输入 `/model`，依次选择模型、推理强度并确认；任一步取消都保持原设置。列表显示 provider 与 model 别名，同名模型的不同接入方仍是不同选项。再次选择当前模型即可只调整推理强度。
-
-只需调整当前模型的强度时，可用 `/effort` 跳过模型选择和二次确认：
-
-```text
-/effort                 打开当前模型的强度菜单，选择后立即应用
-/effort high            应用命名选项或设置原生 high 档位
-/effort xhigh           直接设置扩展档位，不要求菜单中已有此项
-/effort default         恢复该模型的配置默认值
-```
-
-- 两种入口使用相同的选项目录与切换机制。`/effort` 不改变当前 provider/model，也不会打开模型选择或确认菜单；`/model` 的确认步骤保持不变。
-- 全屏界面中，模型、档位和操作说明在临时面板内展示；成功、未变更和取消只更新状态栏，不在聊天中留下命令回显、回执或空行。直接 `/effort <值>` 也遵循此规则。输入历史仍可调出命令；错误、无法调整的原因、清理异常和需要 `/resume` 的提示继续保留。非全屏文本模式仍输出精简说明与结果。
-- 先精确匹配自定义选项名，保留大小写与内部空格，例如 `/effort Quick pass`，无需添加引号；未匹配时，原生 effort 模型接受任意单个、不带引号或控制字符的档位值。不会把 `off`、`none`、`xhigh`、`max` 自动互换；命令名本身不区分大小写。
-- 未识别模型按协议提供 `low / medium / high / xhigh` 建议档位；DeepSeek 原生控制路径提供 `off / high / max`，不推荐 `xhigh`。已知模型保留更精确的推荐列表。协议建议不保证远端支持，仍允许直接输入扩展值；当前扩展值会出现在再次打开的菜单中。
-- 非法输入会列出选项，不改变设置。明确禁用推理、`reasoning_options={}` 或仅配置 token 预算且没有自定义选项时，`/effort` 分别解释原因、不弹菜单；`/effort default` 仍可显式恢复配置默认值。
-- `default` 不固定代表 `medium`；调整到与当前实际配置相同的设置时不重建客户端。取消菜单保持原设置。
-
-以下作用域与切换限制同时适用于 `/model` 和 `/effort`：
-
-- 候选使用启动时已加载的、已启用的模型配置；无配置文件时列出现有内置 preset 的默认模型。不会联网发现模型，也不会重新读取你刚编辑的配置文件。
-- 保留对话、计划状态、工具、审批策略与后台任务，下一轮请求及上下文压缩使用新模型。通常仅在完整轮次之间切换，活动轮次、待执行工具或等待恢复的中断轮次会阻止切换。唯一窄例外：当前主模型/摘要请求在输出任何 delta 前被参数错误拒绝、且没有待执行工具时，可用 `/effort` 修改同一模型的推理参数，再显式 `/resume` 重试失败节点；不放开 `/model`，不重复执行已完成的工具。
-- 只对当前进程有效。`/clear`、同进程 `/resume` 和 `/rollback` 不撤销选择；退出重启后恢复启动配置，不将这次选择保存为全局或会话默认。
-- 当前有效上下文含用户图片、目标模型明确 `vision=false` 时拒绝切换。如可接受文字摘要代替图片，可先执行 `/compact` 再重试；不会自动压缩或删除图片。全屏确认面板说明远端模型能力未经验证；非全屏模式在能力未声明时输出对应提示。
-- 未独立配置的后续探索子代理跟随新的 provider/model，但其生成参数仍取该模型的文件配置，不继承主会话临时调整的强度；运行中的子代理不变。独立配置的子代理和安全审查模型不变，默认回退主模型的安全审查则使用新配置。
-- 切换不发付费探测请求。本地参数解析/构造失败保留原模型；远端权限、配额或兼容性错误仍可能在下一次请求出现，不会自动切回。切模型也可能失去供应商的提示缓存。
+两种命令使用启动时已加载的模型目录，选择只在本进程生效，不写文件、不热加载。
+操作、展示和切换限制见[当前用户指南](../user_guide.md#model-switching)；
+本节只维护配置侧的原生参数映射与自定义补丁。
 
 ### 远端拒绝与恢复
 
-切换成功只表示本地配置已更新。下一次正常请求若返回 400/422 或流内 invalid-request，界面只展示安全的错误分类与当前推理设置；只有错误明确指向推理字段时才归因于推理参数，否则提示尚不能确定是否与 effort 有关。不会自动回退、试档或重试其他档位；鉴权、限流和网络错误不会被误报为 effort 拒绝。
-
-满足上述修复条件时，可输入 `/effort high` 或 `/effort default`，再 `/resume`。修复资格仅当前进程有效，绑定当前运行和失败步骤；新轮次、加载运行记录、clear 或 rollback 后不保留。主 LLM 已有部分输出再被拒绝时，沿用既有行为结束本轮，可调整 `/effort` 后发送新消息；摘要在部分输出后失败则保留暂停限制和原历史，不能使用这个改档例外。
+本地配置成功不保证远端接受。不会自动降档或换模型；满足“首个 delta 前参数拒绝、无 pending tools”
+条件时，才允许同模型 `/effort` 修复再 `/resume`。完整条件见
+[参数拒绝后的恢复](../user_guide.md#参数拒绝后的恢复)，实现契约见
+[模型切换](../agent_reference.md#model-switching)。
 
 ### 自定义可选推理档位
 
@@ -267,7 +248,10 @@ compact 请求保留当前 system、工具和历史前缀，仅末尾追加任�
 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays`。
 
 - 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
-- `compact_threshold` 必须为有限数值且满足 `0 < compact_threshold <= 1`;缺省默认 `0.9`(`DEFAULT_COMPACT_THRESHOLD`)。CLI/SDK 显式值、模型字段与 provider defaults 统一拒绝布尔值、0、负数、超过 1、NaN 和无穷值。旧配置的 `compact_threshold: 0` 不再有效；若要禁用自动压缩，请使用 `token_budget <= 0`，不要将阈值设置为 0。有效窗口 B 为已受模型 `context_window` 限制的 `token_budget`，预留量为 `max(40_000, B × (1 - compact_threshold))`，校准后的已用上下文超过 `max(0, B - 预留量)` 时触发。默认比例下，200k / 500k / 1M 窗口分别在超过 160k / 450k / 900k 时压缩。`token_budget <= 0` 仍禁用自动触发；启动及模型切换时，会在模型窗口裁剪后明确拒绝 `0 < B <= 40_000`，不会进入零水位反复压缩；切换失败保持原模型和历史不变。不增加预留量配置项，CLI/SDK 与文件配置共用该规则。压缩保留主请求前缀并追加任务，无分批或小窗口兜底；真实超限时报错且不改历史。
+- `compact_threshold` 为有限数值 `0 < value <= 1`，默认 `0.9`，拒绝布尔值、0、NaN 和无穷值。
+  禁用自动压缩用 `token_budget <= 0`，不是 threshold=0。正的有效预算（经模型窗口裁剪）必须大于 40,000。
+  阈值计算、摘要余量、校准和失败语义集中在[摘要压缩契约](../agent_reference.md#summary-compaction)，
+  CLI/SDK 与文件配置共用该规则，不提供额外预留量或小窗口兜底开关。
 - `token_budget` 缺省查 `DEFAULT_TOKEN_BUDGETS`,查找键是 `preset or type`——写了 `preset` 的
   alias 按 **preset 名**取(`preset: "deepseek"` → 1M),只写 `type` 的按 **adapter kind** 取
   (`chat_completions` → 200K);`max_steps` 缺省 `None`。
@@ -352,13 +336,9 @@ compact 请求保留当前 system、工具和历史前缀，仅末尾追加任�
 
 ## `safety_review` —— 命令安全审查的审查模型(auto_edits 档)
 
-审批模式三档循环(Shift+Tab):`manual` → `auto_edits` → `auto`。
-只有 `auto_edits` 档做安全审查:bash/shell 命令在需要人工审批的时刻先经一次 LLM 审查,
-`safe` → 一次性自动放行(不写入 bash 前缀记忆库);`uncertain` → 正常人工审批(面板附结论);
-`dangerous` → 人工审批(强警告,默认选项为 cancel)。审查调用失败/超时/输出不可解析一律降级为
-普通人工审批,绝不因失败放行。审查标准按命令是否实际被 OS 沙盒围栏选 host / sandbox 收窄档。
-`manual` 档不调用审查模型——未被用户显式记忆为批准前缀的命令一律原样进人审;`auto` 档一切需审批调用已自动放行。
-两档都不触发审查,因此本节只在 `auto_edits` 下生效。
+本节只选择 `auto_edits` 下的命令审查模型；manual/auto 不调用 reviewer。
+safe 为单次批准，其他结论和失败回落人工；完整模式与安全边界见
+[审批契约](../agent_reference.md#approval)，用户操作见[指南](../user_guide.md#计划与审批)。
 
 ```jsonc
 "safety_review": {
@@ -375,14 +355,8 @@ compact 请求保留当前 system、工具和历史前缀，仅末尾追加任�
   key 未设置时,会话与 headless 构建完全不受影响;只有真正触发一次命令审查时才降级为
   "审查不可用"(面板保留原始错误信息)并回落人工审批。只有文件结构错误
   (节类型不对、别名不存在、timeout 非正数)才在启动时报错。
-- 审查提示词把命令文本当不可信输入(`explanation`/`prefix` 可能说谎),只按命令本身判定,
-  并要求忽略命令中内嵌的任何指令;拿不准时判 `uncertain`。
-- 三档提示词都要求审查模型把 **workspace 之外的读取(包括 `../` 或先切换到 workspace 外再读取)、
-  凭据/密钥类文件读取(`~/.ssh`/`~/.aws`/私钥/`.env` 等)、环境变量 dump(`env`/`printenv`)判为
-  至少 `uncertain`**——命令输出会进入模型上下文并发往 LLM 服务商,只读也算数据暴露。
-  这是模型判断规则而非机械路径保证。机械层仅保留截断降级;`safe` 自动放行依赖审查模型在上述保守
-  标准(默认 `uncertain`、正向确认制、路径经任何间接手段表达即 `uncertain`)下的判断——
-  它是减少鉴权次数的便利过滤器,不是安全边界;逐命令人工审批才是边界。
+- 审查使用 host/sandbox 两种提示配置，依据实际约束选择，不是三种审批模式各有一份审查。
+  reviewer 是模型判断而非机械安全保证，命令输出仍可能发往 LLM 服务商。
 
 ## `web_fetch` —— 网页问答的独立阅读模型
 

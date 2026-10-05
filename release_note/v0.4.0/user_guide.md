@@ -1,5 +1,8 @@
 # Austere v0.4.0 用户指南
 
+> 本文保留为 v0.4.0 版本快照，命令、SDK 与界面可能不同于当前源码。
+> 当前使用请看[当前用户指南](../../doc/user_guide.md)，不要直接套用本页旧接口示例。
+
 Austere 是一个运行在终端里的 LLM Agent CLI，也可以作为 Python SDK 嵌入使用。
 它支持 DeepSeek、OpenRouter、Anthropic、OpenAI Responses、本地
 Chat Completions-compatible 模型、planner 模式、文件操作、命令执行、只读

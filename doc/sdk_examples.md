@@ -1,7 +1,8 @@
 # SDK 使用示例
 
 本文集中提供公共 Python SDK 的调用示例。接口、状态和生命周期契约见
-[SDK API 参考](agent_reference.md#sdk-api)。
+[SDK API 参考](agent_reference.md#sdk-api)，安装与 CLI 用法见[当前用户指南](user_guide.md)。
+配置使用 `ClientConfig`；版本指南中的旧扁平关键字不适用于当前接口。
 
 运行前需要安装 Austere，并通过环境变量或 `setting.json` 配置所用模型的凭据。
 下面每个 Python 代码块都可以独立保存为脚本运行；如果已经处于异步环境中，直接

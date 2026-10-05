@@ -1,32 +1,28 @@
-# MCP Server Config Examples
+<a id="mcp-server-config-examples"></a>
+# MCP 配置
 
-MCP server config files are strict JSON, so they cannot contain comments. Keep
-examples and notes here, and keep JSON files parseable.
+这里维护外部 MCP 的配置操作；运行时策略与第一方工具边界见
+[工具参考](../doc/agent_reference.md#execution-and-mcp)，日常启动见[用户指南](../doc/user_guide.md)。
+配置文件是严格 JSON，不能放注释。仓库中的 `mcp.server.json.example` 是空模板，
+个人/网络配置放入 Git 忽略的 `mcp.local.json`，只保留实际可达的服务。
+空模板不能直接作为启动配置：解析器要求 servers 是非空列表。
 
-`mcp.server.json.example` is the checked-in empty template. Personal or
-network-specific configuration belongs in `mcp.local.json`, which is ignored by
-git. Copy one of the stdio, streamable-http, or SSE snippets below into your
-local config only for servers you actually run.
-
-Austere already starts with first-party safe, filesystem, and execution tools;
-external MCP tools are appended only when the config passed to `--mcp-config`
-contains server entries.
-
-Create a local config, edit it, and keep only server entries that are reachable
-in your environment:
+在 Austere 源码仓库中：
 
 ```bash
 cp config/mcp.server.json.example config/mcp.local.json
-$EDITOR config/mcp.local.json
-austere --mcp-config config/mcp.local.json
+# 编辑 mcp.local.json，填入实际服务后启动。
+uv run austere --mcp-config config/mcp.local.json
 ```
 
-External MCP tool names share the same model-visible namespace as first-party
-tools. If an external server exposes names like `read_file`, `grep`, `bash`, or
-`web_search`, startup fails fast instead of silently giving the model ambiguous
-schemas.
+从其他工作区启动时，使用实际配置路径。Austere 自带第一方工具，不需要为它们另开 MCP server；
+只有显式配置服务器才添加外部工具。外部工具与内置共用模型可见名称，若服务器暴露
+read_file/bash/web_search 等同名工具，启动失败，不自动加前缀或覆盖。
 
-## Streamable HTTP Without Auth
+<a id="streamable-http-without-auth"></a>
+## HTTP 服务
+
+无鉴权的本地 Streamable HTTP 示例：
 
 ```json
 {
@@ -41,81 +37,54 @@ schemas.
 }
 ```
 
-## Streamable HTTP With Bearer Auth
+<a id="streamable-http-with-bearer-auth"></a>
+
+需要 bearer 时，在服务条目中添加以下片段（不是完整配置），由环境变量提供真实 token：
+
+```json
+"auth": {"type": "bearer", "token_env": "MCP_BASH_TOKEN"}
+```
+
+<a id="streamable-http-with-explicit-headers"></a>
+
+额外 header 也写在服务条目中，例如：
+
+```json
+"headers": {"X-Workspace": "austere"}
+```
+
+不要把真实 token 提交到 JSON、日志或聊天。检查凭据只能报告是否存在。
+
+<a id="sse-with-bearer-auth"></a>
+## 兼容 SSE 服务
+
+legacy SSE 使用长连接 `/sse`，请求发送到服务器公布的 `/messages?...`。
+下面是本地或可信隧道入口示例，不代表推荐向不可信网络明文传输 bearer：
 
 ```json
 {
   "servers": [
     {
       "name": "remote-shell",
-      "transport": "streamable-http",
-      "url": "http://127.0.0.1:8082/mcp",
-      "default_risk": "runs_code",
-      "auth": {
-        "type": "bearer",
-        "token_env": "MCP_BASH_TOKEN"
-      }
-    }
-  ]
-}
-```
-
-## Streamable HTTP With Explicit Headers
-
-```json
-{
-  "servers": [
-    {
-      "name": "remote-tools",
-      "transport": "streamable-http",
-      "url": "http://127.0.0.1:8090/mcp",
-      "default_risk": "dangerous",
-      "headers": {
-        "X-Workspace": "austere"
-      }
-    }
-  ]
-}
-```
-
-## SSE With Bearer Auth
-
-Use this for legacy MCP SSE servers that expose a long-lived `/sse` endpoint and
-send JSON-RPC requests to the server-provided `/messages?...` endpoint. For
-example, `remote-bash` can be reached this way over plain HTTP or a trusted
-network tunnel:
-
-```json
-{
-  "servers": [
-    {
-      "name": "remote-bash",
       "transport": "sse",
       "url": "http://127.0.0.1:9020/sse",
       "default_risk": "runs_code",
       "trust_env": false,
-      "auth": {
-        "type": "bearer",
-        "token_env": "MCP_BASH_TOKEN"
-      }
+      "auth": {"type": "bearer", "token_env": "MCP_BASH_TOKEN"}
     }
   ]
 }
 ```
 
-`cert_sha256` certificate pinning is not implemented by Austere yet. Do not add
-that field expecting it to affect TLS verification; use HTTP on a trusted
-network path or a tunnel until TLS pinning is added.
+Austere 未实现 `cert_sha256` 证书 pinning，添加该字段不提供 pinning 保护。
+HTTPS 证书验证与证书 pinning 是不同能力；按服务的可信 TLS/网络路径配置，不靠无效字段绕过验证。
 
-## HTTP Proxy Environment
+<a id="http-proxy-environment"></a>
+## 代理环境
 
-For `streamable-http` and `sse` transports, Austere ignores proxy-related
-environment variables by default (`trust_env: false`). This avoids accidentally
-sending localhost, private network, or bearer-authenticated MCP traffic through
-`HTTP_PROXY`, `HTTPS_PROXY`, or similar shell environment settings.
-
-Set `trust_env` to `true` only when the MCP server is intentionally reached
-through a trusted proxy:
+streamable-http/sse 默认 `trust_env: false`，忽略 HTTP_PROXY/HTTPS_PROXY 等代理环境，
+避免把本地、内网或带 bearer 的 MCP 流量意外发给 shell 中的代理。
+只有确实通过可信代理访问时才显式设 true：
 
 ```json
 {
@@ -131,11 +100,11 @@ through a trusted proxy:
 }
 ```
 
-## Mixed Stdio And HTTP Servers
+<a id="mixed-stdio-and-http-servers"></a>
+## Stdio、混合服务与风险覆盖
 
-Stdio entries are for external MCP servers only. Austere no longer ships local
-MCP adapters for its first-party tools; built-in filesystem, execution, web, and
-git capabilities are already available through the first-party provider.
+servers 可包含多个传输类型。下面的可执行文件变量、模块、URL 和工具名都需按实际服务替换；
+`example_mcp_server` 不是随 Austere 提供的模块。
 
 ```json
 {
@@ -152,30 +121,15 @@ git capabilities are already available through the first-party provider.
       "transport": "streamable-http",
       "url": "http://127.0.0.1:8081/mcp",
       "default_risk": "writes_fs",
-      "risk_overrides": {
-        "read_file": "reads_fs",
-        "find_files": "reads_fs",
-        "list_directory": "reads_fs",
-        "grep": "reads_fs",
-        "file_info": "reads_fs"
-      }
-    },
-    {
-      "name": "remote-shell",
-      "transport": "streamable-http",
-      "url": "http://127.0.0.1:8082/mcp",
-      "default_risk": "runs_code"
+      "risk_overrides": {"remote_read_file": "reads_fs"}
     }
   ]
 }
 ```
 
-External MCP servers are configured as-is; any trust or sandbox behavior must
-be implemented by that external server and represented through its own args,
-headers, or auth. See the bash/shell notes in `doc/agent_reference.md`
-§ Tools / MCP Details.
+risk_overrides 必须匹配服务器实际导出的工具名；上例假设它使用不与内置冲突的 remote_read_file。
+风险声明不等于审批授权，也不能把有写副作用的工具伪装成只读。
 
-MCP tool results are normalized into Austere `ToolResult` text. External MCP
-tools do not get first-party-only integration such as filesystem preview,
-preflight validation, rollback mutation recording, or Austere resource
-resolution unless a future bridge explicitly adds those capabilities.
+外部服务器的隔离、信任与鉴权由它自己实现，Austere 的 shell 沙箱不会自动约束远程服务。
+MCP 结果正规化为 ToolResult 文本，但不会自动获得第一方 filesystem preview、preflight、
+精确 rollback mutation 或 Austere resource 解析集成。
