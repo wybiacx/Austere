@@ -56,7 +56,8 @@ SDK 的环境加载行为由 ClientConfig 控制，不应把 CLI 自动加载 cw
 ### 最小设置与启动选项
 
 `~/.austere/setting.json` 不存在时用内置默认；存在但格式错误会报错，不悄悄回退。
-可从 [setting.example.json](setting_json/setting.example.json) 起步，按实际服务改 provider/model。
+首次配置看[快速开始](setting_json/README.md#快速开始)；接入多个服务时可参考
+[setting.example.json](setting_json/setting.example.json)，按实际服务修改提供方和模型。
 不要把生成参数继续写进已废除的参数类环境变量。
 
 常见启动选项如下；源码运行时把 `austere` 替换为 `uv run ... austere`。

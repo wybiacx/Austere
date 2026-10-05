@@ -24,3 +24,4 @@ config/*.local.json
 .understand-anything/
 issues/
 plan/
+/media/

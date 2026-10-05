@@ -1,16 +1,24 @@
 {
   "active": {
     "provider": "deepseek",
-    "model": "pro"
+    "model": "flash"
   },
-  "llm_user_agent": "austere/0.1",
+  "llm_user_agent": "austere/0.5",
   "safety_review": {
     "provider": "deepseek",
-    "model": "flash",
-    "timeout_seconds": 12
+    "model": "flash-review",
+    "timeout_seconds": 30
   },
-  "sandbox": {
-    "writable": ["~/.gradle"]
+  "web_fetch": {
+    "provider": "deepseek",
+    "model": "flash-review",
+    "timeout_seconds": 180
+  },
+  "subagent": {
+    "provider": "deepseek",
+    "model": "flash",
+    "timeout_seconds": 1200,
+    "max_concurrent": 8
   },
   "prompts": {
     "presets": {
@@ -35,10 +43,16 @@
           "capabilities": { "vision": false, "context_window": 1000000 }
         },
         "flash": {
-          "model_name": "deepseek-v4-flash",
+          "model_name": "deepseek-flash",
           "enabled": true,
-          "params": {},
-          "capabilities": { "vision": false, "context_window": 1000000 }
+          "params": { "reasoning_effort": "max" },
+          "capabilities": { "vision": true, "context_window": 1000000 }
+        },
+        "flash-review": {
+          "model_name": "deepseek-flash",
+          "enabled": true,
+          "params": { "reasoning_effort": "high" },
+          "capabilities": { "vision": true, "context_window": 1000000 }
         }
       }
     },

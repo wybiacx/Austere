@@ -1,114 +1,83 @@
 # 配置 `~/.austere/setting.json`
 
-`~/.austere/setting.json` 把 LLM 的全部配置收进一个文件:API 形状、`base_url`、API key(用环境变量引用)、上下文预算、compact 阈值、模型能力,以及任意要透传给请求的原始参数(如 `extra_body`)。
+用这个文件选择模型，设置模型参数，并配置审查、网页阅读、探索子代理和角色等可选功能。
+**首次使用只需阅读“快速开始”。** 其他设置可以在需要时添加。
 
-- 文件**不存在**时,使用内置 `deepseek` preset,解析器返回 `None`。
-- 文件**存在但格式错误**时,启动报 `SettingsError`,不会静默降级。
-- 文件**只读一次**(启动时)。TUI 可用 `/model` 在已加载的模型之间切换模型与推理强度，或用 `/effort` 快速调整当前模型的推理强度；仅当前进程生效，不改写文件，也不重新加载文件。
-- 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,包含 deepseek / openrouter preset、本地 Chat Completions、Anthropic Messages 示例。
+- [快速开始](#快速开始)：配置 DeepSeek 主模型和辅助模型。
+- [常见任务](#常见任务)：添加模型、切换默认模型、修改参数。
+- [完整参考](#完整参考)：查字段位置、默认值、取值限制和优先级。
+- [常见问题](#常见问题)：配置不生效或启动失败时检查什么。
+
+## 快速开始
+
+以下步骤以 DeepSeek 为例。使用其他服务时，先看[接口类型与预设](#接口类型与预设)。
+
+### 1. 设置密钥
+
+在启动 Austere 的终端中设置环境变量。将占位文本替换为自己的密钥：
 
 ```bash
-# 安装后即可使用内置角色，无需复制 Markdown 或登记路径:
-uv run python -m austere --list-prompts
-uv run python -m austere --prompt security
-uv run python -m austere --prompt intelligence
+export DEEPSEEK_API_KEY="replace-with-your-key"
 ```
 
-解析逻辑见 `austere/app/settings_file.py`，选择/参数解析见 `austere/app/config.py`。
+也可以在启动工作目录的 `.env` 中设置。CLI 读取 `.env` 时，会用文件值覆盖同名的终端环境变量。
+不要将真实密钥写入提交、日志或聊天。检查密钥时，只确认“已设置”或“未设置”。
 
-按需阅读：[顶层结构](#顶层结构) → [键的类别](#键的四个类别) → [优先级](#优先级)；
-命令操作看[当前指南](../user_guide.md#model-switching)，内部机制看[运行时参考](../agent_reference.md)。
+### 2. 保存配置
 
-## 会话内切换：`/model` 与 `/effort`
+创建配置目录：
 
-两种命令使用启动时已加载的模型目录，选择只在本进程生效，不写文件、不热加载。
-操作、展示和切换限制见[当前用户指南](../user_guide.md#model-switching)；
-本节只维护配置侧的原生参数映射与自定义补丁。
-
-### 远端拒绝与恢复
-
-本地配置成功不保证远端接受。不会自动降档或换模型；满足“首个 delta 前参数拒绝、无 pending tools”
-条件时，才允许同模型 `/effort` 修复再 `/resume`。完整条件见
-[参数拒绝后的恢复](../user_guide.md#参数拒绝后的恢复)，实现契约见
-[模型切换](../agent_reference.md#model-switching)。
-
-### 自定义可选推理档位
-
-内置模型表只细化推荐档位，不再作为允许调整的白名单。DeepSeek 代理地址或已知 DeepSeek 的 Chat Completions 接入不因域名而失去选项。默认映射分别为 Chat Completions/DeepSeek 的 `reasoning_effort`、Responses 的 `reasoning.effort`、OpenRouter 的 `extra_body.reasoning.effort` 和 Anthropic 的 `output_config.effort`。已配置兼容的原生路径优先；多套冲突值拒绝自动推断，但仍可用显式补丁清除冲突。Chat Completions 系接口的 `extra_body.reasoning_effort` 会覆盖顶层同名值，默认强度显示遵循该优先级；自动改档时清除这个旧覆盖值，保证最终请求与显示一致，同时保留其他路由字段。未知 Anthropic 模型不会被擅自切成 adaptive thinking。
-
-配置了 `budget_tokens` 或 reasoning `max_tokens` 的模型不自动转换成 effort 档位。可在模型条目中声明 `reasoning_options`，为 `/model` 和 `/effort` 提供命名的原生参数补丁：
-
-```jsonc
-"models": {
-  "sonnet": {
-    "model_name": "claude-sonnet-4-6",
-    "params": {
-      "max_tokens": 64000,
-      "thinking": {"type": "adaptive"},
-      "output_config": {"effort": "medium"}
-    },
-    "reasoning_options": {
-      "off": {
-        "thinking": {"type": "disabled", "budget_tokens": null},
-        "output_config": {"effort": null}
-      },
-      "high": {
-        "thinking": {"type": "adaptive", "budget_tokens": null},
-        "output_config": {"effort": "high"}
-      }
-    }
-  }
-}
+```bash
+mkdir -p ~/.austere
 ```
 
-- 未写 `reasoning_options`：使用已知模型推荐或协议级回退；写 `{}`：明确关闭可调选项及原生直接输入；非空对象：整体替代推荐菜单，但不阻止具备明确原生 effort 路径的模型接收菜单外的直接输入。预算模型仍只接受显式命名补丁。
-- 菜单保留的 `default` 是**该模型的配置默认值**，不是供应商默认值；不能在配置中重定义。上例的配置默认值仍是 `medium`。
-- 每次从原始模型配置重新应用补丁，不累积上次调整。仅在此补丁里，`null` 表示删除键；普通 `params` 的合并语义不变。字典递归合并，其他路由参数不被清空。
-- 只允许推理参数：`reasoning_effort`、`reasoning`、`thinking`、`output_config.effort` 和 `extra_body` 下的 `reasoning`/`thinking`/`reasoning_effort`。不能通过选项更换 endpoint、凭证、模型、能力声明或 runtime 预算。
-- 参数形状必须匹配接入 API。Anthropic 的 manual thinking 可声明离散 `budget_tokens` 选项，至少 1024 且必须小于有效 `max_tokens`；选择 effort 与预算时需显式清除互斥设置。不存在通用的“同名档位就代表同样预算”保证。
-- `capabilities.reasoning=false` 的模型不提供强度调整。
+用编辑器打开 `~/.austere/setting.json`。如果文件已存在，请保留原有配置，按需合并，不要直接覆盖。
 
-## 顶层结构
+**完整文件示例：** 配置两种真实模型、三个模型别名。主会话默认使用 `flash`。
 
-```jsonc
+```json
 {
-  "active": { "provider": "<别名>", "model": "<别名>" },  // 默认选哪个 provider/model;缺省时用内置 deepseek
-  "llm_user_agent": "austere/0.1",                   // 可选:LLM SDK 请求 User-Agent
-  "safety_review": {                                  // 可选:命令安全审查(auto_edits 档)的审查模型,见下
-    "provider": "<别名>",
-    "model": "<别名>",
-    "timeout_seconds": 12
+  "active": { "provider": "deepseek", "model": "flash" },
+  "safety_review": {
+    "provider": "deepseek",
+    "model": "flash-review",
+    "timeout_seconds": 30
   },
-  "web_fetch": { "timeout_seconds": 180 },             // 可选:网页阅读模型和总时限,见下
-  "subagent": {                                       // 可选:派生只读探索子 agent 的模型与预算,见下
-    "provider": "<别名>",
-    "model": "<别名>",
+  "web_fetch": {
+    "provider": "deepseek",
+    "model": "flash-review",
+    "timeout_seconds": 180
+  },
+  "subagent": {
+    "provider": "deepseek",
+    "model": "flash",
     "timeout_seconds": 1200,
     "max_concurrent": 8
   },
-  "prompts": {                                        // 可选:自定义主表面 system prompt preset,见下
-    "active": "<名>",
-    "presets": { "<名>": "~/.austere/prompts/writer.md" }
-  },
   "providers": {
-    "<别名>": {
-      "type": "chat_completions | anthropic_messages | openai_responses",
-      "preset": "deepseek | openrouter",  // 可选:复用内置特化 provider;设置后 type 可省
-      "preset_options": {},               // 可选:preset 专属选项
-      "base_url": "...",                  // 普通 chat_completions 必填;preset/其余可省
-      "api_key_env": "DEEPSEEK_API_KEY",  // 推荐:环境变量名
-      "api_key": "sk-...",                // 可选:内联明文(不推荐)
-      "enabled": true,                    // false 则拒绝被选中
-      "defaults": { /* provider 级回退,见下 */ },
+    "deepseek": {
+      "preset": "deepseek",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "defaults": {
+        "temperature": 0.1,
+        "token_budget": 1000000,
+        "compact_threshold": 0.9
+      },
       "models": {
-        "<别名>": {
-          "model_name": "deepseek-v4-pro",  // 必填:真实模型名
-          "enabled": true,
-          "params": { /* 透传给请求的原始生成参数 */ },
-          "capabilities": { /* 模型能力,可选 */ },
-          "token_budget": 200000,           // runtime 覆盖,可选
-          "compact_threshold": 0.85,
-          "max_steps": null
+        "pro": {
+          "model_name": "deepseek-v4-pro",
+          "params": { "reasoning_effort": "max" },
+          "capabilities": { "vision": false, "context_window": 1000000 }
+        },
+        "flash": {
+          "model_name": "deepseek-flash",
+          "params": { "reasoning_effort": "max" },
+          "capabilities": { "vision": true, "context_window": 1000000 }
+        },
+        "flash-review": {
+          "model_name": "deepseek-flash",
+          "params": { "reasoning_effort": "high" },
+          "capabilities": { "vision": true, "context_window": 1000000 }
         }
       }
     }
@@ -116,466 +85,776 @@ uv run python -m austere --prompt intelligence
 }
 ```
 
-## `type` —— 只有三种 API 形状
+这两种模型的上下文窗口均为 1,000,000 tokens，示例也将工作上下文预算设为 1,000,000。
+`deepseek-v4-pro` 当前不支持视觉，`deepseek-flash` 支持视觉，因此分别设置 `vision: false` 和 `vision: true`。
 
-`type` 描述的是 **API 适配器形状**,不是厂商名:
+| 模型别名 | 真实模型名 | 推理强度 | 本例用途 |
+|---|---|---|---|
+| `pro` | `deepseek-v4-pro` | `max` | 可手动切换的主模型。 |
+| `flash` | `deepseek-flash` | `max` | 默认主会话模型和 `subagent`。 |
+| `flash-review` | `deepseek-flash` | `high` | `safety_review` 和 `web_fetch`。 |
 
-| `type` | 适用 | 说明 |
-|---|---|---|
-| `chat_completions` | DeepSeek、OpenRouter、vLLM/本地、任何 OpenAI Chat Completions 兼容端点 | 普通 alias **必须填 `base_url`**；`preset` alias 可省 |
-| `anthropic_messages` | Anthropic Messages API | `base_url` 可省,默认 `https://api.anthropic.com` |
-| `openai_responses` | OpenAI Responses API | `base_url` 可省,默认 `https://api.openai.com/v1` |
+`deepseek` 是提供方别名；`pro`、`flash` 和 `flash-review` 是模型别名，供配置和命令选择。
+`model_name` 才是发给服务端的真实模型名。同一个真实模型可以配置多个别名，分别使用不同参数。
+`preset: "deepseek"` 已提供 API 地址和开启 thinking 的默认参数，无需在每个模型中重复填写。
+审查配置仅在 `auto_edits` 模式下生效；这里显式将审查时限设为 30 秒，程序默认值仍为 12 秒。
 
-> ⚠️ 内置 preset 名只有 `deepseek` / `openrouter`,可写在 `preset` 或作为 `--provider`;**不能**写进 `setting.json` 的 `type`。Anthropic、OpenAI、本地端点请用标准 `type` alias。
+配置必须是 **JSON**，不支持注释和尾逗号。本文标为“配置片段”的示例不能直接替代整个文件。
 
-## `preset` —— 复用内置特化 provider
+### 3. 启动并确认选择
 
-`preset` 让 setting alias 复用内置 provider 的默认 base URL、API key 回退、默认生成参数和特化 LLM 类,同时仍可定义多个模型别名。
+安装后运行：
 
-当前支持:
+```bash
+austere
+```
 
-| `preset` | 底层 `type` | 内置默认 |
-|---|---|---|
-| `deepseek` | `chat_completions` | `base_url=https://api.deepseek.com/v1`, `extra_body.thinking.type=enabled`, `reasoning_effort=high` |
-| `openrouter` | `chat_completions` | `base_url=https://openrouter.ai/api/v1`, `extra_body.reasoning.effort=medium`, run-scoped `session_id` |
+从源码仓库运行时，使用 `uv run python -m austere`。进入 TUI 后，用 `/model` 查看当前模型和可选模型。
+命令操作见[模型切换指南](../user_guide.md#model-switching)。
 
-OpenRouter preset 默认会在每次请求的 `extra_body.session_id` 写入当前 Austere `run.id`:同一 run 稳定,`/resume` 后延续,`/clear` 或新 run 自动变化。这样可以帮助 OpenRouter sticky routing 尽量保持同一供应商,提高 cache hit 率。若你显式写了 `extra_body.session_id`,Austere 会尊重该值;不建议长期全局复用同一个值。
+**生效规则：**
 
-关闭自动 session:
+- 文件不存在时，默认使用内置 DeepSeek 配置；仍需提供密钥。
+- 文件存在但 JSON 或已校验的配置字段无效时，报错，不静默改用默认配置。
+- 文件在启动时读取一次。修改文件后，重新启动才能加载新设置。
+- `/model` 和 `/effort` 只调整当前进程，不修改文件，也不重新读取文件。
 
-```jsonc
+需要多个服务的示例时，参考 [setting.example.json](./setting.example.json)。它是多提供方模板，不是必填字段清单。
+按实际服务修改模型、地址和凭据；不需要为未使用的服务预先设置密钥。
+
+## 常见任务
+
+| 要做什么 | 操作或入口 |
+|---|---|
+| 添加模型，修改默认选择 | 按下面的[添加与选择模型](#添加与选择模型)操作。 |
+| 接入 OpenRouter、Anthropic、OpenAI 或本地服务 | 先选择[接口类型与预设](#接口类型与预设)，再填写提供方配置。 |
+| 修改温度、输出长度等请求参数 | 写入模型的 `params`，见[修改模型参数](#修改模型参数)。 |
+| 调整推理强度 | 会话内用 `/effort`；配置菜单见[自定义可选推理档位](#自定义可选推理档位)。 |
+| 调整上下文或自动压缩 | 设置模型顶层的 `token_budget` 和 `compact_threshold`，见[运行参数](#运行参数)。 |
+| 为审查、网页阅读或探索选择独立模型 | 见[辅助模型](#辅助模型)。 |
+| 更换助手角色 | 见[角色设置](#角色设置)。 |
+| 允许 shell 写入工作区外的目录 | 见[沙箱可写目录](#沙箱可写目录)。 |
+| 从 SDK 使用或忽略配置文件 | 见[SDK](#sdk)。 |
+
+### 添加与选择模型
+
+例如，为 Pro 增加一个使用 `high` 强度的别名，不改变快速开始中的 `pro` 配置。
+
+**配置片段：** 将下面的条目加入 `providers.deepseek.models`，保留已有模型。
+
+```json
 {
-  "providers": {
-    "openrouter": {
-      "preset": "openrouter",
-      "preset_options": { "openrouter_session": false },
-      "models": { "mini": { "model_name": "openai/gpt-5.4-mini" } }
+  "pro-high": {
+    "model_name": "deepseek-v4-pro",
+    "params": { "reasoning_effort": "high" },
+    "capabilities": { "vision": false, "context_window": 1000000 }
+  }
+}
+```
+
+将它设为默认模型时，修改顶层 `active`。显式配置的审查、网页阅读和子代理模型不受影响。
+
+**配置片段：** 合并到文件顶层。
+
+```json
+{
+  "active": { "provider": "deepseek", "model": "pro-high" }
+}
+```
+
+只想覆盖一次启动的选择时，不必修改 `active`：
+
+```bash
+austere --provider deepseek --model pro-high
+```
+
+文件中定义的提供方使用**模型别名**。如果选择的是未在文件中定义的内置预设，则 `--model` 使用真实模型名。
+省略模型时的选择规则见[模型选择与优先级](#优先级)。
+
+### 修改模型参数
+
+下例将 Pro 的工作上下文预算主动收窄到 200,000，不改变模型支持 1,000,000 上下文的能力声明。
+
+**配置片段：** 将这些字段合并到 `providers.deepseek.models.pro`。
+
+```json
+{
+  "params": {
+    "temperature": 0.2,
+    "reasoning_effort": "high"
+  },
+  "token_budget": 200000,
+  "compact_threshold": 0.85
+}
+```
+
+`params` 中的字段交给模型接口处理。`token_budget` 等运行参数供 Austere 使用，写在模型顶层，不放入 `params`。
+多个模型需要相同设置时，可放入提供方的 `defaults`。具体覆盖方式见[参数合并](#参数合并)。
+
+## 完整参考
+
+按层级查字段：[顶层](#顶层结构) → [提供方](#提供方字段) → [模型](#模型字段)。
+按用途查规则：[鉴权](#连接与鉴权)、[生成参数](#生成参数)、[推理选项](#自定义可选推理档位)、[运行参数](#运行参数)、[能力声明](#模型能力)。
+
+### 顶层结构
+
+顶层字段均可省略。不需要某项功能时，不必复制对应配置。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `active` | 默认提供方和模型。 | 未指定提供方时选择 `deepseek`。 | 对象，见下方选择规则。 |
+| `providers` | 命名的提供方配置。 | `{}`；内置预设仍可使用。 | 别名到[提供方对象](#提供方字段)的映射。 |
+| `llm_user_agent` | LLM SDK 请求的 `User-Agent`。 | 回退到 `LLM_USER_AGENT`。 | 字符串，如 `austere/0.1`。 |
+| `safety_review` | `auto_edits` 模式的命令审查模型。 | 使用主会话模型配置。 | 见[命令审查](#命令审查)。 |
+| `web_fetch` | 网页阅读模型与时限。 | 使用调用开始时的主模型配置。 | 见[网页阅读](#网页阅读)。 |
+| `subagent` | 探索子代理的模型、时限和并发数。 | 跟随主会话的模型选择。 | 见[探索子代理](#探索子代理)。 |
+| `sandbox` | shell 沙箱的额外可写目录。 | 不添加目录。 | 见[沙箱可写目录](#沙箱可写目录)。 |
+| `prompts` | 默认角色与自定义角色文件。 | 内置 `react` 工程助手。 | 见[角色设置](#角色设置)。 |
+
+`active` 的字段：
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `provider` | 提供方选择。 | `deepseek`。 | `providers` 中的别名，或内置 `deepseek` / `openrouter`。 |
+| `model` | 模型选择。 | 可省略，见[优先级](#优先级)。 | 设置它时必须同时设置 `provider`；文件提供方用模型别名，内置预设用真实模型名。 |
+
+### 提供方字段
+
+位置：`providers.<提供方别名>`。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `type` | 使用哪种 API 接口。 | 没有 `preset` 时必填。 | 三种值见[接口类型与预设](#接口类型与预设)。 |
+| `preset` | 复用内置连接和参数默认值。 | 不使用预设。 | `deepseek` 或 `openrouter`；若同时写 `type`，必须与预设一致。 |
+| `preset_options` | 预设专用选项。 | `{}`。 | 当前支持 OpenRouter 的 `openrouter_session` 布尔值。 |
+| `base_url` | API 地址。 | 普通 `chat_completions` 必填。 | 其他类型的回退地址见下表。 |
+| `api_key_env` | 保存密钥的环境变量名。 | 使用[鉴权回退规则](#连接与鉴权)。 | 填变量名，不是密钥值。 |
+| `api_key` | 直接提供密钥。 | 未设置。 | 字符串；不推荐在文件保存真实密钥。 |
+| `enabled` | 是否允许选择此提供方。 | `true`。 | 布尔值；选择被禁用的提供方会报错。 |
+| `defaults` | 提供方内所有模型的回退参数。 | `{}`。 | 生成参数及四个运行参数，见[参数位置](#键的四个类别)。 |
+| `models` | 命名的模型配置。 | `{}`。 | 别名到[模型对象](#模型字段)的映射；使用此提供方前需有可用模型。 |
+
+### 模型字段
+
+位置：`providers.<提供方别名>.models.<模型别名>`。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `model_name` | 服务端真实模型名。 | 必填。 | 非空字符串。 |
+| `enabled` | 是否允许选择此模型。 | `true`。 | 布尔值；显式选择被禁用的模型会报错。 |
+| `params` | 模型生成参数。 | `{}`，继承提供方默认值。 | 对象；参数需符合接口和模型要求。 |
+| `capabilities` | 修正模型能力声明。 | 继承接口默认能力。 | 见[模型能力](#模型能力)。 |
+| `reasoning_options` | 自定义推理选项菜单。 | 使用模型推荐或接口默认选项。 | 见[自定义可选推理档位](#自定义可选推理档位)。 |
+| `token_budget` | 工作上下文预算。 | 模型值 > `defaults` > 内置默认。 | 整数，见[运行参数](#运行参数)。 |
+| `compact_threshold` | 自动压缩阈值。 | 模型值 > `defaults` > `0.9`。 | 有限数值，`0 < 值 <= 1`。 |
+| `max_steps` | 引擎步数上限。 | 模型值 > `defaults` > `null`。 | 整数或 `null`；未配置时不限制。 |
+| `retry_delays` | 请求重试间隔。 | 模型值 > `defaults` > 内置梯度。 | 非空的有限正数数组，单位为秒。 |
+
+<a id="type--只有三种-api-形状"></a>
+<a id="preset--复用内置特化-provider"></a>
+<a id="内置-preset--adapter-kind-翻译"></a>
+### 接口类型与预设
+
+`type` 是 **API 接口类型**，不是厂商名。`preset` 是 Austere 为特定服务提供的预设。
+
+| `type` | 适用服务 | `base_url` 回退值 |
+|---|---|---|
+| `chat_completions` | OpenAI Chat Completions 兼容服务，包括 DeepSeek、OpenRouter、vLLM 等。 | 普通配置必须填写；使用预设时可省略。 |
+| `anthropic_messages` | Anthropic Messages。 | `ANTHROPIC_BASE_URL` → `https://api.anthropic.com`。 |
+| `openai_responses` | OpenAI Responses。 | `OPENAI_BASE_URL` → `https://api.openai.com/v1`。 |
+
+内置预设都基于 `chat_completions`。不能把 `deepseek` 或 `openrouter` 写入 `type`。
+
+| `preset` | 地址回退 | 生成默认值 |
+|---|---|---|
+| `deepseek` | `DEEPSEEK_BASE_URL` → `https://api.deepseek.com/v1` | `extra_body.thinking.type="enabled"`、`reasoning_effort="high"`。 |
+| `openrouter` | `OPENROUTER_BASE_URL` → `https://openrouter.ai/api/v1` | `extra_body.reasoning.effort="medium"`，自动附加当前 run 的 `session_id`。 |
+
+文件里的 `base_url` 优先于上表的回退值。普通 `type` 配置不会自动获得预设的专用生成参数或专用行为。
+所有类型都会先得到 `temperature=0.3`，再按文件参数覆盖；接口仍可能过滤它，见[生成参数](#生成参数)。
+
+**配置片段：** 将下面的条目加入顶层 `providers`，接入本地 Chat Completions 服务。
+
+```json
+{
+  "local": {
+    "type": "chat_completions",
+    "base_url": "http://127.0.0.1:8000/v1",
+    "api_key": "not-needed",
+    "models": {
+      "qwen": { "model_name": "Qwen3.6-27B" }
     }
   }
 }
 ```
 
-## 键的四个类别
+根据本地服务修改地址和真实模型名。`not-needed` 只适用于无需鉴权的本地服务。
+如果服务需要鉴权，请改用 `api_key_env`。接入其他服务可参考[多提供方模板](./setting.example.json)。
 
-为避免"参数到处散落",字段按用途分四类:
+#### OpenRouter 会话标识
 
-### 1. 传输 / 鉴权
-顶层 `llm_user_agent`;provider 级 `type`、`base_url`、`api_key_env`、`api_key`。
+OpenRouter 预设默认把当前 Austere `run.id` 写入 `extra_body.session_id`，帮助服务端保持路由并提高缓存命中机会。
+同一 run 的值保持不变，恢复后延续；`/clear` 或新 run 会生成新值。
+显式配置的 `extra_body.session_id` 优先，不建议长期共用同一个固定值。
 
-- `llm_user_agent` 可选,用于设置 LLM SDK 请求的 `User-Agent`;未配置时回退读取环境变量 `LLM_USER_AGENT`。
-- API key 解析顺序:`api_key_env` 指向的环境变量 → 内联 `api_key`。
-- 配了 `api_key_env` 但变量**未设置**且无内联 key → **报错**(避免静默回退到别的账号),除非提供 `api_key`。
-- 任何场景都**只判断 key 是否存在,绝不回显内容或长度**。
+**配置片段：** 合并到使用 `preset: "openrouter"` 的提供方对象，关闭自动会话标识。
 
-### 2. 生成参数(raw 透传给 LLM 请求)
-provider `defaults` 里的生成键 + model `params`,**model 覆盖 provider**。普通键按整值覆盖;`extra_body` 递归合并,便于保留 OpenRouter/DeepSeek preset 默认值。
+```json
+{
+  "preset_options": { "openrouter_session": false }
+}
+```
 
-这些键会作为生成参数交给对应 adapter 处理:`temperature`、`reasoning_effort`、`extra_body`、`thinking`、`max_tokens`、`output_config` 等。adapter 会丢弃该 API 形状不支持或当前请求不兼容的键,例如 Anthropic Messages 会忽略 `reasoning_effort` 和 `extra_body`,并在 thinking 开启时不发送 `temperature`。个别键是 adapter 自用开关而非透传参数,如 Anthropic 的 `cache_control`(见下文 prompt caching 小节)。
+<a id="键的四个类别"></a>
+### 参数位置
 
-> `params` 只能**覆盖**继承来的键,不能**删除**。如果某个模型不想要 provider 默认里的某个键(例如关闭 thinking 时不想带 `reasoning_effort`),就把该键从 `defaults` 移到需要它的各个 model `params` 里。
+| 参数类别 | 写在哪里 | 是否进入模型请求 |
+|---|---|---|
+| 连接与鉴权 | 提供方的 `base_url`、`api_key_env` 等；顶层 `llm_user_agent`。 | 用于构造连接和请求头。 |
+| 生成参数 | 模型 `params`，或提供方 `defaults`。 | 交给接口适配器处理。 |
+| 运行参数 | 模型顶层，或提供方 `defaults`。 | 不作为生成参数发送。 |
+| 模型能力 | 模型的 `capabilities`。 | 控制本地校验和请求处理。 |
+
+不要将运行参数放入 `params`，也不要在 `defaults` 中配置 `capabilities`。
+`defaults` 中只有 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays` 会被识别为运行参数。
+
+<a id="1-传输--鉴权"></a>
+### 连接与鉴权
+
+密钥按以下顺序解析：
+
+1. 如果设置了 `api_key_env`，先读取它指定的环境变量。
+2. 如果该变量未设置或为空，则尝试内联 `api_key`。
+3. 如果两者都未配置，则尝试预设或接口对应的默认环境变量。
+
+**注意：** 显式设置了 `api_key_env`，但变量不可用且没有内联密钥时，会报错，不会换用另一个默认账号。
+
+| 预设或接口 | 默认密钥环境变量 |
+|---|---|
+| `deepseek` | `DEEPSEEK_API_KEY` |
+| `openrouter` | `OPENROUTER_API_KEY` |
+| `anthropic_messages` | `ANTHROPIC_API_KEY` |
+| `openai_responses` | `OPENAI_API_KEY` |
+| 普通 `chat_completions` | 无；必须设置 `api_key_env` 或 `api_key`。 |
+
+`llm_user_agent` 控制 LLM SDK 的 `User-Agent`。文件未设置时读取 `LLM_USER_AGENT`。
+Austere 的密钥检查只应报告是否存在，不应输出内容、长度或任何变换形式。
+
+<a id="2-生成参数raw-透传给-llm-请求"></a>
+### 生成参数
+
+生成参数包括 `temperature`、`max_tokens`、`reasoning_effort`、`thinking`、`output_config`、`extra_body` 等。
+它们不是跨接口通用的字段：最终发送哪些参数，由接口适配器、能力声明和服务端支持共同决定。
+
+例如，Anthropic Messages 会忽略 `reasoning_effort`、`extra_body`、`response_format`、`stream_options` 和 `parallel_tool_calls`。
+开启 `thinking.type="enabled"` 或 `"adaptive"` 时，它还会过滤 `temperature`。
+`cache_control` 则是 Austere 的接口开关，不会作为顶层参数发送给 Anthropic。
+
+#### 参数合并
+
+优先级为：**模型 `params` > 提供方 `defaults` > 内置生成默认值**。
+
+| 情况 | 合并方式 |
+|---|---|
+| 普通字段，包括 `thinking`、`output_config` | 后者整值替换前者，不递归合并。 |
+| `extra_body` 两侧都是对象 | 递归合并，同名叶子字段由后者覆盖。 |
+| 普通 `params` 中写 `null` | 这是一个值，不是删除指令。 |
+| `reasoning_options` 补丁中写 `null` | 删除对应字段，见[推理选项](#自定义可选推理档位)。 |
+
+如果某些模型不需要共同的生成参数，请把该参数从 `defaults` 移到需要它的各个模型 `params` 中。
+不要依靠 `null` 删除继承值。DeepSeek 预设有专门处理：配置 `extra_body.thinking.type="disabled"` 时，会移除顶层 `reasoning_effort`。
 
 #### Anthropic thinking / effort
 
-Anthropic Messages API 的思考参数和 OpenAI/DeepSeek/OpenRouter 不同:
+Anthropic 使用 `thinking` 和 `output_config.effort`，不使用 Chat Completions 风格的 `reasoning_effort`。
 
-- 推荐的新模型写法:用 `thinking: { "type": "adaptive" }` 开启 adaptive thinking,用 `output_config.effort` 控制强度。
-- `output_config.effort` 可用值按 Anthropic API 文档为 `low`、`medium`、`high`、`xhigh`、`max`;不写时 API 默认通常等价于 `high`。
-- 旧式 manual thinking 写法是 `thinking: { "type": "enabled", "budget_tokens": N }`;部分新 Claude 模型已不接受或已 deprecated。若使用 manual thinking,`budget_tokens` 必须小于 `max_tokens`。
-- Anthropic 普通非-thinking 请求仍支持 `temperature`;但 thinking 开启时 adapter 会过滤 `temperature`,避免发送 Anthropic thinking 不兼容的采样修改。
-- `reasoning_effort` 是 OpenAI/Chat Completions 风格参数,Anthropic adapter 会忽略;Anthropic 请用 `output_config.effort`。
+**配置片段：** 将下面的模型条目加入一个 `type: "anthropic_messages"` 提供方的 `models`。
 
-示例:
-
-```jsonc
+```json
 {
-  "providers": {
-    "anthropic": {
-      "type": "anthropic_messages",
-      "api_key_env": "ANTHROPIC_API_KEY",
-      "models": {
-        "sonnet-thinking": {
-          "model_name": "claude-sonnet-4-5",
-          "params": {
-            "max_tokens": 64000,
-            "thinking": { "type": "adaptive" },
-            "output_config": { "effort": "medium" }
-          }
-        },
-        "sonnet-manual-thinking": {
-          "model_name": "claude-sonnet-4-5",
-          "params": {
-            "max_tokens": 16000,
-            "thinking": { "type": "enabled", "budget_tokens": 10000 }
-          }
-        }
-      }
+  "sonnet-thinking": {
+    "model_name": "claude-sonnet-4-6",
+    "params": {
+      "max_tokens": 64000,
+      "thinking": { "type": "adaptive" },
+      "output_config": { "effort": "medium" }
     }
   }
 }
 ```
+
+- `adaptive` 让模型自行分配思考量，`output_config.effort` 调整推理强度。
+- 支持的强度取决于具体模型，不能把 `low`、`medium`、`high`、`xhigh`、`max` 都视为每个模型可用。
+- Sonnet 4.6 支持 adaptive thinking；Sonnet 4.5 使用旧式 manual thinking，不能直接套用此例。
+- 旧式写法为 `thinking: {"type": "enabled", "budget_tokens": 10000}`，例如与 `max_tokens: 16000` 配合使用。
+  使用此配置前，确认模型支持 manual thinking。Austere 的推理选项要求预算至少为 1024，且小于有效输出上限。
+- 开启 thinking 时，不发送 `temperature`。未开启时，适配器会保留它；仍需确认模型接受该参数。
+
+模型支持范围见 [Anthropic API 说明](https://platform.claude.com/docs/en/claude_api_primer)。
+不同模型的同名强度不代表相同 token 预算，本地解析成功也不保证远端接受。
 
 #### Anthropic prompt caching
 
-Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必须带 `cache_control` 断点才会缓存。`anthropic_messages` adapter **默认自动注入**两个 block 级 `{"type": "ephemeral"}` 断点(按 API 渲染序 tools → system → messages):
+Austere 默认添加 `{"type": "ephemeral"}` 缓存标记：一个放在 system 末块，另一个放在最后一个可缓存消息块。
+没有相应内容时，不会强行添加两个标记。thinking 块不能承载标记，Austere 会向前查找可缓存块。
 
-- **system 末块断点**:把工具定义和系统指令一起缓存,是跨轮稳定的读取点;
-- **消息尾断点**:打在最后一条消息的最后一个可缓存 block 上,多轮工具循环里上一轮的尾断点就是下一轮的读取点,实现增量命中。thinking block 不接受断点,会自动回退到更早的 block。
+在模型 `params` 或提供方 `defaults` 中设置 `cache_control`：
 
-`cache_control` 是 adapter 自用开关,只从 `params` / provider `defaults` 读取,**不会**作为顶层参数发给 API:
-
-| `params` 里的写法 | 行为 |
+| 设置 | 行为 |
 |---|---|
-| 不写 | 默认启用,断点为 `{"type": "ephemeral"}`(5 分钟 TTL) |
-| `"cache_control": false` | 完全禁用,请求形态与旧版一致(system 保持纯字符串,不打任何断点) |
-| `"cache_control": { "type": "ephemeral", "ttl": "1h" }` | 用给定 dict 覆盖断点参数(如延长 TTL 到 1 小时;写入价 2×,读取 0.1×) |
+| 不写 | 使用默认 `ephemeral` 标记；有效期由 API 默认规则决定。 |
+| `false` | 不添加标记；system 保持字符串形式。 |
+| `{"type": "ephemeral", "ttl": "1h"}` | 用此对象作为标记，例如请求一小时有效期。 |
 
-禁用示例:
-
-```jsonc
-{
-  "models": {
-    "sonnet-no-cache": {
-      "model_name": "claude-sonnet-4-6",
-      "params": { "max_tokens": 64000, "cache_control": false }
-    }
-  }
-}
-```
-
-compact 请求保留当前 system、工具和历史前缀，仅末尾追加任务；缓存命中仍取决于供应商规则。已知的正常 miss 场景:摘要落地后替换旧历史投影，下一次请求的历史部分变化(system 和工具仍稳定);历史图片累计超过 12MiB 字节预算时最旧图片被移出上下文(每张图至多发生一次;预算内历史图片随稳定前缀重发、正常命中);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
-
-### 3. runtime(框架自用,不进请求)
-`token_budget`、`compact_threshold`、`max_steps`、`retry_delays`。
-
-- 写在 provider `defaults` 作回退,或写在 model 顶层覆盖(model > provider defaults)。
-- `compact_threshold` 为有限数值 `0 < value <= 1`，默认 `0.9`，拒绝布尔值、0、NaN 和无穷值。
-  禁用自动压缩用 `token_budget <= 0`，不是 threshold=0。正的有效预算（经模型窗口裁剪）必须大于 40,000。
-  阈值计算、摘要余量、校准和失败语义集中在[摘要压缩契约](../agent_reference.md#summary-compaction)，
-  CLI/SDK 与文件配置共用该规则，不提供额外预留量或小窗口兜底开关。
-- `token_budget` 缺省查 `DEFAULT_TOKEN_BUDGETS`,查找键是 `preset or type`——写了 `preset` 的
-  alias 按 **preset 名**取(`preset: "deepseek"` → 1M),只写 `type` 的按 **adapter kind** 取
-  (`chat_completions` → 200K);`max_steps` 缺省 `None`。
-- `retry_delays`:LLM 流式请求的重试退避梯度,**正有限数**数组(秒;`1e309` 溢出为
-  +inf、`NaN` 字面量都会被拒绝),**数组长度即重试预算**
-  (最大重试次数 = 长度,总尝试次数 = 长度 + 1)。缺省用内置梯度
-  `[1, 2, 5, 5, 15, 15, 15, 30, 30]`(快启动吸收瞬时抖动,后段应对持续过载)。
-  响应带 `Retry-After` 头时优先采用(秒数与 HTTP-date 两种形式都支持,封顶 60 秒),
-  无头才按梯度。没有 CLI flag;SDK/headless 可用 `retry_delays` 显式参数覆盖本文件。
-  按 provider 稳定性调:过载频繁的服务可加长后段,如 `[1, 2, 5, 15, 30, 60, 60]`。
-- 注意:它们放在 `defaults` 里和生成参数混在一起没关系,解析时会被识别为 runtime 键、不会泄漏进 LLM 请求。
-
-### 4. 能力 `capabilities`(model 级,可选)
-对齐 `austere/core/llm/capabilities.py` 的 `ModelCapabilities`。**只覆盖显式写出的字段,其余继承各 LLM 类的内置默认**(`None` = 继承)。
-
-`capabilities` 主要用于**修正/收窄**模型能力,而不是替代生成参数。它不会把模型自动切到某种 API 模式;实际的请求参数仍然写在 `params` 里。
-
-值的语义:
-
-- 不写字段:继承 adapter 默认值。
-- 写 `null`:同样表示继承,解析时会丢弃该字段。
-- 写 `false`:明确声明该能力不可用,Austere 会拒绝对应输入或过滤相关请求参数。
-- 写 `true`:明确声明该能力可用,覆盖 adapter 默认值。
-
-可用字段:
-
-| 字段 | 类型 | 影响 |
-|---|---|---|
-| `tool_calling` | bool | `false` 时,如果请求携带工具或历史里已有 tool loop,直接报错。 |
-| `json_mode` | bool | 声明模型是否支持 JSON mode;当前主要作为能力元数据保留。 |
-| `structured_output` | bool | 声明模型是否支持 structured output;当前主要作为能力元数据保留。 |
-| `reasoning` | bool | `false` 时过滤 reasoning/thinking 请求参数,并不把历史 reasoning/thinking blocks 回传给模型。 |
-| `vision` | bool | `false` 时,如果消息里有图片输入,直接报错。同时门控 `read_file` 的图片分支:只有解析后的 `vision` 为显式 `true` 时工具才会把图片作为 vision 输入返回,否则降级为图片元信息文本。 |
-| `stream_usage` | bool | 声明 streaming 是否能返回 usage;当前主要作为能力元数据保留。 |
-| `parallel_tool_calls` | bool | `false` 时过滤 `parallel_tool_calls` 请求参数。 |
-| `context_window` | int | runtime 启动后用 `min(token_budget, context_window)` 收窄上下文预算。 |
-| `max_output_tokens` | int | 请求构造时把 `max_tokens`/`max_output_tokens` cap 到该值。 |
-
-> 注意:`None`/未设置不是"关闭"。例如 `chat_completions` 默认没有显式设置 `vision`,但这只表示 Austere 不主动拒绝图片;真实端点是否支持图片仍由 provider/API 决定。但 `read_file` 的图片分支是 fail-closed 的:`vision` 未显式为 `true`(含 `None`)时不产出图片——在 OpenAI 兼容端点上用 vision 模型读图,需要在该 model 的 `capabilities` 里显式声明 `"vision": true`。
-
-#### adapter 默认能力
-
-| `type` | 默认启用 / 设置 | 默认未启用或未声明 |
-|---|---|---|
-| `chat_completions` | `tool_calling=true`, `json_mode=true`, `stream_usage=true`, `parallel_tool_calls=true` | `structured_output=null`, `reasoning=null`, `vision=null`, `context_window=null`, `max_output_tokens=null` |
-| `anthropic_messages` | `tool_calling=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=1000000` | `json_mode=false`, `structured_output=null`, `max_output_tokens=null` |
-| `openai_responses` | `tool_calling=true`, `json_mode=true`, `structured_output=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=200000` | `max_output_tokens=null` |
-
-`context_window` 会在 runtime 启动时经 `apply_llm_context_window()`
-(`austere/app/runtime/assembly.py`) 将 `token_budget` 收窄为二者中的较小值。
-
-常见写法:
-
-```jsonc
-{
-  "models": {
-    "local-chat": {
-      "model_name": "Qwen3.6-27B",
-      "capabilities": {
-        "tool_calling": false,
-        "vision": false,
-        "reasoning": false,
-        "parallel_tool_calls": false,
-        "context_window": 128000,
-        "max_output_tokens": 8192
-      }
-    }
-  }
-}
-```
-
-如果只是想继承默认值,不要写该字段,或写 `null`:
-
-```jsonc
-{
-  "capabilities": {
-    "vision": null,
-    "context_window": 128000
-  }
-}
-```
-
-## `safety_review` —— 命令安全审查的审查模型(auto_edits 档)
-
-本节只选择 `auto_edits` 下的命令审查模型；manual/auto 不调用 reviewer。
-safe 为单次批准，其他结论和失败回落人工；完整模式与安全边界见
-[审批契约](../agent_reference.md#approval)，用户操作见[指南](../user_guide.md#计划与审批)。
-
-```jsonc
-"safety_review": {
-  "provider": "<别名>",     // 必填:providers 下的别名,或内置 preset(deepseek/openrouter)
-  "model": "<别名>",        // 可选:该 provider 下的 model 别名;省略时用 provider 默认
-  "timeout_seconds": 12     // 可选:审查调用硬超时,默认 12
-}
-```
-
-- **整节可选**:不配置时回落用主会话模型做审查(独立懒构建的第二个 client,
-  不与主会话流复用连接)。配置一个便宜快的小模型可显著降低审查延迟与成本。
-- API key 解析与 `providers` 一致(`api_key_env` 优先);只报告 key 是否存在,不输出内容。
-- **key 缺失不阻断启动**:审查模型的配置解析(含 key 查找)懒化到第一次审查时才发生。配置了本节但
-  key 未设置时,会话与 headless 构建完全不受影响;只有真正触发一次命令审查时才降级为
-  "审查不可用"(面板保留原始错误信息)并回落人工审批。只有文件结构错误
-  (节类型不对、别名不存在、timeout 非正数)才在启动时报错。
-- 审查使用 host/sandbox 两种提示配置，依据实际约束选择，不是三种审批模式各有一份审查。
-  reviewer 是模型判断而非机械安全保证，命令输出仍可能发往 LLM 服务商。
-
-## `web_fetch` —— 网页问答的独立阅读模型
-
-`web_fetch(query, url)` 先检查当前 run 的持久缓存，未命中才获取网页，再通过独立模型回答问题。
-网页及现有网络文本格式可用，PDF、图片和本地文件不支持；只同步返回，不创建后台任务。
-
-```jsonc
-"web_fetch": {
-  "provider": "<已配置的 provider 别名或内置 preset>",
-  "model": "<该 provider 下的 model 别名>",
-  "timeout_seconds": 180
-}
-```
-
-- 三个字段都可省略。未配置 `provider` 时沿用每次调用开始时的主模型配置，包括当前推理设置；
-  可以只设置 `timeout_seconds`。指定 `model` 必须同时指定 `provider`。
-- 指定 provider 时按既有配置规则选择模型；显式配置错误不会静默回退到主模型。
-- 时限必须是有限正数，覆盖获取、分段阅读、汇总和重试，默认 180 秒。
-- 每次问题创建独立客户端，不带主会话历史、工具、记忆或项目指令；进行中的查询固定模型和 run。
-  `/model` 或 `/effort` 只影响后续未独立配置的查询。
-- 长页面最多八段阅读加一次汇总，输入和总时限受内部预算限制；达到预算时返回已有发现并说明读取不完整。
-  阅读调用直接沿用模型的生成配置，不额外覆盖输出长度或 thinking 预算。
-  分段后按实际笔记长度检查汇总输入预算；装不下时停止继续阅读并完整返回已有笔记。
-- 网页缓存跨同一 run 的恢复和回滚复用，不设 TTL、无刷新参数；新 run 重新获取。缓存不复用问题答案。
-  正常返回阅读答案和来源 URL；只有实际读取限制才追加说明，不生成 Evidence 或强制行号引用。
-  抓取时间、缓存状态和资源入口保留在记录中，不默认显示或回喂主模型。
-
-## `subagent` —— 派生只读探索子 agent 的模型与预算
-
-主 agent 可通过 `explore` 工具派生只读子 agent 做代码库探索(子 agent 复用完整 headless
-runtime,工具面收窄为只读,事实与证据回流;评价与决策由主 agent 负责)。本节配置子 agent 使用的模型与预算上限。
-
-```jsonc
-"subagent": {
-  "provider": "<别名>",     // 可选:providers 下的别名,或内置 preset;省略时继承主会话 provider/model
-  "model": "<别名>",        // 可选:该 provider 下的 model 别名;设置时必须同时设置 provider
-  "timeout_seconds": 1200,  // 可选:单次派生的墙钟硬超时,默认 1200
-  "max_concurrent": 8       // 可选:同时在跑的后台子 agent 上限,默认 8
-}
-```
-
-- **整节可选,逐字段可选**:省略 provider/model 时子 agent 继承主会话已解析的选择;
-  与 `safety_review` 不同,可以只配预算字段不配模型。设置了 `provider` 则选择整体替换,
-  **不**沿用主会话的 model 别名(别名只在其 provider 内有意义)。探索型任务 token 消耗大
-  但对模型能力要求相对低,配置一个便宜模型可显著降低委托成本。
-- **主子代理运行参数隔离**:CLI 的 `--token-budget`、`--compact-threshold`、`--max-steps` 仅影响主代理；SDK/headless 显式运行参数同样不传给子代理。无论子代理跟随主模型还是使用独立模型，它的 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays` 都按自己的 model > provider defaults > 内置默认解析，启动时再按自身 `capabilities.context_window` 收窄预算。不提供 `subagent.token_budget` 等独立覆盖字段。`token_budget` 是工作上下文预算，不是整个任务累计消耗的 token 上限。
-- **会话配置快照**:子代理的模型定义、运行参数与 timeout 始终来自主 runtime 构建时的 settings 快照，派生时不重读磁盘。运行中修改、删除配置文件，或在原来没有文件时新增文件，均不影响已有会话；新建 runtime 才读取新配置。`/model` 可改变未独立配置的后续子代理选择，但新选择仍在原快照中解析；运行中的子代理不变。SDK 的 `read_settings=False` 和自定义 `settings_file` 遵守相同规则。快照不冻结环境变量，API key 仍在派生时解析。
-- **key 缺失不阻断启动**:子 agent 的配置解析懒化到第一次派生时才发生;key 未设置时只有
-  真正调用 `explore` 才报错(以工具错误回流给模型)。文件结构错误(别名不存在、
-  `timeout_seconds`/`max_concurrent` 非正数、model 无 provider)在启动时报错。
-- **没有子 agent 专属的步数上限**:墙钟是唯一的派生级预算。引擎步数是图节点粒度,
-  不是用户能填对的单位,也不是有效的成本闸(实测一次 200 步的探索烧掉 500 万 token,
-  只用了 3 分 15 秒——步数闸永远先于墙钟触发,`timeout_seconds` 从未生效)。确实要
-  步数闸的话,子 run 会继承**子 agent 自己 provider/model 下的通用 `max_steps` 运行时
-  旋钮**(见「键的四个类别 → 3. runtime」,缺省 `None` 即不限制)。
-  **本段曾有 `max_steps` 字段,现已移除**:旧配置里残留的 `subagent.max_steps` 不报错也
-  不再生效(本段不校验未知键),需要步数闸请改用上述通用旋钮。
-- `max_concurrent` 只对**后台派生**生效:它是后台任务 registry 的并发闸,而 registry
-  只在前端能消费完成通知时才建(交互式 tty CLI,或底层 headless 装配显式开
-  `subagent_background`)。同时在跑的后台子 agent 达到上限时,新的 `explore` 调用返回错误
-  结果并提示模型等到完成通知后再派,不排队也不阻塞。同步派生(无 registry 的表面)串在调用链
-  上,不受本项约束。
-- 超时的子 agent 不会整体作废:已完成的探索作为部分结果带失败原因回流。
-
-## `sandbox` —— 沙箱工具模式的额外可写目录
-
-仅在 `--tool-mode sandbox` 下生效。`writable` 列出 OS 沙箱额外放开写权限的目录,
-按 workspace root 对待(其中的 git 元数据依旧只读、`.git` 符号链接布局的 fail-closed
-守卫与根删除守卫同等覆盖);它只放宽 **shell 沙箱**的写边界,文件系统工具
-(`write_file`/`update_file`)对工作区外目标的 DANGEROUS 升级不变。
-
-```jsonc
-"sandbox": {
-  "writable": ["~/.gradle", "/opt/shared-cache"]   // 可选:额外可写目录列表
-}
-```
-
-- **CLI 覆盖**:`--sandbox-writable`(逗号分隔)整体覆盖文件列表;传空值(`--sandbox-writable ""`)
-  显式清空文件配置;不传则用文件值。host 模式下配置了非空值会被忽略并提示一行警告
-  (同一份 setting.json 可在两种模式间共用)。
-- **fail-closed 启动校验**(执行工具装配时):条目必须是已存在的目录;expanduser + realpath
-  规范化并去重;比较按文件系统身份(inode)进行,大小写别名(macOS 上的 `~/.SSH`)和符号链接
-  都无法绕过。硬拒绝清单——`/`、家目录本身及其任何祖先、以及 `/etc` / 凭据目录
-  `~/.ssh`/`~/.aws`/`~/.gnupg`(双向:目标是它、在它内、或是包含它的祖先都拒,所以 macOS 上
-  开 `/private`——它包含 `/private/etc`——会被拒)。另有 TOCTOU 防护:拒绝父目录本身可写的 root
-  (父目录落在 workspace 或 scratch 区 `/tmp`、`/var/tmp`、Darwin temp/cache 之内——可写父目录
-  允许命令 `rm root && ln -s / root`,下条命令的 realpath 跟随符号链接即突破沙箱)。任一条目
-  非法即启动报错,绝不半应用。本文件只做形状校验(`writable` 必须是非空字符串列表)。
-- **SDK**:`HeadlessRuntimeConfig` / `ClientConfig` 的 `sandbox_writable`(`None` 跟随本文件,
-  显式序列整体覆盖;非 sandbox 模式下丢弃,与 CLI 一致)。
-
-## `prompts` —— 内置与自定义主表面 system prompt preset
-
-主会话的常驻 system prompt 默认是内置 react(工程助手)。本节允许定义若干命名
-preset(名 → markdown 文件路径),把主表面换成用户自己的 persona,用于非编码类
-工作(写作、研究等)。启动时选定,会话内不切换。
-
-安装包自带 [`security`](../../austere/core/prompts/builtin/security.md)（安全工程）和
-[`intelligence`](../../austere/core/prompts/builtin/intelligence.md)（通用情报搜集与研判）。
-它们与内置 skill 一样作为 Markdown package-data 随包发布，运行时直接从包内读取，
-升级随包更新；安装和启动均不复制文件到用户目录、不改写用户设置。
-`security_ultra` 不在内置目录中，仍可通过自定义文件配置使用。
-
-`austere --list-prompts` 列出 `react`、内置角色和用户配置角色的实际来源、文件位置、
-默认选择（`DEFAULT` 列的 `*`）和同名覆盖关系。该命令无需模型密钥，不启动会话，
-不读取 persona 正文；未选中的用户文件缺失不妨碍列出配置，配置格式错误仍报错。
-`react` 使用代码中的 profile，没有单独的 Markdown 文件。
-
-直接启动用 `austere --prompt intelligence`；希望默认使用它，只需以下设置：
+**配置片段：** 合并到 Anthropic 模型的 `params`，关闭缓存标记。
 
 ```json
-"prompts": { "active": "intelligence" }
-```
-
-未设置 `active` 时仍默认使用 `react`。添加自己的角色或覆盖内置角色可沿用文件映射：
-
-```jsonc
-"prompts": {
-  "active": "writer",                                  // 可选:默认选用的 preset;缺省 = 内置 react
-  "presets": { "writer": "~/.austere/prompts/writer.md" }  // 名 → markdown 路径(支持 ~)
+{
+  "cache_control": false
 }
 ```
 
-**替换语义**:固定基础身份层(priority 0)始终声明 Austere 是交互式 AI 代理。
-preset 文件内容作为单层 persona(priority 1),**整体替换** react 的角色、principles、
-communication、delivery、engineering workflow **以及 safety 层**;同时保留其他框架
-契约层(runtime reminder 契约、工具使用规则、「拒绝即硬约束」、回合收尾)与照常
-注入的指令带(环境事实、项目文件、记忆、技能、工具指导)。
+兼容网关不支持 block 级 `cache_control` 时，请关闭它。有效期、最低缓存长度和计费以供应商规则为准，
+参见 [Anthropic 缓存文档](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。
 
-> ⚠️ **内置安全红线随 safety 层一并被替换**:secrets 非披露(只报告已设置/
-> 未设置)、隐藏 prompt 披露拒绝、破坏性操作与审批语义等文案在自定义 preset 下
-> **不再注入**,由你的 markdown 自行承担。工具策略、审批门与沙箱等**机制**不受
-> 影响(它们不依赖 prompt 文案),但模型侧的行为约束需要你自己写。语言政策
-> (中文请求中文回复等)同样随 communication 层被替换,需要就自己声明。
+缓存标记不保证命中。摘要替换旧历史、历史图片移出上下文、前缀低于模型门槛等情况，都可能造成未命中。
+可通过 usage 中的 `cache_hit_tokens` 和 `cache_write_tokens` 观察结果。
+压缩请求保留当前 system、工具和历史前缀，只在末尾追加摘要任务；实现见[上下文参考](../agent_reference.md#summary-compaction)。
 
-- **选择通道与优先级**:SDK `system_prompt`(直接传 persona 文本)> CLI
-  `--prompt <名>` > 本节 `active` > 内置 react。`--prompt react` 显式回到内置
-  persona(可覆盖 `active`)。
-- **同名覆盖**:名称先查询 `prompts.presets`，再查询包内角色目录。用户配置
-  `"security": "~/.austere/prompts/security.md"` 时读取该文件；删除这个映射才恢复包内版本。
-  文件路径支持 `~`；相对路径基于启动进程的当前工作目录，建议使用 `~` 或绝对路径。
-  不自动扫描用户目录。`active` 可引用用户映射或内置名称，但 `react` 仍通过省略 `active`
-  或 CLI `--prompt react` 选择，不能作为自定义 preset 名。
-- **fail-closed**:`--prompt` 指向未定义的名、preset 文件缺失/不可读/为空,
-  一律启动报错；用户同名覆盖损坏时也不回退到包内版本。本文件解析层校验名称及形状(名与路径
-  为非空字符串);文件存在性与内容在启动解析 preset 时检查。
-- **保留名拒绝**:preset 名不得用 `react`/`planner`/`compact`/`explorer`
-  (`planner` 继续保留,其独立 profile 已移除)。
-- **规划期保留 persona**:plan mode 通过短运行时提醒切换交付目标,不替换
-  system 或工具 schema。compact(`/compact` 摘要)与探索子 agent 的 explorer
-  面保持内置文案;子 agent 不继承自定义 persona。
-- **resume 不持久化 persona**:恢复的 run 跟随当前配置(当前 `active` 或显式
-  `--prompt`);显式 `--prompt` 会被 pin 进退出时提示的 resume 命令,隐式
-  `active` 则随当前文件重新解析(改了 `active` 或删了文件,旧会话 resume 就会
-  换 persona / 报错)。
-- **token 成本**:`uv run python scripts/prompt_inventory.py --prompt-file <md>`
-  渲染 custom 面的近似 token 数。
+<a id="会话内切换model-与-effort"></a>
+### 自定义可选推理档位
 
-### 情报角色的研究方式
+`/model` 和 `/effort` 使用启动时加载的模型配置。命令操作及切换限制见[用户指南](../user_guide.md#model-switching)。
+本节说明模型字段 `reasoning_options`。
 
-`intelligence` 使用当前可用的工具与已接入资料，先确认研究要求，再盘点来源、拆解
-子问题、搜集核验、补证和组装情报链。用户未说明深度或验收要求时，通过现有
-`ask_user_question` 选择“快速了解 / 标准研判 / 深入调查”，也支持用户自定义要求；
-同一任务已有明确要求时不重复询问。提问工具不可用、被拒绝或无回答时，说明缺口并
-结束当前回复等待补充，不默认展开调查。非交互 SDK 调用应在任务中明确研究要求。
+| 写法 | 菜单和直接输入行为 |
+|---|---|
+| 不写 | 优先使用已知模型的推荐选项，否则按接口类型提供选项。模型表不是允许调整的白名单。 |
+| `{}` | 关闭推理强度调整，包括原生强度直接输入。 |
+| 非空对象 | 替换推荐菜单；原生参数路径明确时，仍允许输入菜单外强度。 |
 
-报告区分事实、推断和假设，关键判断关联出处，保留冲突、替代解释与情报链断点。
-默认在对话中交付，用户要求时再保存文件。角色不会新增搜索服务、浏览器、联网子代理
-或后台监控能力；实际来源覆盖由当前工具和接入配置决定。
+`capabilities.reasoning=false` 会关闭强度调整。配置了 `budget_tokens` 或 reasoning `max_tokens` 的模型不自动转换成强度档位，
+只接受显式命名的补丁。已知 DeepSeek 模型或预设不因使用代理域名而失去选项。
 
-复杂调查通过内置 `research-graph` skill 的独立 Python 脚本维护工作区研究文件。
-默认保存到 `.austere/research/`，不随会话回滚；查询、修改和离线报告均使用技能脚本。
-参考资料通过 `austere://skills/research-graph/` 读取，脚本执行遵循普通审批与沙箱规则。
-完整约定见 [研究图说明](../research_graph.md)。
+**配置片段：** 合并到上面的 `sonnet-thinking` 模型对象。
 
-## 优先级
+```json
+{
+  "reasoning_options": {
+    "off": {
+      "thinking": { "type": "disabled", "budget_tokens": null },
+      "output_config": { "effort": null }
+    },
+    "high": {
+      "thinking": { "type": "adaptive", "budget_tokens": null },
+      "output_config": { "effort": "high" }
+    }
+  }
+}
+```
 
-- **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
-- **主表面 persona**:SDK `system_prompt` > `--prompt` > 文件 `prompts.active` > 内置 react。
-- **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)或 SDK 显式参数(`retry_delays` 只有这一条显式通道,无 CLI flag)> 文件(model > provider `defaults`)> 内置默认。
-- **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
-- **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(1200 秒、后台并发 8)。
+**补丁规则：**
 
-## 环境变量
+- 选项名必须非空，不能使用保留名 `default`。每个选项必须有非空补丁对象。
+- 菜单中的 `default` 恢复该模型的**配置默认值**，不是供应商默认值。上例的配置默认强度是 `medium`。
+- 每次从原始模型配置重新应用补丁，不累积上次调整。对象递归合并，`null` 删除对应键，其他路由参数保持不变。
+- 只能修改推理参数，不能修改地址、密钥、模型、能力或运行预算。
+- 强度与 token 预算互斥时，必须用 `null` 清除旧设置。Anthropic manual thinking 的预算必须至少为 1024，且小于有效 `max_tokens`。
 
-**参数类 env 已全部废除**,以下不再被读取:
-`DEEPSEEK_THINKING_TYPE`、`DEEPSEEK_REASONING_EFFORT`、`OPENROUTER_REASONING_EFFORT`、`OPENAI_REASONING_EFFORT`、`ANTHROPIC_EFFORT`、`ANTHROPIC_THINKING_TYPE`、`ANTHROPIC_MAX_TOKENS`。请改用 `setting.json` 的 `params` 调这些。
+**原生参数路径：**
 
-仍然生效的 env 只有三类:
-
-- `*_API_KEY`(鉴权):始终从环境读取。
-- `*_BASE_URL`(传输):`DEEPSEEK_BASE_URL` / `OPENROUTER_BASE_URL` 仅在对应内置 preset 或 preset alias 未设 `base_url` 时作回退;`ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` 是对应标准 adapter 的默认传输回退。
-- `LLM_USER_AGENT`(User-Agent 回退):顶层 `llm_user_agent` 未配置时,用于设置 LLM SDK client 的 `User-Agent`。可以设成简单值如 `austere`,或更规范的 `austere/0.1`。
-
-## 内置 preset → adapter kind 翻译
-
-内置 preset 分支会**自动注入** vendor 专属的生成默认;普通 `type` alias **不会**。若想在 `setting.json` 里复用这些默认,优先写 `preset`,不要手动复制。
-
-| 内置 preset | 推荐写法 | 普通 `type` alias 需要手动写出 |
+| 接口或预设 | 默认强度路径 | 补丁允许的顶层键 |
 |---|---|---|
-| `deepseek` | `preset: "deepseek"` | `extra_body.thinking.type = "enabled"`、`reasoning_effort = "high"`、`base_url = ".../v1"` |
-| `openrouter` | `preset: "openrouter"` | `extra_body.reasoning.effort = "medium"`、`base_url = ".../api/v1"`、run-scoped `session_id` |
+| Chat Completions / DeepSeek | `reasoning_effort` | `reasoning_effort`、`extra_body`。 |
+| OpenRouter | `extra_body.reasoning.effort` | `reasoning_effort`、`extra_body`。 |
+| Responses | `reasoning.effort` | `reasoning`、`reasoning_effort`；`reasoning` 只支持设置 effort。 |
+| Anthropic | `output_config.effort` | `thinking`、`output_config`；后者只允许修改 `effort`。 |
 
-`temperature` 例外:`resolve_config` 会先种入 `temperature = 0.3`,再被文件参数覆盖,所以即使不写也是 0.3。Anthropic Messages 普通请求会发送该参数;如果同一请求开启 `thinking.type = "enabled"` 或 `"adaptive"`,adapter 会在发请求前过滤 `temperature`。
+`extra_body` 补丁只允许其下的 `reasoning`、`thinking`、`reasoning_effort`，不是任意请求字段入口。
+已配置的兼容原生路径优先。多套路径有冲突值时，不自动推断；可用显式补丁清除冲突。
 
-本地 endpoint 使用普通 `chat_completions` alias 并显式写 `base_url` / `api_key`;Anthropic 和 OpenAI 分别使用 `anthropic_messages` / `openai_responses` alias。可直接参考 [`setting.example.json`](./setting.example.json)。
+Chat Completions 系接口中，`extra_body.reasoning_effort` 覆盖顶层同名值，默认强度显示也遵循此规则。
+自动改档会清除这个旧覆盖值，但保留其他路由字段。未知 Anthropic 模型不会被自动改成 adaptive thinking。
 
-## SDK
+#### 远端拒绝与恢复
 
-公共 SDK 通过 `ClientConfig` 配置，再传入 `austere.ask(..., config=config)` 或
-`austere.Client(config)`；默认与 CLI 一样读取 `setting.json`。
-下列字段均属于 `ClientConfig`，不再是 ask／Client 的扁平关键字参数。
-底层 `build_headless_runtime` 继续接收 `HeadlessRuntimeConfig`。
+本地配置成功不代表服务端支持对应参数。Austere 不会自动降低强度或更换模型。
+满足首个流式片段前的参数拒绝、没有待处理工具等条件时，才可在同一模型上用 `/effort` 修复后 `/resume`。
+完整条件见[参数拒绝后的恢复](../user_guide.md#参数拒绝后的恢复)。
 
-- `read_settings=False`:完全忽略文件,纯显式配置嵌入。
-- `settings_file=<路径>`:指向自定义文件(测试常用,保证 hermetic)。
-- 显式传入的 `provider` / `model` / `compact_threshold` 等优先于文件;不传(`None`)则跟随 `active` / 文件。
-- `tool_selection=ToolSelection(...)`:本文件没有对应键,它只走 SDK 参数——在 listing 层裁剪工具面
-  (被裁掉的工具不进 LLM 视野,也不注入对应指导),与 plan mode 的限制是**叠加**关系,不会放松它。
-- `system_prompt="..."`:直接传自定义 persona 文本(见「`prompts`」节的替换语义与警告),
-  优先于文件 `prompts.active`;嵌入方不必写 `~/.austere` 文件。命名 preset 走
-  `settings_file=` + 文件 `prompts.active`。
+<a id="3-runtime框架自用不进请求"></a>
+### 运行参数
+
+这些参数供 Austere 使用，不作为生成参数发送。可以放在提供方 `defaults` 中，也可以在模型顶层覆盖。
+模型字段省略或为 `null` 时，继续继承提供方值；不是清除继承值。
+
+| 字段 | 默认值 | 取值与效果 |
+|---|---|---|
+| `token_budget` | 按预设或接口取值，见下表。 | 整数；工作上下文预算，不是整个任务累计 token 或费用上限。`<= 0` 关闭自动压缩。 |
+| `compact_threshold` | `0.9`。 | 有限数值，`0 < 值 <= 1`。不接受布尔值、0、NaN 或无穷值。 |
+| `max_steps` | `null`，不限制。 | 引擎图节点执行的步数上限，不等于对话轮数或工具调用次数。 |
+| `retry_delays` | `[1, 2, 5, 5, 15, 15, 15, 30, 30]`。 | 非空的有限正数数组；数组长度是最大重试次数，总尝试次数为长度加一。 |
+
+**内置上下文预算：**
+
+| 选择方式 | `token_budget` 默认值 |
+|---|---:|
+| `preset: "deepseek"` 或内置 DeepSeek | 1,000,000 |
+| `preset: "openrouter"` 或内置 OpenRouter | 200,000 |
+| 普通 `chat_completions` | 200,000 |
+| `anthropic_messages` | 1,000,000 |
+| `openai_responses` | 200,000 |
+
+如果设置了 `capabilities.context_window`，启动时会取它与 `token_budget` 的较小值。
+**正的有效预算必须大于 40,000。** 禁用自动压缩应设置 `token_budget <= 0`，不能设置 `compact_threshold=0`。
+实际触发点还受摘要所需余量约束，不只是预算乘以阈值；算法与失败处理见[摘要压缩契约](../agent_reference.md#summary-compaction)。
+不提供额外预留量配置或小窗口兜底开关，CLI/SDK 使用同一规则。
+
+重试响应带有 `Retry-After` 时，优先采用它，最多等待 60 秒；没有该响应头时，才使用 `retry_delays`。
+该头支持秒数和 HTTP 日期。数组中的 `1e309`、NaN 等非有限值无效。
+服务频繁过载时，可按需要增加后段等待，例如 `[1, 2, 5, 15, 30, 60, 60]`。
+`retry_delays` 没有 CLI 选项，但 SDK/headless 可以显式覆盖。
+
+<a id="4-能力-capabilitiesmodel-级可选"></a>
+### 模型能力
+
+`capabilities` 描述模型支持什么，不会自动替你配置 API 参数，也不能让服务端获得本来不支持的功能。
+只覆盖明确设置的字段，其余沿用接口默认能力。
+
+| 写法 | 含义 |
+|---|---|
+| 不写或 `null` | 继承接口默认值，不表示关闭。 |
+| `false` | 明确声明不支持该能力。 |
+| `true` | 明确声明支持该能力。 |
+
+| 字段 | 类型 | 作用 |
+|---|---|---|
+| `tool_calling` | 布尔值 | `false` 时，携带工具或已有工具调用历史的请求会报错。 |
+| `json_mode` | 布尔值 | JSON 模式能力；当前主要作为元数据。 |
+| `structured_output` | 布尔值 | 结构化输出能力；当前主要作为元数据。 |
+| `reasoning` | 布尔值 | `false` 时关闭强度调整，过滤适配器识别的推理开关，不回传历史推理块。 |
+| `vision` | 布尔值 | `false` 时拒绝图片输入。`read_file` 返回图片还要求它明确为 `true`。 |
+| `stream_usage` | 布尔值 | 流式用量报告能力；当前主要作为元数据。 |
+| `parallel_tool_calls` | 布尔值 | `false` 时过滤同名请求参数；接口也可能始终忽略该参数。 |
+| `context_window` | 整数 | 收窄运行时上下文预算。 |
+| `max_output_tokens` | 整数 | 将请求的 `max_tokens` / `max_output_tokens` 限制到此上限。 |
+
+`reasoning=false` 不是任意原生参数的删除开关。例如，Anthropic 会过滤 `thinking`，但仍会传递静态配置中的 `output_config`。
+需要移除原生强度时，也要检查并修改 `params`。
+
+<a id="adapter-默认能力"></a>
+#### 接口默认能力
+
+下表是 Austere 的接口默认值，不是所有真实模型的能力保证。`null` 表示未声明。
+
+| 能力 | Chat Completions（含两种预设） | Anthropic Messages | OpenAI Responses |
+|---|---|---|---|
+| `tool_calling` | `true` | `true` | `true` |
+| `json_mode` | `true` | `false` | `true` |
+| `structured_output` | `null` | `null` | `true` |
+| `reasoning` | `null` | `true` | `true` |
+| `vision` | `null` | `true` | `true` |
+| `stream_usage` | `true` | `true` | `true` |
+| `parallel_tool_calls` | `true` | `true` | `true` |
+| `context_window` | `null` | `1000000` | `200000` |
+| `max_output_tokens` | `null` | `null` | `null` |
+
+**配置片段：** 合并到确认支持图片输入的模型对象，允许 `read_file` 返回图片。
+
+```json
+{
+  "capabilities": {
+    "vision": true,
+    "context_window": 128000,
+    "max_output_tokens": 8192
+  }
+}
+```
+
+普通 Chat Completions 默认未声明 `vision`。这时接口层不会仅凭能力声明拒绝图片，但 `read_file` 只返回图片元信息。
+不要仅为了绕过限制而设置 `true`；先确认实际模型支持图片。
+
+### 辅助模型
+
+这三项都引用已有的提供方和模型，不在各自小节重复定义模型参数。
+文件提供方使用模型别名，未在文件中定义的内置预设使用真实模型名。
+指定 `provider` 后，省略 `model` 时按[模型选择规则](#优先级)解析，不套用主会话的模型别名。
+
+<a id="safety_review--命令安全审查的审查模型auto_edits-档"></a>
+#### 命令审查
+
+`safety_review` 只用于 `auto_edits` 模式；`manual` 和 `auto` 不调用审查模型。
+未配置时，使用主会话模型配置，但单独创建客户端。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `provider` | 审查模型所在提供方。 | 配置此节时必填。 | 已配置别名或内置预设。 |
+| `model` | 审查模型。 | 可省略。 | 所选提供方的模型别名，或内置预设的真实模型名。 |
+| `timeout_seconds` | 单次审查时限，单位为秒。 | `12`。 | 正数。 |
+
+**配置片段：** 合并到文件顶层，使用快速开始中的 `flash-review`（`deepseek-flash`，`high` 强度）。
+
+```json
+{
+  "safety_review": {
+    "provider": "deepseek",
+    "model": "flash-review",
+    "timeout_seconds": 30
+  }
+}
+```
+
+审查模型的密钥在首次审查时解析。缺少密钥不会阻断主会话启动，但审查会变为“不可用”，保留错误并转人工审批。
+无效的节类型、别名或时限则在启动时校验。
+
+审查结果为 `safe` 只批准当次命令；其他结果或失败转人工。审查不是安全保证，命令输出仍可能发往模型服务商。
+host/sandbox 对应的提示配置及审批边界见[审批契约](../agent_reference.md#approval)。
+
+<a id="web_fetch--网页问答的独立阅读模型"></a>
+#### 网页阅读
+
+`web_fetch` 配置独立的网页阅读模型。它支持网页和网络文本，不支持 PDF、图片或本地文件。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `provider` | 阅读模型所在提供方。 | 继承调用开始时的主模型配置，包括当前推理设置。 | 已配置别名或内置预设。 |
+| `model` | 阅读模型。 | 可省略。 | 设置时必须同时设置 `provider`。 |
+| `timeout_seconds` | 获取、阅读、汇总和重试的总时限。 | `180` 秒。 | 有限正数。 |
+
+**配置片段：** 合并到文件顶层，使用快速开始中的 `flash-review`（`deepseek-flash`，`high` 强度）。
+
+```json
+{
+  "web_fetch": {
+    "provider": "deepseek",
+    "model": "flash-review",
+    "timeout_seconds": 180
+  }
+}
+```
+
+如果希望阅读模型跟随主会话，请删除此节的 `provider` 和 `model`，只保留 `timeout_seconds`。
+
+- 显式配置有误时，不静默回退到主模型。
+- 每次问题使用独立客户端，不携带主会话历史、工具、记忆或项目指令。查询同步返回，不创建后台任务。
+- `/model` 或 `/effort` 只影响后续未独立配置的查询，不改变正在阅读的查询。
+- 同一 run 缓存网页，恢复或回滚后仍复用；不缓存问题答案，没有 TTL 或刷新参数。新 run 重新获取。
+- 长页面受分段、输入及总时限预算限制，读取不完整时返回已有发现并说明限制。不额外覆盖模型的输出长度或思考预算。
+
+分段阅读、缓存和结果记录机制见[网页问答参考](../agent_reference.md#web-page-questions-and-cache)。
+
+<a id="subagent--派生只读探索子-agent-的模型与预算"></a>
+#### 探索子代理
+
+`subagent` 配置 `explore` 使用的只读子代理。子代理收集事实与证据，主代理负责评价和决策。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `provider` | 子代理模型所在提供方。 | 继承主会话的提供方和模型选择。 | 已配置别名或内置预设。 |
+| `model` | 子代理模型。 | 可省略。 | 设置时必须同时设置 `provider`。 |
+| `timeout_seconds` | 单次探索总时限。 | `1200` 秒。 | 正数。 |
+| `max_concurrent` | 同时运行的后台子代理上限。 | `8`。 | 正整数；不限制同步探索。 |
+
+**配置片段：** 合并到文件顶层，使用快速开始中的 `flash`（`deepseek-flash`，`max` 强度）。
+
+```json
+{
+  "subagent": {
+    "provider": "deepseek",
+    "model": "flash",
+    "timeout_seconds": 1200,
+    "max_concurrent": 8
+  }
+}
+```
+
+如果希望子代理的模型选择跟随主会话，请删除此节的 `provider` 和 `model`，保留时限和并发设置。
+
+**继承与隔离：**
+
+- 子代理的 `token_budget`、`compact_threshold`、`max_steps`、`retry_delays` 按自己的“模型 > 提供方默认值 > 内置默认”解析。
+  主代理的 CLI/SDK 运行参数覆盖不传给子代理，临时推理强度调整也不继承。
+- 子代理使用启动会话时的配置快照。运行中修改、删除或新增文件都不影响该会话；SDK 的 `read_settings=False` 和自定义文件路径同样适用。
+- `/model` 可改变后续未独立配置的子代理选择，仍从原快照解析。已在运行的子代理不变。密钥环境变量不在快照中，派生时再读取。
+- 子代理配置在首次派生时解析。缺少密钥只使该次 `explore` 报错，不阻断主会话启动；结构、别名和时限等错误仍在启动时校验。
+
+**预算与并发：**
+
+- 不提供 `subagent.token_budget` 或专属步数上限。需要步数限制时，在子代理使用的模型或提供方下设置通用 `max_steps`。
+- 旧的 `subagent.max_steps` 字段已不生效，遗留配置会被忽略。工作上下文预算也不是累计 token 消耗上限。
+- `max_concurrent` 只限制支持后台完成通知的运行方式。达到上限时，新调用返回错误，不排队或阻塞；同步探索不受此项限制。
+- 超时或失败时，已完成的探索可作为部分结果返回，并附带失败原因。
+
+后台运行条件、配置快照和结果保存机制见[探索参考](../agent_reference.md#explore)。
+
+<a id="sandbox--沙箱工具模式的额外可写目录"></a>
+### 沙箱可写目录
+
+`sandbox.writable` 只在 `--tool-mode sandbox` 下扩大 **shell 沙箱**的写入范围。
+它不会改变 `write_file` / `update_file` 对工作区外目标的高风险审批要求，也不会解除 Git 元数据保护。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `writable` | 额外可写目录。 | `[]`。 | 字符串数组；每项非空，目录必须已存在。支持 `~`。 |
+
+**配置片段：** 合并到文件顶层。仅在确实需要放权且 `~/.gradle` 已存在时使用。
+
+```json
+{
+  "sandbox": { "writable": ["~/.gradle"] }
+}
+```
+
+- `--sandbox-writable` 接受逗号分隔的目录列表，整体替换文件值。传 `--sandbox-writable ""` 可清空。
+- host 模式会忽略非空列表并警告。SDK 的 `sandbox_writable=None` 跟随文件；显式序列整体覆盖，非 sandbox 模式同样忽略。
+- 启动工具时，会展开路径、解析符号链接并按目录身份去重。任何一项非法都使启动失败，不会只应用合法部分。
+- 禁止放开 `/`、家目录本身及祖先，以及 `/etc`、`~/.ssh`、`~/.aws`、`~/.gnupg` 本身、内部目录或包含它们的祖先。
+- 如果目标的父目录已处于可写工作区或临时区，也会拒绝。大小写别名和符号链接不能绕过校验。
+
+文件解析只校验数组形状；目录和安全边界在工具装配时检查。完整限制见[沙箱参考](../agent_reference.md#sandbox)。
+
+<a id="prompts--内置与自定义主表面-system-prompt-preset"></a>
+### 角色设置
+
+`prompts` 选择主会话角色。默认是内置 `react` 工程助手；安装包还自带 `security` 和 `intelligence`。
+角色在启动时选定，不能在会话中切换。
+
+```bash
+austere --list-prompts
+austere --prompt security
+austere --prompt intelligence
+```
+
+`--list-prompts` 显示可用名称、来源、路径、默认项和同名覆盖关系，无需密钥，也不启动模型会话。
+它不读取角色正文，未选中的文件缺失不会阻止列出配置；配置格式错误仍会报错。
+内置角色直接从安装包读取，升级时随包更新，不复制到用户目录。`react` 没有单独的 Markdown 文件。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `active` | 默认角色名称。 | 省略时使用 `react`。 | 用户角色或内置角色名；回到 `react` 请省略此字段或用 `--prompt react`。 |
+| `presets` | 自定义角色名到 Markdown 路径的映射。 | `{}`。 | 名称与路径都不能为空。 |
+
+**配置片段：** 合并到文件顶层，将内置情报角色设为默认角色。
+
+```json
+{
+  "prompts": { "active": "intelligence" }
+}
+```
+
+**配置片段：** 合并到文件顶层，使用自定义角色。先创建自己的角色文件。
+
+```json
+{
+  "prompts": {
+    "active": "writer",
+    "presets": { "writer": "~/.austere/prompts/writer.md" }
+  }
+}
+```
+
+**名称与路径：**
+
+- 优先查找用户的 `prompts.presets`，再查安装包。定义同名 `security` 就会覆盖内置版本，删除映射后恢复。
+- 路径支持 `~`。相对路径以启动工作目录为基准，建议使用 `~` 或绝对路径。不会自动扫描用户目录。
+- 不能将 `react`、`planner`、`compact`、`explorer` 用作自定义名称。`planner` 虽已无独立角色，名称仍保留。
+- 选中的名称未定义，或文件缺失、不可读、为空时，启动报错。同名覆盖文件损坏时，不回退到内置版本。
+- `security_ultra` 不是内置角色，需通过自定义文件映射使用。
+
+**替换范围与安全警告：**
+
+自定义 Markdown 会整体替换默认角色的原则、沟通、交付、工程流程和安全提示文案，不是追加几条指令。
+默认角色中的密钥保密、隐藏提示保护、危险操作提示和语言规则也会被替换；需要这些行为时，必须在自定义文件中明确写出。
+工具权限、审批和沙箱等程序机制不受角色文本影响。
+
+固定身份和框架契约仍保留，环境、项目指令、记忆和技能等仍按规则注入。
+计划模式保留当前角色。自动或手动压缩也保留当前角色和上下文前缀，只追加内置摘要任务。
+探索子代理使用独立的内置 explorer 角色，不继承主会话的自定义角色。
+完整替换边界见[角色与指令参考](../agent_reference.md#prompt-and-instructions)。
+
+**恢复与测量：**
+
+恢复旧 run 时，角色按当前配置重新选择，不从 run 中恢复。显式 `--prompt` 会保留在退出时提示的恢复命令中；
+隐式 `active` 则重新读取，因此改名或删文件可能改变恢复后的角色或导致启动失败。
+测量角色的近似 token 成本，可在源码仓库运行 `uv run python scripts/prompt_inventory.py --prompt-file <md>`。
+
+#### 情报角色的研究方式
+
+`intelligence` 使用现有工具和资料开展研究，不会新增联网子代理、搜索服务或后台监控能力。
+缺少研究深度或验收要求时，它会先询问；无法提问或没有答案时等待补充，不自行展开调查。非交互 SDK 应在任务中写明研究要求。
+默认在对话中交付报告，用户要求时才保存文件。
+研究流程见[角色参考](../agent_reference.md#prompt-and-instructions)，复杂调查及 `.austere/research/` 文件约定见[研究图说明](../research_graph.md)。
+
+<a id="优先级"></a>
+### 模型选择与优先级
+
+**模型选择：**
+
+1. 显式 CLI/SDK `provider` 优先，否则取 `active.provider`，再否则取内置 `deepseek`。
+2. 显式 `model` 优先。没有显式模型，且所选提供方与 `active.provider` 相同时，使用 `active.model`。
+3. 文件提供方仍未选定模型时，使用 `models` 中第一个启用的模型。没有可用模型时，报错。
+4. 未在文件中定义的内置预设使用其默认模型：DeepSeek 为 `deepseek-v4-pro`，OpenRouter 为 `openai/gpt-5.4-mini`。
+
+文件中的同名提供方优先于内置预设。因此，定义了 `providers.deepseek` 后，选择 `deepseek` 会使用该文件配置。
+
+| 设置 | 从高到低的优先级 |
+|---|---|
+| 生成参数 | 模型 `params` > 提供方 `defaults` > 内置生成默认值。 |
+| 主代理运行参数 | CLI/SDK 显式值 > 模型顶层 > 提供方 `defaults` > 内置默认。 |
+| 主会话角色 | SDK `system_prompt` > CLI `--prompt` > `prompts.active` > 内置 `react`。 |
+| 沙箱额外目录 | CLI/SDK 显式列表（整体替换）> `sandbox.writable` > 空列表。 |
+| 子代理模型 | 独立 `subagent.provider/model` > 主会话模型选择。 |
+| 子代理时限和并发数 | `subagent` 对应字段 > 1200 秒、后台并发 8。 |
+
+CLI 只提供 `--token-budget`、`--compact-threshold`、`--max-steps` 这三个运行参数覆盖选项。
+SDK/headless 的 `retry_delays` 也可覆盖文件。子代理不会继承主代理的这些显式运行参数覆盖。
+
+### 环境变量
+
+这里列出的是 **LLM 配置相关**的环境变量，不是 Austere 所有功能的环境变量清单。
+
+| 类别 | 有效变量 | 用途 |
+|---|---|---|
+| 鉴权 | `api_key_env` 指定的变量，或[默认密钥变量](#连接与鉴权)。 | 读取密钥。 |
+| 地址 | `DEEPSEEK_BASE_URL`、`OPENROUTER_BASE_URL`、`ANTHROPIC_BASE_URL`、`OPENAI_BASE_URL`。 | 对应预设或接口没有显式 `base_url` 时回退。 |
+| 请求头 | `LLM_USER_AGENT`。 | 文件未设置 `llm_user_agent` 时回退。 |
+
+以下旧生成参数变量已不再读取，请改写模型 `params`：
+
+- `DEEPSEEK_THINKING_TYPE`、`DEEPSEEK_REASONING_EFFORT`。
+- `OPENROUTER_REASONING_EFFORT`、`OPENAI_REASONING_EFFORT`。
+- `ANTHROPIC_EFFORT`、`ANTHROPIC_THINKING_TYPE`、`ANTHROPIC_MAX_TOKENS`。
+
+### SDK
+
+公共 SDK 通过 `ClientConfig` 配置，再传给 `austere.ask(..., config=config)` 或 `austere.Client(config)`。
+下面的字段属于 `ClientConfig`，不是 `ask` / `Client` 的扁平关键字参数。
+
+| 字段 | 与配置文件的关系 |
+|---|---|
+| `read_settings=False` | 完全忽略文件，使用显式配置。 |
+| `settings_file=<路径>` | 改用指定的配置文件。 |
+| `provider`、`model`、`compact_threshold` 等 | 显式值优先于文件；未指定时按文件及内置规则解析。 |
+| `system_prompt="..."` | 直接提供角色正文，优先于文件角色选择；适用同样的替换范围与安全警告。 |
+| `sandbox_writable` | `None` 跟随文件；显式序列整体覆盖。 |
+
+默认读取 `setting.json`，但不要假定所有 SDK 嵌入方式都会像 CLI 一样自动加载工作目录的 `.env`。
+按名称选择角色时，使用配置文件中的 `prompts.active`。
+底层 `build_headless_runtime` 使用 `HeadlessRuntimeConfig`。
+`tool_selection` 没有文件配置键，其工具筛选与计划模式限制叠加，不会放宽计划限制；见[SDK 参考](../agent_reference.md#sdk-api)和[示例](../sdk_examples.md)。
+
+## 常见问题
+
+| 现象 | 先检查什么 | 怎么处理 |
+|---|---|---|
+| JSON 解析失败 | 注释、尾逗号、缺失括号，或把局部片段当成完整文件。 | 使用合法 JSON，并按示例标注的位置合并。 |
+| 找不到模型或选错模型 | `active` / CLI 是否使用正确的提供方和模型别名。 | 区分模型别名与 `model_name`，再查[选择优先级](#优先级)。 |
+| 提示密钥未设置 | `api_key_env` 指向的变量，以及启动目录的 `.env`。 | 在实际启动环境设置密钥；不要打印密钥内容。 |
+| 修改文件后没生效 | 是否仍在使用旧进程。 | 重新启动；`/model` 和 `/effort` 不重新读取文件。 |
+| 参数没有发给服务端 | 字段位置、接口类型、能力声明或 thinking 状态。 | 查[生成参数](#生成参数)，不要把某种接口的参数直接用于另一种接口。 |
+| 不能调整推理强度 | `reasoning_options={}`、`reasoning=false` 或 token 预算配置。 | 查[推理选项](#自定义可选推理档位)，必要时定义命名补丁。 |
+| 远端拒绝推理参数 | 真实模型是否支持该强度和参数组合。 | 按[恢复条件](#远端拒绝与恢复)处理，不假定本地校验代表远端兼容。 |
+| 沙箱启动拒绝目录 | 目录是否存在、是否涉及受保护路径或可写父目录。 | 删除不需要的放权项，或选择符合[目录限制](#沙箱可写目录)的目标。 |
+| 审查或探索首次调用才报密钥错误 | 独立辅助模型是否有可用凭据。 | 为该提供方设置凭据；主模型能用不代表辅助模型也能用。 |
+
+配置解析入口：[settings_file.py](../../austere/app/settings_file.py)；选择及参数合并：[config.py](../../austere/app/config.py)。
