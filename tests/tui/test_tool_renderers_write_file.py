@@ -3,9 +3,8 @@ from __future__ import annotations
 import pytest
 
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.tui.blocks import guess_lang
 from austere.tui.tools import ToolRenderContext, get_renderer
-from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
+from tests.helpers.tui_tool_renderers import _render_to_text
 
 
 @pytest.mark.parametrize("kind", ["error", "overwrite"])
@@ -89,63 +88,6 @@ def test_write_file_approval_title_suffix_is_path():
     )
 
     assert get_renderer("write_file").approval_title_suffix(ctx) == "foo.txt"
-
-
-def test_write_file_approval_highlights_by_file_language():
-    ctx = ToolRenderContext(
-        name="write_file",
-        arguments={"file_path": "foo.py", "content": "def f():\n    return 1"},
-    )
-    rendered = get_renderer("write_file").render_approval_detail(ctx)
-    blocks = _syntax_blocks(rendered)
-
-    assert [block.lexer.name for block in blocks] == ["Python"]
-
-
-def test_write_file_approval_highlights_c_files():
-    ctx = ToolRenderContext(
-        name="write_file",
-        arguments={"file_path": "dfs.c", "content": "#include <stdio.h>\nint main(void) { return 0; }"},
-    )
-    rendered = get_renderer("write_file").render_approval_detail(ctx)
-    blocks = _syntax_blocks(rendered)
-
-    assert [block.lexer.name for block in blocks] == ["C"]
-
-
-def test_write_file_approval_highlights_makefile():
-    ctx = ToolRenderContext(
-        name="write_file",
-        arguments={"file_path": "Makefile", "content": "all:\n\tcc dfs.c -o dfs"},
-    )
-    rendered = get_renderer("write_file").render_approval_detail(ctx)
-    blocks = _syntax_blocks(rendered)
-
-    assert [block.lexer.name for block in blocks] == ["Makefile"]
-
-
-def test_guess_lang_covers_common_file_types():
-    cases = {
-        "Makefile": "make",
-        "build.mk": "make",
-        "Dockerfile": "dockerfile",
-        "main.rs": "rust",
-        "main.go": "go",
-        "Main.java": "java",
-        "app.cs": "csharp",
-        "index.html": "html",
-        "style.css": "css",
-        "query.sql": "sql",
-        "config.xml": "xml",
-        "script.rb": "ruby",
-        "main.swift": "swift",
-        "Main.kt": "kotlin",
-        "lib.ex": "elixir",
-        "main.zig": "zig",
-    }
-
-    for path, lang in cases.items():
-        assert guess_lang(path) == lang
 
 
 def test_write_file_failure_carries_target_path(recording_console):

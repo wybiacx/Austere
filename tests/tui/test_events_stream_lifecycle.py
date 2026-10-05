@@ -50,15 +50,10 @@ def test_node_failed_renders_error(recording_console):
     on_event_v2(_event(EventKind.NODE_FAILED, node_id="tools", error="boom"))
     from rich.text import Text
 
-    from austere.tui.theme import PALETTE
-
     text = Text.from_ansi(recording_console.export_text(styles=True))
     assert "tools" in text.plain
     assert "failed" in text.plain
     assert "boom" in text.plain
-    assert text.get_style_at_offset(recording_console, text.plain.index("boom")).color.name == "default"
-    assert text.get_style_at_offset(recording_console, text.plain.index("failed")).color.name == PALETTE["danger"]
-    assert text.get_style_at_offset(recording_console, text.plain.index("tools")).color.name == PALETTE["tool_text"]
 
 
 def test_llm_retrying_renders_network_retry_notice(recording_console):

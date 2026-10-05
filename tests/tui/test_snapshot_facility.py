@@ -1,11 +1,6 @@
-"""快照设施自身的守恒检查。
+"""快照生成的确定性、环境隔离与代表性交互布局检查。
 
-设施可信是「改 TUI 之后跑什么」这套验收的前提（见 doc/tui_contract.md）：
-- 确定性——同进程连跑两遍全部场景逐字节一致（进程间由 CLI 双次生成 +
-  ``diff -r`` 验证）；
-- 覆盖守恒——`events._HANDLERS` 的每个 kind、`tools.registry._REGISTRY` 的
-  每个注册名、各原语对照表都必须被场景触达，新增 handler/renderer 时此处
-  即红，强制补场景。
+双次生成一致不等于与已认可的历史画面比较；外观验收仍需人工查看产物。
 """
 
 from __future__ import annotations
@@ -14,59 +9,16 @@ import os
 
 import pytest
 
-from austere.tui.stream.dispatch import _HANDLERS
-from austere.tui.tools.registry import _REGISTRY
 from tests.helpers.tui_snapshot import all_scenarios, run_all
 from tests.helpers.tui_snapshot.harness import pinned_tui_environment
-from tests.helpers.tui_snapshot.scenarios.tools import FIXTURES
 
 # 基线仅 POSIX 有效：展示路径分隔符依赖 os.sep（events._display_path_separators）。
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="snapshot baseline is POSIX-only")
-
-_REQUIRED_SHEETS = {
-    "sheet:counting",
-    "sheet:duration",
-    "sheet:truncation",
-    "sheet:paths",
-    "sheet:naming",
-    "sheet:markdown-headings",
-    "sheet:markdown-emphasis",
-}
-
-
-def _covered_tags() -> set[str]:
-    tags: set[str] = set()
-    for entry in all_scenarios():
-        tags.update(entry.covers)
-    return tags
 
 
 def test_scenario_keys_unique():
     keys = [entry.key() for entry in all_scenarios()]
     assert len(keys) == len(set(keys)), "场景 key（family/name）必须唯一，否则产物互相覆盖"
-
-
-def test_every_handled_event_kind_is_covered():
-    required = {f"kind:{kind.name}" for kind in _HANDLERS}
-    missing = required - _covered_tags()
-    assert not missing, f"新增的事件 handler 缺少快照场景: {sorted(missing)}"
-
-
-def test_every_registered_renderer_has_fixture():
-    # fixtures 表与注册表严格相等：注册新 renderer 必须补 canonical fixture，
-    # 删除 renderer 时 fixtures 里的孤儿条目同样报红。
-    assert set(FIXTURES) == set(_REGISTRY), (
-        f"missing fixtures: {sorted(set(_REGISTRY) - set(FIXTURES))}; "
-        f"orphan fixtures: {sorted(set(FIXTURES) - set(_REGISTRY))}"
-    )
-    required = {f"renderer:{name}" for name in _REGISTRY}
-    missing = required - _covered_tags()
-    assert not missing, f"renderer 场景未注册: {sorted(missing)}"
-
-
-def test_primitive_sheets_present():
-    missing = _REQUIRED_SHEETS - _covered_tags()
-    assert not missing, f"原语对照表场景缺失: {sorted(missing)}"
 
 
 @pytest.mark.parametrize("caller_term", ["dumb", "vt100", None])

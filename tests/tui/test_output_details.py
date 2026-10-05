@@ -432,16 +432,13 @@ async def test_saved_full_output_loads_off_thread_and_uses_segmented_layout(tmp_
     await manager.close()
 
 
+# Both aliases share render_details; keep full paging/copy coverage without a status product.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
 @pytest.mark.parametrize(
-    "status",
+    ("tool_name", "status"),
     [
-        "running",
-        "running (wait timed out after 30s)",
-        "exited with code 0",
-        "exited with code 1",
-        "exited with code -9",
+        ("bash_output", "running (wait timed out after 30s)"),
+        ("shell_output", "exited with code -9"),
     ],
 )
 async def test_saved_background_details_keep_status_and_complete_output(tmp_path, tool_name, status):

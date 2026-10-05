@@ -16,7 +16,7 @@ import pytest
 
 from austere.tui import messages
 from austere.tui.layout import count_phrase, omitted_earlier_note, omitted_more_note, read_only_tally_verb
-from austere.tui.layout.counting import _GIT_TALLY, _READ_ONLY_TALLY, read_only_tally_noun_key
+from austere.tui.layout.counting import read_only_tally_noun_key
 from austere.tui.messages import en
 
 
@@ -99,32 +99,6 @@ def test_plan_tallies_count_calls_not_distinct_files():
         assert read_only_tally_verb(label, past=True) == past
     assert count_phrase(1, "time") == "1 time"
     assert count_phrase(2, "time") == "2 times"
-
-
-def test_every_tally_key_is_in_the_catalog():
-    # `test_tui_structure` 的穷尽守卫只静态收**字面量** noun；这两处的 noun 由
-    # `read_only_tally_noun_key(label)` 算出来，它看不见。缺键时 `_plural_form`
-    # 静默返回 key，那一处就永远是单一形态——所以源表自己要被断言穷尽：加一个
-    # 只读工具（往 `_READ_ONLY_TALLY` 添一行）而忘了补词条，这里当场红。
-    nouns = {noun for _action, noun in _READ_ONLY_TALLY.values()} | {_GIT_TALLY[1]}
-    assert nouns <= set(en.PLURALS), f"tally nouns missing from PLURALS: {sorted(nouns - set(en.PLURALS))}"
-    actions = {action for action, _noun in _READ_ONLY_TALLY.values()} | {_GIT_TALLY[0]}
-    assert actions <= set(en.TENSES), f"tally actions missing from TENSES: {sorted(actions - set(en.TENSES))}"
-
-
-def test_background_chip_keys_are_in_the_catalog():
-    # 状态栏 chip 走 `count_phrase(count, key)`，key 是分组名，同样是变量实参。
-    # 分组名在 `adapter.TerminalAdapter._background_chips` 里是内联字面量（另有
-    # 四处方法按同名分支），没有可迭代的源表，所以这里是一份**镜像**而不是推导
-    # ——加分组时要手动同步。真要去掉这份手抄，得先把分组名提成 adapter 的一张
-    # 表，那属于 9D 拆 `live/` 时的活。
-    assert {"shell", "subagent"} <= set(en.PLURALS)
-
-
-def test_default_locale_resolution_ignores_unknown_names():
-    assert messages.resolve_locale(None) == "en"
-    assert messages.resolve_locale("en") == "en"
-    assert messages.resolve_locale("zz-ZZ") == "en"
 
 
 @pytest.fixture

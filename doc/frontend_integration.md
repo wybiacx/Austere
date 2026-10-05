@@ -221,7 +221,11 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 - `austere.app.runners` 不 import `austere.tui` 模块。
 - `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块（子进程验证传递依赖，本进程 `sys.modules` 会被别的测试污染）。
 - fake 非终端 `RunEventSink` 和 `UserInteractionPort` 可以 headless 跑完整 turn。
-- **消费 app 层数据的每个 TUI 模块**（固定条目 `adapter.py` / `approval.py` / `rollback.py` / `selection.py`，加 `screens/`、`blocks/`、`tools/`、`stream/`、`live/`、`controls/` 六个包按目录收集的实现文件）只吃 typed event 与 view model：源码扫描禁止 `runtime.`、`history.items`、`list_saved_runs`、`executor.provider`、`HistoryItemKind`、`HistoryStore`、`Run)`。扫描前剔除 import 行——`from austere.core.runtime.event import ...` 是合法的事件契约导入。新增 TUI 模块若消费 app 层数据，要加进被扫列表。
+- 顶层 `import austere` 不加载 TUI 模块。
+
+TUI 消费 app 层数据仍应通过 typed event 与 view model，不直接读取 live runtime、history、
+provider 或持久化对象。这条由代码评审维护；不再扫描源码 token，也不维护被扫模块名单。
+上述真实 import 与 headless 执行测试不等价于对所有 TUI 数据访问路径的静态约束。
 
 ## 暂不做
 

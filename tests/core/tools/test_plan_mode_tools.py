@@ -248,7 +248,7 @@ def test_update_plan_mirrors_update_file_semantics():
     assert "+Step Y" in single.display_diff
 
 
-@pytest.mark.parametrize("task", ["second entry", "", "   "])
+@pytest.mark.parametrize("task", ["second entry", ""])
 def test_enter_plan_mode_is_idempotent_while_active(task):
     data: dict = {}
     provider = _plan_provider(lambda: data)

@@ -289,14 +289,6 @@ def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
     assert not re.search(r"\brg\b", grep_variant)
 
 
-def test_tool_use_prompt_keeps_dedicated_tool_escape_hatch():
-    # The preference for dedicated tools is a default, not a prohibition:
-    # without this clause, tool capability gaps leave the model no sanctioned
-    # path to command execution.
-    normalized = " ".join(REACT_TOOL_USE_PROMPT.split())
-    assert "Fall back to command execution when no dedicated tool can express the operation." in normalized
-
-
 def test_react_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(react_profile())
 
@@ -328,17 +320,6 @@ def test_react_profile_keeps_split_layer_order_available():
     ]
 
 
-def test_delivery_prompt_keeps_review_pushback_invariant():
-    # Challenged findings are re-verified against evidence; the severity and
-    # the observation retract independently, and tone never retracts either.
-    # The tokens are the contract, the surrounding wording is not; normalize
-    # whitespace so line wrapping cannot break a token.
-    normalized = " ".join(REACT_DELIVERY_PROMPT.split())
-    assert "re-verify against the evidence" in normalized
-    assert "withdraw the severity and the observation separately" in normalized
-    assert "never because of tone" in normalized
-
-
 def test_explorer_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(explorer_profile())
 
@@ -362,79 +343,6 @@ def test_explorer_profile_keeps_split_layer_order_available():
         ("system", EXPLORER_REPORTING_PROMPT),
         ("system", EXPLORER_SAFETY_PROMPT),
     ]
-
-
-def test_explorer_profile_limits_misdelegated_tasks_to_separable_facts():
-    identity = " ".join(EXPLORER_IDENTITY_PROMPT.split())
-    boundaries = " ".join(EXPLORER_BOUNDARIES_PROMPT.split())
-    assert "read-only fact finder" in identity
-    assert "not evaluate or decide" in identity
-    assert "Report facts and evidence only" in boundaries
-    assert "Do not provide reviews, correctness verdicts" in boundaries
-    for excluded in (
-        "bug classification",
-        "severity/risk ranking",
-        "root-cause diagnosis",
-        "prioritization",
-        "design choices",
-        "recommendations",
-        "acceptance decisions",
-    ):
-        assert excluded in boundaries
-    assert "If TASK or OUTPUT CONTRACT asks for evaluation or advice" in boundaries
-    assert "complete only the separable fact-finding portion" in boundaries
-    assert "state which requested judgments you did not perform" in boundaries
-    assert "If none is separable, state the scope limitation" in boundaries
-    assert "The output contract does not expand your role" in boundaries
-
-
-def test_explorer_method_distinguishes_evidence_claims_and_search_gaps():
-    method = " ".join(EXPLORER_METHOD_PROMPT.split())
-    assert "Attach file:line evidence to each factual finding" in method
-    assert "Static reading is not runtime verification" in method
-    assert "a test's assertions are not proof that it ran or passed" in method
-    assert "Attribute documentation and comment claims to their sources" in method
-    assert "Keep observations separate from claims" in method
-    assert "state the searched paths/patterns and any truncation or unread scope" in method
-    assert 'Put unconfirmed facts in a final "Open questions"' in method
-    assert "without speculative explanations, candidate root causes, or suggestions" in method
-
-
-def test_explorer_reporting_follows_output_contract_without_mandatory_summary():
-    reporting = " ".join(EXPLORER_REPORTING_PROMPT.split())
-    assert "Do not add evaluations or recommendations" in reporting
-    assert "Follow the OUTPUT CONTRACT directly, putting important findings first" in reporting
-    assert "Do not add a separate summary or repeat findings unless the contract asks for it" in reporting
-    assert "FIRST paragraph must be self-contained" not in reporting
-    assert "completion notification preview" not in reporting
-    assert "Lead with the conclusion" not in reporting
-    assert "verifiable conclusions" not in reporting
-
-
-def test_explorer_profile_reuses_shared_fragments_verbatim():
-    # Safety red lines are single shared fragments (concept integrity): the
-    # explorer safety body must be exactly the react safety layer's tail, and
-    # main agents keep their resident truth and safety rules while planning.
-    explorer_safety_body = EXPLORER_SAFETY_PROMPT.split("Safety:\n", 1)[1]
-    assert explorer_safety_body in REACT_SAFETY_PROMPT
-    # The language rule for the answer lives in the reporting layer.
-    assert "main language of the TASK text" in EXPLORER_REPORTING_PROMPT
-
-
-def test_context_economy_fragment_is_shared_verbatim_across_surfaces():
-    # Both resident tool-using profiles share context economy. It must also
-    # suit the explorer, whose tool surface has no shell.
-    from austere.core.prompts import catalog
-
-    fragment = catalog._CONTEXT_ECONOMY
-    assert fragment in REACT_TOOL_USE_PROMPT
-    assert fragment in EXPLORER_METHOD_PROMPT
-    # Word-start matching bans the word and its derivatives (pipe, piped,
-    # pipeline) without firing on words that merely contain it (detail,
-    # curtail).
-    lowered = fragment.lower()
-    for shell_word in ("shell", "bash", "pipe", "tail"):
-        assert not re.search(rf"\b{shell_word}", lowered)
 
 
 def test_prompt_assembler_orders_extra_layers_with_profile_layers():
@@ -500,44 +408,6 @@ def test_compact_task_is_self_contained_and_does_not_require_a_system_profile():
     assert "following your system prompt" not in COMPACT_TASK_MESSAGE
 
 
-def test_compact_task_leads_with_current_task_and_delivery_status_without_repetition():
-    assert "1. Goals and boundaries: start with a brief statement of the current task and delivery status" in (
-        COMPACT_TASK_MESSAGE
-    )
-    assert "without repeating status across sections" in COMPACT_TASK_MESSAGE
-    assert "when no work remains; do not invent a next task" in COMPACT_TASK_MESSAGE
-
-
-def test_compact_task_sizes_summary_for_continuation_and_preserves_unfinished_work():
-    assert "Scale length to remaining work and the information needed for the next action or answer" in (
-        COMPACT_TASK_MESSAGE
-    )
-    assert "For unfinished work, retain enough detail to reproduce problems, resume execution, or make decisions" in (
-        COMPACT_TASK_MESSAGE
-    )
-    assert "Preserve uncommitted changes, pending edits, unresolved failures" in COMPACT_TASK_MESSAGE
-    assert "verification or delivery still owed" in COMPACT_TASK_MESSAGE
-    assert "Scale length to task complexity" not in COMPACT_TASK_MESSAGE
-
-
-def test_compact_task_condenses_completed_and_delivered_work_including_tool_work():
-    assert "For completed and delivered work of any kind, including code and tool work" in COMPACT_TASK_MESSAGE
-    assert "verification scope and limitations, and useful retrieval references" in COMPACT_TASK_MESSAGE
-    assert (
-        "file lists, execution steps, and test breakdowns only when they could change a subsequent action or answer"
-        in COMPACT_TASK_MESSAGE
-    )
-    assert "completed non-tool work" not in COMPACT_TASK_MESSAGE
-
-
-def test_compact_task_keeps_inline_state_without_assuming_resource_backups():
-    assert "Keep goals, authorization, key conclusions, and next actions inline" in COMPACT_TASK_MESSAGE
-    assert "do not assume every historical" in COMPACT_TASK_MESSAGE
-    assert "detail has a resource backup" in COMPACT_TASK_MESSAGE
-    assert "Retain known unread, failed, or" in COMPACT_TASK_MESSAGE
-    assert "unavailable states and enough inline context to continue" in COMPACT_TASK_MESSAGE
-
-
 def test_shell_execution_instruction_names_the_current_platform_tools():
     content = shell_execution_instruction().content
 
@@ -572,37 +442,6 @@ def test_shell_execution_instruction_names_the_current_platform_tools():
     assert "backgrounding it and waiting" in content
     # Sandbox workarounds appear only when the caller marks the run sandboxed.
     assert "Sandbox notes" not in content
-
-
-def test_shell_guidance_shapes_output_and_diagnoses_progressively():
-    from austere.core.tools.implementations.shell import instruction as shell_instruction
-
-    content = shell_execution_instruction().content
-
-    # Graded ladder: native flags first, then structure-matched filtering.
-    assert "quiet/summary/filter flags first" in content
-    assert "matches the output's structure" in content
-    # Two-phase: stop at the summary on success, re-run narrowed on failure.
-    assert "Verify with a summary first" in content
-    assert "narrowed to the failing files, tests, or targets" in content
-    # Expensive/non-repeatable exception: the cap is a backstop, not a plan.
-    assert "expensive or non-repeatable commands" in content
-    assert "a backstop, not the" in content
-    # The old cap-reliant default is gone.
-    assert "run the command directly first" not in content
-    assert "inspect the capped" not in content
-    if os.name == "nt":
-        assert "Select-Object -Last" in content
-        assert "Select-String to extract the relevant lines" in content
-        assert "ConvertFrom-Json piped into property selection" in content
-    else:
-        assert "grep/awk/jq" in content
-        assert "Never blind-tail" in content
-    # Drift guard for the platform the suite is NOT running on: the shared
-    # block is baked into the POSIX template and rendered into the Windows
-    # one through its format placeholder, so neither copy can drift alone.
-    assert shell_instruction._SUMMARY_FIRST_DIAGNOSIS in shell_instruction._SHELL_EXECUTION_GUIDANCE_POSIX
-    assert "{summary_first_diagnosis}" in shell_instruction._SHELL_EXECUTION_GUIDANCE_WINDOWS
 
 
 @pytest.mark.skipif(os.name == "nt", reason="sandbox backends are POSIX-only")

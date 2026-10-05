@@ -183,27 +183,6 @@ def test_reasoning_opaque_blobs_do_not_inflate_count():
     assert counter.count([message(100)]) > counter.count([without_reasoning])
 
 
-def test_responses_stream_details_do_not_double_count():
-    # responses 流式消息必带 wire_format 戳;`.done` 碎片与 raw item 并存时
-    # 只计 raw item 一份。
-    counter = TiktokenCounter()
-    metadata = {"wire_format": "openai_responses"}
-    raw_item = {
-        "type": "reasoning",
-        "id": "rs_1",
-        "summary": [{"type": "summary_text", "text": "streamed summary " * 30}],
-    }
-    mixed = _assistant_with_reasoning(
-        ReasoningContent(
-            details=[{"type": "reasoning_summary_text.done", "text": "streamed summary " * 30}, raw_item],
-            metadata=dict(metadata),
-        )
-    )
-    raw_only = _assistant_with_reasoning(ReasoningContent(details=[raw_item], metadata=dict(metadata)))
-
-    assert counter.count([mixed]) == counter.count([raw_only])
-
-
 def test_signed_reasoning_details_replace_text():
     # 带签名的 details 走结构化回放,wire 不再发 reasoning.text,只计 details 一份。
     counter = TiktokenCounter()

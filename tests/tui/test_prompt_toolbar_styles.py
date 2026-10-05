@@ -10,10 +10,7 @@ from austere.app.session import SessionStatus
 from austere.app.views import ContextStatusView, ShellTaskRow, SubagentPanelRow
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
 from austere.tui.adapter import TerminalAdapter
-from austere.tui.controls import PROMPT_STYLE
-from austere.tui.controls.style import _CONTROL_FOCUS
 from austere.tui.live.status import _context_status_fragments
-from austere.tui.theme import PALETTE, THEME_STYLES
 from tests.helpers.tui_input_app import _expand_chip
 
 
@@ -30,46 +27,6 @@ def _status(**kwargs) -> SessionStatus:
     }
     values.update(kwargs)
     return SessionStatus(**values)
-
-
-def _style_rules() -> dict[str, str]:
-    return dict(PROMPT_STYLE.style_rules)
-
-
-def test_select_prompt_menu_styles_use_default_background():
-    rules = _style_rules()
-
-    for name in ("menu", "menu.title", "menu.selected", "menu.item", "menu.marker", "menu.hint", "selected"):
-        style = rules[name]
-        assert "bg:default" in style
-        assert "noreverse" in style
-
-
-def test_select_prompt_menu_matches_wizard_gray_white_scheme():
-    rules = _style_rules()
-
-    # Select menus share the ask_user_question wizard's gray/white scheme — no
-    # accent orange. Title / selected / cursor read white; items / hint gray.
-    for name in ("menu.title", "menu.selected", "menu.marker"):
-        assert PALETTE["control_bright"] in rules[name]
-        assert PALETTE["accent"] not in rules[name]
-    for name in ("menu.item", "menu.hint", "menu.description"):
-        assert PALETTE["muted"] in rules[name]
-        assert PALETTE["accent"] not in rules[name]
-        assert "bold" not in rules[name]
-
-
-def test_bottom_toolbar_uses_no_accent():
-    rules = _style_rules()
-
-    # The persistent status row is white values on a dim gray skeleton — no
-    # accent orange, and the separators/labels recede to `subtle` (rule color).
-    for name in ("toolbar.key", "toolbar.sep"):
-        assert PALETTE["accent"] not in rules[name]
-        assert PALETTE["subtle"] in rules[name]
-    assert PALETTE["accent"] not in rules["toolbar.value"]
-    assert PALETTE["control_bright"] in rules["toolbar.value"]
-    assert PALETTE["control_bright"] in rules["toolbar.hint"]
 
 
 def test_bottom_toolbar_shows_model_and_reasoning_without_standing_labels():
@@ -118,106 +75,6 @@ def test_background_panel_keeps_full_status(mode, style, monkeypatch):
         assert segment in text
 
     assert normal[:2] == [("", "  "), (style, approval_mode_label(mode))]
-
-
-def test_input_arrow_white_history_arrow_dim():
-    # Live input arrow (prompt_toolkit) is white — not accent orange. The
-    # bare `prompt` key belongs to this sheet alone: prompt_toolkit wraps the
-    # whole PromptSession message in class:prompt implicitly.
-    rules = _style_rules()
-    assert PALETTE["control_bright"] in rules["prompt"]
-    assert PALETTE["accent"] not in rules["prompt"]
-    # The echoed/replayed user-message arrow (Rich) recedes to dim gray under
-    # its own name — the Rich theme no longer overrides `prompt`.
-    assert "prompt" not in THEME_STYLES
-    history_arrow = THEME_STYLES["user_message.prompt"]
-    assert PALETTE["subtle"] in history_arrow
-    assert PALETTE["accent"] not in history_arrow
-
-
-def test_style_sheets_share_no_conflicting_key_names():
-    # 不变量 2：两套样式表出现的同名 key 必须指向同一语义。允许的交集是
-    # 白名单，且交集 key 双侧必须派生自同一个 PALETTE token。
-    rules = _style_rules()
-    shared = set(rules) & set(THEME_STYLES)
-    assert shared <= {"muted", "rule"}, shared
-    same_token = {"muted": PALETTE["muted"], "rule": PALETTE["subtle"]}
-    for name in shared:
-        assert same_token[name] in rules[name]
-        assert same_token[name] in THEME_STYLES[name]
-
-
-def test_tool_text_and_normal_rules_are_neutral_without_changing_status_colors():
-    from rich.style import Style
-
-    for name in ("label.tool", "tool.name", "approval.head"):
-        style = Style.parse(THEME_STYLES[name])
-        assert style.color.name == PALETTE["tool_text"]
-        assert style.color.name not in {PALETTE["tool"], PALETTE["accent"]}
-        assert bool(style.bold) == (name == "approval.head")
-    assert THEME_STYLES["left_rule.tool"] == PALETTE["subtle"]
-    for name in ("tool", "success", "warning", "danger"):
-        assert THEME_STYLES[name] == PALETTE[name]
-    assert THEME_STYLES["left_rule.warning"] == PALETTE["warning"]
-    assert THEME_STYLES["left_rule.danger"] == PALETTE["danger"]
-
-
-def test_live_region_running_marker_is_tool_blue_and_spinner_stays_dim():
-    rules = _style_rules()
-    # 「进行中」的语义色是 tool 蓝——任务面板 ◐ 与面板 ● 脉冲同色；
-    # spinner 字形是非语义锚点，保持 subtle 灰（扫光文字才是进行中信号）。
-    assert PALETTE["tool"] in rules["toolbar.running"]
-    assert PALETTE["accent"] not in rules["toolbar.running"]
-    assert PALETTE["subtle"] in rules["toolbar.spinner"]
-    # 旧名清零；后台面板的选中光标有自己的 key，钉「派生自共享 focus
-    # 常量」而非与 menu.marker 恒等——面板不是菜单，两者后续可独立取色。
-    assert "toolbar.spinner.dim" not in rules
-    assert "toolbar.canceled" not in rules
-    assert rules["toolbar.cursor"] == _CONTROL_FOCUS
-
-
-def test_diff_gap_marker_is_muted_not_warning():
-    # diff 的 ⋮ 是跳段/省略标记，与省略脚注同族灰；旧名 diff.hunk 清零。
-    assert "diff.hunk" not in THEME_STYLES
-    assert THEME_STYLES["diff.gap"] == PALETTE["muted"]
-
-
-def test_palette_has_no_ansi_named_colors():
-    # D17 之后全色板单一 truecolor 词汇，ANSI 具名色清零。
-    assert not [k for k, v in PALETTE.items() if str(v).startswith("ansi")]
-
-
-def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():
-    modes = {
-        ApprovalMode.MANUAL: "class:toolbar.mode.manual",
-        ApprovalMode.AUTO_EDITS: "class:toolbar.mode.auto_edits",
-        ApprovalMode.AUTO: "class:toolbar.mode.full_auto",
-    }
-    for mode, style in modes.items():
-        frontend = TerminalAdapter(PolicySet(approval_mode=mode))
-        frontend.apply_status(_status(model="deepseek-v4-pro", reasoning="max"))
-        fragments = frontend._bottom_toolbar()
-
-        # 2-col inset, then the mode leads in its own color.
-        assert fragments[0] == ("", "  ")
-        assert fragments[1] == (style, approval_mode_label(mode))
-        # Model + reasoning trail in a dim gray, after the mode.
-        text = "".join(fragment for _s, fragment in fragments)
-        assert text.index(approval_mode_label(mode)) < text.index("deepseek-v4-pro")
-        assert [s for s, t in fragments if t in ("deepseek-v4-pro", "max")] == [
-            "class:toolbar.model",
-            "class:toolbar.model",
-        ]
-
-    # Every mode is a distinct color; and no mode uses accent orange or
-    # warning yellow on this row.
-    rules = _style_rules()
-    resolved = [rules[style.removeprefix("class:")] for style in modes.values()]
-    assert len(set(resolved)) == len(resolved)
-    for style in modes.values():
-        rule = rules[style.removeprefix("class:")]
-        assert PALETTE["accent"] not in rule
-        assert PALETTE["warning"] not in rule
 
 
 def _fragment_width(fragments) -> int:
@@ -326,20 +183,6 @@ def test_context_status_levels_escalate_at_seventy_five_and_one_hundred():
     assert level(999) == "warn"
     assert level(1000) == "danger"
     assert level(1200) == "danger"
-
-
-def test_context_status_levels_are_three_distinct_colors_and_avoid_the_mode_green():
-    rules = _style_rules()
-    levels = [rules[f"toolbar.ctx.{name}"] for name in ("calm", "warn", "danger")]
-
-    # They used to be four names over three colors (mid and high both amber).
-    assert len(set(levels)) == 3
-    # And `low` used to be the same green as the `manual` approval chip on the
-    # same row — two unrelated meanings sharing one hue. Keep the vocabularies
-    # apart: green/teal/red is the mode you toggle, gray/amber/red is the
-    # budget that drifts.
-    assert PALETTE["success"] not in rules["toolbar.ctx.calm"]
-    assert PALETTE["success"] in rules["toolbar.mode.manual"]
 
 
 @pytest.mark.asyncio

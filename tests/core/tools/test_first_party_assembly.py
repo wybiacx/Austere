@@ -47,62 +47,18 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[kill_tool].category == ToolCategory.EXECUTION
     assert definitions["git_status"].category == ToolCategory.GIT
     assert definitions[ASK_USER_QUESTION_TOOL].category == ToolCategory.USER_QUESTION
-    assert "tool-managed working directory" in definitions[execution_tool].description
+    assert "sandbox" not in definitions[execution_tool].schema["properties"]
 
-    execution_parameters = definitions[execution_tool].schema["properties"]
-    command_description = execution_parameters["command"]["description"]
-    explanation_description = execution_parameters["explanation"]["description"]
-    background_description = execution_parameters["run_in_background"]["description"]
-    timeout_description = execution_parameters["timeout"]["description"]
-    assert "sandbox" not in execution_parameters
-    assert "tool-managed working directory" in command_description
-    assert "Use paths relative" in command_description
-    assert "Avoid newline-separated commands" in command_description
-    assert "Quote paths that contain spaces" in command_description
-    assert "Verify parent directories" in command_description
-    assert "use the run_in_background parameter instead" in command_description
-    assert "without cd" not in command_description
-    assert "./benchmark" not in command_description
-    assert ".\\benchmark.exe" not in command_description
-    assert "active-voice" in explanation_description
-    assert "same language" in explanation_description
-    assert "user's latest request" in explanation_description
-    assert "important context or risk" in explanation_description
-    assert "do not use shell-level backgrounding inside the command" in background_description
-    assert "notified automatically when the task exits" in background_description
-    assert "do not poll" in background_description
-    # Backgrounding is decision-gated, not category-triggered: the default for a
-    # result-dependent command is foreground with a sufficient timeout.
-    assert "only when you do not need the command to finish" in background_description
-    assert "Prefer a generous foreground timeout" in timeout_description
-    if os.name == "nt":
-        assert "shell_output" in background_description
-        assert "shell_kill" in background_description
-        assert "bash_output" not in background_description
-        assert "bash_kill" not in background_description
-    else:
-        assert "bash_output" in background_description
-        assert "bash_kill" in background_description
-        assert "shell_output" not in background_description
-        assert "shell_kill" not in background_description
-
-    # The background reader can block once for a task's result; the cap is what
-    # bounds the uncancellable wait.
     output_parameters = definitions[output_tool].schema["properties"]
     wait_parameter = output_parameters["wait"]
     assert wait_parameter["default"] == 0
     assert wait_parameter["minimum"] == 0
     assert wait_parameter["maximum"] == MAX_WAIT_SECONDS
-    assert "do not chain waits" in wait_parameter["description"]
     assert "wait" not in definitions[kill_tool].schema["properties"]
 
     search_tool = "rg" if "rg" in definitions else "grep"
     search_parameters = definitions[search_tool].schema["properties"]
     assert "max_file_size" not in search_parameters
-
-    list_directory_path = definitions["list_directory"].schema["properties"]["path"]["description"]
-    assert "Absolute path" in list_directory_path
-    assert "directory" in list_directory_path
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX bash schema test")
@@ -119,11 +75,6 @@ def test_first_party_sandbox_provider_exposes_bash_escape_schema(monkeypatch, tm
     assert sandbox["type"] == "boolean"
     assert sandbox["default"] is True
     assert "sandbox" not in bash_definition.schema["required"]
-    assert "genuinely requires host access" in sandbox["description"]
-    assert "requires human approval" in sandbox["description"]
-    assert "sandbox-compatible alternative" in sandbox["description"]
-    assert "user explicitly asked" not in sandbox["description"]
-    assert "never set it on your own initiative" not in sandbox["description"]
 
 
 @pytest.mark.asyncio

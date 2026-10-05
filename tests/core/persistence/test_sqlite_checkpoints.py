@@ -85,6 +85,16 @@ def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_pa
                 before_mode=None,
                 after_mode=0o644,
             ),
+            FileMutationOperation(
+                path="/workspace/existing.txt",
+                operation_type="update",
+                existed_before=True,
+                before_hash="before",
+                after_hash="after",
+                before_content=b"old",
+                before_mode=0o644,
+                after_mode=0o644,
+            ),
         ),
         created_at=11.0,
     )
@@ -95,7 +105,7 @@ def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_pa
     restored_mutation = store.list_workspace_mutations(run.id, after_sequence=0)[0]
 
     assert restored_mutation.mutation_id == "mut_1"
-    assert restored_mutation.operations[0].path == "/workspace/report.txt"
+    assert restored_mutation.operations == mutation.operations
 
     store.delete(run.id)
 

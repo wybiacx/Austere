@@ -67,39 +67,17 @@ def test_web_fetch_rejects_invalid_urls_before_request(monkeypatch, url, error):
     assert _web_fetch_text(url) == f"Error: {error}"
 
 
+# Host parsing belongs to httpx; sample address forms rather than IP classifications.
 @pytest.mark.parametrize("scheme", ["http", "https"])
 @pytest.mark.parametrize(
     "host",
     [
         "127.0.0.1:3000",
         "[::1]:3000",
-        "[::ffff:127.0.0.1]",
-        "localhost",
-        "app.localhost",
         "10.0.0.1",
-        "172.16.0.1",
-        "192.168.1.1",
-        "169.254.1.1",
-        "[fc00::1]",
-        "[fe80::1]",
-        "0.0.0.0",
-        "[::]",
-        "100.64.0.1",
-        "100.127.255.254",
-        "192.0.2.1",
-        "198.51.100.1",
-        "203.0.113.1",
-        "224.0.0.1",
-        "[ff02::1]",
-        "127.1",
-        "192.168.1",
-        "0x7f.1",
-        "2130706433",
+        "localhost",
         "printer",
-        "service.local",
-        "service.home.arpa",
-        "v1.2.example.com",
-        "100.128.0.1",
+        "0x7f.1",
     ],
 )
 def test_web_fetch_delegates_hosts_to_http_client_without_scheme_rewrite(monkeypatch, scheme, host):

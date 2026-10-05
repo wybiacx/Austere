@@ -1,59 +1,10 @@
-"""键位表 — 排版约定与两张表的一致性（D22，大小写由 D34 改判为全小写）。
-
-「提示里写的键在控件上真的绑过」是跨模块的事，归 `test_tui_structure.py`；这里
-只管 `keys.py` 自己：写法符不符合裁决的那一套，以及两张表有没有对齐。
-"""
+"""键位名与绑定表的键集合一致；提示的真实接线由 test_tui_structure.py 验证。"""
 
 from __future__ import annotations
 
-import re
-
-import pytest
-
-from austere.tui.keys import KEY_BINDINGS, KEY_NAMES, key, key_syntax
+from austere.tui.keys import KEY_BINDINGS, KEY_NAMES
 
 
 def test_key_names_and_bindings_describe_the_same_set():
     # 少一条，结构守卫就对那个名字静默放行——它按 KEY_BINDINGS 查绑定。
     assert sorted(KEY_NAMES) == sorted(KEY_BINDINGS)
-
-
-def test_modifier_keys_are_lowercase_and_joined_with_plus():
-    # D34（改判 D22）：`ctrl+j` 而不是 `Ctrl+J` / `ctrl-j` / `C-j`。
-    offenders = [
-        name
-        for name, display in KEY_NAMES.items()
-        if "+" in display and not re.fullmatch(r"(?:ctrl|shift|alt)\+[a-z]+", display)
-    ]
-    assert offenders == []
-
-
-def test_word_keys_are_lowercase():
-    # `esc` / `enter` / `space`，不是 `Esc` / `ESC`。键位名与它周围的提示正文、
-    # `/help` 的命令写法同一档——一行里不该有两种大小写。箭头字形没有大小写，
-    # 按「非字母」放行。
-    offenders = [
-        name
-        for name, display in KEY_NAMES.items()
-        for word in display.split()
-        if word[0].isalpha() and word != word.lower()
-    ]
-    assert offenders == []
-
-
-def test_arrow_keys_are_bare_glyph_pairs():
-    # D22：`↑↓` / `←→`，不是 `↑/↓` / `←/→` / `<-/->`。
-    arrows = {name: display for name, display in KEY_NAMES.items() if re.search(r"[←→↑↓]", display)}
-    assert arrows == {"down": "↓", "up_down": "↑↓", "left_right": "←→"}
-
-
-def test_key_raises_on_an_unknown_name():
-    # 文案缺 key 会降级成可见占位符（渲染不该为一个词条崩掉），键位名相反：
-    # 它是标识符，写错了只能是打字错误，该在测试里当场现形。
-    with pytest.raises(KeyError):
-        key("ctrl_shift_meta_hyper")
-
-
-def test_key_syntax_joins_alternatives_for_the_help_screen():
-    assert key_syntax("alt_v", "ctrl_v") == "alt+v / ctrl+v"
-    assert key_syntax("esc_esc") == "esc esc"

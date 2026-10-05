@@ -112,8 +112,7 @@ def _translated_locales() -> list[str]:
 
 def test_translations_only_use_keys_the_default_catalog_defines():
     # 翻译里多出来的键**永远不会被渲染**——渲染层持有的是默认目录那份 key。它不会
-    # 报错，只是一条谁也看不见的条目，同 `test_no_orphan_message_keys` 对默认目录
-    # 的要求。改名一个 key 时最容易留下这种孤儿。
+    # 报错，只是一条谁也看不见的条目。改名一个 key 时最容易留下这种孤儿。
     offenders = {
         locale: sorted(set(_catalog(locale)) - set(en.MESSAGES))
         for locale in _translated_locales()

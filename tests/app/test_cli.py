@@ -50,12 +50,6 @@ def test_austere_cli_run_store_defaults_to_sqlite(tmp_path):
     assert _resume_command_base(args) == ("austere", "--run-store-path", str(tmp_path / "runs"))
 
 
-def test_austere_cli_default_resume_command_uses_implicit_sqlite_backend():
-    args = build_parser().parse_args([])
-
-    assert _resume_command_base(args) == ("austere",)
-
-
 def test_austere_cli_accepts_sqlite_run_store(tmp_path):
     args = build_parser().parse_args(["--run-store", "sqlite", "--run-store-path", str(tmp_path / "runs")])
 

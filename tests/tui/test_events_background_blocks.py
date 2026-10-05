@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
 from austere.tui.stream import on_event_v2
-from tests.helpers.tui_events import _bullet_triplet, _event
+from tests.helpers.tui_events import _event
 
 
 def test_background_companion_tools_render_one_block_per_call(recording_console):
@@ -56,7 +56,6 @@ def test_subagent_kill_renders_in_the_background_companion_grammar(recording_con
     # out as a `│ task_id: …` table, prints the id twice (call block AND result
     # block), and carries no ● — leaving the block two columns left of every
     # neighbor.
-    from austere.tui.theme import PALETTE
 
     args = {"task_id": "c4e116659635"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="subagent_kill", arguments=args))
@@ -73,8 +72,6 @@ def test_subagent_kill_renders_in_the_background_companion_grammar(recording_con
             text="[killed subagent task 'c4e116659635']",
         )
     )
-    # Read the bullet before exporting: export_text() clears the record buffer.
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert "SubagentKill · c4e116659635" in out
     assert "⎿ [killed subagent task 'c4e116659635']" in out
@@ -86,7 +83,6 @@ def test_subagent_kill_renders_in_the_background_companion_grammar(recording_con
 def test_subagent_kill_failure_keeps_the_loud_status(recording_console):
     # A refused kill (unknown id, foreign owner, still terminating) is the case
     # the model must actually read: it keeps the red ● and the status word.
-    from austere.tui.theme import PALETTE
 
     args = {"task_id": "zzz"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="subagent_kill", arguments=args))
@@ -101,7 +97,6 @@ def test_subagent_kill_failure_keeps_the_loud_status(recording_console):
             text="no such subagent task: 'zzz'",
         )
     )
-    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
     out = recording_console.export_text()
     assert "SubagentKill · error · zzz" in out
     assert "⎿ no such subagent task: 'zzz'" in out
@@ -143,48 +138,8 @@ def test_background_companion_wait_stream_stays_live_only(recording_console):
     assert out.count("build step 1") == 1
 
 
-def test_background_companion_success_renders_green_bullet(recording_console):
-    from austere.tui.theme import PALETTE
-
-    args = {"task_id": "463e2a44f0b6"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_output", arguments=args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="bash_output",
-            arguments=args,
-            status="ok",
-            text="status: running",
-        )
-    )
-    # A successful read commits a green ● in the far-left gutter, same signal as
-    # the bash execution block these companions serve.
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
-
-
-def test_background_companion_failure_renders_red_bullet(recording_console):
-    from austere.tui.theme import PALETTE
-
-    args = {"task_id": "deadbeef"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_kill", arguments=args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="bash_kill",
-            arguments=args,
-            status="error",
-            text="no such task 'deadbeef'",
-        )
-    )
-    # A failed kill commits a red ● — scannable at a glance.
-    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
-
-
 def test_explore_streams_progress_live_and_commits_one_merged_block(recording_console):
     from austere.tui.display import get_display
-    from austere.tui.theme import PALETTE
     from austere.tui.tools import get_renderer
 
     # The subagent's progress lines are a running-time surface: they tail in the
@@ -239,8 +194,6 @@ def test_explore_streams_progress_live_and_commits_one_merged_block(recording_co
         )
     )
 
-    # Read the bullet before exporting: export_text() clears the record buffer.
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 摸清路径处理" in out
@@ -293,7 +246,6 @@ def test_live_tool_count_is_gated_on_the_renderers_marker(recording_console):
 
 def test_background_explore_spawn_commits_small_block_not_merged(recording_console):
     from austere.tui.display import get_display
-    from austere.tui.theme import PALETTE
 
     # Background spawn (the default): the omitted run_in_background key is
     # ambiguous at hold time — the renderer cannot see whether the wiring has
@@ -331,7 +283,6 @@ def test_background_explore_spawn_commits_small_block_not_merged(recording_conso
     # known to hold one spawn. The tool node completing seals it a beat later.
     assert recording_console.export_text() == ""
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
-    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 摸清路径处理 · task ab12cd34ef56 · background" in out
@@ -357,7 +308,6 @@ def _spawn_events(summary: str, task_id: str) -> list:
 
 
 def test_same_batch_explore_spawns_fold_into_one_block(recording_console):
-    from austere.tui.theme import PALETTE
 
     # A batch of parallel delegations is a single act; one head line per spawn
     # turns it into a wall of near-identical lines. The head counts them, each
@@ -366,7 +316,6 @@ def test_same_batch_explore_spawns_fold_into_one_block(recording_console):
         on_event_v2(event)
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
-    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 2 explorations · background" in out
@@ -492,7 +441,6 @@ def test_replayed_user_prompt_cannot_land_above_a_held_spawn(recording_console):
 
 
 def test_pre_background_run_replay_keeps_merged_block_and_bullet(recording_console):
-    from austere.tui.theme import PALETTE
 
     # 旧 run(后台功能之前保存)的 explore 参数没有 run_in_background 键,但
     # 结果带 display_metadata["subagent"]——判据必须以结果元数据优先,回放
@@ -511,7 +459,6 @@ def test_pre_background_run_replay_keeps_merged_block_and_bullet(recording_conso
         )
     )
 
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "paths.py:88" not in out

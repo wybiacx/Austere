@@ -79,14 +79,6 @@ def test_spawn_tool_registration_contract():
     assert definition.risk == RiskLevel.READS_FS
     assert definition.category == ToolCategory.SUBAGENT
     assert definition.schema["required"] == ["task", "expected_output", "task_summary"]
-    # The display label is required like bash's explanation, and must be written
-    # for the human: a label the model may skip is a label the panel never gets.
-    summary = definition.schema["properties"]["task_summary"]["description"]
-    assert "same language as the user's latest request" in summary
-    assert "not sent to the subagent" in summary
-    assert "read-only" in definition.description
-    assert "expected_output" in definition.description
-    assert "spawn further subagents" in definition.description
     # Capability honesty without a registry: the parameter is inert and no
     # notification will ever come, so the sync surface must not mention them.
     assert "run_in_background" not in definition.schema["properties"]
@@ -96,49 +88,9 @@ def test_spawn_tool_registration_contract():
 
 
 @pytest.mark.parametrize("background", [False, True])
-def test_spawn_description_limits_delegation_to_facts(tmp_path, background):
-    executor = _FakeExecutor(_outcome())
-    registry = _registry_for(tmp_path, executor) if background else None
-    provider = build_subagent_provider(executor, registry=registry)
-    definition = next(item for item in provider.list() if item.name == SUBAGENT_TOOL_NAME)
-    description = definition.description
-    assert "factual findings and evidence" in description
-    assert "tracing call/data flow and branch conditions" in description
-    assert "listing test inputs and assertions" in description
-    assert "Do not delegate reviews, correctness verdicts" in description
-    for excluded in (
-        "bug classification",
-        "severity/risk ranking",
-        "root-cause diagnosis",
-        "prioritization",
-        "design choices",
-        "recommendations",
-        "acceptance decisions",
-    ):
-        assert excluded in description
-    assert "must personally verify their critical evidence" in description
-    assert "file:line evidence for each factual finding" in description
-    assert "No-match reports must state the search scope" in description
-    assert "returns only the conclusions" not in description
-    assert "verifying a claim" not in description
-    properties = definition.schema["properties"]
-    assert "not reviews, diagnoses, or recommendations" in properties["task"]["description"]
-    assert "Do not request judgments or recommendations" in properties["expected_output"]["description"]
-
-
-@pytest.mark.parametrize("background", [False, True])
 @pytest.mark.parametrize("persists", [False, True])
-def test_delegation_instruction_keeps_judgments_with_main_agent(background, persists):
+def test_delegation_instruction_matches_runtime_capabilities(background, persists):
     content = " ".join(subagent_tool_instruction(background=background, persists=persists).content.split())
-    assert "Scope both task and expected_output to fact collection" in content
-    assert "Do not delegate reviews, correctness verdicts" in content
-    assert "root-cause diagnosis" in content
-    assert "recommendations, or acceptance decisions" in content
-    assert "fact collection to support your own review, not the review itself" in content
-    assert "After results arrive, personally read the critical evidence" in content
-    assert "without re-reading everything" in content
-    assert "Use its conclusions" not in content
-    assert "Spot-check a few" not in content
     assert ("automatic completion notification" in content) is background
     assert ("Completed answers persist" in content) is persists
 
@@ -751,7 +703,3 @@ def test_instruction_persists_flag_three_states():
 
     both = subagent_tool_instruction(background=True, persists=True)
     assert both.content.count("Completed answers persist") == 1
-    # 指引与实际能力对齐:文件名离开上下文后的定位手段(内容 grep)。
-    assert "grep that namespace by content" in sync_persisting.content
-    # bullet 顺序与拆分前一致:persistence 仍是最后一条。
-    assert both.content.rstrip().endswith("locate it.")

@@ -70,7 +70,7 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - User-visible TUI strings live only in `austere/tui/messages/<locale>/`; the
   render layer holds keys, and `layout/counting.py` + `layout/text.py` own the
   plural/tense/duration/truncation rules (catalogs hold word forms, not
-  algorithms). Deliberately excluded and enforced by an allowlist: tool
+  algorithms). Deliberately excluded, checked during code review: tool
   display names and any string that reaches the model or the audit record.
   Locale source is a `setting.json` knob that is decided but NOT wired —
   `resolve_locale(None)` always returns `en`.
@@ -271,8 +271,9 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
   under test, not with everything it imports; scenario fakes stay in the test
   file and only move into `tests/helpers/` once two or more files consume
   them. No shared mutable state across tests (process cwd included), no test
-  module importing another test module, and split a file that grows past
-  ~800 lines. See `doc/test_suite_layout.md`.
+  module importing another test module; review cohesion around ~800 lines.
+  Keep full matrices at the owning layer and only key wiring checks above it;
+  avoid pure copy/color/source-shape ratchets. See `doc/test_suite_layout.md`.
 
 ## References
 
@@ -284,7 +285,7 @@ austere/tui/    # terminal adapter, token layer, copy catalog, block/screen/live
 - `doc/frontend_integration.md`: `RunEventSink` lifecycle, the event catalog,
   and non-terminal frontend guidance.
 - `doc/tui_contract.md`: `austere/tui/` layering, the token layer, the i18n
-  contract, which design invariant each meta-test guards, the render snapshot
+  contract, automated behavior checks versus review-only conventions, the render snapshot
   workflow, and the `D<n>` decision table that source comments cite.
 - `doc/prompt_governance.md`: prompt residency, conceptual integrity rules,
   and prompt regression policy.

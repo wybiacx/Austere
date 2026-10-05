@@ -1,14 +1,4 @@
-"""对 `austere/tui/` 源码做 AST 走查的共享设施。
-
-`tests/tui/test_tui_structure.py`（依赖方向、状态归属、文案与键位）与
-`tests/tui/test_tui_token_sources.py`（token 单点与单一实现）两个守卫文件都要
-先把整棵树解析成 AST 再问同样的几个问题：谁 import 了谁、哪些字符串是 docstring、
-一条 f-string 还原出来长什么样。按 `doc/test_suite_layout.md` 的共享助手政策
-（两个以上文件消费才搬进 `tests/helpers/`），它们住在这里。
-
-这里只提供**取数**，不做任何断言——每条不变量该怎么判、豁免为什么成立，属于它
-自己那个守卫文件的正文。
-"""
+"""供 TUI 依赖与文案引用测试使用的 AST 取数助手。"""
 
 from __future__ import annotations
 
@@ -81,43 +71,3 @@ def tui_imports(tree: ast.Module, *, nested: bool) -> list[tuple[str, list[str],
 
     Visitor().visit(tree)
     return found
-
-
-def documentation_strings(tree: ast.Module) -> set[int]:
-    """docstring 与「赋值后的裸字符串」属性文档（`layout/rules.py` 有一处）。"""
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        body = getattr(node, "body", None)
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body:
-            statements = body
-        elif isinstance(node, (ast.If, ast.For, ast.While, ast.With, ast.Try)):
-            statements = getattr(node, "body", [])
-        else:
-            continue
-        for statement in statements:
-            if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
-                if isinstance(statement.value.value, str):
-                    found.add(id(statement.value))
-    return found
-
-
-def raised_strings(tree: ast.Module) -> set[int]:
-    """`raise` 里的异常消息：面向开发者的不变量陈述，不进渲染路径。"""
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Raise):
-            for child in ast.walk(node):
-                if isinstance(child, (ast.Constant, ast.JoinedStr)):
-                    found.add(id(child))
-    return found
-
-
-def fstring_text(node: ast.JoinedStr) -> str:
-    """f-string 还原成一条可判读的文本，插值段写成 `{}`。"""
-    parts = []
-    for value in node.values:
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            parts.append(value.value)
-        else:
-            parts.append("{}")
-    return "".join(parts)

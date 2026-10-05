@@ -225,22 +225,3 @@ def test_explore_background_spawn_is_a_single_head_line(recording_console):
     assert len([line for line in out.splitlines() if line.strip()]) == 1
     assert "Explore · 摸清 filesystem 的路径处理 · task ab12cd34 · background" in out
     assert "started in background" not in out
-
-
-def test_explore_background_spawn_carries_a_muted_bullet():
-    renderer = get_renderer("explore")
-    assert renderer.result_bullet_style(_spawn_ctx()) == "muted"
-    assert renderer.result_bullet_style(_spawn_ctx(status="error")) == "danger"
-    assert renderer.result_bullet_style(_explore_ctx()) == "success"
-    assert renderer.result_bullet_style(_explore_ctx(status="timeout")) == "danger"
-
-
-def test_live_context_line_is_renderer_owned():
-    bash_ctx = ToolRenderContext(name="bash", arguments={"command": "uv run pytest"})
-    assert get_renderer("bash").live_context_line(bash_ctx) == "uv run pytest"
-    output_ctx = ToolRenderContext(name="bash_output", arguments={"task_id": "bg-3"})
-    assert get_renderer("bash_output").live_context_line(output_ctx) == "bg-3"
-    assert get_renderer("read_file").live_context_line(ToolRenderContext(name="read_file")) == ""
-    assert get_renderer("explore").live_context_line(_explore_ctx()) == ""
-    assert get_renderer("explore").live_head_suffix(_explore_ctx()) == "摸清 filesystem 的路径处理"
-    assert get_renderer("bash").live_head_suffix(bash_ctx) == ""

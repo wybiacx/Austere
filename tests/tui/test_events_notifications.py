@@ -3,7 +3,7 @@ from __future__ import annotations
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import display as v2_display
 from austere.tui.stream import on_event_v2
-from tests.helpers.tui_events import _bullet_triplet, _event
+from tests.helpers.tui_events import _event
 
 
 def _background_notified_event(payload) -> Event:
@@ -69,7 +69,6 @@ def test_background_task_notified_falls_back_to_the_command(recording_console):
 
 
 def test_background_task_killed_renders_a_line_per_task(recording_console):
-    from austere.tui.theme import PALETTE
 
     on_event_v2(
         _event(
@@ -89,8 +88,6 @@ def test_background_task_killed_renders_a_line_per_task(recording_console):
         )
     )
 
-    # The bullet is the loud part: a kill is a red-flavored event.
-    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
     out = recording_console.export_text()
     # Why the command was started, not the command: the call block that showed
     # the command has long scrolled past.
@@ -128,7 +125,6 @@ def test_background_task_killed_tolerates_malformed_payload(recording_console):
 
 
 def test_subagent_task_notified_renders_completion_blocks(recording_console):
-    from austere.tui.theme import PALETTE
 
     on_event_v2(
         _event(
@@ -147,7 +143,6 @@ def test_subagent_task_notified_renders_completion_blocks(recording_console):
         )
     )
 
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     lines = [line for line in out.splitlines() if line.strip()]
     # The label rides the head, in the same slot and order as the sync merged
@@ -161,7 +156,6 @@ def test_subagent_task_notified_renders_completion_blocks(recording_console):
 
 
 def test_subagent_task_notified_failure_is_loud_and_malformed_entries_skip(recording_console):
-    from austere.tui.theme import PALETTE
 
     on_event_v2(
         _event(
@@ -181,7 +175,6 @@ def test_subagent_task_notified_failure_is_loud_and_malformed_entries_skip(recor
         )
     )
 
-    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
     out = recording_console.export_text()
     assert "timed out" not in out.splitlines()[0]
     assert "⎿ timed out · [subagent timed out" in out

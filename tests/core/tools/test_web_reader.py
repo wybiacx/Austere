@@ -150,11 +150,10 @@ async def test_empty_and_oversized_question_fail_without_model_call():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("parameter", ["max_tokens", "max_completion_tokens", "max_output_tokens"])
-async def test_reader_preserves_model_configuration_without_call_overrides(parameter):
+async def test_reader_preserves_model_configuration_without_call_overrides():
     llm = FakeWebReader()
     llm.kwargs = {
-        parameter: 50_000,
+        "max_output_tokens": 50_000,
         "extra_body": {"max_tokens": 50_000},
         "thinking": {"type": "enabled", "budget_tokens": 10_000},
     }

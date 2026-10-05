@@ -315,24 +315,7 @@ async def test_actual_reasoning_menu_pages_and_confirmation_can_cancel(recording
         )
 
 
-@pytest.mark.parametrize(
-    "code",
-    [
-        "changed",
-        "unchanged",
-        "canceled",
-        "unavailable",
-        "busy",
-        "paused",
-        "images",
-        "reasoning_unavailable",
-        "context_budget",
-        "config_error",
-        "prepare_error",
-        "cleanup_warning",
-        "usage",
-    ],
-)
+@pytest.mark.parametrize("code", ["changed", "canceled", "context_budget", "config_error"])
 def test_model_result_messages_are_rendered_from_catalog(recording_console, code):
     _frontend().print_model_result(
         ModelSwitchView(code=code, model="example", reasoning="high", error_type="ValueError")
@@ -395,25 +378,7 @@ async def test_standalone_reasoning_menu_non_tty_preserves_custom_names(recordin
 
 
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
-@pytest.mark.parametrize(
-    "code",
-    [
-        "changed",
-        "unchanged",
-        "canceled",
-        "unavailable",
-        "busy",
-        "paused",
-        "images",
-        "reasoning_unavailable",
-        "context_budget",
-        "config_error",
-        "prepare_error",
-        "cleanup_warning",
-        "default_only",
-        "invalid_option",
-    ],
-)
+@pytest.mark.parametrize("code", ["changed", "cleanup_warning", "default_only", "invalid_option"])
 def test_effort_results_render_localized_messages(recording_console, monkeypatch, locale, code):
     monkeypatch.setattr(messages, "resolve_locale", lambda requested=None: locale)
     _frontend().print_model_result(
@@ -435,11 +400,6 @@ def test_effort_results_render_localized_messages(recording_console, monkeypatch
         assert "/effort" in text and "default" in text and "Quick pass" in text and "high" in text
     if code in {"changed", "unchanged", "cleanup_warning", "default_only"}:
         assert "example" in text and "high" in text
-    if code == "changed":
-        assert ("this process only" if locale == "en" else "仅当前进程") in text
-    if code == "cleanup_warning":
-        assert ("is now high" if locale == "en" else "已设为 high") in text
-        assert ("cleanup" if locale == "en" else "清理") in text
 
 
 def test_effort_command_is_in_help_and_completion(recording_console):

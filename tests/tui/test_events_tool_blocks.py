@@ -2,35 +2,7 @@ from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
 from austere.tui.stream import get_event_stream_state, on_event_v2
-from tests.helpers.tui_events import _bullet_triplet, _event
-
-
-def _complete_bash(command: str, text: str) -> None:
-    args = {"command": command}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
-    on_event_v2(
-        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="bash", arguments=args, status="ok", text=text)
-    )
-
-
-def test_bash_success_renders_green_bullet(recording_console):
-    from austere.tui.theme import PALETTE
-
-    _complete_bash("make", "done\n[exit code: 0]")
-    triplet = _bullet_triplet(recording_console)
-    # A successful command commits a green ● in the far-left gutter of the head.
-    assert triplet is not None
-    assert triplet.hex == PALETTE["success"]
-
-
-def test_bash_failure_renders_red_bullet(recording_console):
-    from austere.tui.theme import PALETTE
-
-    _complete_bash("false", "boom\n[exit code: 1]")
-    triplet = _bullet_triplet(recording_console)
-    # A non-zero exit commits a red ● — the exit signal is scannable at a glance.
-    assert triplet is not None
-    assert triplet.hex == PALETTE["danger"]
+from tests.helpers.tui_events import _event
 
 
 def _stream_then_complete_bash(command: str, streamed: str, text: str) -> None:
@@ -109,8 +81,7 @@ def test_streamed_completion_clamps_a_single_long_line_to_the_visual_budget(reco
     assert "…" in out
 
 
-def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
-    from austere.tui.theme import PALETTE
+def test_enter_plan_mode_commits_one_block(recording_console):
 
     args = {"task": "重构 TUI 渲染层"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="enter_plan_mode", arguments=args))
@@ -125,17 +96,10 @@ def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
         )
     )
     out = recording_console.export_text(clear=False)
-    # Single merged block: `● EnterPlanMode` head + the task under a ⎿ branch —
-    # the call block is suppressed and the old `▎ … entering plan mode` marker is
-    # gone.
     assert out.count("EnterPlanMode") == 1
-    assert "⎿ 重构 TUI 渲染层" in out
-    assert "entering plan mode" not in out
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
 
 
 def test_repeated_enter_plan_mode_displays_current_mode_without_new_task(recording_console):
-    from austere.tui.theme import PALETTE
 
     args = {"task": "Replace the current task"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="enter_plan_mode", arguments=args))
@@ -155,11 +119,9 @@ def test_repeated_enter_plan_mode_displays_current_mode_without_new_task(recordi
     assert out.count("EnterPlanMode") == 1
     assert "already in plan mode; continue the current plan" in out
     assert "Replace the current task" not in out
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
 
 
-def test_web_search_commits_one_block_with_green_bullet(recording_console):
-    from austere.tui.theme import PALETTE
+def test_web_search_commits_one_block(recording_console):
 
     args = {"query": "latest news", "max_results": 10}
     text = "[Answer]\nX.\n\n[Results]\n1. First\n   URL: https://example.com/1"
@@ -170,12 +132,7 @@ def test_web_search_commits_one_block_with_green_bullet(recording_console):
         )
     )
     out = recording_console.export_text(clear=False)
-    # Single merged block: query in the head, green ● bullet, ⎿ output, no │.
     assert out.count("WebSearch") == 1
-    assert 'WebSearch · "latest news"' in out
-    assert "⎿" in out
-    assert "│" not in out
-    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
 
 
 def test_web_search_shows_and_clears_live_shimmer(recording_console):

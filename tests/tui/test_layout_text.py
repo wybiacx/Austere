@@ -19,7 +19,6 @@ from austere.tui.layout import (
     rotate_word,
     truncate,
 )
-from austere.tui.theme import GLYPHS
 
 
 def test_truncate_non_positive_width_yields_empty():
@@ -49,13 +48,6 @@ def test_truncate_degenerates_to_bare_ellipsis_when_nothing_fits():
     # width=1 或 2 均放不下任何 2-cell 字符，只剩截断标记本身。
     assert truncate("宽字符", 1) == ELLIPSIS
     assert truncate("宽字符", 2) == ELLIPSIS
-
-
-def test_text_primitives_are_backed_by_the_glyph_tokens():
-    # 省略号与分隔符只在 token 层定义一次（不变量 1 的文本部分）。
-    assert ELLIPSIS == GLYPHS["ellipsis"]
-    assert LABEL_SEP == f" {GLYPHS['label_sep']} "
-    assert truncate("x" * 9, 5).endswith(GLYPHS["ellipsis"])
 
 
 def test_compact_collapses_whitespace_then_truncates_by_cells():

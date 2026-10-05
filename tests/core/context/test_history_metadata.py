@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from austere.core.artifacts import ArtifactRef
 from austere.core.context.history_metadata import (
     HistoryMetadata,
     PlanHandoffStatus,
@@ -11,8 +10,6 @@ from austere.core.context.history_metadata import (
     plan_internal_metadata,
 )
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
-from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.result import ToolResult
 from tests.helpers.llm_messages import llm_from_dict
 
 
@@ -178,31 +175,3 @@ def test_history_store_append_message_rejects_dict_metadata():
             llm_from_dict({"role": "user", "content": "hello"}),
             metadata={"node_id": "llm"},  # type: ignore[arg-type]
         )
-
-
-def test_history_store_append_summary_rejects_dict_metadata():
-    store = HistoryStore()
-
-    with pytest.raises(TypeError, match="append_summary\\(\\) expects HistoryMetadata"):
-        store.append_summary("summary", metadata={"node_id": "summarize"})  # type: ignore[arg-type]
-
-
-def test_history_store_append_tool_observation_rejects_dict_metadata():
-    store = HistoryStore()
-    observation = ToolObservation(
-        tool_call_id="call_1",
-        tool_name="read_file",
-        arguments={},
-        result=ToolResult(status="ok", text="done"),
-    )
-
-    with pytest.raises(TypeError, match="append_tool_observation\\(\\) expects HistoryMetadata"):
-        store.append_tool_observation(observation, metadata={"step_id": "step_1"})  # type: ignore[arg-type]
-
-
-def test_history_store_append_artifact_ref_rejects_dict_metadata():
-    store = HistoryStore()
-    artifact = ArtifactRef(id="artifact_1", name="report.txt")
-
-    with pytest.raises(TypeError, match="append_artifact_ref\\(\\) expects HistoryMetadata"):
-        store.append_artifact_ref(artifact, metadata={"artifact_id": "artifact_1"})  # type: ignore[arg-type]

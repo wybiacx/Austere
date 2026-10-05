@@ -230,6 +230,18 @@ def test_sqlite_run_store_records_done_waiting_and_incomplete_statuses(tmp_path)
     }
 
 
+def test_sqlite_run_store_record_summary_falls_back_to_first_user_message(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "please inspect the parser\nand summarize risks"}))
+    snapshot = snapshot_run(Run(id="run_summary_fallback", history=history), graph_name="react")
+    store.save(snapshot)
+
+    records = store.list_records()
+
+    assert records[0].summary == "please inspect the parser and summarize risks"
+
+
 def test_sqlite_run_store_rejects_path_like_run_ids(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
 

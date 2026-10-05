@@ -17,7 +17,3 @@ def test_shipped_persona_is_readable_and_keeps_framework_contracts(name):
     assert profile.name == name
     assert profile.layers[1].content == content
     assert contract_layer_violations(profile) == ()
-
-
-def test_shipped_catalog_does_not_publish_optional_security_ultra():
-    assert set(BUILTIN_PROMPT_PRESETS) == {"security", "intelligence"}

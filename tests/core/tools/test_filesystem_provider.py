@@ -125,27 +125,6 @@ def test_filesystem_provider_search_schema_exposes_literal_option(tmp_path, sear
     assert find_files_properties["no_default_exclude"] == {"type": "boolean"}
 
 
-def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path, search_tool):
-    provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
-    definitions = {tool.name: tool for tool in provider.list()}
-    supported_path_forms = "Absolute path, workspace-relative path, or supported austere:// resource URI."
-
-    expected_target_terms = {
-        ("read_file", "file_path"): "file",
-        ("find_files", "path"): "file or directory",
-        ("list_directory", "path"): "directory",
-        (search_tool, "path"): "file or directory",
-        ("file_info", "file_path"): "file or directory",
-        ("write_file", "file_path"): "file",
-        ("update_file", "file_path"): "file",
-    }
-
-    for (tool_name, property_name), target_term in expected_target_terms.items():
-        description = definitions[tool_name].schema["properties"][property_name]["description"]
-        assert supported_path_forms in description
-        assert target_term in description
-
-
 @pytest.mark.asyncio
 async def test_filesystem_provider_threads_vision_capability_to_read_file(tmp_path):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0d" + b"IHDR" + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
