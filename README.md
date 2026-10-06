@@ -52,7 +52,7 @@ Then talk to it. `/help` lists commands and shortcuts; `/exit` quits.
 | Contributors | [Architecture](doc/v2_architecture.md), [task-indexed runtime reference](doc/agent_reference.md), [AGENTS.md](AGENTS.md) |
 | Frontends | [Session/events integration](doc/frontend_integration.md), [TUI contract](doc/tui_contract.md) |
 | Prompts and research | [Prompt governance](doc/prompt_governance.md), [research graph](doc/research_graph.md) |
-| Verification and releases | [Test layout](doc/test_suite_layout.md), [CI and wheel builds](doc/gitlab_ci.md) |
+| Verification and releases | [0.8.0 release notes](release_note/v0.8.0/changelog.md) (in preparation, not yet released), [test layout](doc/test_suite_layout.md), [CI and wheel builds](doc/gitlab_ci.md) |
 | Historical context | [Versioned release notes/guides](release_note/), [design notes](doc/notes/README.md) — snapshots, not current behavior |
 
 ## Project layout
