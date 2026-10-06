@@ -93,8 +93,9 @@ class ExitPlanModeRenderer(ToolRenderer):
 
     def render_approval_detail(self, ctx):
         preview = ctx.preview
-        if preview is None or getattr(preview, "tool", "") != "exit_plan_mode" or preview.kind == "error":
-            error = getattr(preview, "error", "") or messages.text("tools.plan.preview_unavailable")
+        if preview is None or preview.tool != "exit_plan_mode" or preview.kind == "error":
+            error = preview.error if preview is not None else ""
+            error = error or messages.text("tools.plan.preview_unavailable")
             return Text.assemble(
                 (GLYPHS["warning"], "danger"), " ", (messages.text("tools.plan.preview_error", error=error), "body")
             )
@@ -108,7 +109,7 @@ class ExitPlanModeRenderer(ToolRenderer):
         head = Text()
         head.append(display_tool_name("exit_plan_mode"), style="approval.head")
         head.append(f"{LABEL_SEP}{messages.text('tools.plan.review')}", style="approval.head")
-        path = str(getattr(ctx.preview, "path", "") or "")
+        path = ctx.preview.path if ctx.preview is not None else ""
         if path:
             uri = f"{PLAN_URI_PREFIX}{PurePath(path).name}"
             head.append(f"{LABEL_SEP}{uri}", style="approval.head")

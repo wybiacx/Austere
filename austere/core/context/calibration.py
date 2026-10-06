@@ -22,9 +22,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION
+
+if TYPE_CHECKING:
+    from austere.core.runtime.step import Step
 
 CALIBRATION_RATIO_MIN = 0.25
 CALIBRATION_RATIO_MAX = 4.0
@@ -40,24 +43,21 @@ class CalibrationAnchor:
         return min(max(raw, CALIBRATION_RATIO_MIN), CALIBRATION_RATIO_MAX)
 
 
-def latest_calibration_anchor(steps: Sequence[Any], *, model_source: str | None = None) -> CalibrationAnchor | None:
-    # 参数按 duck-typing 读 step 的 node_id / usage / inputs 三个属性:
-    # core/runtime 依赖 core/context,反向 import Step 会成环。
+def latest_calibration_anchor(steps: Sequence[Step], *, model_source: str | None = None) -> CalibrationAnchor | None:
     # 倒序扫描通常在尾部一两步内命中(react 每轮都产 llm step);provider 从不
     # 报 usage 时退化为每次 build 的全量属性扫描——只读、无分词,成本可忽略。
     for step in reversed(steps):
-        if getattr(step, "node_id", None) != "llm":
+        if step.node_id != "llm":
             continue
-        usage = getattr(step, "usage", None)
-        inputs = getattr(step, "inputs", None)
-        usage_tokens = getattr(usage, "prompt_tokens", 0) if usage else 0
-        local_tokens = getattr(inputs, "estimated_tokens", 0) if inputs else 0
+        inputs = step.inputs
+        usage_tokens = step.usage.prompt_tokens
+        local_tokens = inputs.estimated_tokens
         # 版本门:分母必须是当前计数口径产出的估算。旧口径 run(resume 场景)
         # 的 step 版本不匹配(旧快照缺键为 0),跳过——宁可无锚也不用被污染的
         # ratio。
-        if getattr(inputs, "estimator_version", 0) != TOKEN_ESTIMATOR_VERSION:
+        if inputs.estimator_version != TOKEN_ESTIMATOR_VERSION:
             continue
-        if model_source is not None and (not model_source or getattr(inputs, "model_source", "") != model_source):
+        if model_source is not None and (not model_source or inputs.model_source != model_source):
             continue
         if usage_tokens > 0 and local_tokens > 0:
             return CalibrationAnchor(usage_tokens=usage_tokens, local_tokens=local_tokens)

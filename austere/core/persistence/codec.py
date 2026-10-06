@@ -89,8 +89,7 @@ def snapshot_run(
     # graph-level events (those not attached to a step, e.g. RUN_COMPLETED/RUN_PAUSED)
     # at the top level — otherwise every event would be serialized twice and
     # the snapshot would grow linearly with two events per emit.
-    run_events = getattr(run, "events", None) or []
-    graph_events = _snapshot_events(event for event in run_events if not event.step_id)
+    graph_events = _snapshot_events(event for event in run.events if not event.step_id)
     return RunSnapshot(
         schema_version=SNAPSHOT_SCHEMA_VERSION,
         run_id=run.id,
@@ -128,16 +127,15 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
     state = _decode_run_state(snapshot.state)
     state.steps = [_decode_step(step_data) for step_data in snapshot.steps]
     run = Run(id=snapshot.run_id, history=history, state=state, artifacts=artifacts)
-    if hasattr(run, "events"):
-        top_level = [event for event_data in snapshot.events if (event := _decode_event(event_data)) is not None]
-        # Legacy snapshots stored every event at the top level. Detect that
-        # via the presence of step-scoped events in the top-level list and
-        # treat it as authoritative; new snapshots only carry graph-level
-        # events here and we reconstruct the rest from step.events.
-        if any(event.step_id for event in top_level):
-            run.events = top_level
-        else:
-            run.events = _events_from_steps(state.steps) + top_level
+    top_level = [event for event_data in snapshot.events if (event := _decode_event(event_data)) is not None]
+    # Legacy snapshots stored every event at the top level. Detect that
+    # via the presence of step-scoped events in the top-level list and
+    # treat it as authoritative; new snapshots only carry graph-level
+    # events here and we reconstruct the rest from step.events.
+    if any(event.step_id for event in top_level):
+        run.events = top_level
+    else:
+        run.events = _events_from_steps(state.steps) + top_level
     return run
 
 

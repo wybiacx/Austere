@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+
+from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.layout import display_tool_name
 from austere.tui.layout.naming import _TOOL_DISPLAY_NAMES
 from austere.tui.tools import (
@@ -14,7 +17,6 @@ from tests.helpers.tui_tool_renderers import _render_to_text
 
 
 def test_approval_error_details_are_neutral_with_a_danger_marker(recording_console):
-    from austere.core.tools.contracts.preview import ToolPreview
     from austere.tui.theme import GLYPHS, PALETTE
     from tests.helpers.tui_styles import rendered_spans
 
@@ -37,6 +39,26 @@ def test_approval_error_details_are_neutral_with_a_danger_marker(recording_conso
         assert detail and all(style.color.name == "default" for _text, style in detail)
         if ctx.preview:
             assert "preview detail" in "".join(text for text, _style in detail)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        ("write_file", {"content": "new content"}, ("new file", "new content")),
+        ("update_file", {"old_string": "old", "new_string": "new"}, ("diff (no file context)", "old", "new")),
+        ("exit_plan_mode", {}, ("preview unavailable",)),
+    ],
+)
+def test_approval_detail_ignores_other_tools_preview(recording_console, name, arguments, expected):
+    ctx = ToolRenderContext(
+        name=name,
+        arguments=arguments,
+        preview=ToolPreview(tool="other_tool", path="other.txt", kind="diff", diff="UNRELATED", content="UNRELATED"),
+    )
+    out = _render_to_text(recording_console, get_renderer(name).render_approval_detail(ctx))
+    for text in expected:
+        assert text in out
+    assert "UNRELATED" not in out
 
 
 def test_tool_call_names_and_descriptions_render_without_status_colors(recording_console):

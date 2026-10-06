@@ -142,8 +142,10 @@ def test_update_file_approval_shows_preview_error(recording_console):
         arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
         preview=preview,
     )
-    # preview error test modified for new API
-    _ = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
+    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
+
+    assert preview.error in out
+    assert "will not apply" in out
 
 
 def test_update_file_result_shows_diff(recording_console):

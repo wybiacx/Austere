@@ -236,10 +236,7 @@ def test_filesystem_read_guidance_scopes_searches_per_listed_tool(monkeypatch):
 
 
 def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
-    # Escape hatch (mirrors the git-family fallback bullet): the shell
-    # fallback renders only alongside an execution tool, its gap examples
-    # follow the listed tools, and the enumeration commands name whichever
-    # search binary is actually registered.
+    # Check tool/parameter markers and capability gating, not prose wording.
     import austere.core.tools.implementations.filesystem.common as fs_common
 
     def read_content(names):
@@ -248,43 +245,33 @@ def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
 
     monkeypatch.setattr(fs_common, "_RG_PATH", "/usr/bin/rg")
     full = read_content({"read_file", "find_files", "rg", "bash"})
-    assert "only when the dedicated tools do not cover the needed operation" in full
     assert "`rg -l` / `rg -c`" in full
-    assert "patterns spanning multiple lines" in full
-    assert "file discovery by modification time or size" in full
-    assert "binary or non-UTF-8 content read_file cannot decode" in full
-    # Incomplete-coverage semantics; rg has no size-skip fields to name.
-    assert "truncated=true means incomplete coverage" in full
+    assert "truncated=true" in full
     assert "skipped_too_large_files" not in full
-    assert "inspect specific files with read_file (offset/limit)" in full
-    assert "fall back to a bash/shell search" in full
+    assert "read_file (offset/limit)" in full
 
-    # Gap examples follow the listed tools: without read_file/find_files
-    # their clauses disappear.
     search_and_bash = read_content({"rg", "bash"})
-    assert "only when the dedicated tools do not cover the needed operation" in search_and_bash
+    assert "`rg -l` / `rg -c`" in search_and_bash
+    assert "truncated=true" in search_and_bash
     assert "read_file" not in search_and_bash
-    assert "modification time" not in search_and_bash
+    assert "find_files" not in search_and_bash
 
-    # Without an execution tool the fallback bullet disappears entirely and
-    # the coverage bullet keeps only the read_file tail.
     no_exec = read_content({"read_file", "rg"})
-    assert "truncated=true means incomplete coverage" in no_exec
+    assert "truncated=true" in no_exec
     assert "read_file (offset/limit)" in no_exec
     assert "bash" not in no_exec.lower()
     assert "shell" not in no_exec.lower()
+    assert "`rg -l`" not in no_exec
 
-    # The fallback bullet follows `present` like every other bullet: a
-    # surface whose listed names all fall outside the registered family
-    # (synthetic, e.g. "grep" while rg is registered) must not be told about
-    # "the dedicated tools" it does not have.
-    assert "dedicated tools" not in read_content({"grep", "bash"})
+    mismatched = read_content({"grep", "bash"})
+    assert "truncated=true" not in mismatched
+    assert "`rg -l`" not in mismatched
+    assert "`grep -rl`" not in mismatched
 
-    # The pure-Python grep names its skip listing and its own enumeration
-    # commands, never rg.
     monkeypatch.setattr(fs_common, "_RG_PATH", None)
     grep_variant = read_content({"read_file", "grep", "bash"})
-    assert "truncated=true, or any file listed in skipped_too_large_files, means" in grep_variant
+    assert "truncated=true" in grep_variant
+    assert "skipped_too_large_files" in grep_variant
     assert "`grep -rl` / `grep -c`" in grep_variant
     assert not re.search(r"\brg\b", grep_variant)
 

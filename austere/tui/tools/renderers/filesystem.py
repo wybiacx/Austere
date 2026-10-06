@@ -169,7 +169,7 @@ class WriteFileRenderer(ToolRenderer):
         preview = ctx.preview
         # Overwriting an existing file: show a line-numbered diff against the
         # current contents so the reviewer can catch an accidental clobber.
-        if preview is not None and getattr(preview, "tool", "") == "write_file":
+        if preview is not None and preview.tool == "write_file":
             if preview.kind == "error":
                 unavailable = messages.text("tools.filesystem.write.preview_unavailable")
                 return Text.assemble((GLYPHS["warning"], "danger"), " ", (preview.error or unavailable, "body"))
@@ -248,7 +248,7 @@ class UpdateFileRenderer(ToolRenderer):
             )
 
         preview = ctx.preview
-        if preview is not None and getattr(preview, "tool", "") == "update_file":
+        if preview is not None and preview.tool == "update_file":
             if preview.kind == "error":
                 note = messages.text("tools.filesystem.update.will_not_apply", error=preview.error)
                 return Text.assemble((GLYPHS["warning"], "danger"), " ", (note, "body"))
@@ -257,7 +257,7 @@ class UpdateFileRenderer(ToolRenderer):
             # 多处命中是 update_file 最常见的意外，所以计数本身着 warning；
             # 单处是正常路径，muted。措辞两分支共用同一个计数格式化器。
             header.append(count_phrase(count, "occurrence"), style="warning" if count > 1 else "muted")
-            preview_path = str(getattr(preview, "path", "") or path)
+            preview_path = preview.path or path
             return block(
                 header,
                 render_review_diff(preview.diff, lang=guess_lang(preview_path)),

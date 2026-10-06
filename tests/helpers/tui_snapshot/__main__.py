@@ -33,16 +33,17 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _git_state() -> dict[str, object]:
-    def _run(*args: str) -> str:
+    def _run(*args: str) -> str | None:
         try:
             return subprocess.run(
                 ["git", *args], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
             ).stdout.strip()
-        except Exception:
-            return ""
+        except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+            return None
 
     commit = _run("rev-parse", "HEAD") or "unknown"
-    return {"commit": commit, "dirty": bool(_run("status", "--porcelain"))}
+    status = _run("status", "--porcelain")
+    return {"commit": commit, "dirty": None if status is None else bool(status)}
 
 
 def _versions() -> dict[str, str]:
@@ -111,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     git = _git_state()
-    dirty = " (dirty)" if git["dirty"] else ""
+    dirty = " (working tree status unknown)" if git["dirty"] is None else " (dirty)" if git["dirty"] else ""
     print(f"wrote {file_count} artifacts for {len(results)} scenarios to {out}")
     print(f"source: commit {git['commit']}{dirty} — stdout only, not written into artifacts")
     return 0

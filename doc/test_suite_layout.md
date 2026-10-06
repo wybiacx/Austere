@@ -20,6 +20,7 @@ tests/
 ├── helpers/      # 多消费者共享的无状态测试基建
 ├── playground/   # 交互式脚本，非测试；pytest 不收集
 ├── test_build_wheel.py  # scripts/ 下发布构建 helper 的测试
+├── test_fixtures.py     # 全局 fixture 的错误传播与能力跳过回归
 ├── __init__.py
 └── conftest.py   # 全局 HOME 隔离入口
 ```
@@ -49,6 +50,9 @@ app runtime/runner，要么在 core orchestration node，不为凑目录名强�
 
 - `tests/conftest.py`：`isolate_home` autouse（改写 `HOME` / `USERPROFILE`，防止写进
   真实 `~/.austere`）与 `create_symlink` fixture，作用于**全部**测试。
+  符号链接仅在明确缺少能力时跳过：`NotImplementedError`、`ENOSYS`、`ENOTSUP/EOPNOTSUPP`
+  或 Windows 权限错误 `1314`；已存在路径、缺失父目录、普通权限和 I/O 错误必须失败。
+  `tests/test_fixtures.py` 对这些分支独立回归，不能让意外 skip 把回归测试自身跳过。
 - `tests/tui/conftest.py`：`reset_v2_display`、`in_memory_input_history` 两个 autouse，
   `recording_console` 按需 fixture，以及 Windows 控制台 skip 名单（**按测试名匹配**，
   改测试名会静默让条目失效）。放进 `tests/tui/` 的新文件自动落入其作用域。
@@ -93,7 +97,9 @@ import，测试照常通过但**静默失去隔离**。
 - 快照生成确定性不等于历史画面回归。外观变化需要人工对比产物；不强制每个 renderer
   或事件登记展示样本，仍保留正文完整性、截断、复制与交互行为检查。
 - Prompt 自动测试验证层组装、工具表面、框架契约和协议标记，不逐句锁定自然语言政策。
-  文案是否让模型遵循要求，应通过评审与模型行为评估判断。
+  文案是否让模型遵循要求，应通过评审与模型行为评估判断。文件搜索回退指导测试只保留
+  工具可用性、参数和 `truncated=true` 等技术标记的约束，已退役解释性英文句子与例子措辞
+  的精确匹配；这不等价于证明“只在能力不足时回退”或“不把截断当无匹配”的模型行为。
 - 新增测试前指出它能发现的具体回归与现有覆盖差异。删减后同时报告净代码行、测试函数
   和实际收集用例数，移动与合并不冒充删除；保留 fixture 隔离和平台条件。
 

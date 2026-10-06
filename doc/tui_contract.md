@@ -537,6 +537,10 @@ diff -r /tmp/a /tmp/b
 markdown、原语表及全屏聊天/未读/窄屏/长审批预览。`tests/tui/test_snapshot_facility.py` 检查
 唯一命名、生成确定性、环境恢复与代表性交互布局，不再强制每个 handler/renderer 登记场景。
 双次生成一致只能发现非确定性，不能替代历史画面对比，也不能据此删除独立的渲染行为测试。
+Git 提交号和工作区状态只打印到 stdout，不进入 manifest 或画面产物。Git 查询失败不阻止
+生成：提交号不可用显示 `unknown`，工作区状态不可用显式显示 `(working tree status unknown)`，
+不能把查询失败当成 clean。`tests/tui/test_snapshot_cli.py` 独立验证这些状态，不继承快照设施的
+POSIX-only 文件级标记。
 
 纯重构要求 `diff -r` 零输出；有意的外观变更要能逐条对应到下面裁决表里的一条
 决策（或一条当场做出并补进表里的新裁决），对应不上的差异按缺陷处理。

@@ -239,6 +239,27 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     assert restored.events[0].payload["arguments"] == {"format": "txt"}
 
 
+def test_legacy_step_restores_calibration_defaults_without_becoming_an_anchor():
+    from austere.core.context.calibration import latest_calibration_anchor
+    from austere.core.context.token_counter import TOKEN_ESTIMATOR_VERSION
+
+    run = _make_run()
+    step = run.state.steps[0]
+    step.node_id = "llm"
+    step.inputs.estimator_version = TOKEN_ESTIMATOR_VERSION
+    step.inputs.model_source = "provider:model"
+    assert latest_calibration_anchor(run.state.steps) is not None
+    encoded = snapshot_to_dict(snapshot_run(run))
+    del encoded["steps"][0]["inputs"]["estimator_version"]
+    del encoded["steps"][0]["inputs"]["model_source"]
+
+    restored = restore_run(encoded)
+
+    assert restored.state.steps[0].inputs.estimator_version == 0
+    assert restored.state.steps[0].inputs.model_source == ""
+    assert latest_calibration_anchor(restored.state.steps) is None
+
+
 def test_m5_snapshot_round_trips_llm_tool_call_wire_arguments_and_legacy_default():
     history = HistoryStore()
     history.append_message(

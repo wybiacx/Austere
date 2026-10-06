@@ -16,6 +16,7 @@ from rich.console import RenderableType
 from rich.text import Text
 
 from austere.app.output_details import ToolOutputReference
+from austere.core.tools.contracts.preview import ToolPreview
 from austere.core.tools.contracts.provider import RiskResolution
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
@@ -35,7 +36,7 @@ class ToolRenderContext:
     result_text: str = ""
     # 审批阶段的只读预览（带真实行号 diff），由 ToolInvocation.preview 透传；
     # 仅审批渲染用（render_approval_detail），结果/replay 渲染不用它。可能为 None。
-    preview: Any = None
+    preview: ToolPreview | None = None
     risk_resolution: RiskResolution | None = None
     # 审批阶段 first-party bash/shell 的实际 OS sandbox 状态；其他工具为 None。
     execution_sandboxed: bool | None = None

@@ -189,16 +189,14 @@ async def close(rt: AgentRuntimeV2) -> None:
         rt.reminder_registry.close()
     # Subagent tasks first, while the loop is fully healthy: each cancel
     # propagates into a sub-run whose own close() needs the loop.
-    registry = getattr(rt, "subagent_registry", None)
-    if registry is not None:
-        await registry.aclose()
-    safety_reviewer = getattr(rt, "_safety_reviewer", None)
-    if safety_reviewer is not None:
-        await safety_reviewer.close()
-    for retired in tuple(getattr(rt, "_retired_llms", ())):
+    if rt.subagent_registry is not None:
+        await rt.subagent_registry.aclose()
+    if rt._safety_reviewer is not None:
+        await rt._safety_reviewer.close()
+    for retired in tuple(rt._retired_llms):
         if await close_llm_client(retired):
             rt._retired_llms.remove(retired)
-    llm_close = getattr(getattr(rt, "_llm", None), "close", None)
+    llm_close = getattr(rt._llm, "close", None)
     close_provider = getattr(rt.provider, "close", None)
     if close_provider is None:
         if llm_close is not None:
