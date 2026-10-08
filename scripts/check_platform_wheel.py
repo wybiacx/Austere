@@ -31,6 +31,9 @@ COMPILED_EXACT = {
 KEPT_ENTRY_FILES: set[str] = set()
 # 内置 skill 与角色以 package-data 形式发布；防止资源静默丢失。
 REQUIRED_DATA_FILES = (
+    "austere/core/skills/builtin/minimax-tts/SKILL.md",
+    "austere/core/skills/builtin/minimax-tts/scripts/synthesize.py",
+    "austere/core/skills/builtin/minimax-tts/references/voices.md",
     "austere/core/skills/builtin/chrome-screenshot/SKILL.md",
     "austere/core/skills/builtin/chrome-screenshot/scripts/screenshot.py",
     "austere/core/skills/builtin/code-review/SKILL.md",

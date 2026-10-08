@@ -898,6 +898,9 @@ Skill 是按需手册，不是新的权限层。只把 name/description 放入 m
 #### 随包技能与浏览器检查
 
 随包技能通过 package-data 分发，目录是唯一名称清单，不在多处维护副本。
+`minimax-tts` 通过独立 Python helper 调用 MiniMax WebSocket 语音合成，
+输出本地音频并支持已有音色及参数调节；使用、凭据环境与错误处理说明统一在
+[MiniMax TTS skill](../austere/core/skills/builtin/minimax-tts/SKILL.md) 维护。
 `chrome-screenshot` 是独立 Python helper，不是浏览器 runtime 工具；Playwright 是默认运行依赖，
 普通 `uv sync` 即安装，空的 `browser` extra 仅兼容旧安装命令。浏览器本体不由同步、构建或启动隐式下载。
 使用 Playwright 配套 Chromium（`channel="chromium"` 新无头模式），不依赖或回退系统 Chrome；
