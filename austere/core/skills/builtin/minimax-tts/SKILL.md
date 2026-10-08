@@ -23,6 +23,8 @@ Read the script's `--help` for available arguments and ranges. Map a requested s
 
 ## Execute
 
+The text-to-speech API rate limit is **20 requests per minute (RPM)**. Keep synthesis requests within this limit.
+
 The process reads **`MINIMAX_API_KEY`** from its environment and sends the text to MiniMax. Never put the key in command arguments or print its value, length, prefix, suffix, or hash. Report only whether it is set. Do not read a credentials file or copy credentials into the workspace to bypass environment filtering.
 
 Austere's default POSIX sandbox filters sensitive environment variables. When the environment instruction says secrets are filtered, use the normal execution tool approval flow for a concrete `sandbox=false` synthesis command, which inherits the host environment. In host mode, omit that parameter. With `--minimal-env`, the user must include `MINIMAX_API_KEY` in `--env-allow` (SDK: `env_allow`) at startup; switching to host does not undo a minimal environment. Preserve existing allowlist entries and runtime policy. If approval is denied or the key remains unavailable, stop and report the blocker. Do not change global shell filtering.
