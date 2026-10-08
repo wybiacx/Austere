@@ -193,19 +193,26 @@ def test_chrome_screenshot_commands_share_a_persistent_cache():
     assert "| Linux | `$HOME/.cache/ms-playwright` |" in body
     prefix = 'PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" '
     commands = [line for line in body.splitlines() if line.startswith("PLAYWRIGHT_BROWSERS_PATH=")]
-    assert len(commands) == 6
+    assert len(commands) == 5
     assert all(command.startswith(prefix) for command in commands)
     assert sum(command.startswith(prefix + "-c ") for command in commands) == 1
     installs = [shlex.split(command) for command in commands if "-m playwright " in command]
-    assert len(installs) == 3
+    assert len(installs) == 2
     assert all(
         argv[:4] == ["PLAYWRIGHT_BROWSERS_PATH=<absolute-cache>", "<python>", "-m", "playwright"] for argv in installs
     )
     assert {tuple(argv[4:]) for argv in installs} == {
-        ("install", "chromium", "--with-deps", "--no-shell", "--no-remove"),
         ("install", "chromium", "--no-shell", "--no-remove"),
         ("install-deps", "chromium"),
     }
+    for heading, expected_args in (
+        ("## Install when missing", ["install", "chromium", "--no-shell", "--no-remove"]),
+        ("## Manual Linux dependency repair", ["install-deps", "chromium"]),
+    ):
+        section = body.split(heading, 1)[1].split("\n## ", 1)[0]
+        section_commands = [shlex.split(line) for line in section.splitlines() if line.startswith(prefix)]
+        assert len(section_commands) == 1
+        assert section_commands[0][4:] == expected_args
     assert sum(command.startswith(prefix + '"<script>" ') for command in commands) == 2
     assert "XDG_CACHE_HOME" in body and "each command" in body
 
@@ -216,30 +223,35 @@ def test_chrome_screenshot_commands_share_a_persistent_cache():
         (
             "## Install when missing",
             [
+                "Linux, macOS and Windows",
+                "obtain approval for browser download only",
+                "execution tool's approval flow",
+                "sandbox=false",
+                "denied or installation fails",
+                "--no-shell --no-remove",
+            ],
+        ),
+        (
+            "## Manual Linux dependency repair",
+            [
+                "libatk-1.0.so.0",
                 "/etc/os-release",
                 "architecture",
                 "installed Playwright version",
                 "Do not infer support from the presence of apt",
-                "request approval for complete preparation",
-                "system packages",
-                "execution tool's approval flow",
-                "Download-only approval does not authorize system changes",
-                "Do not ask for passwords",
-                "manual command",
-                "macOS and Windows",
-                "--with-deps --no-shell --no-remove",
-            ],
-        ),
-        (
-            "## Recover missing Linux libraries",
-            [
-                "libatk-1.0.so.0",
-                "obtain approval",
+                "System dependency installation is user-run only",
+                "Do not use tools to run",
+                "passwordless sudo or root",
                 "install-deps chromium",
+                "do not execute it",
+                "shell-quote",
+                "no placeholders",
+                "Do not ask for passwords",
+                "end the turn and wait for the user's completion confirmation",
+                "Permission to install is not confirmation of completion",
+                "Do not poll",
                 "cleanup_ok=true",
                 "continue the original screenshot task",
-                "manual installation",
-                "denied or installation fails",
                 "Do not reinstall in a loop",
                 "Unknown launch errors",
             ],

@@ -203,14 +203,15 @@ async def capture(options):
         result["hint"] = (
             "Check the launch error for missing Playwright-managed Chromium, system libraries, or sandbox permissions. "
             "If the matching browser is missing, obtain approval and use this Python interpreter to run "
-            "-m playwright install chromium --no-shell --no-remove; on supported Linux, request complete preparation "
-            "with --with-deps and explicit system-package approval. If the browser exists but Linux system libraries "
-            "are missing, obtain system-package approval for -m playwright install-deps chromium instead. "
-            "After successful repair and cleanup, continue the original screenshot task using the skill's recovery "
-            "flow. Explicitly set the same persistent absolute PLAYWRIGHT_BROWSERS_PATH for every check, install, and "
-            "capture command, including dependency repair; do not use temporary XDG caches. "
-            "On macOS Seatbelt, use approved host execution. Do not disable Chromium sandboxing, "
-            "install system dependencies without approval, or fall back to system Chrome."
+            "-m playwright install chromium --no-shell --no-remove. If the browser exists but system libraries "
+            "are missing on supported Linux, provide a manual command using this interpreter: "
+            "-m playwright install-deps chromium. Do not execute system installation through tools. "
+            "Do not ask for passwords. After the user confirms completion and the failed attempt was cleaned up, "
+            "continue the original screenshot task and verify the result. Explicitly set the same persistent absolute "
+            "PLAYWRIGHT_BROWSERS_PATH for "
+            "every check, install, and capture command, including the manual repair; do not use temporary XDG caches. "
+            "On macOS Seatbelt, use approved host execution. Do not disable Chromium sandboxing or fall back to "
+            "system Chrome."
         )
     return result
 
