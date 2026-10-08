@@ -393,8 +393,10 @@ async def _check_research() -> None:
 
 
 async def _check_chrome_screenshot() -> None:
+    import re
     import shutil
     import subprocess
+    from importlib.metadata import requires
 
     from austere.core.resources import AustereResourceResolver
     from austere.core.skills import SkillRegistry, builtin_skills_root
@@ -402,6 +404,13 @@ async def _check_chrome_screenshot() -> None:
     from austere.core.tools.contracts.invocation import ToolInvocation
     from austere.core.tools.flow.executor import ToolExecutor
     from austere.core.tools.implementations.filesystem import build_filesystem_provider
+
+    dependencies = requires("austere") or []
+    _require(
+        any(re.match(r"^playwright(?:\s|[<>=!~]|$)", item, re.IGNORECASE) and ";" not in item for item in dependencies),
+        "Playwright must be an unconditional runtime dependency",
+    )
+    importlib.import_module("playwright.async_api")
 
     registry = SkillRegistry(builtin_root=builtin_skills_root())
     skill = registry.get("chrome-screenshot")
@@ -444,9 +453,12 @@ async def _check_chrome_screenshot() -> None:
             text=True,
             timeout=10,
         )
-        _require(result.returncode == 1, "Chrome helper did not fail cleanly without optional dependencies")
+        _require(result.returncode == 1, "Chromium helper did not fail cleanly with site-packages hidden")
         data = json.loads(result.stdout)
-        _require(data["stage"] == "dependency" and "austere[browser]" in data["error"], "missing dependency hint lost")
+        _require(
+            data["stage"] == "dependency" and "required dependencies" in data["error"] and "uv sync" in data["error"],
+            "missing dependency hint lost",
+        )
         _require(data["cleanup_ok"] and not data["image_written"], "missing dependency created a browser artifact")
 
 

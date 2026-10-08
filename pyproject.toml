@@ -11,6 +11,7 @@ dependencies = [
     "markdownify>=1.2.2",
     "mcp>=1.27.1",
     "openai>=2.33.0",
+    "playwright>=1.63.0,<2",
     "prompt-toolkit>=3.0.52",
     "python-dotenv>=1.2.2",
     "rich>=15.0.0",
@@ -19,7 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-browser = ["playwright>=1.63.0,<2"]
+# Compatibility for existing austere[browser] installations.
+browser = []
 
 [dependency-groups]
 dev = [

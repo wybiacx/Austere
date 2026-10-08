@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local viewport screenshots with installed Chrome and optional Playwright."""
+"""Local viewport screenshots with Playwright-managed Chromium."""
 
 import argparse
 import asyncio
@@ -93,16 +93,16 @@ def arguments(argv=None):
 
 
 def playwright_manager():
-    # Loading the skill and --help must work without the optional dependency.
+    # Keep --help and structured diagnostics usable in an incomplete environment.
     try:
         from playwright.async_api import async_playwright
     except ModuleNotFoundError as exc:
         if exc.name not in ("playwright", "playwright.async_api"):
             raise
         raise RuntimeError(
-            "Playwright is missing. Install the browser extra into this Python environment "
-            "(source checkout: uv sync --extra browser; installed package: austere[browser]). "
-            "Use installed Google Chrome; do not run playwright install."
+            "Playwright is missing from this Python environment. Restore Austere's required dependencies "
+            "using its package manager (source checkout: uv sync), preserving the installed Austere version. "
+            "Use the skill loader's Python interpreter, not system Python."
         ) from exc
     return async_playwright()
 
@@ -157,7 +157,7 @@ async def capture(options):
             result["stage"] = "launch"
             playwright = await manager.start()
             browser = await playwright.chromium.launch(
-                channel="chrome", headless=True, chromium_sandbox=True, timeout=options.timeout * 1000
+                channel="chromium", headless=True, chromium_sandbox=True, timeout=options.timeout * 1000
             )
             result["chrome_version"] = browser.version
             context = await browser.new_context(
@@ -201,8 +201,12 @@ async def capture(options):
         result["stage"] = "complete"
     elif result["stage"] == "launch":
         result["hint"] = (
-            "Check installed Google Chrome. On macOS Seatbelt, use approved host execution. "
-            "Do not disable Chrome sandboxing or automatically download a browser."
+            "Check the launch error for missing Playwright-managed Chromium, system libraries, or sandbox permissions. "
+            "If the matching browser is missing, obtain approval and use this Python interpreter to run "
+            "-m playwright install chromium --no-shell --no-remove. Explicitly set the same persistent absolute "
+            "PLAYWRIGHT_BROWSERS_PATH for every check, install, and capture command; do not use temporary XDG caches. "
+            "On macOS Seatbelt, use approved host execution. Do not disable Chromium sandboxing, "
+            "install system dependencies without approval, or fall back to system Chrome."
         )
     return result
 

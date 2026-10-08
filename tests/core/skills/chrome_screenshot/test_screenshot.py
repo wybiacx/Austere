@@ -61,7 +61,9 @@ async def test_capture_uses_isolated_sandboxed_chrome_and_readiness(screenshot, 
         "height": 1000,
     }
     assert options.output.read_bytes().startswith(screenshot.PNG_SIGNATURE)
-    api.chromium.launch.assert_awaited_once_with(channel="chrome", headless=True, chromium_sandbox=True, timeout=30000)
+    api.chromium.launch.assert_awaited_once_with(
+        channel="chromium", headless=True, chromium_sandbox=True, timeout=30000
+    )
     api.browser.new_context.assert_awaited_once_with(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
     api.page.goto.assert_awaited_once_with(options.url, wait_until="load")
     api.page.set_default_timeout.assert_called_once_with(0)
@@ -95,14 +97,27 @@ async def test_navigation_http_error_is_not_a_successful_screenshot(screenshot, 
 
 
 @pytest.mark.asyncio
-async def test_launch_failure_cleans_driver_without_retry(screenshot, options, browser_api):
-    browser_api.chromium.launch.side_effect = RuntimeError("Chrome missing")
+@pytest.mark.parametrize("error", ["Executable doesn't exist", "Missing system library", "Sandbox denied"])
+async def test_launch_failure_cleans_driver_without_retry(screenshot, options, browser_api, monkeypatch, error):
+    install = Mock(side_effect=AssertionError("capture must not install a browser"))
+    monkeypatch.setattr(subprocess, "run", install)
+    monkeypatch.setattr(subprocess, "Popen", install)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", install)
+    monkeypatch.setattr(asyncio, "create_subprocess_shell", install)
+    browser_api.chromium.launch.side_effect = RuntimeError(error)
     result = await screenshot.capture(options)
     assert result["stage"] == "launch" and not result["image_written"]
-    assert "installed Google Chrome" in result["hint"]
-    browser_api.chromium.launch.assert_awaited_once()
+    assert error in result["error"] and result["cleanup_ok"]
+    assert "-m playwright install chromium --no-shell --no-remove" in result["hint"]
+    assert "approval" in result["hint"] and "system libraries" in result["hint"]
+    assert "persistent absolute" in result["hint"] and "PLAYWRIGHT_BROWSERS_PATH" in result["hint"]
+    assert "every check, install, and capture command" in result["hint"]
+    browser_api.chromium.launch.assert_awaited_once_with(
+        channel="chromium", headless=True, chromium_sandbox=True, timeout=30000
+    )
     browser_api.browser.close.assert_not_awaited()
     browser_api.manager.__aexit__.assert_awaited_once()
+    install.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -300,7 +315,7 @@ def test_portable_help_and_missing_dependency(screenshot, options, tmp_path):
     result = run(options.target, "--output", str(options.output))
     data = json.loads(result.stdout)
     assert result.returncode == 1 and data["stage"] == "dependency"
-    assert "austere[browser]" in data["error"] and data["cleanup_ok"]
+    assert "required dependencies" in data["error"] and "uv sync" in data["error"] and data["cleanup_ok"]
     assert not data["image_written"] and not options.output.exists()
 
 

@@ -1,4 +1,4 @@
-"""Opt-in macOS Chrome checks: AUSTERE_TEST_CHROME=1 pytest .../test_browser.py."""
+"""Opt-in macOS Chromium checks: set AUSTERE_TEST_CHROME=1 and an absolute PLAYWRIGHT_BROWSERS_PATH."""
 
 import asyncio
 import os
@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 pytestmark = [
-    pytest.mark.skipif(os.environ.get("AUSTERE_TEST_CHROME") != "1", reason="real Chrome requires explicit opt-in"),
+    pytest.mark.skipif(os.environ.get("AUSTERE_TEST_CHROME") != "1", reason="real Chromium requires explicit opt-in"),
     pytest.mark.skipif(sys.platform != "darwin", reason="process/profile integration baseline is macOS"),
 ]
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -40,6 +40,8 @@ def descendants(rows):
 def observe_browser(screenshot, monkeypatch):
     from playwright.async_api import async_playwright
 
+    cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    assert cache and Path(cache).is_absolute(), "set an absolute PLAYWRIGHT_BROWSERS_PATH before opting in"
     before = processes()
     daily = {pid for pid, (_, command) in before.items() if command == CHROME}
     owned = set()
@@ -53,10 +55,16 @@ def observe_browser(screenshot, monkeypatch):
             playwright = await manager.start()
 
             async def launch(**kwargs):
+                executable = Path(playwright.chromium.executable_path).resolve()
+                assert executable.is_file(), "preinstall the matching Chromium before running browser tests"
+                assert executable.is_relative_to(Path(cache).resolve())
+                assert kwargs["channel"] == "chromium" and kwargs["chromium_sandbox"] is True
                 browser = await playwright.chromium.launch(**kwargs)
                 rows = processes()
                 owned.update(descendants(rows))
-                browser_pid = next(pid for pid in owned if pid in rows and rows[pid][1] == CHROME)
+                browser_pid = next(
+                    pid for pid in owned if pid in rows and Path(rows[pid][1]).resolve() == executable
+                )
                 args = shlex.split(subprocess.check_output(["ps", "-p", str(browser_pid), "-o", "args="], text=True))
                 assert "--no-sandbox" not in args
                 profiles.add(Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--user-data-dir="))))

@@ -898,17 +898,37 @@ Skill 是按需手册，不是新的权限层。只把 name/description 放入 m
 #### 随包技能与浏览器检查
 
 随包技能通过 package-data 分发，目录是唯一名称清单，不在多处维护副本。
-`chrome-screenshot` 是独立 Python helper，不是浏览器 runtime 工具；可选 browser extra 提供 Playwright，
-不自动安装浏览器或升级 Austere。使用已装 Chrome、临时 profile/隔离 context、chromium_sandbox=True，
-不用日常用户 profile；macOS Seatbelt 下仍需普通人工批准的 sandbox=false 路径。
+`chrome-screenshot` 是独立 Python helper，不是浏览器 runtime 工具；Playwright 是默认运行依赖，
+普通 `uv sync` 即安装，空的 `browser` extra 仅兼容旧安装命令。浏览器本体不由同步、构建或启动隐式下载。
+使用 Playwright 配套 Chromium（`channel="chromium"` 新无头模式），不依赖或回退系统 Chrome；
+临时 profile/隔离 context、`chromium_sandbox=True`，不用日常用户 profile。
+macOS Seatbelt 下仍需普通人工批准的 `sandbox=false` 路径。
+
+在启动 Playwright manager 前选定持久绝对缓存路径，优先保留用户显式配置的 `PLAYWRIGHT_BROWSERS_PATH`；
+相对路径和特殊值 `0` 不静默改写，先要求为本 skill 指定持久绝对目录。未配置时，Linux 固定使用真实
+`$HOME/.cache/ms-playwright`，macOS 使用 `$HOME/Library/Caches/ms-playwright`，Windows 使用
+`%LOCALAPPDATA%/ms-playwright`（缺失则为用户 HOME 下 `AppData/Local/ms-playwright`）。
+不要从 `XDG_CACHE_HOME` 或 `TMPDIR` 推导：Linux sandbox 会逐命令重定向 XDG 缓存，并在结束后删除。
+
+检查、安装、截图的**每条命令**都显式设置同一 `PLAYWRIGHT_BROWSERS_PATH`，不能依赖上一条命令的 `export`。
+skill 用 loader 所列 Python 的 `chromium.executable_path` 只读检查匹配浏览器；缺失时请求批准，
+再独立执行带上述环境变量的 `<python> -m playwright install chromium --no-shell --no-remove`，随后再次检查和截图。
+用户级缓存不在沙箱可写范围内时，下载申请单次 `sandbox=false` 写入批准；拒绝或下载失败则停止，
+不回退临时缓存。下载获批不授权后续截图宿主执行，截图仍按原平台规则单独判断。
+`--no-shell` 不下载独立 headless shell，`--no-remove` 禁止安装器清理已有浏览器缓存，
+但不能阻止执行器删除临时目录；不自动迁移或清理用户旧缓存。
+Playwright 升级可能需要重新准备匹配浏览器；Linux 系统库安装需单独授权，不默认 `--with-deps`。
+截图 helper 本身不安装、不重试下载，启动失败保留原始错误，不能把所有启动失败都当作浏览器缺失。
+手动预装见[用户指南](user_guide.md#截图浏览器准备)。
 
 输入为本地文件/file URL 或 loopback HTTP(S) 入口；这不限制重定向/子资源网络。
 输出为已有目录中的新 PNG（不覆盖）、viewport/device scale 1；等 load/可选 selector/fonts/render frames，
 不以 network-idle 承诺任意应用就绪。工作默认 30 秒、另有 10 秒清理，外层 timeout 至少 45 秒。
-JSON 分开 image_written/cleanup_ok，两者成功才 exit 0；硬杀或 host crash 不保证清理。
-须视觉读取或说明模型无 vision。真实浏览器测试 `AUSTERE_TEST_CHROME=1` 显式开启；
-历史验证基线 macOS arm64 / Chrome 154.0.8037.95 / Playwright 1.63.0，不代表其他平台已验收，
-也不承诺 Chrome 共享 Crashpad/updater 状态的回滚。
+JSON 分开 image_written/cleanup_ok，两者成功才 exit 0；`chrome_version` 为兼容保留，记录配套浏览器版本。
+硬杀或 host crash 不保证清理；须视觉读取或说明模型无 vision。
+真实浏览器测试仍以 `AUSTERE_TEST_CHROME=1` 显式开启，另设绝对 `PLAYWRIGHT_BROWSERS_PATH` 指向
+已准备的缓存，避免测试 HOME 隔离改变浏览器位置；保留 macOS 进程/profile 检查，不代表其他平台已验收。
+旧的系统 Chrome 验证基线不能替代配套 Chromium 验证，也不承诺浏览器共享状态的回滚。
 
 <a id="filesystem-roots"></a>
 #### 技能真实路径

@@ -1,26 +1,59 @@
 ---
 name: chrome-screenshot
-description: Capture and visually verify local HTML or a local development server with installed Google Chrome. Use for headless screenshots, frontend visual checks, or Chrome screenshot commands that hang after writing an image.
+description: Capture and visually verify local HTML or a local development server with Playwright-managed Chromium. Use for headless screenshots, frontend visual checks, or browser screenshot commands that hang after writing an image.
 ---
 
-# Local Chrome screenshots
+# Local Chromium screenshots
 
-Use `scripts/screenshot.py` through the available execution tool, with the real script path and Python interpreter listed by the skill loader. The script uses Python Playwright and installed Google Chrome; it does not import Austere, download a browser, connect to daily Chrome, or reuse its login profile. Resource URIs are for reading, not execution. If no execution tool is available, report the missing capability.
+Use `scripts/screenshot.py` through the available execution tool, with the real script path and Python interpreter listed by the skill loader. The script uses Python Playwright and its matching Chromium with `channel="chromium"` (new headless mode), not system Google Chrome or the separate headless shell. It does not import Austere, download a browser, connect to daily Chrome, or reuse its login profile. Resource URIs are for reading, not execution. If no execution tool is available, report the missing capability.
+
+## Persistent browser cache
+
+Before starting any Playwright manager, select one persistent absolute browser-cache path. Preserve an explicitly configured absolute `PLAYWRIGHT_BROWSERS_PATH`; if it is relative or the special value `0`, ask for a persistent absolute directory instead of silently changing its meaning. Without that setting, use the user's real home and these defaults:
+
+| Platform | Default browser cache |
+|---|---|
+| Linux | `$HOME/.cache/ms-playwright` |
+| macOS | `$HOME/Library/Caches/ms-playwright` |
+| Windows | `%LOCALAPPDATA%/ms-playwright`, or the user's home plus `AppData/Local/ms-playwright` if unset |
+
+Resolve the chosen path once and substitute it for `<absolute-cache>` below. Do not derive it from `XDG_CACHE_HOME`, `TMPDIR`, or an execution runtime directory: Linux sandbox commands redirect caches into a different temporary directory on each call and delete it afterward. Put the same `PLAYWRIGHT_BROWSERS_PATH` explicitly in each command for checking, installing and capturing; an `export` in a previous tool call does not persist. Do not create directories during the read-only check. Examples below use POSIX shell syntax; on Windows set the variable and execute Python in the same shell invocation. Do not migrate or remove existing caches.
 
 ## Prepare
 
 1. Read `--help` once. Use an existing local file, local `file://` URL, or loopback HTTP(S) service (`localhost`, `127.0.0.1`, `::1`). This is an input scope, not network isolation: pages may fetch remote resources or redirect. Do not use this workflow for authenticated browsing or remote entry URLs.
-2. Check whether the loader's Python can import `playwright.async_api`. If missing, obtain permission to install the optional `browser` extra into that environment. In this source checkout use `uv sync --extra browser`; for an installed distribution use its package manager's extra/injection mechanism for `austere[browser]`, preserving its current version. Do not blindly install into system Python, upgrade Austere, or use an unrelated interpreter. Do not run `playwright install` or install/replace Chrome automatically. If Chrome is absent, report that prerequisite.
-3. On macOS with an outer Seatbelt execution sandbox, request the single command's `sandbox=false` approval. The known nested-sandbox failure is not fixed by redirecting the profile or adding writable directories. Do not repeat the failed launch first, change global sandbox settings, or add `--no-sandbox`. The script explicitly enables Chrome's own sandbox. Other environments retain their normal policy; do not assume they need host execution.
-4. For a development server, confirm it is listening and serving the intended app. Manage its lifecycle separately with the existing execution tools. Choose a new PNG output path in an existing workspace directory; the script refuses to overwrite existing output.
+2. Check whether the loader's Python can import `playwright.async_api`. Playwright is a required Austere dependency. If missing, obtain permission to restore dependencies in that environment: use `uv sync` in this source checkout, or the installed distribution's package manager, preserving its current version. Do not blindly install into system Python, upgrade Austere, or use an unrelated interpreter.
+3. Check the matching browser using the command below and the selected cache. It starts and closes the Playwright driver, not a browser. An older cached revision is not sufficient, and file existence does not prove launch will succeed.
+4. If the matching browser is missing, obtain approval before running the install command below. A user-level cache outside the sandbox's writable roots needs a separate `sandbox=false` write approval; keep the same explicit cache path when switching execution mode. Do not first try writing to the known read-only home or fall back to a temporary cache. The command downloads the matching browser, skips the unused headless shell and preserves existing caches with `--no-remove`. It is also the manual preinstall command; Playwright upgrades may require it again. If approval is denied or download fails, stop and report the blocker, without fallback or blind retries. Recheck the selected cache after installation. Missing Linux system libraries need separate approval; do not automatically use `--with-deps` or `install-deps`. The screenshot script never installs anything.
+5. On macOS with an outer Seatbelt execution sandbox, request the capture command's `sandbox=false` approval. The known nested-sandbox failure is not fixed by redirecting the profile or adding writable directories. Do not repeat the failed launch first, change global sandbox settings, or add `--no-sandbox`. The script explicitly enables Chromium's own sandbox. Other environments retain their normal policy; do not assume they need host execution.
+6. For a development server, confirm it is listening and serving the intended app. Manage its lifecycle separately with the existing execution tools. Choose a new PNG output path in an existing workspace directory; the script refuses to overwrite existing output.
+
+Check with the loader's interpreter:
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" -c '
+import json
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    executable = Path(p.chromium.executable_path)
+    print(json.dumps({"executable": str(executable), "installed": executable.is_file()}))
+'
+```
+
+Install only after the required approval:
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" -m playwright install chromium --no-shell --no-remove
+```
 
 ## Capture
 
-Call the loader's interpreter and script with quoted real paths, for example:
+Call the loader's interpreter and script with quoted real paths and the same cache. Download approval does not authorize host execution for subsequent captures; apply the platform's normal policy separately.
 
-```text
-<python> <script> ./page.html --output ./screenshot.png --width 1440 --height 1000
-<python> <script> http://127.0.0.1:3000 --output ./screenshot.png --wait-selector "[data-ready]"
+```bash
+PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" "<script>" ./page.html --output ./screenshot.png --width 1440 --height 1000
+PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" "<script>" http://127.0.0.1:3000 --output ./screenshot.png --wait-selector "[data-ready]"
 ```
 
 `--timeout` defaults to 30 seconds for startup, navigation, readiness and capture together. Cleanup has a separate 10-second budget. Give the outer execution tool at least `--timeout + 15` seconds (45 by default); do not rely on its hard kill for normal cleanup.
@@ -31,9 +64,9 @@ Screenshots use Playwright's `animations="disabled"`: finite animations finish, 
 
 ## Inspect and finish
 
-- Read the JSON result. Exit 0 requires both a written screenshot and normal cleanup. `image_written` and `cleanup_ok` are independent: an image can exist even when cleanup fails. Report the failed `stage`, do not treat an existing PNG as overall success or rerun blindly over it.
+- Read the JSON result. Exit 0 requires both a written screenshot and normal cleanup. `image_written` and `cleanup_ok` are independent: an image can exist even when cleanup fails. Report the failed `stage`, do not treat an existing PNG as overall success or rerun blindly over it. For `launch` failures, inspect the original error: missing browser files, system libraries and sandbox restrictions need different remedies; do not treat every launch failure as a reason to download again. The compatibility field `chrome_version` reports the managed browser's version.
 - Open the returned PNG with `read_file` and inspect the intended text, layout, clipping and missing/transparent regions. If vision is unavailable, say that visual verification was not performed; file metadata or a valid PNG signature is insufficient.
-- The script explicitly closes its context, browser and driver on success, exceptions, work timeout and a handled interrupt. Cleanup errors remain failures; SIGKILL or a host crash cannot guarantee cleanup. Never terminate all Chrome processes to clean up one task.
+- The script explicitly closes its context, browser and driver on success, exceptions, work timeout and a handled interrupt. Cleanup errors remain failures; SIGKILL or a host crash cannot guarantee cleanup. Never terminate all Chrome/Chromium processes to clean up one task.
 - Report the output path, visual findings and any cleanup/verification limitation. Preserve requested screenshots; remove only scratch artifacts you created.
 
-The real-browser baseline is macOS arm64, Google Chrome 154.0.8037.95 and Playwright 1.63.0, with daily Chrome running. Other platform/version combinations need validation. A temporary profile does not prevent Chrome from accessing shared Crashpad/updater state; do not promise rollback of that state.
+Real-browser process/profile tests currently cover macOS only and require explicit opt-in; other platforms need validation. The former system-Chrome baseline does not validate this managed-browser workflow. A temporary profile is not a guarantee of zero shared browser state changes; do not promise rollback of that state.

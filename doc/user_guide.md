@@ -38,6 +38,25 @@ uv run --project /absolute/path/to/Austere austere
 wheel 文件名中的 Python ABI、操作系统和架构必须匹配；源码支持 Python ≥ 3.12 不代表
 任意 wheel 都能在任意 Python 上安装。不要把 `<platform>` 等占位符作为真实文件名执行。
 
+### 截图浏览器准备
+
+内置 `chrome-screenshot` 使用 Playwright 配套 Chromium，不要求系统安装 Google Chrome。
+普通 `uv sync` 已包含 Playwright Python 包，但不会下载浏览器。首次使用截图 skill 时，
+agent 会检查匹配浏览器是否存在，缺失则请求批准下载。
+在 Linux 上，也可在 Austere 源码仓库中提前执行下面的命令；已有自定义缓存时，将路径替换为原有绝对路径：
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" uv run python -m playwright install chromium --no-shell --no-remove
+```
+
+检查、安装和截图的每条命令都要显式传入同一个持久绝对缓存路径，不能依赖上一条命令的 `export`。
+不要使用执行器临时 `XDG_CACHE_HOME`：其内容会随 sandbox 命令结束被删除。
+用户级缓存位于沙箱可写范围外时，下载需要单次宿主写入批准；`uv sync` 不会创建浏览器缓存。
+macOS、Windows 的默认路径与完整权限规则见[浏览器检查契约](agent_reference.md#built-in-skills)。
+
+发行包安装用户应使用 skill 加载结果中的 `Python interpreter`，在同一缓存环境变量下执行
+`-m playwright install chromium --no-shell --no-remove`，不要安装到无关的系统 Python。
+
 ### 配置凭据
 
 CLI 读取**启动工作目录**的 `.env`，文件中的同名值覆盖已有 shell 环境变量。

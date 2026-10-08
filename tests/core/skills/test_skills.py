@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -169,8 +170,49 @@ def test_chrome_screenshot_skill_exposes_script_and_safety_contract():
     assert "austere://skills/chrome-screenshot/scripts/screenshot.py" in rendered
     assert f"Execution path: {script.resolve()}" in rendered
     assert "Python interpreter:" in rendered
-    for text in ("sandbox=false", "--no-sandbox", "browser", "image_written", "cleanup_ok", "read_file"):
+    for text in (
+        "sandbox=false",
+        "--no-sandbox",
+        'channel="chromium"',
+        "chromium.executable_path",
+        "playwright install chromium --no-shell --no-remove",
+        "obtain approval",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "image_written",
+        "cleanup_ok",
+        "read_file",
+    ):
         assert text in loaded.body
+
+
+def test_chrome_screenshot_commands_share_a_persistent_cache():
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    body = load_skill_body(registry.get("chrome-screenshot")).body
+    assert body.index("## Persistent browser cache") < body.index("chromium.executable_path")
+    assert "| Linux | `$HOME/.cache/ms-playwright` |" in body
+    prefix = 'PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" '
+    commands = [line for line in body.splitlines() if line.startswith("PLAYWRIGHT_BROWSERS_PATH=")]
+    assert len(commands) == 4
+    assert all(command.startswith(prefix) for command in commands)
+    assert any(command.startswith(prefix + "-c ") for command in commands)
+    assert any(
+        command.startswith(prefix + "-m playwright install chromium --no-shell --no-remove") for command in commands
+    )
+    assert sum(command.startswith(prefix + '"<script>" ') for command in commands) == 2
+    assert "XDG_CACHE_HOME" in body and "each command" in body
+
+
+def test_playwright_is_a_default_dependency_with_compatible_browser_extra():
+    root = Path(__file__).resolve().parents[3]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert "playwright>=1.63.0,<2" in project["dependencies"]
+    assert project["optional-dependencies"]["browser"] == []
+    locked = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    austere = next(package for package in locked["package"] if package["name"] == "austere")
+    assert {"name": "playwright"} in austere["dependencies"]
+    requirement = next(item for item in austere["metadata"]["requires-dist"] if item["name"] == "playwright")
+    assert "marker" not in requirement
+    assert "browser" in austere["metadata"]["provides-extras"]
 
 
 def test_code_review_skill_keeps_severity_rubric_and_gates():
