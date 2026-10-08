@@ -21,6 +21,9 @@
 | [compact_strategy](proposed/2026-08-01-compact_strategy.md) | 当时的工具结果淘汰方案与状态表；该机制已被 summary-only 替代，当前见[压缩契约](../agent_reference.md#summary-compaction)。 |
 | [model_managed_context](proposed/2026-09-17-model_managed_context.md) | 模型管理上下文的讨论提案；context_inspect/context_edit 与 history URI 是提议，不能当作可用工具。写作时的压缩现状也已变化。 |
 | [resource_query](proposed/2026-09-19-resource_query.md) | 原始资源问答提议，后按缩小范围实现网页问答；没有通用 query_resource。见[网页问答](../agent_reference.md#web-page-questions-and-cache)。 |
+| [embedded_sdk_requirements](proposed/2026-10-08-embedded_sdk_requirements.md) | 应用嵌入通用 SDK 需求；区分现有能力与拟扩展接口，未实施，不替代当前 SDK 契约。 |
+| [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | Python Host 进程、通信、交互和订阅需求；协议与进程拓扑待定。 |
+| [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | TS 量化应用业务工具集成需求；量化工具包归应用项目，不属于 Austere 核心。 |
 | [stage0_remote_bash](archived/2026-06-24-stage0_remote_bash.md) | remote-bash 上的 Stage 0 离线验证，作为 future_direction 当时的证据，不作为当前测试报告。 |
 | [v2_direction](implemented/2026-05-18-v2_direction.md) | runtime-first 方向及 M0–M6 里程碑史；当前分层见[架构](../v2_architecture.md)。 |
 | [austere_resource_architecture](implemented/2026-06-20-austere_resource_architecture.md) | 资源模型设计推导；namespace 已扩展，当前能力与注册条件见[资源契约](../agent_reference.md#resources)。 |
