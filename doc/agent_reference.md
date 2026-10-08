@@ -903,6 +903,8 @@ Skill 是按需手册，不是新的权限层。只把 name/description 放入 m
 使用 Playwright 配套 Chromium（`channel="chromium"` 新无头模式），不依赖或回退系统 Chrome；
 临时 profile/隔离 context、`chromium_sandbox=True`，不用日常用户 profile。
 macOS Seatbelt 下仍需普通人工批准的 `sandbox=false` 路径。
+Linux 截图浏览器使用独立临时 `XDG_CONFIG_HOME`，不改变全局 shell 的配置读取行为；
+作用域、显式变量覆盖和清理规则见[技能说明](../austere/core/skills/builtin/chrome-screenshot/SKILL.md#linux-configuration-isolation)。
 
 在启动 Playwright manager 前选定持久绝对缓存路径，优先保留用户显式配置的 `PLAYWRIGHT_BROWSERS_PATH`；
 相对路径和特殊值 `0` 不静默改写，先要求为本 skill 指定持久绝对目录。未配置时，Linux 固定使用真实
@@ -949,7 +951,8 @@ agent 不索取密码、不改 sudo 配置。随后结束回合，等待用户�
 JSON 分开 image_written/cleanup_ok，两者成功才 exit 0；`chrome_version` 为兼容保留，记录配套浏览器版本。
 硬杀或 host crash 不保证清理；须视觉读取或说明模型无 vision。
 真实浏览器测试仍以 `AUSTERE_TEST_CHROME=1` 显式开启，另设绝对 `PLAYWRIGHT_BROWSERS_PATH` 指向
-已准备的缓存，避免测试 HOME 隔离改变浏览器位置；保留 macOS 进程/profile 检查，不代表其他平台已验收。
+已准备的缓存，避免测试 HOME 隔离改变浏览器位置。macOS 保留进程/profile 检查；Linux 增加只读 HOME 下的
+XDG 配置隔离与成功/超时清理回归（需可用 OS sandbox），不等同于完整进程/profile 验收。Windows 仍需真实平台验证。
 旧的系统 Chrome 验证基线不能替代配套 Chromium 验证，也不承诺浏览器共享状态的回滚。
 
 <a id="filesystem-roots"></a>

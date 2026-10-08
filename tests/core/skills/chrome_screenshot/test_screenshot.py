@@ -1,18 +1,21 @@
 import asyncio
 import json
 import nturl2path
+import os
 import shutil
 import subprocess
 import sys
-from pathlib import PureWindowsPath
+import threading
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
 
-@pytest.fixture
-def browser_api(screenshot, monkeypatch):
+@pytest.fixture(params=["linux", "darwin", "win32"])
+def browser_api(screenshot, monkeypatch, request):
+    monkeypatch.setattr(screenshot, "sys", SimpleNamespace(platform=request.param))
     page = SimpleNamespace(
         set_default_timeout=Mock(),
         set_default_navigation_timeout=Mock(),
@@ -26,13 +29,31 @@ def browser_api(screenshot, monkeypatch):
     chromium = SimpleNamespace(launch=AsyncMock(return_value=browser))
     manager = SimpleNamespace(start=AsyncMock(return_value=SimpleNamespace(chromium=chromium)), __aexit__=AsyncMock())
     monkeypatch.setattr(screenshot, "playwright_manager", lambda: manager)
-    return SimpleNamespace(page=page, context=context, browser=browser, chromium=chromium, manager=manager)
+    return SimpleNamespace(
+        page=page, context=context, browser=browser, chromium=chromium, manager=manager, platform=request.param
+    )
+
+
+def assert_config_removed(api):
+    if api.platform == "linux":
+        assert not Path(api.chromium.launch.call_args.kwargs["env"]["XDG_CONFIG_HOME"]).exists()
+
+
+def assert_launched(api):
+    expected = dict(channel="chromium", headless=True, chromium_sandbox=True, timeout=30000)
+    if api.platform == "linux":
+        config_dir = api.chromium.launch.call_args.kwargs["env"]["XDG_CONFIG_HOME"]
+        assert Path(config_dir).is_absolute()
+        expected["env"] = {**os.environ, "XDG_CONFIG_HOME": config_dir}
+        assert_config_removed(api)
+    api.chromium.launch.assert_awaited_once_with(**expected)
 
 
 def assert_closed(api):
     api.context.close.assert_awaited_once_with()
     api.browser.close.assert_awaited_once_with()
     api.manager.__aexit__.assert_awaited_once_with(None, None, None)
+    assert_config_removed(api)
 
 
 @pytest.mark.asyncio
@@ -61,9 +82,7 @@ async def test_capture_uses_isolated_sandboxed_chrome_and_readiness(screenshot, 
         "height": 1000,
     }
     assert options.output.read_bytes().startswith(screenshot.PNG_SIGNATURE)
-    api.chromium.launch.assert_awaited_once_with(
-        channel="chromium", headless=True, chromium_sandbox=True, timeout=30000
-    )
+    assert_launched(api)
     api.browser.new_context.assert_awaited_once_with(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
     api.page.goto.assert_awaited_once_with(options.url, wait_until="load")
     api.page.set_default_timeout.assert_called_once_with(0)
@@ -74,6 +93,137 @@ async def test_capture_uses_isolated_sandboxed_chrome_and_readiness(screenshot, 
     api.page.screenshot.assert_awaited_once_with(type="png", animations="disabled", full_page=False, scale="css")
     assert order == ["navigate", "selector", "fonts_and_frames", "screenshot"]
     assert_closed(api)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_setting", [None, "", "custom"])
+async def test_config_environment_is_browser_local(
+    screenshot, options, browser_api, monkeypatch, tmp_path, config_setting
+):
+    original_config = tmp_path / "original-config"
+    original_config.mkdir()
+    marker = original_config / "keep.txt"
+    marker.write_text("user configuration", encoding="utf-8")
+    if config_setting is None:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    else:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(original_config) if config_setting else "")
+    for name in ("XDG_CACHE_HOME", "XDG_DATA_HOME", "PLAYWRIGHT_BROWSERS_PATH"):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    before = dict(os.environ)
+    create_config = Mock(wraps=screenshot.mkdtemp)
+    monkeypatch.setattr(screenshot, "mkdtemp", create_config)
+    directories = []
+    order = []
+
+    async def launch(**kwargs):
+        assert dict(os.environ) == before
+        order.append("launch")
+        if browser_api.platform == "linux":
+            directory = Path(kwargs["env"]["XDG_CONFIG_HOME"])
+            assert directory.is_absolute() and directory.is_dir()
+            assert directory != original_config
+            assert kwargs["env"] == {**before, "XDG_CONFIG_HOME": str(directory)}
+            (directory / "browser-state").write_text("temporary", encoding="utf-8")
+            directories.append(directory)
+        else:
+            assert "env" not in kwargs
+        return browser_api.browser
+
+    def closing(name):
+        def close(*args):
+            order.append(name)
+            if directories:
+                assert directories[-1].is_dir()
+        return close
+
+    browser_api.chromium.launch.side_effect = launch
+    browser_api.context.close.side_effect = closing("context")
+    browser_api.browser.close.side_effect = closing("browser")
+    browser_api.manager.__aexit__.side_effect = closing("driver")
+    for index in range(2):
+        options.output = tmp_path / f"capture-{index}.png"
+        result = await screenshot.capture(options)
+        assert result["status"] == "ok" and result["cleanup_ok"]
+        assert dict(os.environ) == before
+        assert all(not directory.exists() for directory in directories)
+    assert order == ["launch", "context", "browser", "driver"] * 2
+    assert marker.read_text(encoding="utf-8") == "user configuration"
+    assert list(original_config.iterdir()) == [marker]
+    if browser_api.platform == "linux":
+        assert len(directories) == len(set(directories)) == create_config.call_count == 2
+    else:
+        create_config.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser_api", ["linux"], indirect=True)
+async def test_config_creation_failure_closes_driver(screenshot, options, browser_api, monkeypatch):
+    monkeypatch.setattr(screenshot, "mkdtemp", Mock(side_effect=PermissionError("config creation denied")))
+    result = await screenshot.capture(options)
+    assert result["status"] == "error" and result["stage"] == "prepare"
+    assert "config creation denied" in result["error"] and "hint" not in result
+    assert result["cleanup_ok"] and not result["image_written"]
+    assert not options.output.exists()
+    browser_api.chromium.launch.assert_not_awaited()
+    browser_api.manager.__aexit__.assert_awaited_once_with(None, None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser_api", ["linux"], indirect=True)
+@pytest.mark.parametrize("work_failure", [False, True])
+async def test_config_cleanup_failure_is_reported(
+    screenshot, options, browser_api, monkeypatch, work_failure
+):
+    remove = Mock(side_effect=PermissionError("config cleanup denied"))
+    monkeypatch.setattr(screenshot, "shutil", SimpleNamespace(rmtree=remove))
+    if work_failure:
+        browser_api.page.goto.side_effect = RuntimeError("navigation failed")
+    try:
+        result = await screenshot.capture(options)
+        directory = Path(browser_api.chromium.launch.call_args.kwargs["env"]["XDG_CONFIG_HOME"])
+        assert directory.is_dir()
+        assert result["status"] == "error" and not result["cleanup_ok"]
+        assert result["image_written"] is (not work_failure)
+        assert options.output.exists() is (not work_failure)
+        assert result["cleanup_errors"] == ["config directory: PermissionError: config cleanup denied"]
+        assert result["stage"] == ("navigate" if work_failure else "cleanup")
+        if work_failure:
+            assert result["error"] == "RuntimeError: navigation failed"
+        remove.assert_called_once_with(str(directory))
+        browser_api.context.close.assert_awaited_once()
+        browser_api.browser.close.assert_awaited_once()
+        browser_api.manager.__aexit__.assert_awaited_once()
+    finally:
+        if browser_api.chromium.launch.called:
+            shutil.rmtree(browser_api.chromium.launch.call_args.kwargs["env"]["XDG_CONFIG_HOME"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser_api", ["linux"], indirect=True)
+async def test_config_cleanup_timeout_is_not_success(screenshot, options, browser_api, monkeypatch):
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocked_remove(directory):
+        try:
+            release.wait(timeout=5)
+            shutil.rmtree(directory)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(screenshot, "shutil", SimpleNamespace(rmtree=blocked_remove))
+    monkeypatch.setattr(screenshot, "CLEANUP_SECONDS", 0.05)
+    try:
+        result = await asyncio.wait_for(screenshot.capture(options), timeout=1)
+        assert result["status"] == "error" and result["stage"] == "cleanup"
+        assert result["image_written"] and not result["cleanup_ok"]
+        assert result["cleanup_errors"] == ["config directory: TimeoutError: "]
+        assert not finished.is_set()
+    finally:
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+    assert_closed(browser_api)
 
 
 @pytest.mark.asyncio
@@ -104,6 +254,7 @@ async def test_navigation_http_error_is_not_a_successful_screenshot(screenshot, 
         "Missing system library",
         "error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file",
         "Sandbox denied",
+        "chrome_crashpad_handler: --database is required",
     ],
 )
 async def test_launch_failure_cleans_driver_without_retry(screenshot, options, browser_api, monkeypatch, error):
@@ -127,9 +278,7 @@ async def test_launch_failure_cleans_driver_without_retry(screenshot, options, b
     assert "continue the original screenshot task" in result["hint"]
     assert "persistent absolute" in result["hint"] and "PLAYWRIGHT_BROWSERS_PATH" in result["hint"]
     assert "every check, install, and capture command" in result["hint"]
-    browser_api.chromium.launch.assert_awaited_once_with(
-        channel="chromium", headless=True, chromium_sandbox=True, timeout=30000
-    )
+    assert_launched(browser_api)
     browser_api.browser.close.assert_not_awaited()
     browser_api.manager.__aexit__.assert_awaited_once()
     install.assert_not_called()

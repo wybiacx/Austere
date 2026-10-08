@@ -6,8 +6,12 @@ import asyncio
 import ipaddress
 import json
 import math
+import os
+import shutil
 import signal
+import sys
 from pathlib import Path
+from tempfile import mkdtemp
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
@@ -122,7 +126,7 @@ def write_png(output, png):
         raise
 
 
-async def cleanup(context, browser, manager):
+async def cleanup(context, browser, manager, config_dir):
     operations = []
     if context is not None:
         operations.append(("context", context.close))
@@ -130,6 +134,8 @@ async def cleanup(context, browser, manager):
         operations.append(("browser", browser.close))
     if manager is not None:
         operations.append(("driver", lambda: manager.__aexit__(None, None, None)))
+    if config_dir is not None:
+        operations.append(("config directory", lambda: asyncio.to_thread(shutil.rmtree, config_dir)))
     errors = []
     deadline = asyncio.get_running_loop().time() + CLEANUP_SECONDS
     for index, (name, close) in enumerate(operations):
@@ -150,14 +156,25 @@ async def capture(options):
         "image_written": False,
         "cleanup_ok": True,
     }
-    manager = browser = context = None
+    manager = browser = context = config_dir = None
     try:
         manager = playwright_manager()
         async with asyncio.timeout(options.timeout):
             result["stage"] = "launch"
             playwright = await manager.start()
+            launch_options = {}
+            if sys.platform == "linux":
+                result["stage"] = "prepare"
+                config_dir = mkdtemp(prefix="austere-chromium-config-")
+                # Crashpad uses XDG config outside Playwright's isolated browser profile.
+                launch_options["env"] = {**os.environ, "XDG_CONFIG_HOME": config_dir}
+            result["stage"] = "launch"
             browser = await playwright.chromium.launch(
-                channel="chromium", headless=True, chromium_sandbox=True, timeout=options.timeout * 1000
+                channel="chromium",
+                headless=True,
+                chromium_sandbox=True,
+                timeout=options.timeout * 1000,
+                **launch_options,
             )
             result["chrome_version"] = browser.version
             context = await browser.new_context(
@@ -189,7 +206,7 @@ async def capture(options):
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        errors = await cleanup(context, browser, manager)
+        errors = await cleanup(context, browser, manager, config_dir)
         if errors:
             result["cleanup_ok"] = False
             result["cleanup_errors"] = errors

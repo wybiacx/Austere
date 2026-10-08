@@ -186,6 +186,28 @@ def test_chrome_screenshot_skill_exposes_script_and_safety_contract():
         assert text in loaded.body
 
 
+def test_chrome_screenshot_linux_configuration_is_browser_local():
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    body = load_skill_body(registry.get("chrome-screenshot")).body
+    section = body.split("## Linux configuration isolation", 1)[1].split("\n## ", 1)[0]
+    for text in (
+        "On Linux only",
+        "XDG_CONFIG_HOME",
+        "browser launch environment",
+        "even when the caller explicitly set",
+        "TMPDIR",
+        "removed after browser/driver cleanup",
+        "No manual XDG override",
+        "parent environment",
+        "global shell policy",
+        "macOS/Windows behavior remain unchanged",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "persistent browser installation",
+    ):
+        assert text in section
+    assert "deletion errors or timeouts also set `cleanup_ok=false`" in body
+
+
 def test_chrome_screenshot_commands_share_a_persistent_cache():
     registry = SkillRegistry(builtin_root=builtin_skills_root())
     body = load_skill_body(registry.get("chrome-screenshot")).body
