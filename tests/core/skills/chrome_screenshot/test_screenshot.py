@@ -97,7 +97,15 @@ async def test_navigation_http_error_is_not_a_successful_screenshot(screenshot, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", ["Executable doesn't exist", "Missing system library", "Sandbox denied"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Executable doesn't exist",
+        "Missing system library",
+        "error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file",
+        "Sandbox denied",
+    ],
+)
 async def test_launch_failure_cleans_driver_without_retry(screenshot, options, browser_api, monkeypatch, error):
     install = Mock(side_effect=AssertionError("capture must not install a browser"))
     monkeypatch.setattr(subprocess, "run", install)
@@ -110,6 +118,11 @@ async def test_launch_failure_cleans_driver_without_retry(screenshot, options, b
     assert error in result["error"] and result["cleanup_ok"]
     assert "-m playwright install chromium --no-shell --no-remove" in result["hint"]
     assert "approval" in result["hint"] and "system libraries" in result["hint"]
+    assert "supported Linux" in result["hint"]
+    assert "--with-deps" in result["hint"]
+    assert "-m playwright install-deps chromium" in result["hint"]
+    assert "system-package approval" in result["hint"]
+    assert "continue the original screenshot task" in result["hint"]
     assert "persistent absolute" in result["hint"] and "PLAYWRIGHT_BROWSERS_PATH" in result["hint"]
     assert "every check, install, and capture command" in result["hint"]
     browser_api.chromium.launch.assert_awaited_once_with(

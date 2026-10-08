@@ -24,7 +24,7 @@ Resolve the chosen path once and substitute it for `<absolute-cache>` below. Do 
 1. Read `--help` once. Use an existing local file, local `file://` URL, or loopback HTTP(S) service (`localhost`, `127.0.0.1`, `::1`). This is an input scope, not network isolation: pages may fetch remote resources or redirect. Do not use this workflow for authenticated browsing or remote entry URLs.
 2. Check whether the loader's Python can import `playwright.async_api`. Playwright is a required Austere dependency. If missing, obtain permission to restore dependencies in that environment: use `uv sync` in this source checkout, or the installed distribution's package manager, preserving its current version. Do not blindly install into system Python, upgrade Austere, or use an unrelated interpreter.
 3. Check the matching browser using the command below and the selected cache. It starts and closes the Playwright driver, not a browser. An older cached revision is not sufficient, and file existence does not prove launch will succeed.
-4. If the matching browser is missing, obtain approval before running the install command below. A user-level cache outside the sandbox's writable roots needs a separate `sandbox=false` write approval; keep the same explicit cache path when switching execution mode. Do not first try writing to the known read-only home or fall back to a temporary cache. The command downloads the matching browser, skips the unused headless shell and preserves existing caches with `--no-remove`. It is also the manual preinstall command; Playwright upgrades may require it again. If approval is denied or download fails, stop and report the blocker, without fallback or blind retries. Recheck the selected cache after installation. Missing Linux system libraries need separate approval; do not automatically use `--with-deps` or `install-deps`. The screenshot script never installs anything.
+4. If the matching browser is missing, follow **Install when missing** below. If present, proceed to capture without running an installer or package-manager check on every use; file existence alone does not prove launchability. For an actual Linux missing-library launch error, follow **Recover missing Linux libraries**. The screenshot script never installs anything.
 5. On macOS with an outer Seatbelt execution sandbox, request the capture command's `sandbox=false` approval. The known nested-sandbox failure is not fixed by redirecting the profile or adding writable directories. Do not repeat the failed launch first, change global sandbox settings, or add `--no-sandbox`. The script explicitly enables Chromium's own sandbox. Other environments retain their normal policy; do not assume they need host execution.
 6. For a development server, confirm it is listening and serving the intended app. Manage its lifecycle separately with the existing execution tools. Choose a new PNG output path in an existing workspace directory; the script refuses to overwrite existing output.
 
@@ -41,11 +41,37 @@ with sync_playwright() as p:
 '
 ```
 
-Install only after the required approval:
+## Install when missing
+
+Before installing Linux system dependencies, read `/etc/os-release`, check the architecture and confirm support for the installed Playwright version against its [system requirements](https://playwright.dev/python/docs/intro#system-requirements). Do not infer support from the presence of apt or Playwright's fallback warning on unknown/derivative distributions. If support is unconfirmed, report the platform limitation and ask the user/administrator to prepare a supported environment rather than guessing package names.
+
+On supported Linux, request approval for complete preparation: download Chromium into the selected persistent cache and install its system packages. Explain that the package manager may install/update dependencies and needs administrator privileges. Use the execution tool's approval flow for the concrete command instead of a redundant confirmation question followed by the same tool approval. Download-only approval does not authorize system changes. Approval counts remain subject to tool policy; do not promise a single prompt for the entire screenshot task.
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" -m playwright install chromium --with-deps --no-shell --no-remove
+```
+
+For macOS and Windows, obtain approval for browser download only; do not add `--with-deps`:
 
 ```bash
 PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" -m playwright install chromium --no-shell --no-remove
 ```
+
+These are also manual preinstall commands; Playwright upgrades may require preparation again. `--no-shell` skips the unused headless shell; `--no-remove` preserves existing browser caches. Recheck the selected cache after installation, then continue the screenshot task. If approval is denied or installation fails, stop and report the blocker without fallback or blind retries.
+
+For either installation or dependency repair, system-package writes require host execution (`sandbox=false` where available); so does a user cache outside the sandbox's writable roots. Request the necessary approval with the same explicit cache path, rather than first writing to a known read-only location or using a temporary cache. Tool approval is not OS administrator access. Keep Playwright under the normal user and let it elevate only the system-package step; do not run downloads or Chromium as root. Do not ask for passwords, change sudo configuration, or wait for interactive sudo/su input. If non-interactive elevation is unavailable or reports a password/TTY requirement, provide the complete manual command for the user's Linux terminal, then wait for confirmation that it completed. Do not repeatedly try privilege escalation.
+
+## Recover missing Linux libraries
+
+When the browser exists but the original launch error explicitly identifies missing Linux system libraries (for example `libatk-1.0.so.0`), confirm platform support as above and obtain approval for this repair command under the same host/administrator rules. Do not merely end with a vague request for permission, and do not download Chromium again:
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" -m playwright install-deps chromium
+```
+
+After successful repair and `cleanup_ok=true` for the failed attempt, continue the original screenshot task without asking the user to request it again. Reuse the input, cache and capture options, respect the no-overwrite rule, then open and inspect the PNG. For manual installation, wait for the user's completion confirmation before continuing. If cleanup failed, report that state before attempting another capture.
+
+If approval is denied or installation fails, stop that installation path and report the actual blocker. If the next capture fails, diagnose its new original error. Do not reinstall in a loop, bypass a denied approval, or treat sandbox restrictions as missing libraries. Unknown launch errors need diagnosis, not speculative installation. Recovery belongs to the calling agent; the helper itself neither installs nor retries.
 
 ## Capture
 

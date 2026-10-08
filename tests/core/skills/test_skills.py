@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 import tomllib
 from pathlib import Path
 
@@ -192,14 +193,66 @@ def test_chrome_screenshot_commands_share_a_persistent_cache():
     assert "| Linux | `$HOME/.cache/ms-playwright` |" in body
     prefix = 'PLAYWRIGHT_BROWSERS_PATH="<absolute-cache>" "<python>" '
     commands = [line for line in body.splitlines() if line.startswith("PLAYWRIGHT_BROWSERS_PATH=")]
-    assert len(commands) == 4
+    assert len(commands) == 6
     assert all(command.startswith(prefix) for command in commands)
-    assert any(command.startswith(prefix + "-c ") for command in commands)
-    assert any(
-        command.startswith(prefix + "-m playwright install chromium --no-shell --no-remove") for command in commands
+    assert sum(command.startswith(prefix + "-c ") for command in commands) == 1
+    installs = [shlex.split(command) for command in commands if "-m playwright " in command]
+    assert len(installs) == 3
+    assert all(
+        argv[:4] == ["PLAYWRIGHT_BROWSERS_PATH=<absolute-cache>", "<python>", "-m", "playwright"] for argv in installs
     )
+    assert {tuple(argv[4:]) for argv in installs} == {
+        ("install", "chromium", "--with-deps", "--no-shell", "--no-remove"),
+        ("install", "chromium", "--no-shell", "--no-remove"),
+        ("install-deps", "chromium"),
+    }
     assert sum(command.startswith(prefix + '"<script>" ') for command in commands) == 2
     assert "XDG_CACHE_HOME" in body and "each command" in body
+
+
+@pytest.mark.parametrize(
+    ("heading", "requirements"),
+    [
+        (
+            "## Install when missing",
+            [
+                "/etc/os-release",
+                "architecture",
+                "installed Playwright version",
+                "Do not infer support from the presence of apt",
+                "request approval for complete preparation",
+                "system packages",
+                "execution tool's approval flow",
+                "Download-only approval does not authorize system changes",
+                "Do not ask for passwords",
+                "manual command",
+                "macOS and Windows",
+                "--with-deps --no-shell --no-remove",
+            ],
+        ),
+        (
+            "## Recover missing Linux libraries",
+            [
+                "libatk-1.0.so.0",
+                "obtain approval",
+                "install-deps chromium",
+                "cleanup_ok=true",
+                "continue the original screenshot task",
+                "manual installation",
+                "denied or installation fails",
+                "Do not reinstall in a loop",
+                "Unknown launch errors",
+            ],
+        ),
+    ],
+)
+def test_chrome_screenshot_linux_preparation_and_recovery_contract(heading, requirements):
+    registry = SkillRegistry(builtin_root=builtin_skills_root())
+    body = load_skill_body(registry.get("chrome-screenshot")).body
+    assert heading in body
+    section = body.split(heading, 1)[1].split("\n## ", 1)[0]
+    for requirement in requirements:
+        assert requirement in section
 
 
 def test_playwright_is_a_default_dependency_with_compatible_browser_extra():

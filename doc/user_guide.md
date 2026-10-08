@@ -41,21 +41,35 @@ wheel 文件名中的 Python ABI、操作系统和架构必须匹配；源码支
 ### 截图浏览器准备
 
 内置 `chrome-screenshot` 使用 Playwright 配套 Chromium，不要求系统安装 Google Chrome。
-普通 `uv sync` 已包含 Playwright Python 包，但不会下载浏览器。首次使用截图 skill 时，
-agent 会检查匹配浏览器是否存在，缺失则请求批准下载。
-在 Linux 上，也可在 Austere 源码仓库中提前执行下面的命令；已有自定义缓存时，将路径替换为原有绝对路径：
+普通 `uv sync` 已包含 Playwright Python 包，但不会下载浏览器或安装系统库。
+首次使用时，agent 会检查匹配浏览器；缺失时，在受所用 Playwright 版本支持的 Linux 上默认申请
+“下载 Chromium + 安装系统依赖”的完整批准，成功后继续截图。macOS/Windows 仍仅申请浏览器下载。
+
+在受支持 Linux 上，也可在 Austere 源码仓库中提前执行下面的命令。
+它会调用系统包管理器，可能安装/更新依赖并需要管理员权限；请以普通用户运行，由安装器为系统包步骤提权。
+已有自定义缓存时，将路径替换为原有绝对路径：
 
 ```bash
-PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" uv run python -m playwright install chromium --no-shell --no-remove
+PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" uv run python -m playwright install chromium --with-deps --no-shell --no-remove
 ```
 
-检查、安装和截图的每条命令都要显式传入同一个持久绝对缓存路径，不能依赖上一条命令的 `export`。
-不要使用执行器临时 `XDG_CACHE_HOME`：其内容会随 sandbox 命令结束被删除。
-用户级缓存位于沙箱可写范围外时，下载需要单次宿主写入批准；`uv sync` 不会创建浏览器缓存。
-macOS、Windows 的默认路径与完整权限规则见[浏览器检查契约](agent_reference.md#built-in-skills)。
+如果浏览器已下载，但启动时提示缺少 `libatk-1.0.so.0` 等系统库，无需重新下载，单独准备系统依赖即可：
 
-发行包安装用户应使用 skill 加载结果中的 `Python interpreter`，在同一缓存环境变量下执行
-`-m playwright install chromium --no-shell --no-remove`，不要安装到无关的系统 Python。
+```bash
+PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" uv run python -m playwright install-deps chromium
+```
+
+agent 会对缺库修复发起具体批准，成功后继续原截图任务。工具批准不等于 sudo 权限；若必须交互输入管理员密码，
+请在 Linux 终端手动执行给出的命令，完成后告知 agent，不要在聊天中提供密码。
+不支持或无法确认支持的发行版应先由用户/管理员准备受支持环境，不盲目套用系统包命令。
+
+检查、安装、依赖修复和截图的每条命令都要显式传入同一个持久绝对缓存路径，不能依赖上一条命令的 `export`。
+不要使用执行器临时 `XDG_CACHE_HOME`：其内容会随 sandbox 命令结束被删除。
+系统包安装或写入沙箱外的用户缓存需要必要的单次宿主批准；`uv sync` 不会创建浏览器缓存。
+macOS/Windows 不使用 `--with-deps`；默认缓存路径与完整权限规则见[浏览器检查契约](agent_reference.md#built-in-skills)。
+
+发行包安装用户应将上述 `uv run python` 替换为 skill 加载结果中的 `Python interpreter` 实际路径，
+不要安装到无关的系统 Python。
 
 ### 配置凭据
 

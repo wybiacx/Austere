@@ -910,15 +910,33 @@ macOS Seatbelt 下仍需普通人工批准的 `sandbox=false` 路径。
 `%LOCALAPPDATA%/ms-playwright`（缺失则为用户 HOME 下 `AppData/Local/ms-playwright`）。
 不要从 `XDG_CACHE_HOME` 或 `TMPDIR` 推导：Linux sandbox 会逐命令重定向 XDG 缓存，并在结束后删除。
 
-检查、安装、截图的**每条命令**都显式设置同一 `PLAYWRIGHT_BROWSERS_PATH`，不能依赖上一条命令的 `export`。
-skill 用 loader 所列 Python 的 `chromium.executable_path` 只读检查匹配浏览器；缺失时请求批准，
-再独立执行带上述环境变量的 `<python> -m playwright install chromium --no-shell --no-remove`，随后再次检查和截图。
-用户级缓存不在沙箱可写范围内时，下载申请单次 `sandbox=false` 写入批准；拒绝或下载失败则停止，
-不回退临时缓存。下载获批不授权后续截图宿主执行，截图仍按原平台规则单独判断。
+检查、安装、依赖修复、截图的**每条命令**都显式设置同一 `PLAYWRIGHT_BROWSERS_PATH`，不能依赖上一条命令的 `export`。
+skill 用 loader 所列 Python 的 `chromium.executable_path` 只读检查匹配浏览器；已有浏览器时直接截图，
+不每次运行安装器或系统包检查，但文件存在不等于可启动。缺少浏览器时按平台申请准备：
+- 受支持 Linux：先读取 `/etc/os-release`、架构并核对所用 Playwright 版本的支持范围，再默认申请
+  “下载 Chromium + 安装系统依赖”的完整批准，执行
+  `<python> -m playwright install chromium --with-deps --no-shell --no-remove`。
+  未知或衍生发行版不能只因存在 apt 或安装器能回退就认定受支持；支持情况不明确时说明限制，由用户/管理员准备受支持环境。
+- macOS/Windows：仍仅申请浏览器下载，执行
+  `<python> -m playwright install chromium --no-shell --no-remove`。安装后复查缓存并继续截图。
+
+完整准备的批准请求必须说明缓存路径、系统包可能安装/更新及管理员权限，通过执行工具提交具体动作，
+不为同一动作先重复问答再申请批准；实际批准次数仍受工具策略控制，不承诺整个截图只出现一次提示。
+仅下载获批不授权系统修改。系统包安装，以及写入沙箱可写范围外的用户缓存，均申请必要的单次 `sandbox=false` 宿主批准，
+不先尝试已知只读路径、不回退临时缓存；准备获批也不授权后续截图宿主执行，截图仍按原平台规则判断。
+工具批准不等于管理员权限：保持普通用户运行 Playwright，仅让系统包步骤提权，不以 root 下载浏览器或截图。
+不索取密码、不修改 sudo 配置、不等待交互式 sudo/su；无法非交互提权或报告密码/TTY 问题时，
+给出完整手动命令，待用户确认完成后继续，不重复尝试提权。
+
+已有浏览器但原始启动错误明确缺少 Linux 系统库时，核对平台支持并主动申请
+`<python> -m playwright install-deps chromium`，沿用上述缓存和批准规则，不重复下载浏览器。
+安装成功且原尝试 `cleanup_ok=true` 后继续原截图任务，复用输入、缓存和截图参数，遵守不覆盖输出规则并检查图片；
+清理失败先报告该状态，不直接重跑。批准拒绝或安装失败则停止该安装路径并报告具体原因，
+修复后仍失败则分析新的原始错误，不循环安装，也不把沙箱限制或未知启动错误当作缺库。
+恢复流程由 agent 执行，截图 helper 本身不安装、不自行重试，启动失败仍保留原始错误。
+
 `--no-shell` 不下载独立 headless shell，`--no-remove` 禁止安装器清理已有浏览器缓存，
-但不能阻止执行器删除临时目录；不自动迁移或清理用户旧缓存。
-Playwright 升级可能需要重新准备匹配浏览器；Linux 系统库安装需单独授权，不默认 `--with-deps`。
-截图 helper 本身不安装、不重试下载，启动失败保留原始错误，不能把所有启动失败都当作浏览器缺失。
+但不能阻止执行器删除临时目录；不自动迁移或清理用户旧缓存。Playwright 升级可能需要重新准备匹配浏览器。
 手动预装见[用户指南](user_guide.md#截图浏览器准备)。
 
 输入为本地文件/file URL 或 loopback HTTP(S) 入口；这不限制重定向/子资源网络。
