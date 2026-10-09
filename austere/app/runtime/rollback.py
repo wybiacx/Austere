@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from austere.core.context.history_store import HistoryItemKind
@@ -50,6 +51,14 @@ _SUBAGENT_RESOLVED_RES = (
     re.compile(r"\[killed subagent task '([0-9a-f]{12})'\]"),
     re.compile(r"subagent task '([0-9a-f]{12})' was lost"),
 )
+
+
+@dataclass(frozen=True)
+class LostSubagentNotice:
+    """Candidates captured during recovery, filtered again at delivery."""
+
+    cause: Literal["restart", "rollback"]
+    task_ids: tuple[str, ...]
 
 
 def prune_tool_outputs_after(rt: AgentRuntimeV2, run_id: str, *, created_after: float) -> None:
@@ -203,11 +212,19 @@ def stash_lost_subagent_notice(rt: AgentRuntimeV2, *, cause: Literal["restart", 
     for pattern in _SUBAGENT_RESOLVED_RES:
         resolved.update(match.group(1) for match in pattern.finditer(joined))
     orphans = sorted(started - resolved)
-    if not orphans:
-        return
+    rt._lost_subagent_notice = LostSubagentNotice(cause, tuple(orphans)) if orphans else None
+
+
+def lost_subagent_notice_text(rt: AgentRuntimeV2, notice: LostSubagentNotice) -> str:
+    # A user kill can settle before rollback/load but reach its mailbox
+    # afterward. Its authoritative receipt must replace the stale lost
+    # candidate, while unrelated orphan notices still need delivery.
+    task_ids = tuple(task_id for task_id in notice.task_ids if ("subagent", task_id) not in rt._user_kill_notices)
+    if not task_ids:
+        return ""
     # 措辞约束:行内 "was lost" 前缀是 _SUBAGENT_RESOLVED_RES 的稳定
     # resolution 标记,两种 cause 的措辞都必须保留它。
-    if cause == "rollback":
+    if notice.cause == "rollback":
         # 覆盖两种被回滚掉的解决路径:完成通知被回滚(不会重投)与
         # kill 确认被回滚(任务早已终止),措辞不预设是哪一种。
         preamble = (
@@ -222,7 +239,7 @@ def stash_lost_subagent_notice(rt: AgentRuntimeV2, *, cause: Literal["restart", 
         )
         lost_by = "was lost by a restart"
     lines = []
-    for task_id in orphans:
+    for task_id in task_ids:
         if rt.subagent_output_store.exists(rt.run.id, f"{task_id}.md"):
             lines.append(
                 f"- subagent task '{task_id}' {lost_by}, but its completed "
@@ -233,4 +250,4 @@ def stash_lost_subagent_notice(rt: AgentRuntimeV2, *, cause: Literal["restart", 
                 f"- subagent task '{task_id}' {lost_by} before completing; "
                 "re-spawn the exploration if it is still needed."
             )
-    rt._lost_subagent_notice = preamble + "\n" + "\n".join(lines)
+    return preamble + "\n" + "\n".join(lines)

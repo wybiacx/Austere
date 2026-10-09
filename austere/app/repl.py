@@ -533,10 +533,37 @@ def _parse_attach_path_arg(user_input: str) -> str | None:
 
 
 async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: ReplUI) -> None:
+    usage = (
+        "usage: /rollback [checkpoint_id|--last-turn] [--force] | "
+        "/rollback --retry [--force] | /rollback --abandon"
+    )
+    retry = "--retry" in parts
+    abandon = "--abandon" in parts
+    if retry or abandon:
+        if (retry and abandon) or (abandon and parts[1:] != ["--abandon"]) or (
+            retry and any(part not in {"--retry", "--force"} for part in parts[1:])
+        ):
+            repl_ui.print_info(usage)
+            repl_ui.print_blank()
+            return
+        previous_run = session.current_run
+        result = session.retry_rollback(force="--force" in parts) if retry else session.abandon_rollback()
+        if result.status == "ok" and result.run is not previous_run:
+            _replace_transcript(session.replay_view(), repl_ui)
+        repl_ui.print_blank()
+        _print_command_result(result, repl_ui)
+        return
     force = "--force" in parts
     args = [part for part in parts[1:] if part != "--force"]
     if len(args) > 1:
-        repl_ui.print_info("usage: /rollback [checkpoint_id|--last-turn] [--force]")
+        repl_ui.print_info(usage)
+        repl_ui.print_blank()
+        return
+    recovery = session.rollback_recovery()
+    if recovery is not None and recovery.pending:
+        repl_ui.print_error(
+            "a rollback is incomplete; use /rollback --retry or /rollback --abandon before choosing another checkpoint."
+        )
         repl_ui.print_blank()
         return
     if args and args[0] == "--last-turn":

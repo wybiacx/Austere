@@ -23,7 +23,7 @@ class AustereRunNotFoundError(AustereAPIError):
 
 
 class AusterePersistenceError(AustereAPIError):
-    """An explicit save or load failed."""
+    """An explicit save, load, or rollback recovery operation failed."""
 
 
 class AustereExecutionError(AustereAPIError):

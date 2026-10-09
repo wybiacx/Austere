@@ -70,27 +70,32 @@ class RunDataStore:
     def open_existing(cls, run_dir: Path, run_id: str) -> RunDataStore:
         return cls(run_dir, run_id, create=False)
 
-    def save_snapshot(self, snapshot: RunSnapshot) -> None:
+    def save_snapshot(self, snapshot: RunSnapshot) -> int:
         with self._connection() as conn:
-            self._upsert_meta(
-                conn,
-                run_id=snapshot.run_id,
-                graph_name=snapshot.graph.name,
-                graph_version=snapshot.graph.version,
-                graph_metadata=snapshot.graph.metadata,
-                runtime_instructions=snapshot.runtime_instructions,
-                created_at=snapshot.created_at,
-                updated_at=snapshot.updated_at,
-            )
-            state_hash = self._upsert_state(conn, snapshot.state)
-            self._set_current_state(conn, state_hash)
-            self._replace_current_refs(
-                conn,
-                snapshot.history,
-                snapshot.artifacts,
-                snapshot.steps,
-                _snapshot_events_with_step_scope(snapshot),
-            )
+            self._guard_write(conn)
+            self._write_snapshot(conn, snapshot)
+            return self._projection_saved(conn)
+
+    def _write_snapshot(self, conn: sqlite3.Connection, snapshot: RunSnapshot) -> None:
+        self._upsert_meta(
+            conn,
+            run_id=snapshot.run_id,
+            graph_name=snapshot.graph.name,
+            graph_version=snapshot.graph.version,
+            graph_metadata=snapshot.graph.metadata,
+            runtime_instructions=snapshot.runtime_instructions,
+            created_at=snapshot.created_at,
+            updated_at=snapshot.updated_at,
+        )
+        state_hash = self._upsert_state(conn, snapshot.state)
+        self._set_current_state(conn, state_hash)
+        self._replace_current_refs(
+            conn,
+            snapshot.history,
+            snapshot.artifacts,
+            snapshot.steps,
+            _snapshot_events_with_step_scope(snapshot),
+        )
 
     def save_run_projection(
         self,
@@ -102,8 +107,9 @@ class RunDataStore:
         created_at: float,
         updated_at: float,
         runtime_instructions: InstructionBundle | None = None,
-    ) -> None:
+    ) -> int:
         with self._connection() as conn:
+            self._guard_write(conn)
             self._upsert_meta(
                 conn,
                 run_id=run.id,
@@ -121,20 +127,32 @@ class RunDataStore:
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
             self._replace_current_refs(conn, history, artifacts, steps, events)
+            return self._projection_saved(conn)
+
+    def _projection_saved(self, conn: sqlite3.Connection) -> int:
+        from austere.core.persistence.rollback_sqlite import mark_index_dirty
+
+        mark_index_dirty(conn)
+        return int(conn.execute("SELECT revision FROM rollback_guard WHERE id=1").fetchone()[0])
 
     def load_snapshot(self) -> RunSnapshot:
         with self._connection() as conn:
-            meta = self._meta_row(conn)
-            schema_version = int(meta["schema_version"])
-            if schema_version != SNAPSHOT_SCHEMA_VERSION:
-                raise SnapshotVersionError(f"unsupported snapshot schema version: {schema_version}")
-            state_hash = self._current_state_hash(conn)
-            history = self._load_ref_entities(conn, "current_history_refs", self._history_from_row)
-            artifacts = self._load_ref_entities(conn, "current_artifact_refs", self._artifact_from_row)
-            steps = self._load_ref_entities(conn, "current_step_refs", self._step_from_row)
-            self._attach_events(conn, "current_event_refs", steps)
-            events = self._load_events(conn, "current_event_refs", scope="run")
-            runtime_instructions = self._load_runtime_instructions(conn, meta["runtime_instructions_hash"])
+            conn.execute("BEGIN")
+            return self._load_snapshot(conn)
+
+    def _load_snapshot(self, conn: sqlite3.Connection) -> RunSnapshot:
+        meta = self._meta_row(conn)
+        schema_version = int(meta["schema_version"])
+        if schema_version != SNAPSHOT_SCHEMA_VERSION:
+            raise SnapshotVersionError(f"unsupported snapshot schema version: {schema_version}")
+        state_hash = self._current_state_hash(conn)
+        state_row = conn.execute("SELECT state_json FROM state_entities WHERE entity_hash=?", (state_hash,)).fetchone()
+        history = self._load_ref_entities(conn, "current_history_refs", self._history_from_row)
+        artifacts = self._load_ref_entities(conn, "current_artifact_refs", self._artifact_from_row)
+        steps = self._load_ref_entities(conn, "current_step_refs", self._step_from_row)
+        self._attach_events(conn, "current_event_refs", steps)
+        events = self._load_events(conn, "current_event_refs", scope="run")
+        runtime_instructions = self._load_runtime_instructions(conn, meta["runtime_instructions_hash"])
         return RunSnapshot(
             schema_version=schema_version,
             run_id=self.run_id,
@@ -145,7 +163,7 @@ class RunDataStore:
             ),
             created_at=float(meta["created_at"]),
             updated_at=float(meta["updated_at"]),
-            state=self._load_state_by_hash(state_hash),
+            state=_json_load(state_row["state_json"], {}) if state_row is not None else {},
             history=history,
             artifacts=artifacts,
             steps=steps,
@@ -155,31 +173,35 @@ class RunDataStore:
 
     def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
         with self._connection() as conn:
-            state_hash = self._upsert_state(conn, checkpoint.snapshot.state)
-            self._upsert_checkpoint_row(
-                conn,
-                checkpoint_id=checkpoint.checkpoint_id,
-                sequence=checkpoint.sequence,
-                kind=checkpoint.kind,
-                created_at=checkpoint.created_at,
-                summary=checkpoint.summary,
-                graph_name=checkpoint.snapshot.graph.name,
-                graph_version=checkpoint.snapshot.graph.version,
-                graph_metadata=checkpoint.graph_metadata,
-                snapshot_graph_metadata=checkpoint.snapshot.graph.metadata,
-                snapshot_runtime_instructions=checkpoint.snapshot.runtime_instructions,
-                snapshot_created_at=checkpoint.snapshot.created_at,
-                snapshot_updated_at=checkpoint.snapshot.updated_at,
-                state_hash=state_hash,
-            )
-            self._replace_checkpoint_refs(
-                conn,
-                checkpoint.checkpoint_id,
-                checkpoint.snapshot.history,
-                checkpoint.snapshot.artifacts,
-                checkpoint.snapshot.steps,
-                _snapshot_events_with_step_scope(checkpoint.snapshot),
-            )
+            self._guard_write(conn)
+            self._write_checkpoint(conn, checkpoint)
+
+    def _write_checkpoint(self, conn: sqlite3.Connection, checkpoint: RunCheckpoint) -> None:
+        state_hash = self._upsert_state(conn, checkpoint.snapshot.state)
+        self._upsert_checkpoint_row(
+            conn,
+            checkpoint_id=checkpoint.checkpoint_id,
+            sequence=checkpoint.sequence,
+            kind=checkpoint.kind,
+            created_at=checkpoint.created_at,
+            summary=checkpoint.summary,
+            graph_name=checkpoint.snapshot.graph.name,
+            graph_version=checkpoint.snapshot.graph.version,
+            graph_metadata=checkpoint.graph_metadata,
+            snapshot_graph_metadata=checkpoint.snapshot.graph.metadata,
+            snapshot_runtime_instructions=checkpoint.snapshot.runtime_instructions,
+            snapshot_created_at=checkpoint.snapshot.created_at,
+            snapshot_updated_at=checkpoint.snapshot.updated_at,
+            state_hash=state_hash,
+        )
+        self._replace_checkpoint_refs(
+            conn,
+            checkpoint.checkpoint_id,
+            checkpoint.snapshot.history,
+            checkpoint.snapshot.artifacts,
+            checkpoint.snapshot.steps,
+            _snapshot_events_with_step_scope(checkpoint.snapshot),
+        )
 
     def save_run_checkpoint_marker(
         self,
@@ -197,6 +219,7 @@ class RunDataStore:
         runtime_instructions: InstructionBundle | None = None,
     ) -> RunCheckpointRecord:
         with self._connection() as conn:
+            self._guard_write(conn)
             state_hash = self._upsert_state(conn, _encode_run_state(run.state))
             self._upsert_checkpoint_row(
                 conn,
@@ -306,6 +329,7 @@ class RunDataStore:
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
         with self._connection() as conn:
+            self._guard_write(conn)
             conn.execute(
                 """
                 INSERT INTO workspace_mutations (
@@ -325,7 +349,7 @@ class RunDataStore:
                 ),
             )
 
-    def list_workspace_mutations(self, *, after_sequence: int = -1) -> list[WorkspaceMutation]:
+    def list_workspace_mutations(self, *, after_sequence: int = -1, strict: bool = False) -> list[WorkspaceMutation]:
         with self._connection() as conn:
             rows = conn.execute(
                 """
@@ -342,11 +366,14 @@ class RunDataStore:
             try:
                 mutations.append(_decode_workspace_mutation(_json_load(row["operations_json"], {})))
             except Exception:
+                if strict:
+                    raise
                 continue
         return mutations
 
     def prune_rollback_history(self, *, from_sequence: int) -> None:
         with self._connection() as conn:
+            self._guard_write(conn)
             conn.execute(
                 """
                 DELETE FROM workspace_mutations
@@ -379,6 +406,7 @@ class RunDataStore:
 
     def record_planned(self, record: ToolInvocationRecord) -> None:
         with self._connection() as conn:
+            self._guard_write(conn)
             existing = conn.execute(
                 "SELECT status FROM tool_invocations WHERE invocation_id = ?",
                 (record.invocation_id,),
@@ -427,6 +455,7 @@ class RunDataStore:
             values.append(_json_dump(value) if key in json_fields else value)
         values.append(invocation_id)
         with self._connection() as conn:
+            self._guard_write(conn)
             row = conn.execute(
                 "SELECT 1 FROM tool_invocations WHERE invocation_id = ?",
                 (invocation_id,),
@@ -439,6 +468,7 @@ class RunDataStore:
     def mark_unknown_after_crash(self) -> list[ToolInvocationRecord]:
         marked: list[ToolInvocationRecord] = []
         with self._connection() as conn:
+            self._guard_write(conn)
             rows = conn.execute(
                 "SELECT * FROM tool_invocations WHERE status = ? ORDER BY created_at, batch_index",
                 (ToolInvocationStatus.STARTED.value,),
@@ -510,6 +540,7 @@ class RunDataStore:
 
     def prune_invocations_after(self, *, created_after: float) -> None:
         with self._connection() as conn:
+            self._guard_write(conn)
             conn.execute("DELETE FROM tool_invocations WHERE created_at > ?", (created_after,))
 
     def _replace_current_refs(
@@ -1036,9 +1067,17 @@ class RunDataStore:
         try:
             with conn:
                 self._ensure_tool_invocation_control_columns(conn)
+                from austere.core.persistence.rollback_sqlite import ensure_schema
+
+                ensure_schema(conn)
                 yield conn
         finally:
             conn.close()
+
+    def _guard_write(self, conn: sqlite3.Connection) -> None:
+        from austere.core.persistence.rollback_sqlite import guard_write
+
+        guard_write(conn)
 
     def _ensure_tool_invocation_control_columns(self, conn: sqlite3.Connection) -> None:
         table = conn.execute(

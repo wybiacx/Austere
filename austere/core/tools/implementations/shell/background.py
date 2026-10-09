@@ -65,6 +65,9 @@ class _BackgroundTask:
     # this positionally, and "the moment the record exists" is the same instant
     # as the spawn they wrap it around.
     started_at: float = field(default_factory=time.monotonic)
+    # The creating tool invocation survives in conversation history. Unlike
+    # owner_run_id, it distinguishes tasks discarded by a same-run rollback.
+    spawn_invocation_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,7 @@ class UserKillResult:
     exit_code: int | None = None
     log_text: str = ""
     explanation: str = ""
+    spawn_invocation_id: str = ""
 
 
 # Every registry constructed in this process, so notification queries cover
@@ -526,5 +530,6 @@ def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
             exit_code=task.proc.poll(),
             log_text=log_text,
             explanation=task.explanation,
+            spawn_invocation_id=task.spawn_invocation_id,
         )
     return UserKillResult(status="not_found")

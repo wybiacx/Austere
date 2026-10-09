@@ -5,6 +5,7 @@ import contextlib
 
 import pytest
 
+from austere.app.session import AgentSession
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.plan import is_plan_active
 from austere.core.tools.contracts.observation import ToolObservation
@@ -16,7 +17,7 @@ from austere.core.tools.implementations.subagent.background import SubagentTaskR
 from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_background_reminders import _install_background_exits, _task_exit
 from tests.helpers.runtime_reminders import _runtime
-from tests.helpers.runtime_subagent_reminders import _install_subagent_completions, _sub_outcome
+from tests.helpers.runtime_subagent_reminders import _append_spawn_result, _install_subagent_completions, _sub_outcome
 
 TASK_ID = "abc123def456"
 
@@ -365,6 +366,165 @@ async def test_run_switch_during_a_subagent_kill_drops_the_notice(tmp_path, monk
     assert runtime._user_kill_notices == {}
     runtime.begin_turn("hello")
     assert all("killed by the user" not in text for text in _reminder_texts(runtime))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "replacement",
+    ["rollback_before", "rollback_after", "rollback_twice", "load_before", "load_after", "load_other", "clear"],
+)
+@pytest.mark.parametrize("settled_before_reset", [False, True])
+@pytest.mark.parametrize("auto_wake", [False, True])
+async def test_subagent_kill_crossing_run_replacement_requires_surviving_spawn(
+    tmp_path, monkeypatch, replacement, settled_before_reset, auto_wake
+):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    other_run_id = runtime.save_run().run_id
+    runtime.clear_history()
+    runtime.begin_turn("start")
+    checkpoint = runtime.create_run_checkpoint(kind="manual_save")
+    before_spawn = checkpoint
+    started, cancelling, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    kill_settled, return_kill = asyncio.Event(), asyncio.Event()
+
+    async def executor(request, *, on_event=None):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelling.set()
+            await release.wait()
+            raise
+
+    registry = SubagentTaskRegistry(executor=executor, output_store=runtime.subagent_output_store, max_concurrent=4)
+    runtime.subagent_registry = registry
+    task_id = registry.spawn(
+        SubagentRequest(task="map", expected_output="anchors"),
+        owner_run_id=runtime.run.id,
+        task_brief="map",
+    )
+    _append_spawn_result(runtime, task_id)
+    if replacement.endswith("after") or replacement == "rollback_twice":
+        checkpoint = runtime.create_run_checkpoint(kind="manual_save")
+    await asyncio.wait_for(started.wait(), 2)
+    if settled_before_reset:
+        real_kill = registry.kill
+
+        async def held_result(*args, **kwargs):
+            result = await real_kill(*args, **kwargs)
+            kill_settled.set()
+            await return_kill.wait()
+            return result
+
+        monkeypatch.setattr(registry, "kill", held_result)
+        release.set()
+    session = AgentSession(runtime, background_wake=auto_wake)
+    pending = asyncio.create_task(session.kill_background_task("subagent", task_id))
+    try:
+        await asyncio.wait_for((kill_settled if settled_before_reset else cancelling).wait(), 2)
+        assert not pending.done()
+        if replacement.startswith("rollback"):
+            result = session.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+            if replacement == "rollback_twice":
+                result = session.rollback(before_spawn.checkpoint_id, restore_workspace=False)
+        elif replacement.startswith("load"):
+            result = await session.load_run(other_run_id if replacement == "load_other" else runtime.run.id)
+        else:
+            result = session.clear_conversation()
+        assert result.status in {"ok", "noop"}
+        assert runtime._user_kill_notices == {}
+    finally:
+        release.set()
+        return_kill.set()
+        outcome = await asyncio.wait_for(pending, 2)
+    survives = replacement.endswith("after")
+    assert outcome.status == "ok"
+    assert outcome.message
+    assert bool(runtime._user_kill_notices) is survives
+    assert outcome.notice_expected is (survives and auto_wake)
+    assert session.has_pending_background_wake() is (survives and auto_wake)
+    if survives and auto_wake:
+        assert runtime.begin_wake_turn() is runtime.run
+    else:
+        runtime.begin_turn("after replacement")
+    reminders = "\n".join(_reminder_texts(runtime))
+    assert (f"[killed subagent task '{task_id}']" in reminders) is survives
+    assert f"subagent task '{task_id}' was lost" not in reminders
+    assert len(_killed_events(runtime.run)) == int(survives)
+    assert not session.has_pending_background_wake()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "retained_spawn",
+    ["valid", "windows", "removed", "other_invocation", "missing_identity", "foreign_tool", "foreground", "failed"],
+)
+@pytest.mark.parametrize("await_phase", ["kill", "persist"])
+async def test_shell_kill_crossing_rollback_checks_spawn_invocation(
+    tmp_path, monkeypatch, retained_spawn, await_phase
+):
+    import threading
+
+    from austere.app.runtime import task_control
+
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    runtime.begin_turn("start")
+    checkpoint = runtime.create_run_checkpoint(kind="manual_save")
+    tool_name = {"windows": "shell", "foreign_tool": "read_file"}.get(retained_spawn, "bash")
+    runtime.history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="spawn",
+            tool_name=tool_name,
+            arguments={"run_in_background": retained_spawn != "foreground"},
+            invocation_id="another-spawn" if retained_spawn == "other_invocation" else "spawn-invocation",
+            result=ToolResult(status="error" if retained_spawn == "failed" else "ok", text="background task started"),
+        )
+    )
+    if retained_spawn != "removed":
+        checkpoint = runtime.create_run_checkpoint(kind="manual_save")
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), threading.Event()
+
+    def pause():
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+
+    def kill(task_id, *, caller_run_id):
+        if await_phase == "kill":
+            pause()
+        return UserKillResult(
+            status="killed", command="sleep 30", exit_code=-9, log_text="tail", explanation="",
+            spawn_invocation_id="" if retained_spawn == "missing_identity" else "spawn-invocation",
+        )
+
+    persist = task_control._persist_residual_output
+
+    def held_persist(*args):
+        if await_phase == "persist":
+            pause()
+        return persist(*args)
+
+    monkeypatch.setattr(shell_background, "kill_task_for_user", kill)
+    monkeypatch.setattr(task_control, "_persist_residual_output", held_persist)
+    old_run = runtime.run
+    pending = asyncio.create_task(runtime.kill_background_task("shell", TASK_ID))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False).applied
+        assert runtime.run is not old_run and runtime.run.id == old_run.id
+    finally:
+        release.set()
+        outcome = await asyncio.wait_for(pending, 2)
+    assert outcome.status == "ok"
+    surviving_spawn = retained_spawn in {"valid", "windows"}
+    assert outcome.notice_stashed is surviving_spawn
+    assert bool(runtime._user_kill_notices) is surviving_spawn
+    assert list(runtime.tool_output_store.output_dir(old_run.id).glob("bash-killed-*"))
+    runtime.begin_turn("after rollback")
+    reminders = "\n".join(_reminder_texts(runtime))
+    assert (f"background bash task '{TASK_ID}'" in reminders) is surviving_spawn
 
 
 @pytest.mark.asyncio

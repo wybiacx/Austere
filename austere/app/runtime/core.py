@@ -15,10 +15,9 @@ monkeypatch 所在模块。外部导入面见包 `__init__`。
 from __future__ import annotations
 
 import json
-import time
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -29,6 +28,7 @@ from austere.app.runtime import compaction as compaction_mod
 from austere.app.runtime import instructions as instructions_mod
 from austere.app.runtime import persistence as persistence_mod
 from austere.app.runtime import rollback as rollback_mod
+from austere.app.runtime import rollback_recovery as rollback_recovery_mod
 from austere.app.runtime import task_control as task_control_mod
 from austere.app.runtime.recovery import build_tool_journal, reconcile_tool_journal_after_load
 from austere.app.runtime.reminders import (
@@ -81,6 +81,7 @@ from austere.core.persistence import (
     ToolOutputStore,
     restore_run,
 )
+from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
 from austere.core.persistence.web_pages import WebPageStore
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, contract_layer_violations
@@ -100,7 +101,7 @@ from austere.core.runtime.plan import (
     is_plan_active,
     normalize_plan_state,
 )
-from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
+from austere.core.runtime.rollback import RollbackPreview, RollbackResult, build_rollback_preview
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.skills import SkillRegistry, builtin_skills_root
@@ -123,7 +124,7 @@ from austere.core.tools.flow.safety_review import (
     CommandSafetyReviewer,
 )
 from austere.core.tools.implementations.reminder import ReminderRegistry
-from austere.core.tools.implementations.reminder.registry import REMINDER_STATE_KEY, invalidate_reminders
+from austere.core.tools.implementations.reminder.registry import invalidate_reminders
 from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
@@ -292,10 +293,12 @@ class AgentRuntimeV2:
     # advisory text (the synthesized observations stay in history).
     _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
     _recovery_notice: str | None = field(init=False, default=None)
-    _lost_subagent_notice: str | None = field(init=False, default=None)
+    _lost_subagent_notice: rollback_mod.LostSubagentNotice | None = field(init=False, default=None)
     # User-initiated background-task kills awaiting their reminder. Keyed by
     # (kind, task_id) so a settling→killed retry stays one notice.
     _user_kill_notices: dict[tuple[str, str], task_control_mod.UserKillNotice] = field(init=False, default_factory=dict)
+
+    _rollback_reload_required: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         self._validate_prompt_profile()
@@ -402,6 +405,7 @@ class AgentRuntimeV2:
         self._user_kill_notices.clear()
 
     def clear_history(self) -> None:
+        self._rollback_reload_required = False
         if self.reminder_registry is not None:
             self.reminder_registry.reset()
         self.run = self._new_run()
@@ -424,6 +428,7 @@ class AgentRuntimeV2:
         attachments: Sequence[AttachmentInput] | None = None,
         on_event: Callable[[Event], None] | None = None,
     ) -> Run:
+        self.require_recovery_resolved()
         # Plan mode is persistent: ordinary user input does NOT cancel it, so
         # a clarification exchange during planning stays in plan mode. Exit is
         # an approved exit_plan_mode call or an explicit user command.
@@ -473,6 +478,7 @@ class AgentRuntimeV2:
         synchronous (no await), and nothing else drains while no turn is
         active, so peek/mark cannot race.
         """
+        self.require_recovery_resolved()
         bash_pending = shell_background.pending_exit_notifications(self.run.id)
         subagent_pending = (
             self.subagent_registry.pending_completion_notifications(self.run.id)
@@ -530,6 +536,10 @@ class AgentRuntimeV2:
 
     def collect_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
         """Fail-safe collector the runners wire into GraphEngine."""
+        # GraphEngine calls this only after all observations of a closed
+        # batch landed, before updating pending_tool_calls. This boundary
+        # also exists when autosave (and the checkpoint callback) is off.
+        rollback_recovery_mod.flush_abandon_notices(self.run, tool_batch_complete=True)
         return collect_tool_reminders(self.tool_reminder_providers, observation)
 
     def collect_summary_reminders(self) -> tuple[RuntimeReminder, ...]:
@@ -539,6 +549,7 @@ class AgentRuntimeV2:
     # --- 手动压缩（实现在 compaction.py） ---
 
     def begin_manual_compact(self) -> Run:
+        self.require_recovery_resolved()
         return compaction_mod.begin_manual_compact(self)
 
     def _manual_compact_input_boundary(self) -> None:
@@ -630,6 +641,10 @@ class AgentRuntimeV2:
             )
 
     def can_resume(self) -> bool:
+        try:
+            self.require_recovery_resolved()
+        except RollbackPendingError:
+            return False
         return (
             not self.run.state.done
             and self.run.state.current_node is not None
@@ -653,6 +668,8 @@ class AgentRuntimeV2:
         return persistence_mod.snapshot(self, graph_name=graph_name, graph_version=graph_version)
 
     def save_run(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
+        self.require_recovery_resolved()
+        rollback_recovery_mod.flush_abandon_notices(self.run)
         return persistence_mod.save_run(self, graph_name=graph_name, graph_version=graph_version)
 
     def checkpoint_run(
@@ -662,6 +679,8 @@ class AgentRuntimeV2:
         graph_name: str = "plannable_react",
         graph_version: int = 1,
     ) -> None:
+        self.require_recovery_resolved()
+        rollback_recovery_mod.flush_abandon_notices(_run or self.run)
         persistence_mod.checkpoint_run(self, _run, graph_name=graph_name, graph_version=graph_version)
 
     def active_checkpoint_id(self) -> str:
@@ -677,6 +696,9 @@ class AgentRuntimeV2:
         projection_saved: bool = False,
         summary: str | None = None,
     ) -> RunCheckpointRecord | None:
+        self.require_recovery_resolved()
+        if snapshot is None:
+            rollback_recovery_mod.flush_abandon_notices(self.run)
         return persistence_mod.create_run_checkpoint(
             self,
             kind=kind,
@@ -715,8 +737,11 @@ class AgentRuntimeV2:
         return persistence_mod.load_latest_run(self)
 
     def preview_rollback(self, checkpoint_id: str) -> RollbackPreview:
+        rollback_recovery_mod._supported_store(self)
         checkpoint = self.run_store.load_run_checkpoint(self.run.id, checkpoint_id)
-        mutations = self.run_store.list_workspace_mutations(self.run.id, after_sequence=checkpoint.sequence)
+        mutations = self.run_store.list_workspace_mutations(
+            self.run.id, after_sequence=checkpoint.sequence, strict=True
+        )
         return build_rollback_preview(
             checkpoint,
             mutations,
@@ -730,69 +755,32 @@ class AgentRuntimeV2:
         restore_workspace: bool = True,
         force: bool = False,
     ) -> RollbackResult:
-        checkpoint = self.run_store.load_run_checkpoint(self.run.id, checkpoint_id)
-        mutations = self.run_store.list_workspace_mutations(self.run.id, after_sequence=checkpoint.sequence)
-        unknown_side_effects = tuple(rollback_mod.unknown_side_effects_after(self, checkpoint))
-        if restore_workspace:
-            result = apply_rollback(
-                checkpoint,
-                mutations,
-                force=force,
-                unknown_side_effects=unknown_side_effects,
-            )
-        else:
-            result = RollbackResult(
-                preview=build_rollback_preview(
-                    checkpoint,
-                    mutations,
-                    unknown_side_effects=unknown_side_effects,
-                ),
-                applied=True,
-            )
-        if not result.applied:
-            return result
-        rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
-        # Like resume, rollback re-resolves instructions instead of restoring
-        # the checkpoint's frozen bundle: a checkpoint may come from a previous
-        # session with a different effective tool mode, and restoring its
-        # bundle would reintroduce the sandbox/host misdescription load_run
-        # just fixed. Running after apply_rollback also means the re-read
-        # AGENTS.md reflects the restored workspace files.
-        self.refresh_runtime_instructions()
-        self.run = restore_run(rollback_snapshot)
-        if self.reminder_registry is not None:
-            self.reminder_registry.reset()
-        invalidate_reminders(self.run.state.data, reason="rollback")
-        if REMINDER_STATE_KEY in self.run.state.data:
-            # Preserve unrelated snapshot fields, but persist the invalidated ledger.
-            rollback_snapshot = replace(rollback_snapshot, state=self.snapshot().state)
-        self.history = self.run.history
-        self._reset_turn_notices()
-        if self.subagent_registry is not None:
-            # Same-run rollback: reconcile_for_run (which keys on owner run)
-            # is a no-op here. What needs settling are tasks whose SPAWN was
-            # rolled out of history — in the restored timeline they were
-            # never started, so nothing may deliver for them. Their on-disk
-            # answers are deliberately kept (nothing references them).
-            self.subagent_registry.settle_tasks_not_in(self.run.id, rollback_mod.history_spawned_subagent_ids(self))
-        # The mirror hazard: a spawn that survived the rollback while its
-        # completion notification did not (the registry already delivered it
-        # and shed the body — it cannot be re-delivered). The lost scan points
-        # the model at the on-disk answer instead of letting it idle on the
-        # spawn promise.
-        self._stash_lost_subagent_notice(cause="rollback")
-        self.force_compact = False
-        self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
-        rollback_mod.prune_tool_outputs_after(self, checkpoint.run_id, created_after=checkpoint.created_at)
-        self.tool_journal.prune_after(checkpoint.run_id, created_after=checkpoint.created_at)
-        self.run_store.save(rollback_snapshot)
-        self.create_run_checkpoint(kind="rollback_result", snapshot=rollback_snapshot, projection_saved=True)
-        return result
+        return rollback_recovery_mod.start(
+            self,
+            checkpoint_id,
+            restore_workspace=restore_workspace,
+            force=force,
+        )
+
+    def rollback_recovery(self) -> RollbackRecoveryInfo | None:
+        operation = rollback_recovery_mod.operation(self)
+        return operation.info() if operation is not None else None
+
+    def require_recovery_resolved(self) -> None:
+        rollback_recovery_mod.require_resolved(self)
+
+    def retry_rollback(self, *, force: bool = False) -> RollbackResult:
+        return rollback_recovery_mod.retry(self, force=force)
+
+    def abandon_rollback(self) -> RollbackRecoveryInfo:
+        return rollback_recovery_mod.abandon(self)
 
     def load_run(self, run_id: str) -> RunSnapshot:
         snapshot = self.run_store.load(run_id)
         checkpoints = self.run_store.list_run_checkpoints(snapshot.run_id)
-        snapshot = persistence_mod.sync_loaded_snapshot_to_latest_rollback(self, snapshot, checkpoints)
+        recovery = self.run_store.rollback_operation(run_id) if hasattr(self.run_store, "rollback_operation") else None
+        if recovery is None or not recovery.pending:
+            snapshot = persistence_mod.sync_loaded_snapshot_to_latest_rollback(self, snapshot, checkpoints)
         # Resume re-resolves instructions for the current host instead of
         # restoring the snapshot's frozen bundle: the effective tool mode (and
         # thus the sandbox/host guidance) comes from this process, and a frozen
@@ -812,7 +800,13 @@ class AgentRuntimeV2:
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
         self._active_checkpoint_id = checkpoints[-1].checkpoint_id if checkpoints else ""
-        reconcile_tool_journal_after_load(self)
+        self._rollback_reload_required = bool(recovery is not None and recovery.phase == "abandoned")
+        if recovery is None or not recovery.pending:
+            reconcile_tool_journal_after_load(self)
+            rollback_recovery_mod.flush_abandon_notices(self.run)
+            self._rollback_reload_required = False
+            if recovery is not None:
+                rollback_recovery_mod.cleanup(self, recovery)
         if self.subagent_registry is not None:
             # In-process load: tasks owned by another run can never deliver
             # here — cancel the running, shed the undrained. Tasks owned by

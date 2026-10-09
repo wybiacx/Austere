@@ -406,6 +406,7 @@ def _record_unknown_tool_event(rt: AgentRuntimeV2, record: ToolInvocationRecord)
         payload={
             "name": record.tool_name,
             "tool_call_id": record.tool_call_id,
+            "invocation_id": record.invocation_id,
             # Only the minimal identifier (target file / command) — enough for
             # recovery to name which file may be partially written, the single
             # most important audit fact. This event is durable, and the full

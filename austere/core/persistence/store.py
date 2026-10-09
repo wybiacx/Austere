@@ -80,7 +80,13 @@ class RunStore(Protocol):
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None: ...
 
-    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]: ...
+    def list_workspace_mutations(
+        self,
+        run_id: str,
+        *,
+        after_sequence: int = -1,
+        strict: bool = False,
+    ) -> list[WorkspaceMutation]: ...
 
     def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None: ...
 

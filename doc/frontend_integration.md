@@ -62,9 +62,13 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 `AgentSession` 是 CLI、Web、GUI、SDK 和 headless 调用方共享的 command/query 边界。
 
 - `submit_message()`、`submit_plan()`、`compact()` 和 `resume_current()` 是 async command；它们会运行完整 graph turn 后再返回。
-- 每个 session 同一时间只允许一个 active graph turn。如果已有 turn 正在运行，`AgentSession` 会返回 blocked 结果。
+- 每个 session 同一时间只允许一个回合；busy 包含 graph 结束后的事件与持久化收尾。
+  替换 run 的拒绝条件和 stop 后的等待要求见 [AgentSession 边界](agent_reference.md#agent-session-protocol)。
 - `request_stop()` 是停止当前 turn 的平台无关入口。前端应把取消按钮、Esc handler 或 HTTP cancel action 映射到这个方法。
 - `messages_view()`、`stats_view()`、`runs_view()`、`checkpoints_view()`、`replay_view()` 等 query 方法是安全的 UI 数据边界；它们返回 app 层 view model，而不是终端 renderable。
+- load 后先查询 `rollback_recovery()`；未完成时展示恢复信息，让用户选择 `retry_rollback()` 或
+  `abandon_rollback()`。不要由前端自动选择。阶段、文件影响及受限操作见
+  [回滚恢复](agent_reference.md#rollback-recovery)。
 
 如果前端需要非阻塞命令提交，应在 `AgentSession` 外加一层小的 driver，而不是修改 `repl.py`。未来 driver 可以暴露类似方法：
 
@@ -135,7 +139,22 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | `safety_reviewed` | `command`、`verdict`、`reason`、`categories`、`model`、`unavailable`、`truncated` | 进程内 | 建议：仅 `auto_edits` 模式产生 |
 | `approval_required` | `name`、`arguments`、`reason`、`rule` | 进程内 | 可忽略：审批走交互桥，TUI 不渲染它 |
 | `tool_invocation_started` / `_completed` / `_failed` | `tool_call_id`、`invocation_id`、`status`、`error`、`exit_code`、`duration_ms` | 进程内 | 可忽略：审计用，TUI 不消费 |
-| `tool_invocation_unknown` | `name`、`arguments`、`risk`、`reason` | durable | 必需：崩溃后 journal 中已 started 未完成的调用，必须让用户看见 |
+| `tool_invocation_unknown` | `name`、`tool_call_id`、`invocation_id`、`arguments`、`risk`、`reason` | durable | 必需：崩溃后 journal 中已 started 未完成的调用，必须让用户看见；旧记录可缺身份字段 |
+
+<a id="tool-replay-identity"></a>
+### 工具回放身份
+
+历史回放与事件回放共用 journal 索引。优先使用 `invocation_id`；显式 ID 无匹配或与已有
+run/step/node/call 信息冲突时，不再降级猜测。旧记录没有 invocation ID 时，按以下顺序兼容：
+
+1. 有 step 和 call ID：按 `(step_id, tool_call_id)` 查找。
+2. 只有 call ID：仅在已知作用域内存在唯一匹配时关联。
+3. 没有调用 ID：使用工具名及已有参数等信息，也必须只有一个匹配。
+
+有歧义的旧事件保留显示，journal 仍补齐未确认覆盖的调用；不能为避免重复展示而省略审计记录。
+不同 step 可以复用 call ID，不能仅凭相同 call ID 去重。unknown、denied/canceled、completed/failed
+还按终态兼容性判断是否覆盖，不能用 unknown 事件压掉另一项 completed 结果。
+恢复产生的新 unknown 事件携 invocation ID；旧记录缺失的字段不伪造。
 
 ### 节点与图
 
@@ -218,12 +237,15 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 `repl.py` 当前拥有终端 slash-command parsing 和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
 
 确要实现 `ReplUI` 时注意：主输入通道是 `read_submission()`，返回 `PromptSubmission`（文本 + 绑定到该条输入的粘贴附件，见 `austere/app/attachments.py`）；没有附件通道的实现可直接用 `PromptSubmission(text=await self.read_prompt(...))` 委托。`read_prompt()` 仍是带 label 的一次性子输入（feedback / clarify）协议。
+附件失败后是否消费前端待发附件，应根据用户消息是否实际进入历史判断；批次提交范围见
+[用户附件批次](agent_reference.md#attachment-ingestion)。
 
 初期 Web/GUI 工作应优先使用明确的前端动作，而不是解析终端命令：
 
 - "clear conversation" -> `AgentSession.clear_conversation()`
 - "save run" -> `AgentSession.save_run()`
 - "resume run" -> `AgentSession.load_run()`，必要时再调用 `resume_current()`
+- "inspect/retry/abandon rollback" -> `rollback_recovery()` / `retry_rollback()` / `abandon_rollback()`
 - "show messages/stats/tools/runs" -> 对应 view 方法
 - "start planner" -> `AgentSession.submit_plan()`
 

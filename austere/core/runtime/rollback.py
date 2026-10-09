@@ -5,6 +5,10 @@ import os
 import stat as stat_module
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from austere.core.persistence.rollback_operation import RollbackRecoveryInfo
 
 from austere.core.persistence.checkpoint import FileMutationOperation, RunCheckpoint, WorkspaceMutation
 
@@ -34,6 +38,8 @@ class RollbackResult:
     applied: bool
     restored_paths: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    recovery: RollbackRecoveryInfo | None = None
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

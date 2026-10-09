@@ -56,6 +56,7 @@ class RunIndexStore:
         workspaces: tuple[str, ...],
         summary: str,
         data_dir: Path,
+        preserve_deleted: bool = False,
     ) -> None:
         validate_run_id(run_id)
         with self._connection() as conn:
@@ -81,6 +82,7 @@ class RunIndexStore:
                     summary=excluded.summary,
                     data_dir=excluded.data_dir,
                     deleted_at=NULL
+                WHERE NOT ? OR runs.deleted_at IS NULL
                 """,
                 (
                     run_id,
@@ -96,6 +98,7 @@ class RunIndexStore:
                     _json_dump(list(workspaces)),
                     summary,
                     str(data_dir),
+                    preserve_deleted,
                 ),
             )
 

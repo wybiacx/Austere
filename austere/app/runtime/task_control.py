@@ -14,11 +14,15 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from austere.app.runtime.rollback import history_spawned_subagent_ids
+from austere.core.context.history_store import HistoryItemKind
 from austere.core.persistence import subagent_uri
+from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.implementations.shell import background as shell_background
 
 if TYPE_CHECKING:
     from austere.app.runtime.core import AgentRuntimeV2
+    from austere.core.runtime.run import Run
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,9 @@ class UserKillNotice:
     uri: str = ""
     inline_tail: str = ""
     exit_code: int | None = None
+    # Shell spawn identity, used only when a same-run load/rollback replaced
+    # the conversation while termination or residual-output IO was pending.
+    spawn_invocation_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -69,9 +76,10 @@ async def kill_background_task(rt: AgentRuntimeV2, kind: str, task_id: str) -> U
 
 async def kill_shell_task(rt: AgentRuntimeV2, task_id: str) -> UserKillCommandOutcome:
     # Captured before the awaits: clear/load/rollback can replace rt.run
-    # while the kill is in flight, and both the persist target and the stash
-    # must follow the run that owned the task, never the new timeline.
-    run_id = rt.run.id
+    # while the kill is in flight. Persist under the original run ID; only
+    # retain its notification if the replacement still contains its spawn.
+    source_run = rt.run
+    run_id = source_run.id
     # kill_task_for_user blocks (confirmation grace + log snapshot IO).
     result = await asyncio.to_thread(shell_background.kill_task_for_user, task_id, caller_run_id=run_id)
     if result.status == "already_exited":
@@ -91,7 +99,7 @@ async def kill_shell_task(rt: AgentRuntimeV2, task_id: str) -> UserKillCommandOu
     uri, inline_tail = await asyncio.to_thread(_persist_residual_output, rt, run_id, task_id, result.log_text)
     stashed = _stash_notice(
         rt,
-        run_id,
+        source_run,
         UserKillNotice(
             kind="shell",
             task_id=task_id,
@@ -100,6 +108,7 @@ async def kill_shell_task(rt: AgentRuntimeV2, task_id: str) -> UserKillCommandOu
             uri=uri,
             inline_tail=inline_tail,
             exit_code=result.exit_code,
+            spawn_invocation_id=result.spawn_invocation_id,
         ),
     )
     return UserKillCommandOutcome("ok", f"killed background task '{task_id}'", notice_stashed=stashed)
@@ -110,8 +119,9 @@ async def kill_subagent_task(rt: AgentRuntimeV2, task_id: str) -> UserKillComman
     if registry is None:
         return UserKillCommandOutcome("not_found", f"no such subagent task: '{task_id}'")
     # Captured before the await (the settle wait can take seconds); the stash
-    # must follow the run that owned the task, never a new timeline.
-    run_id = rt.run.id
+    # must still belong to the original run and its surviving task history.
+    source_run = rt.run
+    run_id = source_run.id
     result = await registry.kill(task_id, caller_run_id=run_id)
     if result.status in ("killed", "settling"):
         # settling stashes too: the registry pre-marked the record notified,
@@ -124,7 +134,7 @@ async def kill_subagent_task(rt: AgentRuntimeV2, task_id: str) -> UserKillComman
         # reminder must not flatly claim nothing was preserved.
         uri = subagent_uri(task_id) if result.status == "settling" else ""
         stashed = _stash_notice(
-            rt, run_id, UserKillNotice(kind="subagent", task_id=task_id, label=result.task_brief, uri=uri)
+            rt, source_run, UserKillNotice(kind="subagent", task_id=task_id, label=result.task_brief, uri=uri)
         )
         message = (
             f"killed subagent task '{task_id}'"
@@ -165,14 +175,36 @@ def _persist_residual_output(rt: AgentRuntimeV2, run_id: str, task_id: str, log_
     return "", log_text[-_INLINE_TAIL_MAX_CHARS:]
 
 
-def _stash_notice(rt: AgentRuntimeV2, run_id: str, notice: UserKillNotice) -> bool:
-    """Stash the notice; False when it was dropped as belonging to a dead run."""
-    if rt.run.id != run_id:
+def _stash_notice(rt: AgentRuntimeV2, source_run: Run, notice: UserKillNotice) -> bool:
+    """Keep a late result only if its task still belongs to this conversation."""
+    if rt.run.id != source_run.id or (rt.run is not source_run and not _spawn_survives(rt, notice)):
         # The kill outlived its run: clear/load/rollback ran during the await
         # windows (subagent settle, shell grace + persist IO), and
         # _reset_turn_notices already dropped that run's mailbox — the notice
         # must not resurrect into a timeline that never saw the task.
-        logger.debug("dropping user-kill notice for %s: run switched mid-kill", notice.task_id)
+        logger.debug("dropping user-kill notice for %s: its conversation was replaced", notice.task_id)
         return False
     rt._user_kill_notices[(notice.kind, notice.task_id)] = notice
     return True
+
+
+def _spawn_survives(rt: AgentRuntimeV2, notice: UserKillNotice) -> bool:
+    if notice.kind == "subagent":
+        return notice.task_id in history_spawned_subagent_ids(rt)
+    if not notice.spawn_invocation_id:
+        # Direct embeddings can create unrestricted tasks without a tool
+        # invocation. Across a replacement there is no retained spawn to
+        # justify a model notification; the user still receives the receipt.
+        return False
+    for item in rt.history.items():
+        observation = item.content
+        if (
+            item.kind is HistoryItemKind.TOOL_RESULT
+            and isinstance(observation, ToolObservation)
+            and observation.tool_name in {"bash", "shell"}
+            and observation.invocation_id == notice.spawn_invocation_id
+            and observation.arguments.get("run_in_background") is True
+            and observation.result.status == "ok"
+        ):
+            return True
+    return False

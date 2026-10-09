@@ -22,6 +22,7 @@ from austere.core.persistence import RunCheckpoint, RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.rollback import RollbackPreview
 from austere.core.runtime.run import Run
+from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 
 if TYPE_CHECKING:
@@ -819,8 +820,21 @@ def _build_run_replay_view(
                 event = _synthetic_text_event(run, item.metadata, text, item.ts)
                 entries.append((item.ts, sequence, ReplayEvent(event)))
                 sequence += 1
+    record_index = _ToolRecordIndex(tool_records or ())
+    events_by_invocation: dict[str, list[Event]] = {}
+    for event in events:
+        if event.kind not in {
+            EventKind.TOOL_CALL_STARTED,
+            EventKind.TOOL_CALL_COMPLETED,
+            EventKind.TOOL_DENIED,
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+        }:
+            continue
+        record = record_index.for_event(event)
+        if record is not None:
+            events_by_invocation.setdefault(record.invocation_id, []).append(event)
     for record in tool_records or ():
-        for event in _missing_tool_record_events(run, record, events):
+        for event in _missing_tool_record_events(run, record, events_by_invocation.get(record.invocation_id, ())):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
 
@@ -833,7 +847,7 @@ def _build_semantic_event_replay_view(
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView | None:
-    records_by_step_call, unique_records_by_call_id = _tool_record_indexes(tool_records or ())
+    record_index = _ToolRecordIndex(tool_records or ())
     seen_record_ids: set[str] = set()
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
@@ -857,12 +871,7 @@ def _build_semantic_event_replay_view(
                     synthetic_events += 1
         elif item.kind == HistoryItemKind.TOOL_RESULT:
             observation = item.content
-            record = _matching_tool_record(
-                item.metadata,
-                observation.tool_call_id,
-                records_by_step_call,
-                unique_records_by_call_id,
-            )
+            record = record_index.for_observation(item.metadata, observation, run_id=run.id)
             if record is not None:
                 seen_record_ids.add(record.invocation_id)
             for event in _synthetic_tool_events(run, item.metadata, observation, item.ts, record=record):
@@ -918,7 +927,7 @@ def _build_history_replay_view(
     tool_records: Sequence[ToolInvocationRecord] | None = None,
     run_id: str = "",
 ) -> ReplayView:
-    records_by_step_call, unique_records_by_call_id = _tool_record_indexes(tool_records or ())
+    record_index = _ToolRecordIndex(tool_records or ())
     seen_record_ids: set[str] = set()
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
@@ -945,12 +954,7 @@ def _build_history_replay_view(
             sequence += 1
         elif item.kind == HistoryItemKind.TOOL_RESULT:
             observation = item.content
-            record = _matching_tool_record(
-                item.metadata,
-                observation.tool_call_id,
-                records_by_step_call,
-                unique_records_by_call_id,
-            )
+            record = record_index.for_observation(item.metadata, observation, run_id=run_id)
             if record is not None:
                 seen_record_ids.add(record.invocation_id)
             entries.append(
@@ -993,30 +997,80 @@ def has_display_replay_events(events: Sequence[Event]) -> bool:
     return any(event.kind in _REPLAY_EVENT_KINDS for event in events)
 
 
-def _tool_record_indexes(
-    records: Sequence[ToolInvocationRecord],
-) -> tuple[dict[tuple[str, str], ToolInvocationRecord], dict[str, ToolInvocationRecord]]:
-    records_by_step_call: dict[tuple[str, str], ToolInvocationRecord] = {}
-    records_by_call_id: dict[str, list[ToolInvocationRecord]] = {}
-    for record in records:
-        records_by_step_call[(record.step_id, record.tool_call_id)] = record
-        records_by_call_id.setdefault(record.tool_call_id, []).append(record)
-    unique_records_by_call_id = {
-        call_id: matches[0] for call_id, matches in records_by_call_id.items() if len(matches) == 1
-    }
-    return records_by_step_call, unique_records_by_call_id
+class _ToolRecordIndex:
+    """Resolve the same invocation identity for history and event replay.
 
+    An explicit invocation id never falls back to a weaker key. Legacy
+    records may omit ids, but only a unique, scope-compatible candidate
+    can suppress journal supplementation. Ambiguous events stay visible.
+    """
 
-def _matching_tool_record(
-    metadata: HistoryMetadata,
-    tool_call_id: str,
-    records_by_step_call: dict[tuple[str, str], ToolInvocationRecord],
-    unique_records_by_call_id: dict[str, ToolInvocationRecord],
-) -> ToolInvocationRecord | None:
-    step_id = metadata.step_id
-    if step_id:
-        return records_by_step_call.get((step_id, tool_call_id))
-    return unique_records_by_call_id.get(tool_call_id)
+    def __init__(self, records: Sequence[ToolInvocationRecord]) -> None:
+        self.by_invocation: dict[str, list[ToolInvocationRecord]] = {}
+        self.by_step_call: dict[tuple[str, str], list[ToolInvocationRecord]] = {}
+        self.by_call: dict[str, list[ToolInvocationRecord]] = {}
+        self.by_name: dict[str, list[ToolInvocationRecord]] = {}
+        for record in records:
+            self.by_invocation.setdefault(record.invocation_id, []).append(record)
+            self.by_step_call.setdefault((record.step_id, record.tool_call_id), []).append(record)
+            self.by_call.setdefault(record.tool_call_id, []).append(record)
+            self.by_name.setdefault(record.tool_name, []).append(record)
+
+    def match(
+        self,
+        *,
+        invocation_id: str = "",
+        run_id: str = "",
+        step_id: str = "",
+        node_id: str = "",
+        tool_call_id: str = "",
+        tool_name: str = "",
+        arguments: Any = None,
+    ) -> ToolInvocationRecord | None:
+        if invocation_id:
+            candidates = self.by_invocation.get(invocation_id, ())
+        elif tool_call_id:
+            candidates = (
+                self.by_step_call.get((step_id, tool_call_id), ()) if step_id else self.by_call.get(tool_call_id, ())
+            )
+        else:
+            candidates = self.by_name.get(tool_name, ())
+        matches = [
+            record
+            for record in candidates
+            if (not run_id or record.run_id == run_id)
+            and (not step_id or record.step_id == step_id)
+            and (not node_id or record.node_id == node_id)
+            and (not tool_call_id or record.tool_call_id == tool_call_id)
+            # Old events without ids used name/arguments. Identified events
+            # may carry only a display/recovery subset of the arguments.
+            and (invocation_id or tool_call_id or not isinstance(arguments, dict) or arguments == record.arguments)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def for_observation(
+        self, metadata: HistoryMetadata, observation: ToolObservation, *, run_id: str
+    ) -> ToolInvocationRecord | None:
+        return self.match(
+            invocation_id=observation.invocation_id or metadata.invocation_id,
+            run_id=metadata.run_id or run_id,
+            step_id=metadata.step_id,
+            node_id=metadata.node_id,
+            tool_call_id=observation.tool_call_id,
+            tool_name=observation.tool_name,
+            arguments=observation.arguments,
+        )
+
+    def for_event(self, event: Event) -> ToolInvocationRecord | None:
+        return self.match(
+            invocation_id=str(event.payload.get("invocation_id") or ""),
+            run_id=event.run_id,
+            step_id=event.step_id,
+            node_id=event.node_id,
+            tool_call_id=str(event.payload.get("tool_call_id") or ""),
+            tool_name=str(event.payload.get("name") or ""),
+            arguments=event.payload.get("arguments"),
+        )
 
 
 def _events_for_replay(run: Run) -> list[Event]:
@@ -1029,8 +1083,9 @@ def _events_for_replay(run: Run) -> list[Event]:
 
 
 def _missing_tool_record_events(run: Run, record: ToolInvocationRecord, events: Sequence[Event]) -> list[Event]:
+    # The caller has resolved all these events to this exact invocation.
     if record.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH:
-        if _record_has_event_kind(record, events, EventKind.TOOL_INVOCATION_UNKNOWN):
+        if any(event.kind == EventKind.TOOL_INVOCATION_UNKNOWN for event in events):
             return []
         return [_synthetic_unknown_tool_event(run, record)]
     if record.result is None:
@@ -1041,50 +1096,27 @@ def _missing_tool_record_events(run: Run, record: ToolInvocationRecord, events: 
         return []
 
     terminal = synthetic_events[-1]
-    if _record_has_terminal_event(record, events):
+    if any(_event_covers_tool_record(event, record) for event in events):
         return []
-    if _record_has_event_kind(record, events, EventKind.TOOL_CALL_STARTED):
+    if any(event.kind == EventKind.TOOL_CALL_STARTED for event in events):
         return [terminal]
     return synthetic_events
 
 
-def _record_has_event_kind(record: ToolInvocationRecord, events: Sequence[Event], kind: EventKind) -> bool:
-    return any(event.kind == kind and _event_matches_record_identity(event, record) for event in events)
-
-
-def _record_has_terminal_event(record: ToolInvocationRecord, events: Sequence[Event]) -> bool:
-    return any(_event_covers_tool_record(event, record) for event in events)
-
-
 def _event_covers_tool_record(event: Event, record: ToolInvocationRecord) -> bool:
     if event.kind == EventKind.TOOL_INVOCATION_UNKNOWN:
-        return _event_matches_record_identity(event, record)
+        return record.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
     denied_statuses = {ToolInvocationStatus.DENIED, ToolInvocationStatus.CANCELED}
     if event.kind == EventKind.TOOL_DENIED and record.status in denied_statuses:
-        return _event_matches_record_identity(event, record)
+        return True
     if event.kind != EventKind.TOOL_CALL_COMPLETED:
         return False
     if record.status == ToolInvocationStatus.COMPLETED:
-        return _event_matches_record_identity(event, record)
+        return True
     if record.status == ToolInvocationStatus.FAILED:
         status = str(event.payload.get("status") or "")
-        return status != "ok" and _event_matches_record_identity(event, record)
+        return status != "ok"
     return False
-
-
-def _event_matches_record_identity(event: Event, record: ToolInvocationRecord) -> bool:
-    payload = event.payload
-    event_call_id = str(payload.get("tool_call_id") or "")
-    if event_call_id:
-        return event_call_id == record.tool_call_id
-    if event.step_id and event.step_id != record.step_id:
-        return False
-    if event.node_id and event.node_id != record.node_id:
-        return False
-    if str(payload.get("name") or "") != record.tool_name:
-        return False
-    arguments = payload.get("arguments")
-    return not isinstance(arguments, dict) or arguments == record.arguments
 
 
 def _tool_call_names(message: LLMMessage) -> tuple[str, ...]:
@@ -1105,7 +1137,7 @@ def _synthetic_text_event(run: Run, metadata: HistoryMetadata, text: str, ts: fl
 def _synthetic_tool_events(
     run: Run,
     metadata: HistoryMetadata,
-    observation: Any,
+    observation: ToolObservation,
     ts: float,
     *,
     record: ToolInvocationRecord | None = None,
@@ -1116,12 +1148,19 @@ def _synthetic_tool_events(
     result = observation.result
     arguments = dict(observation.arguments)
     display_arguments = _display_arguments_from_result(arguments, result)
+    identity = {
+        "tool_call_id": observation.tool_call_id,
+        "invocation_id": observation.invocation_id
+        or metadata.invocation_id
+        or (record.invocation_id if record is not None else ""),
+    }
     started = Event(
         run_id=metadata.run_id or run.id,
         step_id=metadata.step_id or (record.step_id if record is not None else ""),
         node_id=metadata.node_id or (record.node_id if record is not None else "tools"),
         kind=EventKind.TOOL_CALL_STARTED,
         payload={
+            **identity,
             "name": observation.tool_name,
             "arguments": arguments,
             "display_arguments": display_arguments,
@@ -1135,6 +1174,7 @@ def _synthetic_tool_events(
         node_id=started.node_id,
         kind=terminal_kind,
         payload={
+            **identity,
             "name": observation.tool_name,
             "arguments": arguments,
             "status": result.status,
@@ -1164,6 +1204,8 @@ def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> lis
         node_id=record.node_id or "tools",
         kind=EventKind.TOOL_CALL_STARTED,
         payload={
+            "tool_call_id": record.tool_call_id,
+            "invocation_id": record.invocation_id,
             "name": record.tool_name,
             "arguments": dict(record.arguments),
             "display_arguments": display_arguments,
@@ -1177,6 +1219,8 @@ def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> lis
         node_id=started.node_id,
         kind=terminal_kind,
         payload={
+            "tool_call_id": record.tool_call_id,
+            "invocation_id": record.invocation_id,
             "name": record.tool_name,
             "arguments": dict(record.arguments),
             "status": record.result.status,
@@ -1269,6 +1313,8 @@ def _synthetic_unknown_tool_event(run: Run, record: ToolInvocationRecord) -> Eve
         node_id=record.node_id or "tools",
         kind=EventKind.TOOL_INVOCATION_UNKNOWN,
         payload={
+            "tool_call_id": record.tool_call_id,
+            "invocation_id": record.invocation_id,
             "name": record.tool_name,
             "arguments": dict(record.arguments),
             "risk": record.risk.value if record.risk is not None else "",

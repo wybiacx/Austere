@@ -16,6 +16,7 @@ from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.step import Step, StepOutput
 from austere.core.tools.contracts.approval import ToolApprovalResult
+from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.flow.executor import ToolExecutor
@@ -40,6 +41,24 @@ class _BlockingLLM:
         await asyncio.sleep(30)
         if False:
             yield StreamChunk(delta_type="done")
+
+
+class _GatedLLM:
+    def __init__(self):
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.stopping = asyncio.Event()
+
+    async def generate_stream(self, messages, tools=None):
+        self.started.set()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.stopping.set()
+            await self.release.wait()
+            raise
+        yield StreamChunk(delta_type="text", text="original turn answer")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
 
 class _ExplodingLLM:
@@ -212,6 +231,148 @@ async def test_request_stop_cancels_active_turn(tmp_path):
     assert InterruptStateKey.USER_STOP_REQUESTED.value not in runtime.run.state.data
     assert runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] == "test stop"
     assert [event.payload["outcome"] for event in _turn_finished_events(runtime.run)] == ["stopped"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["clear", "load", "rollback"])
+@pytest.mark.parametrize("stopping", [False, True])
+async def test_run_replacement_is_blocked_until_active_turn_settles(tmp_path, operation, stopping):
+    runtime = _runtime(tmp_path)
+    saved_run_id = runtime.save_run().run_id
+    runtime.clear_history()
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="manual_save")
+    original_run = runtime.run
+    llm = _GatedLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    session = AgentSession(runtime)
+    pending = asyncio.create_task(session.submit_message("original turn input"))
+    await asyncio.wait_for(llm.started.wait(), 2)
+    try:
+        if stopping:
+            assert session.request_stop("stop before replacement") is True
+            await asyncio.wait_for(llm.stopping.wait(), 2)
+        original_history = tuple(runtime.history.items())
+        original_snapshot = runtime.run_store.load(original_run.id)
+        original_checkpoints = runtime.run_store.list_run_checkpoints(original_run.id)
+        if operation == "clear":
+            result = session.clear_conversation()
+        elif operation == "load":
+            result = await session.load_run(saved_run_id)
+        else:
+            result = session.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+        assert result.status == "blocked"
+        assert result.run is original_run
+        assert runtime.run is original_run
+        assert tuple(runtime.history.items()) == original_history
+        assert runtime.run_store.load(original_run.id) == original_snapshot
+        assert runtime.run_store.list_run_checkpoints(original_run.id) == original_checkpoints
+    finally:
+        llm.release.set()
+        completed = await asyncio.wait_for(pending, 2)
+    assert completed.status == ("stopped" if stopping else "ok")
+    assert completed.run is original_run
+    expected_outcome = "stopped" if stopping else "ok"
+    assert [event.payload["outcome"] for event in _turn_finished_events(original_run)] == [expected_outcome]
+    restored = restore_run(runtime.run_store.load(original_run.id))
+    assert [event.payload["outcome"] for event in _turn_finished_events(restored)] == [expected_outcome]
+    assert not _turn_finished_events(restore_run(runtime.run_store.load(saved_run_id)))
+    if stopping:
+        assert original_run.state.data[InterruptStateKey.CANCEL_REASON.value] == "stop before replacement"
+    assert session.clear_conversation().status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_run_replacement_is_blocked_during_sink_reset_finish_and_flush(tmp_path):
+    runtime = _runtime(tmp_path)
+    original_run = runtime.run
+    attempted = []
+
+    class ReentrantSink(_RecordingSink):
+        def reset_run_events(self):
+            attempted.append(("reset", session.clear_conversation().status))
+            super().reset_run_events()
+
+        def on_event(self, event):
+            if event.kind is EventKind.TURN_FINISHED:
+                attempted.append(("finish", session.clear_conversation().status))
+            super().on_event(event)
+
+        def flush_run_events(self):
+            attempted.append(("flush", session.clear_conversation().status))
+            super().flush_run_events()
+
+    session = AgentSession(runtime, events=ReentrantSink())
+    result = await session.submit_message("hello")
+
+    assert attempted == [("reset", "blocked"), ("finish", "blocked"), ("flush", "blocked")]
+    assert result.run is runtime.run is original_run
+    assert session.clear_conversation().status == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_phase", ["reset", "flush"])
+async def test_sink_failure_releases_turn_ownership(tmp_path, failure_phase):
+    class FailingSink(_RecordingSink):
+        def reset_run_events(self):
+            if failure_phase == "reset":
+                raise RuntimeError("sink reset failed")
+
+        def flush_run_events(self):
+            if failure_phase == "flush":
+                raise RuntimeError("sink flush failed")
+
+    session = AgentSession(_runtime(tmp_path), events=FailingSink())
+    with pytest.raises(RuntimeError, match=f"sink {failure_phase} failed"):
+        await session.submit_message("hello")
+    assert session.clear_conversation().status == "ok"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["clear", "load", "rollback"])
+@pytest.mark.parametrize("paused_state", ["pending_tools", "interrupted"])
+async def test_run_replacement_remains_available_for_inactive_paused_run(tmp_path, operation, paused_state):
+    runtime = _runtime(tmp_path)
+    checkpoint = runtime.create_run_checkpoint(kind="manual_save")
+    original_run = runtime.run
+    if paused_state == "pending_tools":
+        original_run.state.pending_tool_calls = [ToolCall(id="call", name="read_file", arguments={})]
+    else:
+        original_run.state.current_node = "llm"
+        original_run.state.data[InterruptStateKey.CANCEL_REASON.value] = "user stop"
+    session = AgentSession(runtime)
+    if operation == "clear":
+        result = session.clear_conversation()
+    elif operation == "load":
+        result = await session.load_run(original_run.id)
+    else:
+        result = session.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+    assert result.status in {"ok", "noop"}
+    assert runtime.run is not original_run
+
+
+@pytest.mark.asyncio
+async def test_user_kill_remains_available_during_active_turn(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    llm = _GatedLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    monkeypatch.setattr(
+        shell_background,
+        "kill_task_for_user",
+        lambda *args, **kwargs: shell_background.UserKillResult(status="killed", command="sleep 30", exit_code=-9),
+    )
+    session = AgentSession(runtime, background_wake=True)
+    pending = asyncio.create_task(session.submit_message("hello"))
+    try:
+        await asyncio.wait_for(llm.started.wait(), 2)
+        killed = await session.kill_background_task("shell", "abc123def456")
+        assert killed.status == "ok" and killed.notice_expected
+        assert runtime._user_kill_notices
+        assert not session.has_pending_background_wake()
+    finally:
+        llm.release.set()
+        await asyncio.wait_for(pending, 2)
+    assert session.has_pending_background_wake()
 
 
 @pytest.mark.asyncio

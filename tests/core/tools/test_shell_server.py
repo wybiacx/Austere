@@ -4,12 +4,56 @@ import subprocess
 
 import pytest
 
+from austere.core.tools.flow.execution_context import (
+    ToolExecutionContext,
+    reset_tool_execution_context,
+    set_tool_execution_context,
+)
+from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import windows as shell_server
 
 
 @pytest.fixture(autouse=True)
 def reset_shell_server_state():
     shell_server.configure(mode="host", workspace=[r"C:\work"], minimal_env=False)
+
+
+def test_windows_background_spawn_keeps_invocation_identity(monkeypatch, tmp_path):
+    class FakeProc:
+        pid = 123
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    spawned = []
+    shell_server.configure(mode="host", workspace=[str(tmp_path)])
+    monkeypatch.setattr(shell_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+    monkeypatch.setattr(shell_server, "watch_task_exit", spawned.append)
+    monkeypatch.setattr(shell_server, "_terminate_process_tree", lambda proc: proc.kill())
+    token = set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="run-a", step_id="step", node_id="tools", invocation_id="windows-spawn", checkpoint_id=""
+        )
+    )
+    try:
+        result = shell_server.shell("echo waiting", "check spawn identity", run_in_background=True)
+    finally:
+        reset_tool_execution_context(token)
+    [task] = spawned
+    try:
+        assert f"[started background task '{task.task_id}'" in result
+        killed = background.kill_task_for_user(task.task_id, caller_run_id="run-a")
+        assert killed.status == "killed"
+        assert killed.spawn_invocation_id == "windows-spawn"
+    finally:
+        background.kill_task_for_user(task.task_id, caller_run_id="run-a")
 
 
 def test_shell_server_default_env_preserves_user_config_paths(monkeypatch, tmp_path):

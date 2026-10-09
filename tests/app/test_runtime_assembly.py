@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 
 import pytest
@@ -10,8 +11,63 @@ from austere.core.tools.assembly.instructions import GIT_TOOL_NAMES
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import PolicyDecision
 from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES
+from austere.core.tools.providers.filtered import ToolSelection
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_site", ["FilteredToolProvider", "ToolExecutor"])
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+async def test_runtime_startup_releases_acquired_providers_if_later_construction_fails(
+    monkeypatch, tmp_path, failure_site, cleanup_failure
+):
+    from austere.app.runtime import assembly
+
+    closed = []
+    owner = asyncio.current_task()
+
+    class FirstParty(LocalToolProvider):
+        def close(self):
+            assert asyncio.current_task() is owner
+            closed.append("first_party")
+
+    class MCP(LocalToolProvider):
+        async def close(self):
+            assert asyncio.current_task() is owner
+            closed.append("mcp")
+            if cleanup_failure:
+                raise RuntimeError("secondary cleanup failure")
+
+    async def build_mcp(configs):
+        return MCP()
+
+    failure = RuntimeError("post-connection construction failure")
+
+    def fail_construction(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(assembly, "build_first_party_provider", lambda config: FirstParty())
+    monkeypatch.setattr(assembly, "build_mcp_provider", build_mcp)
+    monkeypatch.setattr(assembly, failure_site, fail_construction)
+    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
+    runtime = AgentRuntimeV2(
+        llm_config={},
+        memory_enabled=False,
+        instruction_cwd=tmp_path,
+        run_store_path=tmp_path / "runs",
+        mcp_server_configs=[MCPServerConfig(name="test")],
+        tool_selection=ToolSelection(deny_names=frozenset({"unused"})),
+    )
+
+    with pytest.raises(RuntimeError) as error:
+        await runtime.start(approval_callback=None)
+    assert error.value is failure
+    assert runtime.provider is None
+    assert runtime.executor is None
+    assert closed == ["mcp", "first_party"]
+    await runtime.close()
+    assert closed == ["mcp", "first_party"]
 
 
 @pytest.mark.asyncio

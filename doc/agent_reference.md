@@ -172,6 +172,19 @@ intelligence 在研究深度/验收要求未指定时先询问；无法提问时
 投影属于 `AdaptiveHistoryBuilder`，LLM 摘要属于 `SummarizeNode`。
 压缩改变后续请求的投影，不删除原始 history、journal、replay 或 rollback 数据。
 
+<a id="attachment-ingestion"></a>
+### 用户附件批次
+
+附件摄入先完成整批读取、校验和消息构造，再通过 `ArtifactStore.put_many()` 一次提交。
+任一附件为空、超限、无法读取，或消息构造失败，都不新增该批附件或用户消息；
+文件实际读入后的字节会再次检查，不能只依赖读取前的 `stat()`。
+失败收尾即使执行 autosave，也不应保存该批附件残留。
+
+`put_many()` 的实现必须在输入迭代或提交失败时保持原 store 不变。内置内存实现先构造新映射，
+再替换引用；同 ID 的最后一项生效，已有 ID 的顺序不变。自定义 ArtifactStore 也必须实现此批次接口。
+这是附件摄入的失败边界：不撤销此前已创建的 turn checkpoint、结束事件或 pending-call 结算，
+也不保证附件提交成功后的 graph 执行、历史追加和存档写入组成一个事务。
+
 <a id="summary-compaction"></a>
 ### 摘要压缩
 
@@ -392,7 +405,29 @@ cancel、未回答问题始终停止；approval=auto 不自动回答问题。
   `ToolBatchProgress` 携进度，不替换原异常/cause；没有建立 invocation 的调用不伪造 invocation_id。
 - request_stop 返回是否请求停止当前执行；timeout 含交互等待，不含 Client 启动。
   流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不承诺杀死独立后台进程。
-- 公共 Client 不提供后台子代理自动唤醒、跨进程审批、存档删除或文件回滚 API。
+- 公共 Client 不提供后台子代理自动唤醒、跨进程审批、存档删除或新文件回滚的发起接口。
+
+<a id="sdk-rollback-recovery"></a>
+### SDK 中的未完成回滚
+
+公共 Client 不发起新的文件回滚，但可以处理从存档加载的回滚恢复记录。以下方法都要求 Client
+已启动且空闲，复用现有的单操作约束；`RollbackRecoveryInfo` 从 `austere` 导出。
+
+| 方法 | 结果 |
+|---|---|
+| `rollback_recovery()` | 返回当前 run 最近一项 `RollbackRecoveryInfo`，没有记录时返回 `None` |
+| `await retry_rollback(force=False)` | 显式继续未完成操作，或重试提交后的清理；成功返回恢复信息 |
+| `await abandon_rollback()` | 显式放弃未完成操作，保留当前文件状态；成功返回恢复信息 |
+
+`committed` 和 `abandoned` 都可重试清理。清理成功不表示重新执行了文件回退；
+它保留当前会话及之后尚未保存的输入，清理警告仍通过 `warnings` 返回。
+
+`load_run()` 发现未完成回滚时，返回 `state="incomplete"`、`can_resume=False` 和
+`code="rollback_pending"` 的 warning，不自动重试。此时 ask/stream/resume/resume_stream
+抛 `AustereStateError`；显式保存与恢复操作的存储失败抛 `AusterePersistenceError`。
+恢复字段、阶段、force 和 abandon 的文件语义只在[回滚恢复](#rollback-recovery)维护。
+宿主应展示恢复信息，让用户明确选择后再调用恢复方法；示例见
+[处理未完成回滚](sdk_examples.md#处理未完成回滚)。
 
 ### 事件契约与配置
 
@@ -420,6 +455,12 @@ AgentSession 是 REPL/SDK/其他前端共享 command/query 边界。它拥有
 runner 只收 raw on_event 与 UserInteractionPort；直接调用 runner 就要自行承担生命周期。
 headless 使用 NULL_RUN_EVENT_SINK 与拒绝交互端口。
 完整事件、payload、view 与交互桥契约见[前端接入](frontend_integration.md)。
+
+会话 busy 覆盖 reset 前取得回合所有权，直到 TURN_FINISHED、checkpoint 与 flush 全部收尾。
+graph task 已结束不等于会话空闲。clear/load/rollback 及回滚 retry/abandon 在 busy 或模型切换时
+返回 `blocked`，不隐式停止回合。`request_stop()` 只请求取消；调用方必须等待回合方法返回后再替换 run。
+没有活动回合的普通 paused/pending-tools 状态不阻止 clear/load/rollback；
+未完成回滚另受[恢复限制](#rollback-recovery)约束。用户 kill 仍允许在活动回合期间执行。
 
 ### 全屏终端会话
 
@@ -461,6 +502,7 @@ journal 记录 planned、策略、审批、started、terminal、cancel、unknown
 started 无可靠终态时标未知并发警告，绝不盲重试。终态已入 journal 但历史未落库时，
 load 补观察/产物，仅清除当前未完批次匹配的 pending calls。
 取消记录恢复为批次停止并结算剩余调用，不把 run 标成 done。
+历史与事件回放使用同一套调用身份规则，详见[工具回放身份](frontend_integration.md#tool-replay-identity)。
 
 ### 文件回滚边界
 
@@ -471,6 +513,66 @@ load 补观察/产物，仅清除当前未完批次匹配的 pending calls。
 shell、网络、DANGEROUS、外部文件写入等记录为未知外部副作用，不承诺撤销。
 区外写入不保存原字节，不在精确回滚范围。成功回滚裁掉未来 checkpoint/mutation，
 丢弃边界轮的输入可回填草稿，附件不恢复并提示。
+
+<a id="rollback-recovery"></a>
+### 回滚提交与显式恢复
+
+回滚先冻结恢复计划，包括原会话、目标 checkpoint、文件恢复字节及需要剪裁的记录。
+pending 计划自带恢复所需字节；终态后释放不再需要的恢复字节和被丢弃历史，不永久保留完整计划副本。
+文件逆转前先保存操作记录；每项文件操作保存执行意图和完成进度。数据库提交前保留原会话投影，
+文件可能已部分恢复，因此失败结果同时报告已恢复路径、待处理路径和错误。
+
+| 阶段 | 含义 |
+|---|---|
+| `prepared` | 恢复计划已保存，尚未确认文件恢复进度 |
+| `restoring` | 文件恢复已开始，仍需完成后续步骤或提交 |
+| `committed` | 回滚后的会话投影、checkpoint/mutation/journal 剪裁与 rollback_result 已提交 |
+| `abandoned` | 用户显式放弃；保留原会话并写入恢复说明，已恢复文件不再反向改回 |
+
+SQLite 在所属 run 数据库的一个事务中提交投影、剪裁、rollback_result 和 committed 状态。
+工具输出删除、对象回收和全局索引修复在提交之后执行；失败记入 warnings，并保留待清理项，
+不能把这类失败报告成未提交。内存 run 在提交后才替换；提交已成功但内存安装失败时必须重新加载 run，
+不得重复文件逆转。
+启动时自动索引修复的写入失败也保留重试依据，不阻止按 run ID 加载有效存档。
+清理进度的并发版本冲突同样延后处理，保留另一实例的最新进度，不用旧状态覆盖。
+普通保存、增量保存和索引修复共用索引发布边界：持有所属 run 数据库写锁，核对保存修订，
+修订变化时从同一连接重读当前投影，再写索引并确认清理标记。确认完成前不释放源数据库写锁。
+终态回滚之后的普通投影写入同时重新标记索引待更新；索引写失败后仍可重试。
+显式清理使用索引确认返回的操作版本保存其他进度，不再单独清除索引标记。
+per-run 数据库是恢复依据；索引缺失时仍读取其 checkpoint 和 journal，删除墓碑仍禁止加载。
+真实存档损坏或读取失败不会被当作索引警告忽略。
+
+`RollbackRecoveryInfo` 提供 `operation_id`、`checkpoint_id`、`phase`、`restored_paths`、
+`pending_paths`、`errors` 和 `warnings`；`pending` 仅对 prepared/restoring 为真。
+路径按文件操作记录，多次修改同一文件时可能重复，不能把项数当作不同文件数。
+
+未完成操作不会因 load 自动继续。该 run 的新回合、resume、compact、wake、保存与新增 checkpoint
+被阻止，也不能开始另一项回滚；查询、显式重载和用户选择恢复方式仍可进行。
+裸 `/plan` 退出已开启的计划时，也在改变状态之前返回 blocked；计划原本关闭时保持无操作。
+clear 或切换 run 不会删除原 run 的恢复记录。SQLite 恢复操作由记录版本、保存修订号和进程锁保护；
+prepared/restoring 期间拒绝该 run 的普通持久化写入，也拒绝独立 SQLiteRunStore 实例的写入。
+
+- `/rollback --retry [--force]` 或 `AgentSession.retry_rollback(force=False)` 继续保存的计划，
+  不重新选择目标。只对有执行意图且当前文件已符合预期恢复状态的步骤作幂等确认。
+  普通文件出现外部修改时默认拒绝；显式 force 可覆盖未完成路径，也可重做已确认恢复后又被修改的路径。
+  force 仅授权当前调用，不保存在计划中；后续重试或重启后必须再次明确指定。
+  force 不允许覆盖被替换成符号链接、目录或其他非普通文件的路径。
+- `/rollback --abandon` 或 `AgentSession.abandon_rollback()` 放弃未完成回滚。
+  它保留当前文件、原会话及历史记录，并向历史写入已恢复/未恢复路径和失败说明；不会宣称工作区恢复原状。
+  当前路径变为符号链接、目录或不可读取时仍可放弃；无法确认已恢复的路径保留为未确认，不据此改写文件。
+  解除执行限制前补做完整 journal 恢复：已完成调用不再执行，started 无可靠终态时标为 unknown，
+  批次停止规则及尚未执行的尾部调用保持原语义。对账或保存失败时要求重新加载。
+  发布对账投影时在同一事务内核对放弃提交时的投影指纹；另一实例已保存新内容则拒绝覆盖并要求重新加载。
+  journal 和清理进度的独立更新不属于投影变化，不导致误拒。
+  放弃说明先持久保存；若工具批次仍未闭合，等工具结果齐全后才追加到模型历史，避免打断调用与结果的配对。
+- committed/abandoned 后的清理可通过 retry 再执行，也会在加载该 run 时重试。清理仍未完成时，
+  下一次新回滚会被拒绝，防止覆盖未完成清理的记录。
+
+SQLite 恢复记录支持异常进程中断后继续；memory 只保证同一进程、同一 store 的恢复。
+两者都不把文件系统和数据库变成一个原子事务，也不承诺硬件断电后的耐久性。
+当前支持 SQLiteRunStore 配合同一数据库的 SQLiteToolInvocationJournal，
+以及 InMemoryRunStore 配合 NullToolInvocationJournal；不兼容组合在恢复文件之前拒绝操作。
+公共 Client 的恢复方法见 [SDK 中的未完成回滚](#sdk-rollback-recovery)。
 
 旧计划子图节点的快照可加载但不可继续执行；旧 review-loop 状态归一为 inactive 并提示。
 正常最终回答是 waiting，须新输入，不用 resume 强行继续。
@@ -789,7 +891,14 @@ registry/task 不跨进程恢复；load 扫稳定 spawn/completion/kill/lost 标
   该无 journal 引用文件不随普通 rollback pruning 删除。
 - 子任务保留 `[killed subagent task '<id>']` lost-scan 标记，不能改写协议字面量。
 - UI 只有在 notice 确实入 mailbox 且有 auto-wake 保证时才抑制即时回执。
-  clear/load/rollback 丢弃 mailbox 前记录待通知 kill id，避免静默遗失；无 auto-wake 可有保守重复回执。
+  clear/load 和成功回滚丢弃 mailbox 前记录待通知 kill id，避免静默遗失；无 auto-wake 可有保守重复回执。
+
+在途 kill 与已入 mailbox 的通知不同：await 前捕获原 Run 实例，返回时若仍是同一实例则正常暂存；
+若 run ID 已改变则丢弃。相同 ID 的 load/rollback 更换实例后，只有恢复历史仍包含该任务的 spawn 才投递。
+subagent 通过结构化 spawn task ID 判断；shell 通过创建时捕获的 `spawn_invocation_id` 匹配后台工具观察。
+没有 invocation 身份的直接嵌入 shell 任务跨实例时不投递模型通知，用户仍收到即时回执。
+已暂存 kill 的 subagent 不再同时收到 lost 通知，其他丢失任务仍正常通知。
+已在 mailbox 中的通知保持前述整体清除规则，不因任务在 checkpoint 前创建而跨回滚保留。
 
 <a id="session-reminders"></a>
 ### 会话提醒

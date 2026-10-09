@@ -6,11 +6,15 @@ import pytest
 
 from austere.app.attachments import (
     AttachmentSpec,
+    PromptSubmission,
     ingest_user_attachments,
 )
+from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.session import AgentSession
 from austere.app.views import CheckpointsView, RollbackPreviewView, RollbackScope
 from austere.core.persistence import FileMutationOperation, WorkspaceMutation
+from austere.core.runtime.plan import activate_plan_mode
 from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.repl_commands import (
     RecordingReplUI,
@@ -18,6 +22,68 @@ from tests.helpers.repl_commands import (
     _message_texts,
     _runtime,
 )
+from tests.helpers.rollback import _prepare_pending_rollback
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plan_active", [False, True])
+async def test_bare_plan_during_pending_rollback_keeps_repl_and_state_intact(tmp_path, plan_active):
+    runtime = _runtime(tmp_path)
+    if plan_active:
+        activate_plan_mode(runtime.run.state, "keep this plan", entered_by="user")
+    _prepare_pending_rollback(runtime)
+    session = AgentSession(runtime)
+    original = runtime.snapshot()
+    saved = runtime.run_store.load(runtime.run.id)
+
+    class InputUI(RecordingReplUI):
+        def __init__(self):
+            super().__init__()
+            self.commands = ["/plan", "/exit"]
+            self.reads = 0
+
+        async def read_submission(self, **_kwargs):
+            self.reads += 1
+            return PromptSubmission(text=self.commands.pop(0))
+
+    frontend = InputUI()
+    await repl_v2(session, frontend)
+
+    assert frontend.reads == 2
+    assert session.plan_mode_active() is plan_active
+    assert runtime.snapshot().state == original.state
+    assert runtime.snapshot().history == original.history
+    assert runtime.run_store.load(runtime.run.id) == saved
+    messages = frontend.info_messages + frontend.error_messages
+    assert any("/rollback --retry" in message for message in messages) if plan_active else any(
+        "plan mode is off" in message for message in messages
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["committed", "abandoned"])
+async def test_terminal_cleanup_retry_does_not_replace_transcript(tmp_path, phase):
+    runtime = _runtime(tmp_path)
+    _prepare_pending_rollback(runtime)
+    if phase == "committed":
+        runtime.retry_rollback()
+    else:
+        runtime.abandon_rollback()
+
+    class ReplayUI(RecordingReplUI):
+        def __init__(self):
+            super().__init__()
+            self.replays = []
+
+        def print_run_replay(self, view):
+            self.replays.append(view)
+
+    frontend = ReplayUI()
+    await _handle_command("/rollback --retry", runtime, frontend)
+
+    assert not frontend.error_messages
+    assert any("cleanup" in message for message in frontend.info_messages)
+    assert frontend.replays == []
 
 
 class RollbackSelectingReplUI(RecordingReplUI):
@@ -53,6 +119,66 @@ class PrefillRollbackReplUI(RollbackSelectingReplUI):
 
     def prefill_input(self, text: str) -> None:
         self.prefills.append(text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/rollback --retry", "/rollback --retry --force", "/rollback --abandon"])
+async def test_rollback_recovery_commands_do_not_prompt_for_a_new_target(tmp_path, monkeypatch, command):
+    runtime = _runtime(tmp_path)
+    _prepare_pending_rollback(runtime)
+    frontend = RollbackSelectingReplUI()
+    forces = []
+    original_retry = runtime.retry_rollback
+
+    def record_retry(*, force=False):
+        forces.append(force)
+        return original_retry(force=force)
+
+    monkeypatch.setattr(runtime, "retry_rollback", record_retry)
+
+    await _handle_command(command, runtime, frontend)
+
+    abandoned = "--abandon" in command
+    assert runtime.rollback_recovery().phase == ("abandoned" if abandoned else "committed")
+    if abandoned:
+        messages = _message_texts(runtime.history)
+        assert len(messages) == 3
+        assert messages[:2] == ["before", "after"]
+        assert list(runtime.history.items())[-1].metadata.reason == "abandoned"
+    else:
+        assert _message_texts(runtime.history) == ["before"]
+    assert frontend.scope_requests == 0
+    assert forces == ([] if abandoned else ["--force" in command])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    ["--retry checkpoint", "--abandon checkpoint", "--retry --abandon", "--abandon --force", "--retry --last-turn"],
+)
+async def test_rollback_recovery_rejects_conflicting_arguments(tmp_path, arguments):
+    runtime = _runtime(tmp_path)
+    operation = _prepare_pending_rollback(runtime)
+    frontend = RollbackSelectingReplUI()
+
+    await _handle_command(f"/rollback {arguments}", runtime, frontend)
+
+    assert any(message.startswith("usage: /rollback") for message in frontend.info_messages)
+    assert runtime.rollback_recovery() == operation.info()
+    assert frontend.scope_requests == 0
+
+
+@pytest.mark.asyncio
+async def test_rollback_pending_rejects_new_target_before_selection(tmp_path):
+    runtime = _runtime(tmp_path)
+    operation = _prepare_pending_rollback(runtime)
+    frontend = RollbackSelectingReplUI()
+
+    await _handle_command("/rollback other-checkpoint", runtime, frontend)
+
+    assert any("/rollback --retry" in message for message in frontend.error_messages)
+    assert frontend.scope_requests == 0
+    assert runtime.rollback_recovery() == operation.info()
 
 
 def _record_created_file_mutation(tmp_path, runtime: AgentRuntimeV2, checkpoint_id: str, content: str):

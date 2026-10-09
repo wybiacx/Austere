@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,7 @@ from austere.app.runtime import instructions as instructions_mod
 from austere.core.context.compaction import validate_compaction_budget
 from austere.core.llm import LLMFactory, SingleModelRouter
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
-from austere.core.tools.contracts.provider import ToolProvider
+from austere.core.tools.contracts.provider import ToolProvider, closable_provider
 from austere.core.tools.flow.execution_context import get_tool_execution_context
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.safety_review import (
@@ -33,6 +34,8 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 
 if TYPE_CHECKING:
     from austere.app.runtime.core import AgentRuntimeV2
+
+logger = logging.getLogger(__name__)
 
 
 async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=None) -> None:
@@ -83,43 +86,60 @@ async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=No
         )
     )
     providers: list[ToolProvider] = [first_party]
-    rt._active_configs = []
-    if rt.mcp_server_configs:
-        rt._active_configs = list(rt.mcp_server_configs)
-        providers.append(await build_mcp_provider(rt.mcp_server_configs))
-    composite = CompositeToolProvider(providers)
-    # Restrict the tool surface at the listing layer so filtered tools never
-    # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP
-    # subprocesses are still torn down via getattr(rt.provider, "close").
-    if rt.tool_selection is not None and not rt.tool_selection.is_empty():
-        rt.provider = FilteredToolProvider(
-            composite,
-            rt.tool_selection,
-            # Plan mode must always keep its drafting surface and its
-            # model-usable exit: a selection that filtered write_plan or
-            # exit_plan_mode out would strand an entered plan mode (denied
-            # at both listing and invoke). These schemas stay resident;
-            # inactive-stage calls are denied before approval. Explorer
-            # runtimes never register these tools in the first place.
-            exempt_names=PLAN_MODE_ONLY_TOOLS,
+    try:
+        rt._active_configs = []
+        if rt.mcp_server_configs:
+            rt._active_configs = list(rt.mcp_server_configs)
+            providers.append(await build_mcp_provider(rt.mcp_server_configs))
+        provider: ToolProvider = CompositeToolProvider(providers)
+        # Restrict the tool surface at the listing layer so filtered tools never
+        # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP
+        # subprocesses are still torn down via getattr(rt.provider, "close").
+        if rt.tool_selection is not None and not rt.tool_selection.is_empty():
+            provider = FilteredToolProvider(
+                provider,
+                rt.tool_selection,
+                # Plan mode must always keep its drafting surface and its
+                # model-usable exit: a selection that filtered write_plan or
+                # exit_plan_mode out would strand an entered plan mode (denied
+                # at both listing and invoke). These schemas stay resident;
+                # inactive-stage calls are denied before approval. Explorer
+                # runtimes never register these tools in the first place.
+                exempt_names=PLAN_MODE_ONLY_TOOLS,
+            )
+        rt._safety_reviewer = rt._build_safety_reviewer()
+        executor = ToolExecutor(
+            provider,
+            policy=rt.policy,
+            approval_callback=approval_callback,
+            user_question_callback=user_question_callback,
+            journal=rt.tool_journal,
+            mutation_recorder=rt.run_store,
+            checkpoint_id_provider=rt.active_checkpoint_id,
+            output_store=rt.tool_output_store,
+            display_path_mapper=rt.resource_resolver.display_uri_for_path,
+            safety_reviewer=rt._safety_reviewer,
+            execution_sandboxed=execution_sandboxed(tool_mode),
+            plan_state_provider=lambda: rt.run.state,
         )
-    else:
-        rt.provider = composite
-    rt._safety_reviewer = rt._build_safety_reviewer()
-    rt.executor = ToolExecutor(
-        rt.provider,
-        policy=rt.policy,
-        approval_callback=approval_callback,
-        user_question_callback=user_question_callback,
-        journal=rt.tool_journal,
-        mutation_recorder=rt.run_store,
-        checkpoint_id_provider=rt.active_checkpoint_id,
-        output_store=rt.tool_output_store,
-        display_path_mapper=rt.resource_resolver.display_uri_for_path,
-        safety_reviewer=rt._safety_reviewer,
-        execution_sandboxed=execution_sandboxed(tool_mode),
-        plan_state_provider=lambda: rt.run.state,
-    )
+    except BaseException:
+        # Until assembly commits, this task owns every acquired provider.
+        # MCP retains AnyIO scopes: close here, in reverse order, never in a
+        # new task/shield. A secondary cleanup error must not replace the
+        # startup error or prevent cleanup of earlier providers.
+        for acquired in reversed(providers):
+            try:
+                closable = closable_provider(acquired)
+                if closable is not None:
+                    result = closable.close()
+                    if inspect.isawaitable(result):
+                        await result
+            except BaseException:
+                logger.warning("Failed to close a tool provider after runtime startup failure")
+        raise
+    # Transfer ownership only after construction succeeds, without an await.
+    rt.provider = provider
+    rt.executor = executor
 
 
 def execution_sandboxed(tool_mode: str) -> bool:

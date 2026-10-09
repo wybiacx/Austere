@@ -10,6 +10,8 @@ import pytest
 import pytest_asyncio
 
 import austere
+from austere.app.factory import build_headless_runtime
+from austere.app.runtime import assembly
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.tools.providers.mcp import MCPToolProvider
 
@@ -267,6 +269,67 @@ async def test_second_server_failure_closes_both_real_processes(monkeypatch, mcp
     assert all(task is exited[0] for task in entered)
     assert all(p.returncode is not None for p in processes)
     await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+async def test_cross_provider_duplicate_closes_real_process_in_owner(monkeypatch, mcp_environment, cleanup_failure):
+    config, processes, entered, exited = mcp_environment
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: EchoLLM(False)))
+    path = Path(config.mcp_config)
+    original_config = path.read_text()
+    duplicate_server = path.with_name("duplicate_server.py")
+    duplicate_server.write_text(
+        "from mcp.server.fastmcp import FastMCP\n"
+        "server = FastMCP('cross-provider-test')\n"
+        "@server.tool()\n"
+        "def read_file(path: str) -> str:\n"
+        "    return path\n"
+        "server.run(transport='stdio')\n"
+    )
+    data = json.loads(original_config)
+    data["servers"][0]["args"] = ["-u", str(duplicate_server)]
+    path.write_text(json.dumps(data))
+    providers = []
+    build_provider = assembly.build_mcp_provider
+    close_provider = MCPToolProvider.close
+
+    async def observe_provider(configs):
+        provider = await build_provider(configs)
+        providers.append(provider)
+        return provider
+
+    async def failing_close(provider):
+        await close_provider(provider)
+        raise RuntimeError("secondary cleanup failure")
+
+    monkeypatch.setattr(assembly, "build_mcp_provider", observe_provider)
+    if cleanup_failure:
+        monkeypatch.setattr(MCPToolProvider, "close", failing_close)
+
+    async def scenario():
+        runtime = build_headless_runtime(config.to_runtime_config())
+        try:
+            with pytest.raises(RuntimeError, match="Duplicate tool name 'read_file'"):
+                await runtime.start(approval_callback=None)
+            await runtime.close()
+            assert runtime.provider is None
+            assert not providers[0].connected
+            assert processes[0].returncode is not None
+            assert entered == exited
+        finally:
+            # Keep even a pre-fix test failure from leaking scopes/processes.
+            # MCP cleanup must run in the same task that opened its scopes.
+            for provider in reversed(providers):
+                await close_provider(provider)
+
+    await asyncio.wait_for(scenario(), 20)
+    monkeypatch.setattr(MCPToolProvider, "close", close_provider)
+    path.write_text(original_config)
+    async with austere.Client(config) as client:
+        assert (await client.ask("retry after failed startup")).answer == "done"
+    assert all(process.returncode is not None for process in processes)
+    assert entered == exited
 
 
 @pytest.mark.asyncio

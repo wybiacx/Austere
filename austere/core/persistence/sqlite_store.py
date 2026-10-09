@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import shutil
+import sqlite3
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -10,10 +12,12 @@ from typing import TYPE_CHECKING, Any
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import llm_message_text
 from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
+from austere.core.persistence import rollback_sqlite
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import _encode_run_state, _encode_tool_result
-from austere.core.persistence.errors import SnapshotVersionError
+from austere.core.persistence.errors import RollbackProgressConflictError, SnapshotVersionError
 from austere.core.persistence.index_store import RunIndexStore
+from austere.core.persistence.rollback_operation import RollbackOperation
 from austere.core.persistence.run_data_store import RunDataStore
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot
 from austere.core.persistence.store import (
@@ -36,6 +40,8 @@ if TYPE_CHECKING:
     # 仅注解用途；模块级急切导入会依赖包外导入顺序，见 snapshot.py 的注释。
     from austere.core.instructions import InstructionBundle
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class SQLiteRunStore:
@@ -52,8 +58,8 @@ class SQLiteRunStore:
     def save(self, snapshot: RunSnapshot) -> None:
         validate_run_id(snapshot.run_id)
         data = self._data_store(snapshot.run_id)
-        data.save_snapshot(snapshot)
-        self._upsert_snapshot_index(snapshot, data)
+        revision = data.save_snapshot(snapshot)
+        self._upsert_snapshot_index(snapshot, data, revision=revision)
 
     def save_checkpoint(
         self,
@@ -72,7 +78,7 @@ class SQLiteRunStore:
         workspace = workspaces[0] if workspaces else ""
         created_at = self.index.existing_created_at(run.id, default=now)
         data = self._data_store(run.id)
-        data.save_run_projection(
+        revision = data.save_run_projection(
             run,
             graph_name=graph_name,
             graph_version=graph_version,
@@ -81,27 +87,36 @@ class SQLiteRunStore:
             created_at=created_at,
             updated_at=now,
         )
-        self.index.upsert_record(
-            run_id=run.id,
-            graph_name=graph_name,
-            graph_version=graph_version,
-            graph_metadata=metadata,
-            created_at=created_at,
-            updated_at=now,
-            status=_status_from_state(state),
-            current_node=str(state.get("current_node") or "-"),
-            workspace=workspace,
-            workspaces=workspaces,
-            summary=_summary_from_run(run),
-            data_dir=data.run_dir,
+        self._publish_index(
+            data,
+            dict(
+                run_id=run.id,
+                graph_name=graph_name,
+                graph_version=graph_version,
+                graph_metadata=metadata,
+                created_at=created_at,
+                updated_at=now,
+                status=_status_from_state(state),
+                current_node=str(state.get("current_node") or "-"),
+                workspace=workspace,
+                workspaces=workspaces,
+                summary=_summary_from_run(run),
+                data_dir=data.run_dir,
+            ),
+            revision=revision,
         )
 
     def load(self, run_id: str) -> RunSnapshot:
         validate_run_id(run_id)
         if not self.index.run_exists(run_id):
+            if self.index.run_record_exists(run_id):
+                # A tombstone remains authoritative even if deletion of the
+                # run directory was interrupted.
+                raise FileNotFoundError(run_id)
             self.repair_orphan_run_indexes(run_id=run_id)
-        if not self.index.run_exists(run_id):
-            raise FileNotFoundError(run_id)
+        # Index maintenance may be temporarily unwritable. The per-run store
+        # owns the projection; opening it directly also preserves real decode
+        # and database errors instead of reporting a corrupt run as missing.
         snapshot = self._open_data_store(run_id).load_snapshot()
         if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
             raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
@@ -176,13 +191,13 @@ class SQLiteRunStore:
 
     def list_run_checkpoints(self, run_id: str) -> list[RunCheckpointRecord]:
         validate_run_id(run_id)
-        if not self.index.run_exists(run_id):
+        if not self._run_is_visible(run_id):
             return []
         return self._open_data_store(run_id).list_run_checkpoints()
 
     def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
         validate_run_id(run_id)
-        if not self.index.run_exists(run_id):
+        if not self._run_is_visible(run_id):
             raise FileNotFoundError(run_id)
         data = self._open_data_store(run_id)
         snapshot = data.load_snapshot()
@@ -192,7 +207,7 @@ class SQLiteRunStore:
 
     def next_run_checkpoint_sequence(self, run_id: str) -> int:
         validate_run_id(run_id)
-        if not self.index.run_exists(run_id):
+        if not self._run_is_visible(run_id):
             return 1
         return self._open_data_store(run_id).next_checkpoint_sequence()
 
@@ -200,16 +215,63 @@ class SQLiteRunStore:
         validate_run_id(mutation.run_id)
         self._open_data_store(mutation.run_id).record_workspace_mutation(mutation)
 
-    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]:
+    def list_workspace_mutations(
+        self, run_id: str, *, after_sequence: int = -1, strict: bool = False
+    ) -> list[WorkspaceMutation]:
         validate_run_id(run_id)
-        if not self.index.run_exists(run_id):
+        if not self._run_is_visible(run_id):
             return []
-        return self._open_data_store(run_id).list_workspace_mutations(after_sequence=after_sequence)
+        return self._open_data_store(run_id).list_workspace_mutations(after_sequence=after_sequence, strict=strict)
 
     def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None:
         validate_run_id(run_id)
         if self.index.run_exists(run_id):
             self._open_data_store(run_id).prune_rollback_history(from_sequence=from_sequence)
+
+    def rollback_operation(self, run_id: str) -> RollbackOperation | None:
+        if not self.run_db_path(run_id).exists():
+            return None
+        return rollback_sqlite.read_operation(self._open_data_store(run_id))
+
+    def has_pending_rollback(self, run_id: str) -> bool:
+        if not self.run_db_path(run_id).exists():
+            return False
+        return rollback_sqlite.has_pending(self._open_data_store(run_id))
+
+    def rollback_revision(self, run_id: str) -> int:
+        return rollback_sqlite.current_revision(self._open_data_store(run_id))
+
+    def rollback_lock(self, run_id: str):
+        return rollback_sqlite.operation_lock(self._run_dir(run_id))
+
+    def prepare_rollback(self, operation: RollbackOperation) -> RollbackOperation:
+        return rollback_sqlite.prepare(self._open_data_store(operation.run_id), operation)
+
+    def update_rollback(self, operation: RollbackOperation) -> RollbackOperation:
+        return rollback_sqlite.update(self._open_data_store(operation.run_id), operation)
+
+    def commit_rollback(self, operation: RollbackOperation, snapshot: RunSnapshot) -> RollbackOperation:
+        return rollback_sqlite.finish(self._open_data_store(operation.run_id), operation, snapshot)
+
+    def abandon_rollback(self, operation: RollbackOperation, snapshot: RunSnapshot) -> RollbackOperation:
+        return rollback_sqlite.finish(self._open_data_store(operation.run_id), operation, snapshot, abandon=True)
+
+    def save_rollback_projection(self, operation: RollbackOperation, snapshot: RunSnapshot) -> RollbackOperation:
+        return rollback_sqlite.save_reconciled_projection(self._open_data_store(operation.run_id), operation, snapshot)
+
+    def repair_rollback_index(
+        self, run_id: str, *, operation: RollbackOperation | None = None
+    ) -> RollbackOperation | None:
+        data = self._open_data_store(run_id)
+        if operation is None:
+            operation = self.rollback_operation(run_id)
+        return self._upsert_snapshot_index(data.load_snapshot(), data, operation=operation)
+
+    def cleanup_rollback_objects(self, run_id: str) -> None:
+        data = self._open_data_store(run_id)
+        with data._connection() as conn:
+            data._delete_orphan_entities(conn)
+        data.gc_objects()
 
     def compact(self) -> None:
         self.index.compact()
@@ -231,9 +293,32 @@ class SQLiteRunStore:
     def _open_data_store(self, run_id: str) -> RunDataStore:
         return RunDataStore.open_existing(self._run_dir(run_id), run_id)
 
-    def _upsert_snapshot_index(self, snapshot: RunSnapshot, data: RunDataStore) -> None:
+    def _run_is_visible(self, run_id: str) -> bool:
+        validate_run_id(run_id)
+        if self.index.run_exists(run_id):
+            return True
+        if self.index.run_record_exists(run_id):
+            return False
+        # Loading a valid orphan by ID must also expose its journal and
+        # rollback evidence. A failed index write is not a missing run.
+        return self.run_db_path(run_id).exists()
+
+    def _upsert_snapshot_index(
+        self,
+        snapshot: RunSnapshot,
+        data: RunDataStore,
+        *,
+        revision: int | None = None,
+        operation: RollbackOperation | None = None,
+    ) -> RollbackOperation | None:
+        return self._publish_index(
+            data, self._snapshot_index_values(snapshot, data), revision=revision, operation=operation
+        )
+
+    @staticmethod
+    def _snapshot_index_values(snapshot: RunSnapshot, data: RunDataStore) -> dict[str, Any]:
         record = _record_from_snapshot(snapshot, data.db_path)
-        self.index.upsert_record(
+        return dict(
             run_id=snapshot.run_id,
             graph_name=snapshot.graph.name,
             graph_version=snapshot.graph.version,
@@ -248,6 +333,25 @@ class SQLiteRunStore:
             data_dir=data.run_dir,
         )
 
+    def _publish_index(
+        self,
+        data: RunDataStore,
+        values: dict[str, Any],
+        *,
+        revision: int | None = None,
+        operation: RollbackOperation | None = None,
+    ) -> RollbackOperation | None:
+        # All publishers take the source lock before the index lock. An old
+        # publisher must reload after any intervening projection write, and
+        # keep that projection stable until its dirty acknowledgement commits.
+        with data._connection() as conn:
+            conn.execute("UPDATE rollback_guard SET revision=revision WHERE id=1")
+            current_revision = int(conn.execute("SELECT revision FROM rollback_guard WHERE id=1").fetchone()[0])
+            if revision != current_revision:
+                values = self._snapshot_index_values(data._load_snapshot(conn), data)
+            self.index.upsert_record(**values, preserve_deleted=revision is None)
+            return rollback_sqlite.acknowledge_index(conn, operation)
+
     def repair_orphan_run_indexes(self, *, run_id: str | None = None) -> int:
         repaired = 0
         candidates = [run_id] if run_id is not None else list(self._run_ids_from_dirs())
@@ -258,14 +362,23 @@ class SQLiteRunStore:
                 validate_run_id(candidate)
             except ValueError:
                 continue
+            operation = None
             if self.index.run_record_exists(candidate):
-                continue
+                if not self.index.run_exists(candidate):
+                    continue
+                operation = self.rollback_operation(candidate)
+                if operation is None or operation.pending or not operation.index_dirty:
+                    continue
             try:
                 data = self._open_data_store(candidate)
                 snapshot = data.load_snapshot()
             except Exception:
                 continue
-            self._upsert_snapshot_index(snapshot, data)
+            try:
+                self._upsert_snapshot_index(snapshot, data, operation=operation)
+            except (OSError, sqlite3.Error, RollbackProgressConflictError) as exc:
+                logger.warning("run %s index repair deferred: %s", candidate, exc)
+                continue
             repaired += 1
         return repaired
 
@@ -401,7 +514,7 @@ class SQLiteToolInvocationJournal:
 
     def _existing_data_store(self, run_id: str) -> RunDataStore | None:
         validate_run_id(run_id)
-        if not self.store.index.run_exists(run_id):
+        if not self.store._run_is_visible(run_id):
             return None
         if not self.store.run_db_path(run_id).exists():
             return None

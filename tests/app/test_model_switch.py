@@ -175,7 +175,11 @@ async def test_repair_qualification_cannot_escape_its_failed_request(tmp_path, m
             await session.load_run(rt.run.id)
         else:
             monkeypatch.setattr(rt, "preview_rollback", lambda _: SimpleNamespace(conflicts=()))
-            monkeypatch.setattr(rt, "rollback", lambda *a, **kw: SimpleNamespace(applied=True, restored_paths=()))
+            monkeypatch.setattr(
+                rt,
+                "rollback",
+                lambda *a, **kw: SimpleNamespace(applied=True, restored_paths=(), warnings=(), recovery=None),
+            )
             session.rollback("checkpoint", restore_workspace=False)
         assert not session._can_repair_effort()
         if rt.can_resume():

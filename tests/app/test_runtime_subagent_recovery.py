@@ -120,6 +120,27 @@ def test_user_kill_reminder_resolves_the_lost_scan(tmp_path, monkeypatch):
     assert runtime._lost_subagent_notice is None
 
 
+def test_late_user_kill_suppresses_only_its_own_lost_notice(tmp_path, monkeypatch):
+    from austere.app.runtime.task_control import UserKillNotice
+
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    _append_spawn_result(runtime, "aaaabbbbcccc")
+    _append_spawn_result(runtime, "ddddeeeeffff")
+    runtime._stash_lost_subagent_notice(cause="rollback")
+    runtime._user_kill_notices[("subagent", "aaaabbbbcccc")] = UserKillNotice(
+        kind="subagent", task_id="aaaabbbbcccc", label="recon"
+    )
+
+    runtime.begin_turn("after rollback")
+
+    reminders = "\n".join(llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder)
+    assert "[killed subagent task 'aaaabbbbcccc']" in reminders
+    assert "subagent task 'aaaabbbbcccc' was lost" not in reminders
+    assert "subagent task 'ddddeeeeffff' was lost by the rollback" in reminders
+    assert runtime._lost_subagent_notice is None
+
+
 def test_load_run_keeps_live_tasks_out_of_lost_notice(tmp_path, monkeypatch):
     from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry, _SubagentTask
 

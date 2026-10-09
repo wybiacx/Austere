@@ -17,12 +17,13 @@ from austere.api.interactions import ApprovalCallback, CallbackInteractions, Que
 from austere.api.results import history_from_run
 from austere.api.stream import TurnStream
 from austere.api.turn import TurnExecution, await_cleanup
-from austere.api.types import HistorySnapshot, RecoveryWarning, SessionInfo, TurnResult
+from austere.api.types import HistorySnapshot, RecoveryWarning, RollbackRecoveryInfo, SessionInfo, TurnResult
 from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
 from austere.app.factory import build_headless_runtime
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
+from austere.core.persistence.rollback_operation import RollbackPendingError
 from austere.core.runtime.human import is_waiting_for_human
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,13 @@ class Client:
         events: RunEventSink = NULL_RUN_EVENT_SINK,
     ) -> TurnExecution:
         runtime = self._require_runtime(idle=True)
+        try:
+            runtime.require_recovery_resolved()
+        except RollbackPendingError as exc:
+            raise AustereStateError(
+                "Resolve rollback recovery before another turn: call retry_rollback() or abandon_rollback() "
+                "while recovery is pending; call load_run(run_id) if a committed rollback requires reload."
+            ) from exc
         if timeout is not None and (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
@@ -271,6 +279,16 @@ class Client:
 
     def _info(self, warnings: tuple[RecoveryWarning, ...] = ()) -> SessionInfo:
         runtime = self._require_runtime()
+        recovery = runtime.rollback_recovery()
+        if recovery is not None and recovery.pending:
+            warnings = tuple(warning for warning in warnings if warning.code != "rollback_pending") + (
+                RecoveryWarning(
+                    "rollback_pending",
+                    f"Rollback to checkpoint {recovery.checkpoint_id} is incomplete; "
+                    "call retry_rollback() or abandon_rollback() before continuing.",
+                ),
+            )
+            return SessionInfo(runtime.run.id, "incomplete", False, warnings)
         resumable = runtime.can_resume()
         state = (
             "done"
@@ -292,8 +310,7 @@ class Client:
         runtime = self._require_runtime(idle=True)
         if run_id == "latest":
             raise AustereStateError("load_run requires an explicit run_id")
-        if self._dirty:
-            await self.save_run()
+        await self._save_before_run_switch(runtime)
         try:
             snapshot = runtime.load_run(run_id)
         except FileNotFoundError as exc:
@@ -307,8 +324,62 @@ class Client:
 
     async def new_run(self, *, discard_unsaved: bool = False) -> SessionInfo:
         runtime = self._require_runtime(idle=True)
-        if self._dirty and not discard_unsaved:
-            await self.save_run()
+        if not discard_unsaved:
+            await self._save_before_run_switch(runtime)
         runtime.clear_history()
         self._dirty = False
         return self._info()
+
+    async def _save_before_run_switch(self, runtime: AgentRuntimeV2) -> None:
+        if not self._dirty:
+            return
+        try:
+            runtime.require_recovery_resolved()
+        except RollbackPendingError:
+            # The recovery operation owns the durable original projection.
+            # Switching runs must not overwrite it with partial or stale state.
+            return
+        await self.save_run()
+
+    def rollback_recovery(self) -> RollbackRecoveryInfo | None:
+        runtime = self._require_runtime(idle=True)
+        try:
+            return runtime.rollback_recovery()
+        except Exception as exc:
+            raise AusterePersistenceError(str(exc)) from exc
+
+    async def retry_rollback(self, *, force: bool = False) -> RollbackRecoveryInfo:
+        runtime = self._require_runtime(idle=True)
+        previous_run = runtime.run
+        try:
+            result = runtime.retry_rollback(force=force)
+            recovery = result.recovery or runtime.rollback_recovery()
+            abandoned = recovery is not None and recovery.phase == "abandoned"
+            if result.errors or (not result.applied and not abandoned):
+                details = ["Rollback cleanup failed." if abandoned else "Rollback retry failed.", *result.errors]
+                details.extend(f"Restored: {path}" for path in result.restored_paths)
+                details.extend(f"Warning: {warning}" for warning in result.warnings)
+                details.append(
+                    "Call retry_rollback() to retry cleanup."
+                    if abandoned
+                    else "Call retry_rollback() to continue or abandon_rollback() to keep the current files."
+                )
+                raise AusterePersistenceError("\n".join(details))
+            if recovery is None:
+                raise AusterePersistenceError("Rollback retry did not return recovery information")
+        except AusterePersistenceError:
+            raise
+        except Exception as exc:
+            raise AusterePersistenceError(str(exc)) from exc
+        if runtime.run is not previous_run:
+            self._dirty = False
+        return recovery
+
+    async def abandon_rollback(self) -> RollbackRecoveryInfo:
+        runtime = self._require_runtime(idle=True)
+        try:
+            recovery = runtime.abandon_rollback()
+        except Exception as exc:
+            raise AusterePersistenceError(str(exc)) from exc
+        self._dirty = False
+        return recovery

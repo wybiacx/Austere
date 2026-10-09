@@ -482,6 +482,7 @@ def _run_background(command: str, explanation: str, state: _ExecutionState, sand
         task_dir,
         explanation=explanation,
         owner_run_id=ctx.run_id if ctx is not None else "",
+        spawn_invocation_id=ctx.invocation_id if ctx is not None else "",
     )
     _background_tasks[task_id] = task
     watch_task_exit(task)

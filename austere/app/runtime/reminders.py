@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING
 
+from austere.app.runtime.rollback import lost_subagent_notice_text
 from austere.app.runtime.scheduled_reminders import scheduled_reminders, scheduled_tool_reminders
 from austere.app.runtime.shared import _approved_file_from_result
 from austere.app.runtime.task_control import UserKillNotice
@@ -525,7 +526,8 @@ def lost_subagent_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
     rt._lost_subagent_notice = None
     if not notice:
         return ()
-    return (RuntimeReminder(name="subagent_lost", content=notice),)
+    text = lost_subagent_notice_text(rt, notice)
+    return (RuntimeReminder(name="subagent_lost", content=text),) if text else ()
 
 
 def lost_subagent_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:

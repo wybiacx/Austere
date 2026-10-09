@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +12,7 @@ from austere.app.attachments import (
     ingest_user_attachments,
     validate_attachment_spec,
 )
-from austere.core.artifacts import InMemoryArtifactStore
+from austere.core.artifacts import Artifact, InMemoryArtifactStore
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.messages import ImageBlock
@@ -106,3 +107,72 @@ def test_bytes_attachment_resolves_to_base64_for_llm():
     assert image_blocks[0].source == "base64"
     assert image_blocks[0].mime_type == "image/png"
     assert base64.b64decode(image_blocks[0].data) == b"png bytes"
+
+
+@pytest.mark.parametrize("failure", ["empty", "missing", "mime", "oversized", "read"])
+def test_batch_failure_preserves_existing_artifacts(tmp_path, monkeypatch, failure):
+    store = InMemoryArtifactStore()
+    existing = store.put(Artifact(name="existing.png", content=b"existing"))
+    good = AttachmentSpec(data=b"first image", mime_type="image/png")
+    path = tmp_path / "second.png"
+    bad = AttachmentSpec(path=path)
+    expected_error = ValueError
+    if failure == "empty":
+        bad = AttachmentSpec(data=b"", mime_type="image/png")
+    elif failure == "missing":
+        expected_error = FileNotFoundError
+    elif failure == "mime":
+        bad = AttachmentSpec(data=b"second image", mime_type="text/plain")
+    elif failure == "oversized":
+        bad = AttachmentSpec(data=b"x" * (MAX_IMAGE_ATTACHMENT_BYTES + 1), mime_type="image/png")
+    else:
+        path.write_bytes(b"second image")
+
+        def fail_read(_path):
+            raise OSError("attachment read failed")
+
+        monkeypatch.setattr(Path, "read_bytes", fail_read)
+        expected_error = OSError
+
+    with pytest.raises(expected_error):
+        ingest_user_attachments("describe", [good, bad], store)
+
+    assert store.list() == [existing]
+
+
+@pytest.mark.parametrize("payload", [b"", b"x" * (MAX_IMAGE_ATTACHMENT_BYTES + 1)], ids=["empty", "oversized"])
+def test_batch_validates_actual_file_bytes_before_commit(tmp_path, monkeypatch, payload):
+    path = tmp_path / "changed.png"
+    path.write_bytes(b"initial image")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr(Path, "read_bytes", lambda _path: payload)
+
+    with pytest.raises(ValueError, match="image attachment"):
+        ingest_user_attachments(
+            "describe", [AttachmentSpec(data=b"first image", mime_type="image/png"), path], store
+        )
+
+    assert store.list() == []
+
+
+def test_successful_mixed_batch_preserves_metadata_and_message_references(tmp_path):
+    path = tmp_path / "file.png"
+    path.write_bytes(b"same image")
+    store = InMemoryArtifactStore()
+
+    message = ingest_user_attachments(
+        "describe", [path, AttachmentSpec(data=b"same image", mime_type="image/png")], store
+    )
+
+    first, second = store.list()
+    assert first.id != second.id
+    assert first.name == "file.png"
+    assert second.name == "clipboard.png"
+    assert first.metadata == {
+        "source": "user_attachment",
+        "size_bytes": len(b"same image"),
+        "local_path": str(path.resolve()),
+    }
+    assert second.metadata == {"source": "user_attachment", "size_bytes": len(b"same image")}
+    assert first.content == second.content == b"same image"
+    assert [block.artifact_id for block in message.content if isinstance(block, ImageBlock)] == [first.id, second.id]

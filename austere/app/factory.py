@@ -35,6 +35,7 @@ from austere.core.persistence import (
     snapshot_run,
 )
 from austere.core.persistence.checkpoint import CheckpointKind
+from austere.core.persistence.rollback_memory import MemoryRollbackMixin
 from austere.core.prompts.model import PromptProfile
 from austere.core.prompts.profiles import custom_profile
 from austere.core.runtime.run import Run
@@ -124,13 +125,15 @@ class HeadlessRuntimeConfig:
     settings_file: str | Path | None = None
 
 
-class InMemoryRunStore(IncrementalRunStore):
+class InMemoryRunStore(MemoryRollbackMixin, IncrementalRunStore):
     def __init__(self) -> None:
+        self._init_rollback()
         self._snapshots: dict[str, RunSnapshot] = {}
         self._checkpoints: dict[str, list[RunCheckpoint]] = {}
         self._mutations: dict[str, list[WorkspaceMutation]] = {}
 
     def save(self, snapshot: RunSnapshot) -> None:
+        self._guard_memory_write(snapshot.run_id)
         self._snapshots[snapshot.run_id] = snapshot
 
     def save_checkpoint(
@@ -177,11 +180,14 @@ class InMemoryRunStore(IncrementalRunStore):
         return records[:limit]
 
     def delete(self, run_id: str) -> None:
+        self._rollback_operations.pop(run_id, None)
+        self._rollback_revisions.pop(run_id, None)
         self._snapshots.pop(run_id, None)
         self._checkpoints.pop(run_id, None)
         self._mutations.pop(run_id, None)
 
     def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
+        self._guard_memory_write(checkpoint.run_id)
         checkpoints = self._checkpoints.setdefault(checkpoint.run_id, [])
         self._checkpoints[checkpoint.run_id] = [
             existing for existing in checkpoints if existing.checkpoint_id != checkpoint.checkpoint_id
@@ -243,11 +249,14 @@ class InMemoryRunStore(IncrementalRunStore):
         return max(checkpoint.sequence for checkpoint in checkpoints) + 1
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
+        self._guard_memory_write(mutation.run_id)
         mutations = self._mutations.setdefault(mutation.run_id, [])
         if not any(existing.mutation_id == mutation.mutation_id for existing in mutations):
             mutations.append(mutation)
 
-    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]:
+    def list_workspace_mutations(
+        self, run_id: str, *, after_sequence: int = -1, strict: bool = False
+    ) -> list[WorkspaceMutation]:
         checkpoint_sequences = {
             checkpoint.checkpoint_id: checkpoint.sequence for checkpoint in self.list_run_checkpoints(run_id)
         }
@@ -258,6 +267,7 @@ class InMemoryRunStore(IncrementalRunStore):
         ]
 
     def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None:
+        self._guard_memory_write(run_id)
         checkpoint_sequences = {
             checkpoint.checkpoint_id: checkpoint.sequence for checkpoint in self.list_run_checkpoints(run_id)
         }

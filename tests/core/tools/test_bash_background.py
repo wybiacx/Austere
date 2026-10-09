@@ -59,6 +59,17 @@ def test_bash_run_in_background_lifecycle(tmp_path):
     assert "unknown background task" in bash_server.bash_output(task_id)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_user_kill_carries_the_original_spawn_invocation(tmp_path):
+    task_id = _start_background_task_as("run-a")
+    try:
+        result = background.kill_task_for_user(task_id, caller_run_id="run-a")
+        assert result.status == "killed"
+        assert result.spawn_invocation_id == "inv"
+    finally:
+        bash_server.bash_kill(task_id)
+
+
 def test_bash_output_unknown_task_id():
     assert bash_server.bash_output("does-not-exist") == "Error: unknown background task 'does-not-exist'"
     assert bash_server.bash_kill("does-not-exist") == "Error: unknown background task 'does-not-exist'"

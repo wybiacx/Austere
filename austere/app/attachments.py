@@ -51,10 +51,10 @@ def ingest_user_attachments(
     if not specs:
         return LLMMessage(role="user", content=blocks)
 
+    prepared = [_prepare_attachment(spec) for spec in specs]
     artifact_blocks: list[ImageBlock] = []
     summary_lines: list[str] = []
-    for spec in specs:
-        artifact, kind = _ingest_attachment(spec, artifact_store)
+    for artifact, kind in prepared:
         summary_lines.append(_attachment_summary(artifact, kind))
         if kind == "image":
             artifact_blocks.append(
@@ -69,7 +69,11 @@ def ingest_user_attachments(
     if summary_lines:
         blocks.append(TextBlock("Attachments:\n" + "\n".join(summary_lines)))
     blocks.extend(artifact_blocks)
-    return LLMMessage(role="user", content=blocks)
+    message = LLMMessage(role="user", content=blocks)
+    # Reading, validation, and message construction can all fail. Commit only
+    # after they have succeeded for the entire batch.
+    artifact_store.put_many(artifact for artifact, _kind in prepared)
+    return message
 
 
 def user_prompt_text(message: LLMMessage) -> str:
@@ -133,7 +137,7 @@ def _validate_data_spec(spec: AttachmentSpec) -> AttachmentSpec:
     return AttachmentSpec(data=data, name=spec.name, kind=kind, mime_type=mime_type)
 
 
-def _ingest_attachment(spec: AttachmentSpec, artifact_store: ArtifactStore) -> tuple[Artifact, AttachmentKind]:
+def _prepare_attachment(spec: AttachmentSpec) -> tuple[Artifact, AttachmentKind]:
     spec = validate_attachment_spec(spec)
     if spec.data is not None:
         # In-memory attachment (clipboard image): no filesystem path exists, so
@@ -148,10 +152,16 @@ def _ingest_attachment(spec: AttachmentSpec, artifact_store: ArtifactStore) -> t
                 "size_bytes": len(spec.data),
             },
         )
-        return artifact_store.put(artifact), spec.kind or "image"
+        return artifact, spec.kind or "image"
     path = Path(spec.path)
 
     data = path.read_bytes()
+    # The file may have changed since stat() in validate_attachment_spec.
+    # Validate the payload that will actually enter history and persistence.
+    if not data:
+        raise ValueError(f"image attachment is empty: {path}")
+    if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
+        raise ValueError(f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes")
     mime_type = spec.mime_type or ""
     kind = spec.kind or "image"
     artifact = Artifact(
@@ -165,7 +175,7 @@ def _ingest_attachment(spec: AttachmentSpec, artifact_store: ArtifactStore) -> t
             "size_bytes": len(data),
         },
     )
-    return artifact_store.put(artifact), kind
+    return artifact, kind
 
 
 def _attachment_summary(artifact: Artifact, kind: AttachmentKind) -> str:

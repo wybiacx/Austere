@@ -60,10 +60,11 @@ from austere.app.views import (
 )
 from austere.core.llm.errors import request_rejection
 from austere.core.persistence import PersistenceError, RunCheckpoint
+from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
-from austere.core.runtime.rollback import RollbackPreview
+from austere.core.runtime.rollback import RollbackPreview, RollbackResult
 from austere.core.runtime.run import Run
 from austere.core.skills import SkillDescriptor, load_skill_body, render_skill_body
 from austere.core.tools.contracts.invocation import ToolInvocation
@@ -154,6 +155,7 @@ class AgentSession:
         self._model_switching = False
         self._effort_repair: tuple[Run, str, ModelChoice] | None = None
         self._active_task: asyncio.Task[object] | None = None
+        self._turn_running = False
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
         self._stop_reason = ""
@@ -436,6 +438,10 @@ class AgentSession:
     def has_pending_background_wake(self) -> bool:
         if not self.background_wake or self._turn_active():
             return False
+        try:
+            self.runtime.require_recovery_resolved()
+        except RollbackPendingError:
+            return False
         # A stashed user-kill notice wakes unconditionally: the kill
         # suppressed a completion notification the agent may be idle-waiting
         # on, and the notice is not plan-gated.
@@ -492,6 +498,8 @@ class AgentSession:
         return result
 
     async def resume_current(self) -> SessionCommandResult:
+        if issue := self._rollback_recovery_issue():
+            return SessionCommandResult("blocked", issue, self.runtime.run)
         if not self.runtime.can_resume():
             return SessionCommandResult("noop", "run is already complete; nothing to resume.", self.runtime.run)
         if self.runtime.is_resume_graph(MANUAL_COMPACT_GRAPH):
@@ -534,8 +542,8 @@ class AgentSession:
         return f"note: the pending kill notice for {listed} went with it — the agent was never told."
 
     async def load_run(self, run_id: str) -> SessionCommandResult:
-        if self._model_switching:
-            return SessionCommandResult("blocked", "model selection is being changed", self.runtime.run)
+        if issue := self._run_replacement_issue():
+            return SessionCommandResult("blocked", issue, self.runtime.run)
         dropped = self._pending_kill_task_ids()
         try:
             snapshot = self.runtime.load_latest_run() if run_id == "latest" else self.runtime.load_run(run_id)
@@ -556,6 +564,9 @@ class AgentSession:
         if run_id == "latest" and self.runtime.latest_run_used_workspace_fallback:
             messages.append("no saved run matched the current workspace; loaded the latest saved run globally.")
         messages.extend(f"warning: {warning}" for warning in self._resume_warnings(snapshot))
+        if recovery := self.rollback_recovery():
+            if recovery.pending:
+                return SessionCommandResult("ok", "\n".join(messages), self.runtime.run)
         if is_waiting_for_human(self.runtime.run.state):
             messages.append("run is waiting for user input; type your next message to continue.")
             return SessionCommandResult("ok", "\n".join(messages), self.runtime.run)
@@ -566,12 +577,17 @@ class AgentSession:
         return SessionCommandResult("noop", "\n".join(messages), self.runtime.run)
 
     def save_run(self) -> SessionCommandResult:
-        snapshot = self.runtime.save_run()
+        try:
+            snapshot = self.runtime.save_run()
+        except RollbackPendingError as exc:
+            return SessionCommandResult("blocked", str(exc), self.runtime.run)
+        except (PersistenceError, OSError, ValueError) as exc:
+            return SessionCommandResult("error", f"run could not be saved: {exc}", self.runtime.run)
         return SessionCommandResult("ok", f"saved run: {snapshot.run_id}", self.runtime.run)
 
     def clear_conversation(self) -> ClearConversationResult:
-        if self._model_switching:
-            return ClearConversationResult("blocked", "model selection is being changed", self.runtime.run)
+        if issue := self._run_replacement_issue():
+            return ClearConversationResult("blocked", issue, self.runtime.run)
         dropped = self._pending_kill_task_ids()
         self.runtime.clear_history()
         self._effort_repair = None
@@ -600,6 +616,8 @@ class AgentSession:
 
     def exit_plan_mode(self) -> SessionCommandResult:
         """Explicit user exit for persistent plan mode (bare ``/plan``)."""
+        if self.plan_mode_active() and (issue := self._run_replacement_issue() or self._rollback_recovery_issue()):
+            return SessionCommandResult("blocked", issue, self.runtime.run)
         if self.runtime.exit_plan_mode():
             # The flag flip happens outside any graph run, so no node-boundary
             # autosave will follow; persist the projection now or a reload
@@ -678,13 +696,20 @@ class AgentSession:
         restore_workspace: bool,
         force: bool = False,
     ) -> SessionCommandResult:
-        if self._model_switching:
-            return SessionCommandResult("blocked", "model selection is being changed", self.runtime.run)
+        if issue := self._run_replacement_issue():
+            return SessionCommandResult("blocked", issue, self.runtime.run)
+        if recovery := self.rollback_recovery():
+            if recovery.pending:
+                return SessionCommandResult("blocked", self._rollback_pending_message(recovery), self.runtime.run)
         dropped = self._pending_kill_task_ids()
         try:
             preview = self.runtime.preview_rollback(checkpoint_id)
         except FileNotFoundError:
             return SessionCommandResult("not_found", f"checkpoint not found: {checkpoint_id}", self.runtime.run)
+        except RollbackPendingError as exc:
+            return SessionCommandResult("blocked", str(exc), self.runtime.run)
+        except (PersistenceError, OSError, ValueError) as exc:
+            return SessionCommandResult("error", f"rollback could not be prepared: {exc}", self.runtime.run)
         if restore_workspace and preview.conflicts and not force:
             # 逐个点名：--force 覆盖的就是这些文件，而选范围时看到的那份预览是
             # 瞬态的，这条消息是用户事后唯一能查到「谁挡住了」的地方。
@@ -694,12 +719,110 @@ class AgentSession:
                 f"rollback blocked by conflicts:\n{conflicts}\nRe-run with --force only if overwriting is intended.",
                 self.runtime.run,
             )
-        result = self.runtime.rollback(checkpoint_id, restore_workspace=restore_workspace, force=force)
+        try:
+            result = self.runtime.rollback(checkpoint_id, restore_workspace=restore_workspace, force=force)
+        except RollbackPendingError as exc:
+            return SessionCommandResult("blocked", str(exc), self.runtime.run)
+        except (PersistenceError, OSError, ValueError) as exc:
+            return SessionCommandResult("error", f"rollback could not be prepared: {exc}", self.runtime.run)
+        return self._rollback_command_result(result, dropped)
+
+    def rollback_recovery(self) -> RollbackRecoveryInfo | None:
+        return self.runtime.rollback_recovery()
+
+    def retry_rollback(self, *, force: bool = False) -> SessionCommandResult:
+        if issue := self._run_replacement_issue():
+            return SessionCommandResult("blocked", issue, self.runtime.run)
+        dropped = self._pending_kill_task_ids()
+        try:
+            previous = self.rollback_recovery()
+            result = self.runtime.retry_rollback(force=force)
+        except (PersistenceError, OSError, ValueError) as exc:
+            issue = self._rollback_recovery_issue()
+            message = "\n".join(part for part in (str(exc), issue) if part)
+            return SessionCommandResult("error", message, self.runtime.run)
+        response = (
+            self._rollback_cleanup_result(result)
+            if previous is not None and not previous.pending
+            else self._rollback_command_result(result, dropped)
+        )
+        if response.status == "ok":
+            self.notify_wake()
+        return response
+
+    def _rollback_cleanup_result(self, result: RollbackResult) -> SessionCommandResult:
+        # Terminal retry only repairs cleanup/index work. It does not restore
+        # files again, replace the conversation, or discard its current notices.
+        recovery = result.recovery
+        if result.errors or recovery is None or recovery.pending:
+            status = "error"
+            lines = ["rollback cleanup failed.", *result.errors]
+        elif issue := self._rollback_recovery_issue():
+            status = "error"
+            lines = [issue]
+        else:
+            status = "ok"
+            lines = [f"rollback cleanup checked; recovery remains {recovery.phase}."]
+        lines.extend(f"warning: {warning}" for warning in result.warnings)
+        return SessionCommandResult(status, "\n".join(lines), self.runtime.run)
+
+    def abandon_rollback(self) -> SessionCommandResult:
+        if issue := self._run_replacement_issue():
+            return SessionCommandResult("blocked", issue, self.runtime.run)
+        try:
+            recovery = self.runtime.abandon_rollback()
+        except (PersistenceError, OSError, ValueError) as exc:
+            issue = self._rollback_recovery_issue()
+            message = "\n".join(part for part in (str(exc), issue) if part)
+            return SessionCommandResult("error", message, self.runtime.run)
+        self._effort_repair = None
+        lines = ["rollback abandoned; files already restored remain changed."]
+        lines.extend(f"- restored: {path}" for path in recovery.restored_paths)
+        lines.extend(f"- restoration not confirmed: {path}" for path in recovery.pending_paths)
+        lines.extend(f"warning: {warning}" for warning in recovery.warnings)
+        self.notify_wake()
+        return SessionCommandResult("ok", "\n".join(lines), self.runtime.run)
+
+    @staticmethod
+    def _rollback_pending_message(recovery: RollbackRecoveryInfo) -> str:
+        return (
+            f"rollback to checkpoint {recovery.checkpoint_id} is incomplete. "
+            "Use /rollback --retry to continue, or /rollback --abandon to keep the current files and abandon it."
+        )
+
+    def _rollback_recovery_issue(self) -> str:
+        try:
+            self.runtime.require_recovery_resolved()
+        except RollbackPendingError:
+            try:
+                recovery = self.rollback_recovery()
+            except Exception:
+                recovery = None
+            if recovery is not None and recovery.pending:
+                return self._rollback_pending_message(recovery)
+            if recovery is not None and recovery.phase == "committed":
+                state = "rollback committed"
+            elif recovery is not None and recovery.phase == "abandoned":
+                state = "rollback abandonment was saved"
+            else:
+                state = "rollback outcome is uncertain"
+            return f"{state}; reload the current run with /load {self.runtime.run.id} before continuing."
+        return ""
+
+    def _rollback_command_result(self, result: RollbackResult, dropped: tuple[str, ...]) -> SessionCommandResult:
         self._effort_repair = None
         if not result.applied:
-            details = "\n".join(result.errors)
-            message = "rollback failed." if not details else f"rollback failed.\n{details}"
-            return SessionCommandResult("error", message, self.runtime.run)
+            lines = ["rollback failed.", *result.errors]
+            lines.extend(f"- restored: {path}" for path in result.restored_paths)
+            if result.recovery is not None and result.recovery.pending:
+                lines.extend(f"- pending: {path}" for path in result.recovery.pending_paths)
+                lines.append(self._rollback_pending_message(result.recovery))
+            lines.extend(f"warning: {warning}" for warning in result.warnings)
+            return SessionCommandResult("error", "\n".join(lines), self.runtime.run)
+        if issue := self._rollback_recovery_issue():
+            return SessionCommandResult(
+                "error", "\n".join([issue, *(f"warning: {warning}" for warning in result.warnings)]), self.runtime.run
+            )
         # 对话那一半不发回执：调用方紧接着重打的整份 transcript 就是它的证据。
         # 文件那一半没有这样的证据——两种范围回滚后的 transcript 逐字相同——
         # 所以真的还原了文件时留一行，它是「回滚只精确还原 first-party 写入」
@@ -707,12 +830,13 @@ class AgentSession:
         # 的 kill 通知。
         lines = []
         restored = len(result.restored_paths)
-        if restore_workspace and restored:
+        if restored:
             noun = "file operation" if restored == 1 else "file operations"
             lines.append(f"rollback applied: {restored} {noun} restored.")
         note = self._dropped_kill_notice_note(dropped)
         if note:
             lines.append(note)
+        lines.extend(f"warning: {warning}" for warning in result.warnings)
         return SessionCommandResult("ok", "\n".join(lines), self.runtime.run)
 
     # Queries
@@ -831,17 +955,33 @@ class AgentSession:
     # Internals
 
     def _turn_active(self) -> bool:
-        return self._model_switching or (self._active_task is not None and not self._active_task.done())
+        return (
+            self._model_switching
+            or self._turn_running
+            or (self._active_task is not None and not self._active_task.done())
+        )
+
+    def _run_replacement_issue(self) -> str:
+        if self._model_switching:
+            return "model selection is being changed"
+        if self._turn_active():
+            return "a run is already active"
+        return ""
 
     async def _run_turn(self, factory, *, graph_name: str = "plannable_react") -> SessionCommandResult:
         if self._turn_active():
             return SessionCommandResult("blocked", "a run is already active", self.runtime.run)
+        if issue := self._rollback_recovery_issue():
+            return SessionCommandResult("blocked", issue, self.runtime.run)
         self._stop_requested = False
         self._stop_reason = ""
         self._effort_repair = None
         self._active_graph_name = graph_name
         started = time.monotonic()
         steps_before = len(self.runtime.run.state.steps)
+        # Own the whole event/checkpoint lifecycle, including the interval
+        # after the graph task is done but before this waiter resumes.
+        self._turn_running = True
         try:
             # sink 生命周期归 session：reset → 图事件 → TURN_FINISHED → flush，
             # turn 汇总事件落在窗口内（见 RunEventSink 协议注释）。reset 与
@@ -883,14 +1023,19 @@ class AgentSession:
             self._finish_turn("error", started, graph_name=graph_name)
             raise
         finally:
-            if self._stop_requested:
-                # The turn is over; clear the in-process stop flag so it never
-                # lingers in live state. Persistence already drops it (see
-                # TRANSIENT_STATE_KEYS), so any checkpoint here is clean.
-                self.runtime.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
-                self._checkpoint_after_stop(graph_name=graph_name)
-            self._active_task = None
-            self.events.flush_run_events()
+            try:
+                if self._stop_requested:
+                    # The turn is over; clear the in-process stop flag so it never
+                    # lingers in live state. Persistence already drops it (see
+                    # TRANSIENT_STATE_KEYS), so any checkpoint here is clean.
+                    self.runtime.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+                    self._checkpoint_after_stop(graph_name=graph_name)
+            finally:
+                try:
+                    self.events.flush_run_events()
+                finally:
+                    self._active_task = None
+                    self._turn_running = False
 
     def _classify_outcome(self, run: Run, steps_before: int) -> str:
         # approval-cancel 后还会路由到 human 节点，其 pause step 带
@@ -934,6 +1079,9 @@ class AgentSession:
 
     def recovery_warnings(self, snapshot) -> list[tuple[str, str]]:
         warnings: list[tuple[str, str]] = []
+        if recovery := self.rollback_recovery():
+            if recovery.pending:
+                warnings.append(("rollback_pending", self._rollback_pending_message(recovery)))
         supported_graphs = {"plannable_react", MANUAL_COMPACT_GRAPH}
         if snapshot.graph.name and snapshot.graph.name not in supported_graphs:
             warnings.append(
@@ -975,6 +1123,9 @@ class AgentSession:
 
 
 def _snapshot_status(runtime: AgentRuntimeV2, snapshot) -> str:
+    recovery = runtime.rollback_recovery()
+    if recovery is not None and recovery.pending:
+        return "incomplete"
     if snapshot.state.get("done"):
         return "done"
     if is_waiting_for_human(runtime.run.state):

@@ -118,6 +118,10 @@ async def main():
 
     async with austere.Client(config) as client:
         info = await client.load_run(saved.run_id)
+        recovery = client.rollback_recovery()
+        if recovery is not None and recovery.pending:
+            print("回滚尚未完成，请先检查并选择恢复方式。", recovery)
+            return
         if info.can_resume:
             result = await client.resume(timeout=120)
         else:
@@ -132,6 +136,61 @@ if __name__ == "__main__":
 `load_run()` 只加载，不自动执行。只有存在可恢复节点时才调用 `resume()`；
 正常回答后等待新输入的会话，通过 `ask()` 继续。默认使用持久化存储，
 需要跨 Client 或进程加载时不要改为 `run_store="memory"`。
+
+## 处理未完成回滚
+
+这个脚本加载明确的 run ID，默认只检查。用户确认处理方式后，通过 `--action retry` 或
+`--action abandon` 再执行。它不发起新的回滚，也不自动选择处理方式。
+阶段、已恢复文件与 force 的含义见[回滚恢复契约](agent_reference.md#rollback-recovery)，
+返回值与异常见 [SDK 恢复接口](agent_reference.md#sdk-rollback-recovery)。
+
+```python
+import argparse
+import asyncio
+
+import austere
+
+
+async def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("run_id")
+    parser.add_argument("--action", choices=("inspect", "retry", "abandon"), default="inspect")
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args()
+    if args.force and args.action != "retry":
+        parser.error("--force 只能与 --action retry 一起使用")
+
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        info = await client.load_run(args.run_id)
+        for warning in info.warnings:
+            print(warning.code, warning.message)
+        recovery = client.rollback_recovery()
+        if recovery is None:
+            print("此 run 没有回滚恢复记录。")
+            return
+        print(recovery)
+        try:
+            if args.action == "retry":
+                recovery = await client.retry_rollback(force=args.force)
+            elif args.action == "abandon":
+                recovery = await client.abandon_rollback()
+            else:
+                return
+        except austere.AusterePersistenceError as exc:
+            print(exc)
+            print(client.rollback_recovery())
+            return
+        print(recovery)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+例如保存为 `recover_run.py` 后，先运行 `python recover_run.py <RUN_ID>` 查看状态。
+需要继续时运行 `python recover_run.py <RUN_ID> --action retry`；放弃时明确改用
+`--action abandon`。新进程恢复需要持久化 run store。
 
 ## 无人值守时筛选工具
 
