@@ -58,6 +58,8 @@ class FirstPartyToolConfig:
     # sync explore answers stay inline-only; the background registry carries
     # its own store reference independently.
     subagent_output_store: SubagentOutputStore | None = None
+    # Main agents use shell Git; read-only explorers opt into dedicated tools.
+    git_tools_enabled: bool = False
     # Strict git scope: also escalate when the DISCOVERED repository root
     # lies outside the workspace (subagent runtimes set this; interactive
     # runtimes keep the monorepo-subdirectory walk-up).
@@ -87,11 +89,14 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             env_allow=config.env_allow,
             sandbox_writable=config.sandbox_writable,
         ),
-        build_git_provider(
-            workspace=config.workspace,
-            confine_to_workspace=config.git_confine_to_workspace,
-        ),
     ]
+    if config.git_tools_enabled:
+        providers.append(
+            build_git_provider(
+                workspace=config.workspace,
+                confine_to_workspace=config.git_confine_to_workspace,
+            )
+        )
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))
     if config.subagent_executor is not None:

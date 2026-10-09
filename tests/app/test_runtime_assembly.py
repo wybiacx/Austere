@@ -5,6 +5,8 @@ import os
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
+from austere.core.prompts.profiles import custom_profile
+from austere.core.tools.assembly.instructions import GIT_TOOL_NAMES
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import PolicyDecision
 from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES
@@ -42,7 +44,8 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch, tmp_path):
+@pytest.mark.parametrize("profile", ["react", custom_profile("You are a careful technical writer.", name="writer")])
+async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch, tmp_path, profile):
     async def fail_build_provider(configs):
         pytest.fail("MCP provider should only be built from explicit configs")
 
@@ -58,6 +61,8 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
         },
         tool_mode="host",
         mcp_workspace=[str(tmp_path)],
+        instruction_cwd=tmp_path,
+        prompt_profile=profile,
     )
     await runtime.start(approval_callback=None)
 
@@ -65,6 +70,17 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     exec_tool = "shell" if os.name == "nt" else "bash"
     assert {"web_search", "web_fetch", "read_file", "write_file", exec_tool} <= names
     assert not (ALL_BUILTIN_TOOL_NAMES & names)
+    assert not (GIT_TOOL_NAMES & names)
+    for phase in ("initial", "planning", "execution"):
+        if phase == "planning":
+            runtime.begin_plan_turn("Inspect the implementation")
+        elif phase == "execution":
+            assert runtime.exit_plan_mode()
+        context, _ = runtime.build_context_builders()
+        assert {tool.name for tool in context.tools} == names
+        guidance = {layer.name for layer in context.instruction_layers}
+        assert "instructions.git_tools" not in guidance
+        assert "instructions.shell_execution" in guidance
     decision = runtime.executor.evaluate_policy(
         ToolInvocation(
             run_id=runtime.run.id,
@@ -75,6 +91,7 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     )
     assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
     assert decision.rule_name == "manual_approval_for_risky_tools"
+    await runtime.close()
 
 
 @pytest.mark.asyncio

@@ -189,7 +189,9 @@ async def test_first_party_git_status_uses_configured_workspace_not_process_cwd(
     original_cwd = os.getcwd()
     os.chdir(cwd_repo)
     try:
-        provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)]))
+        provider = build_first_party_provider(
+            FirstPartyToolConfig(workspace=[str(workspace_repo)], git_tools_enabled=True)
+        )
         result = await provider.invoke("git_status", {})
     finally:
         os.chdir(original_cwd)
@@ -214,7 +216,7 @@ async def test_first_party_git_status_accepts_repo_path_outside_workspace(tmp_pa
     _init_repo(outside_repo)
     (outside_repo / "outside_only.txt").write_text("outside\n")
 
-    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)]))
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)], git_tools_enabled=True))
     result = await provider.invoke("git_status", {"repo_path": str(outside_repo)})
 
     status = json.loads(result.text)
@@ -235,7 +237,7 @@ async def test_first_party_git_tools_accept_repo_path_outside_workspace(tmp_path
     (outside_repo / "outside.py").write_text("print('two')\n")
     subprocess.run(["git", "tag", "outside-v1"], cwd=outside_repo, capture_output=True, check=True)
 
-    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)]))
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)], git_tools_enabled=True))
 
     log_result = await provider.invoke("git_log", {"repo_path": str(outside_repo), "max_count": 5})
     diff_result = await provider.invoke("git_diff", {"repo_path": str(outside_repo)})
@@ -259,7 +261,7 @@ async def test_first_party_git_context_economy_params_plumb_through(tmp_path: Pa
     _make_commit(repo, "feat: add a.py\n\nbody marker text")
     (repo / "a.py").write_text("print('two')\n")
 
-    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(repo)]))
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(repo)], git_tools_enabled=True))
 
     default_log = await provider.invoke("git_log", {})
     body_log = await provider.invoke("git_log", {"include_body": True})

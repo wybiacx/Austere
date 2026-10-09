@@ -5,6 +5,7 @@ import os
 import pytest
 
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
+from austere.core.tools.assembly.instructions import GIT_TOOL_NAMES
 from austere.core.tools.contracts.provider import OutputPersistenceKind, ToolCategory
 from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES
 from austere.core.tools.implementations.shell.background import MAX_WAIT_SECONDS
@@ -45,7 +46,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[output_tool].output_handling.persistence == OutputPersistenceKind.BACKGROUND
     assert definitions[kill_tool].risk == RiskLevel.MANAGES_PROCESS
     assert definitions[kill_tool].category == ToolCategory.EXECUTION
-    assert definitions["git_status"].category == ToolCategory.GIT
+    assert not (GIT_TOOL_NAMES & definitions.keys())
     assert definitions[ASK_USER_QUESTION_TOOL].category == ToolCategory.USER_QUESTION
     assert "sandbox" not in definitions[execution_tool].schema["properties"]
 
@@ -59,6 +60,14 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     search_tool = "rg" if "rg" in definitions else "grep"
     search_parameters = definitions[search_tool].schema["properties"]
     assert "max_file_size" not in search_parameters
+
+
+def test_first_party_git_tools_require_explicit_opt_in(tmp_path):
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(tmp_path)], git_tools_enabled=True))
+    definitions = {definition.name: definition for definition in provider.list()}
+    git_names = {name for name, definition in definitions.items() if definition.category == ToolCategory.GIT}
+    assert git_names == GIT_TOOL_NAMES
+    assert all(definitions[name].risk == RiskLevel.READS_FS for name in GIT_TOOL_NAMES)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX bash schema test")

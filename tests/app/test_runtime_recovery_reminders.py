@@ -103,12 +103,13 @@ def _journal_record(run_id: str, tool_name: str, arguments: dict):
     )
 
 
-def test_recovery_reminder_lands_in_history_at_load_when_batch_closed(tmp_path):
+@pytest.mark.parametrize("tool_name", ["bash", "git_status", "read_file"])
+def test_recovery_reminder_lands_in_history_at_load_when_batch_closed(tmp_path, tool_name):
     # No pending calls survive the reconcile, so the reminder is appended at
     # load time — a direct resume (which never passes begin_turn) still puts
     # the warning in front of the next LLM call.
     def setup(journal):
-        journal.record_planned(_journal_record("run_crash", "bash", {"command": "ls"}))
+        journal.record_planned(_journal_record("run_crash", tool_name, {}))
         journal.record_started("run_crash:step:call_1:1")
 
     runtime = _crash_runtime(tmp_path, "run_crash", setup)
@@ -117,8 +118,14 @@ def test_recovery_reminder_lands_in_history_at_load_when_batch_closed(tmp_path):
     assert last.metadata.runtime_reminder is True
     text = llm_text(last.content)
     assert "unexpected shutdown" in text
-    assert "bash" in text
-    assert "git_status" in text
+    assert "unknown outcome" in text
+    assert f"({tool_name})" in text
+    # Historical call names remain, but the inspection advice must not assume
+    # that any particular tool is available in the resumed runtime.
+    advice = text.split(f"({tool_name})", 1)[1]
+    assert "verify" in advice
+    assert "before retrying" in advice
+    assert not any(name in advice for name in ("bash", "git_status", "read_file"))
 
     # Nothing left stashed: the next turn adds no second copy.
     runtime.begin_turn("continue")

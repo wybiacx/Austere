@@ -42,7 +42,7 @@ from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.subagent import subagent_tool_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
 from austere.core.tools.implementations.web import web_tools_instruction
-from scripts.prompt_inventory import build_inventory
+from scripts.prompt_inventory import EXPLORER_TOOL_NAMES, REACT_TOOL_NAMES, build_inventory
 from tests.helpers.llm_messages import llm_text
 
 
@@ -361,6 +361,9 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
 
 
 def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
+    git_names = {"git_status", "git_log", "git_diff", "git_show", "git_refs"}
+    assert not (git_names & REACT_TOOL_NAMES)
+    assert git_names <= EXPLORER_TOOL_NAMES
     (tmp_path / "AGENTS.md").write_text("Project rule: keep prompt inventory stable.", encoding="utf-8")
 
     counts = dict(build_inventory(workspace=tmp_path, tool_mode="host", execution_tools_enabled=True))

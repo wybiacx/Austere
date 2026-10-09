@@ -33,7 +33,6 @@ REACT_TOOL_NAMES = (
     frozenset({"ask_user_question", execution_tool_name()})
     | FILESYSTEM_READ_TOOLS
     | FILESYSTEM_WRITE_TOOLS
-    | GIT_TOOL_NAMES
     | WEB_TOOL_NAMES
     | TASK_TOOL_NAMES
 )

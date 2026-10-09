@@ -542,7 +542,8 @@ ToolExecutor.execute 是唯一工具入口，统一策略、审批、调用和�
 
 - `FilteredToolProvider` 在 list 层裁剪，deny 优先；保留 owning provider 的 preview/preflight/close，
   不能漏掉 MCP 清理。计划豁免见上章。指导也随实际列表裁剪，不能宣传未暴露能力。
-- 默认第一方包括 filesystem、Git、执行、web、任务、用户问题和启用的 skill 等；
+- 主 agent 默认第一方包括 filesystem、执行、web、任务、用户问题和启用的 skill 等；
+  Git 专用工具仅 explorer 默认注册，主 agent 经 Bash/Shell 使用 Git；
   MCP 仅显式配置才开启。直接装配 task tools 需 task_state_provider。
 - task tools 是 SAFE 但会修改/删除 RunState.data.tasks，不是无副作用只读工具。
   ask_user_question 是独立用户输入协议，auto 不自动回答；无人值守应裁剪或接回调。
@@ -621,8 +622,14 @@ Anthropic 用 tool_result image；Chat Completions 在 tool 文本留稳定占�
 <a id="git-read-only-tools"></a>
 ### 只读 Git
 
-git_status/log/diff/show/refs 为 READS_FS；都接受可选 repo_path。交互运行允许从子目录发现外层仓库，
-explorer 的 git_confine_to_workspace 额外检查发现的 git root，不能向外走。
+主 agent（CLI/headless/SDK，包括自定义 prompt profile 和计划模式）不注册第一方 Git 工具，
+explorer 保留以下五个工具。底层 `FirstPartyToolConfig.git_tools_enabled` 默认 false，
+直接装配需显式启用；runtime 按 explorer 角色启用，现有 tool_selection 仍可进一步裁剪。
+指导随实际工具列表注入；此规则不限制显式配置的 MCP Git 工具。
+
+git_status/log/diff/show/refs 为 READS_FS；都接受可选 repo_path。显式构建 Git provider 时，
+未启用范围收紧则允许从子目录发现外层仓库；explorer 的 git_confine_to_workspace
+额外检查发现的 git root，不能向外走。
 命令调用前拒绝以 `-` 开头的 revision，并插入 `--end-of-options`，避免 ref 变成输出/执行选项。
 
 | 工具 | 输出与缩小范围 |
@@ -738,6 +745,7 @@ explore 的 core 只依赖 SubagentExecutor 协议，app 通过 FirstPartyToolCo
 - 子 runtime 是 host/manual、memory run store、deny-continue 交互端口；审批调用自动拒绝但反馈给模型继续探索。
   SAFE/READS_FS 面还排除 explore 自身、无任务的 bash_output、skill、task tools 与所有计划工具。
 - explorer 构造器 fail-closed 验证只读面、无 memory/skills/嵌套/提醒/vision；Git 根限制 workspace。
+  第一方 Git 工具在装配时启用，注册与范围限制分别控制；详见[只读 Git](#git-read-only-tools)。
   指令只有环境、项目文件、实际 read/git 指导，不带不存在的 shell/审批操作建议。
 - task_summary 是展示标签，不送子模型；逐次消息只带 TASK 与 OUTPUT CONTRACT。
   子模型冷启动，不继承主对话；主 agent 对关键结论亲自核证，不重复整项探索。

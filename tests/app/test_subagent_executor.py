@@ -13,10 +13,12 @@ from austere.app.subagent import (
     build_subagent_spawn_executor,
 )
 from austere.core.llm import LLMFactory, StreamChunk
+from austere.core.tools.assembly.instructions import GIT_TOOL_NAMES
 from austere.core.tools.implementations.subagent import (
     SUBAGENT_TOOL_NAME,
     SubagentRequest,
 )
+from tests.helpers.git_tools import _init_repo
 from tests.helpers.llm_messages import llm_text
 
 
@@ -202,6 +204,7 @@ async def test_subagent_tool_surface_is_readonly_and_spawnless(monkeypatch, tmp_
     names = {tool.name for tool in llm.captured_tools}
     # read-only surface survives the filter ...
     assert "read_file" in names
+    assert GIT_TOOL_NAMES <= names
     # ... while writes, execution, network, user input, background-task,
     # spawn, skill, and task-list tools are all gone (read-only + one-level
     # nesting cap + no user-facing work tracking on a one-shot exploration).
@@ -214,6 +217,9 @@ async def test_subagent_tool_surface_is_readonly_and_spawnless(monkeypatch, tmp_
         "ask_user_question",
         "bash_output",
         "bash_kill",
+        "shell",
+        "shell_output",
+        "shell_kill",
         SUBAGENT_TOOL_NAME,
         "skill",
         "task_create",
@@ -253,6 +259,8 @@ async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, 
     assert "current workspace:" in system_text
     assert "Project rule: explorer sees this." in system_text
     assert "Filesystem read/search guidance:" in system_text
+    assert "Git tool guidance:" in system_text
+    assert all(name in system_text for name in GIT_TOOL_NAMES)
     # No react identity, and no guidance for capabilities this surface cut:
     # writes, shell (env facts included), web, tasks, memory, skills.
     assert "precise, pragmatic engineering assistant" not in system_text
@@ -497,6 +505,43 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
     assert config.prompt_profile == "explorer"
     assert config.memory_enabled is False
     assert config.skills_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_subagent_reads_git_history_inside_workspace(monkeypatch, tmp_path):
+    _init_repo(tmp_path)
+
+    class _GitThenAnswerLLM:
+        def __init__(self):
+            self.count = 0
+            self.seen_messages = []
+
+        async def generate_stream(self, messages, tools=None):
+            self.seen_messages.extend(messages)
+            self.count += 1
+            if self.count == 1:
+                assert GIT_TOOL_NAMES <= {tool.name for tool in tools}
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_id="call-git",
+                    tool_name="git_log",
+                    tool_args=json.dumps({"max_count": 1}),
+                )
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+            yield StreamChunk(delta_type="text", text="The repository has an initial commit.")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    llm = _GitThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    outcome = await _executor(workspaces=[str(tmp_path)])(_request())
+
+    assert outcome.status == "completed"
+    observations = [llm_text(message) for message in llm.seen_messages if message.role == "tool"]
+    assert observations
+    assert any('"subject": "init"' in text for text in observations)
+    assert any(entry.startswith("git_log(") and not entry.endswith("[denied]") for entry in outcome.explored)
 
 
 @pytest.mark.asyncio

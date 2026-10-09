@@ -430,8 +430,8 @@ def _recovery_notice_content(
         calls = "call has an unknown outcome" if count == 1 else "calls have unknown outcomes"
         parts.append(
             f"{count} tool {calls} ({names}): each may or may not have "
-            "executed, so verify the actual state (e.g. git_status, "
-            "read_file) before retrying them or building on their results."
+            "executed, so verify the affected state using the available inspection "
+            "capabilities before retrying them or building on their results."
         )
     if restored_records:
         count = len(restored_records)
