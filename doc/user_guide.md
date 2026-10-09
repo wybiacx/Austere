@@ -312,6 +312,10 @@ Enter 打开；面板 x 连按两次终止所选任务，Esc 逐层退出。查�
 - 角色：`--list-prompts` 查看有效预设；`--prompt security` / `intelligence` 选择随包角色，
   `--prompt react` 回默认。自定义主 persona 不能改变实际工具权限，配置见[角色设置](setting_json/README.md)。
 - Skills：项目覆盖全局再覆盖内置；正文按需加载。`/skill reload` 刷新发现。
+  内置 [Humanizer](../austere/core/skills/builtin/humanizer/SKILL.md) 支持中文、英文和中英混排润色，默认保留原文语言。
+  例如 `/skill humanizer 润色下面的中文，保留作者语气：……`，
+  或 `/skill humanizer Polish this paragraph without changing its meaning: ...`。
+  只需建议时明确说明“仅审阅，不修改文件”；新增技能后执行 `/skill reload`，用 `/skill list` 确认已发现。
   研究图契约见[研究图](research_graph.md)，浏览器截图技能的可选依赖不随普通安装自动拉取。
 - MCP：仅 `--mcp-config` 显式连接，配置示例见 [MCP 配置](../config/README.md)。
   外部工具不自动获得第一方预览、精确回滚或资源解析能力。
