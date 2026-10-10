@@ -8,6 +8,7 @@
 
 - 文件名为 `<首次提交日>-<主题>.md`；正文保留创建、最后修改日期，只修引用不改历史成文时间。
 - `proposed/` 存提议或部分实施的方案；目录位置不保证其中每个子项仍未实施。
+- 提案应保留充分的问题背景、需求范围、设计理由、候选接口与流程、风险取舍和成功标准。区分设计意图与代码现状，不把某次提交、私有实现或临时限制固化为未来实现前提；实施前重新核对代码并调整方案。
 - `implemented/` 保留落地时的理由；实现细节可能已被替换，应沿当前契约链接核对。
 - `archived/` 是一次性历史记录；将来确需记录被否决方案时再建 `rejected/`。
 - 不追随现代码改写历史正文。状态修正优先写在索引；正文必须提示时，仅追加身份/跳转说明。
@@ -21,9 +22,10 @@
 | [compact_strategy](proposed/2026-08-01-compact_strategy.md) | 当时的工具结果淘汰方案与状态表；该机制已被 summary-only 替代，当前见[压缩契约](../agent_reference.md#summary-compaction)。 |
 | [model_managed_context](proposed/2026-09-17-model_managed_context.md) | 模型管理上下文的讨论提案；context_inspect/context_edit 与 history URI 是提议，不能当作可用工具。写作时的压缩现状也已变化。 |
 | [resource_query](proposed/2026-09-19-resource_query.md) | 原始资源问答提议，后按缩小范围实现网页问答；没有通用 query_resource。见[网页问答](../agent_reference.md#web-page-questions-and-cache)。 |
-| [embedded_sdk_requirements](proposed/2026-10-08-embedded_sdk_requirements.md) | 应用嵌入通用 SDK 需求；区分现有能力与拟扩展接口，未实施，不替代当前 SDK 契约。 |
-| [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | Python Host 进程、通信、交互和订阅需求；协议与进程拓扑待定。 |
-| [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | TS 量化应用业务工具集成需求；量化工具包归应用项目，不属于 Austere 核心。 |
+| [embedded_sdk_requirements](proposed/2026-10-08-embedded_sdk_requirements.md) | 应用嵌入 SDK 的需求、设计取向、边界与成功标准；实施时重新核对公共能力缺口。 |
+| [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | TS/Python 接入的候选架构、协议能力、交互流程与部署取舍；不绑定具体实现版本。 |
+| [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | Trader 工具能力、资产版本、长任务、权限和结果管理的业务提案。 |
+| [session_hosting_design](proposed/2026-10-10-session_hosting_design.md) | Trader 与 Agent Team 共用托管的推荐设计；保留 A/B 范围、候选接口、关键流程与成功标准，实施时适配代码现状。 |
 | [stage0_remote_bash](archived/2026-06-24-stage0_remote_bash.md) | remote-bash 上的 Stage 0 离线验证，作为 future_direction 当时的证据，不作为当前测试报告。 |
 | [v2_direction](implemented/2026-05-18-v2_direction.md) | runtime-first 方向及 M0–M6 里程碑史；当前分层见[架构](../v2_architecture.md)。 |
 | [austere_resource_architecture](implemented/2026-06-20-austere_resource_architecture.md) | 资源模型设计推导；namespace 已扩展，当前能力与注册条件见[资源契约](../agent_reference.md#resources)。 |
