@@ -8,6 +8,7 @@
 
 - 文件名为 `<首次提交日>-<主题>.md`；正文保留创建、最后修改日期，只修引用不改历史成文时间。
 - `proposed/` 存提议或部分实施的方案；目录位置不保证其中每个子项仍未实施。
+- `planned/` 存已确认、待执行的方案与交接说明；执行前核对代码基线、当前契约和文中阅读清单，目录位置不代表已实施，也不自动授权开始执行。
 - 提案应保留充分的问题背景、需求范围、设计理由、候选接口与流程、风险取舍和成功标准。区分设计意图与代码现状，不把某次提交、私有实现或临时限制固化为未来实现前提；实施前重新核对代码并调整方案。
 - `implemented/` 保留落地时的理由；实现细节可能已被替换，应沿当前契约链接核对。
 - `archived/` 是一次性历史记录；将来确需记录被否决方案时再建 `rejected/`。
@@ -27,6 +28,7 @@
 | [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | Trader 工具能力、资产版本、长任务、权限和结果管理的业务提案。 |
 | [session_hosting_design](proposed/2026-10-10-session_hosting_design.md) | Trader 与 Agent Team 共用托管的推荐设计；保留 A/B 范围、候选接口、关键流程与成功标准，实施时适配代码现状。 |
 | [message_gateway](proposed/2026-10-10-message_gateway.md) | 单 Agent 消息接收与投递机制提案；区分通知、状态投影、交互和控制，保留唤醒、消费确认、历史替换及持久化边界，不代表已实现。 |
+| [message_gateway 执行方案与交接](planned/2026-10-10-message_gateway.md) | 已确认、尚未开始实施的持久消息网关方案；覆盖用户请求、queue／steer、来源通知、恢复与兼容性调整，附执行前文档／代码阅读清单、代码基线及验证入口。 |
 | [stage0_remote_bash](archived/2026-06-24-stage0_remote_bash.md) | remote-bash 上的 Stage 0 离线验证，作为 future_direction 当时的证据，不作为当前测试报告。 |
 | [v2_direction](implemented/2026-05-18-v2_direction.md) | runtime-first 方向及 M0–M6 里程碑史；当前分层见[架构](../v2_architecture.md)。 |
 | [austere_resource_architecture](implemented/2026-06-20-austere_resource_architecture.md) | 资源模型设计推导；namespace 已扩展，当前能力与注册条件见[资源契约](../agent_reference.md#resources)。 |
