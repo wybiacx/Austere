@@ -11,7 +11,8 @@
 - `planned/` 存已确认、待执行的方案与交接说明；执行前核对代码基线、当前契约和文中阅读清单，目录位置不代表已实施，也不自动授权开始执行。
 - 提案应保留充分的问题背景、需求范围、设计理由、候选接口与流程、风险取舍和成功标准。区分设计意图与代码现状，不把某次提交、私有实现或临时限制固化为未来实现前提；实施前重新核对代码并调整方案。
 - `implemented/` 保留落地时的理由；实现细节可能已被替换，应沿当前契约链接核对。
-- `archived/` 是一次性历史记录；将来确需记录被否决方案时再建 `rejected/`。
+- `archived/` 是一次性历史记录。
+- `rejected/` 保留被否决的方案及否决原因；正文不改，只在顶部追加否决说明和跳转链接。
 - 不追随现代码改写历史正文。状态修正优先写在索引；正文必须提示时，仅追加身份/跳转说明。
 
 ## 全部笔记
@@ -27,8 +28,9 @@
 | [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | TS/Python 接入的候选架构、协议能力、交互流程与部署取舍；不绑定具体实现版本。 |
 | [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | Trader 工具能力、资产版本、长任务、权限和结果管理的业务提案。 |
 | [session_hosting_design](proposed/2026-10-10-session_hosting_design.md) | Trader 与 Agent Team 共用托管的推荐设计；保留 A/B 范围、候选接口、关键流程与成功标准，实施时适配代码现状。 |
-| [message_gateway](proposed/2026-10-10-message_gateway.md) | 单 Agent 消息接收与投递机制提案；区分通知、状态投影、交互和控制，保留唤醒、消费确认、历史替换及持久化边界，不代表已实现。 |
-| [message_gateway 执行方案与交接](planned/2026-10-10-message_gateway.md) | 已确认、尚未开始实施的持久消息网关方案；覆盖用户请求、queue／steer、来源通知、恢复与兼容性调整，附执行前文档／代码阅读清单、代码基线及验证入口。 |
+| [user_role_injection](proposed/2026-10-11-user_role_injection.md) | 统一 user 角色历史注入入口的提案：第一阶段集中写入规则、减少重复，第二阶段在其上实现进程内 steer（`/steer`，继续同一回合）；不含持久化或投递协议，尚未实施。 |
+| [message_gateway](rejected/2026-10-10-message_gateway.md) | 已否决（2026-10-11）。把统一注入入口的需求扩展成了投递生命周期协议；其中仍有效的投递约束由 user_role_injection 继承。 |
+| [message_gateway 执行方案与交接](rejected/2026-10-10-message_gateway_execution_plan.md) | 已否决（2026-10-11）。持久消息账本、queue／steer 与强制持久存储方案，曾在 feat/message-gateway 分支上实施，未合入 master；重做见 user_role_injection。 |
 | [stage0_remote_bash](archived/2026-06-24-stage0_remote_bash.md) | remote-bash 上的 Stage 0 离线验证，作为 future_direction 当时的证据，不作为当前测试报告。 |
 | [v2_direction](implemented/2026-05-18-v2_direction.md) | runtime-first 方向及 M0–M6 里程碑史；当前分层见[架构](../v2_architecture.md)。 |
 | [austere_resource_architecture](implemented/2026-06-20-austere_resource_architecture.md) | 资源模型设计推导；namespace 已扩展，当前能力与注册条件见[资源契约](../agent_reference.md#resources)。 |
