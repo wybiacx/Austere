@@ -18,13 +18,14 @@ def _seed(store, run, phase=None):
     store.save(snapshot)
     if phase is None:
         return
-    checkpoint = RunCheckpoint(
-        checkpoint_id="target", run_id=run.id, sequence=1, kind="manual_save", snapshot=snapshot
-    )
+    checkpoint = RunCheckpoint(checkpoint_id="target", run_id=run.id, sequence=1, kind="manual_save", snapshot=snapshot)
     store.save_run_checkpoint(checkpoint)
     operation = store.prepare_rollback(
         RollbackOperation(
-            operation_id="recovery", checkpoint=checkpoint, original=snapshot, restore_workspace=False,
+            operation_id="recovery",
+            checkpoint=checkpoint,
+            original=snapshot,
+            restore_workspace=False,
             revision=store.rollback_revision(run.id),
         )
     )

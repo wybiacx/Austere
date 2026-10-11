@@ -150,7 +150,12 @@ def test_builtin_skills_are_present_and_loadable():
     by_name = {d.name: d for d in registry.descriptors()}
 
     for name in (
-        "code-review", "skill-creator", "skill-installer", "research-graph", "chrome-screenshot", "minimax-tts",
+        "code-review",
+        "skill-creator",
+        "skill-installer",
+        "research-graph",
+        "chrome-screenshot",
+        "minimax-tts",
         "humanizer",
     ):
         assert name in by_name, f"missing built-in skill: {name}"

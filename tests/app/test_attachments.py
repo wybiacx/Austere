@@ -148,9 +148,7 @@ def test_batch_validates_actual_file_bytes_before_commit(tmp_path, monkeypatch, 
     monkeypatch.setattr(Path, "read_bytes", lambda _path: payload)
 
     with pytest.raises(ValueError, match="image attachment"):
-        ingest_user_attachments(
-            "describe", [AttachmentSpec(data=b"first image", mime_type="image/png"), path], store
-        )
+        ingest_user_attachments("describe", [AttachmentSpec(data=b"first image", mime_type="image/png"), path], store)
 
     assert store.list() == []
 

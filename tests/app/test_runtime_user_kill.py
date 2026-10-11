@@ -461,9 +461,7 @@ async def test_subagent_kill_crossing_run_replacement_requires_surviving_spawn(
     ["valid", "windows", "removed", "other_invocation", "missing_identity", "foreign_tool", "foreground", "failed"],
 )
 @pytest.mark.parametrize("await_phase", ["kill", "persist"])
-async def test_shell_kill_crossing_rollback_checks_spawn_invocation(
-    tmp_path, monkeypatch, retained_spawn, await_phase
-):
+async def test_shell_kill_crossing_rollback_checks_spawn_invocation(tmp_path, monkeypatch, retained_spawn, await_phase):
     import threading
 
     from austere.app.runtime import task_control
@@ -495,7 +493,11 @@ async def test_shell_kill_crossing_rollback_checks_spawn_invocation(
         if await_phase == "kill":
             pause()
         return UserKillResult(
-            status="killed", command="sleep 30", exit_code=-9, log_text="tail", explanation="",
+            status="killed",
+            command="sleep 30",
+            exit_code=-9,
+            log_text="tail",
+            explanation="",
             spawn_invocation_id="" if retained_spawn == "missing_identity" else "spawn-invocation",
         )
 

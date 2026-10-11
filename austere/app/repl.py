@@ -533,15 +533,14 @@ def _parse_attach_path_arg(user_input: str) -> str | None:
 
 
 async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: ReplUI) -> None:
-    usage = (
-        "usage: /rollback [checkpoint_id|--last-turn] [--force] | "
-        "/rollback --retry [--force] | /rollback --abandon"
-    )
+    usage = "usage: /rollback [checkpoint_id|--last-turn] [--force] | /rollback --retry [--force] | /rollback --abandon"
     retry = "--retry" in parts
     abandon = "--abandon" in parts
     if retry or abandon:
-        if (retry and abandon) or (abandon and parts[1:] != ["--abandon"]) or (
-            retry and any(part not in {"--retry", "--force"} for part in parts[1:])
+        if (
+            (retry and abandon)
+            or (abandon and parts[1:] != ["--abandon"])
+            or (retry and any(part not in {"--retry", "--force"} for part in parts[1:]))
         ):
             repl_ui.print_info(usage)
             repl_ui.print_blank()

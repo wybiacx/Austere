@@ -96,9 +96,7 @@ def test_successful_attachment_batch_survives_reload_without_source_files(tmp_pa
     path = tmp_path / "image.png"
     path.write_bytes(b"file image")
     runtime = _runtime(tmp_path, autosave=True)
-    runtime.begin_turn(
-        "describe", attachments=[path, AttachmentSpec(data=b"clipboard image", mime_type="image/png")]
-    )
+    runtime.begin_turn("describe", attachments=[path, AttachmentSpec(data=b"clipboard image", mime_type="image/png")])
     original = runtime.run.artifacts.list()
     runtime.save_run()
     path.unlink()

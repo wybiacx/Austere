@@ -24,7 +24,7 @@ CI 只产出 **Linux x86_64** wheel。macOS 与 Windows wheel 仍由本地 `uv r
 
 | stage | job | 触发 | 作用 |
 | --- | --- | --- | --- |
-| verify | `verify:static` | 全部 | `ruff check` + `ruff format --check` + `uv lock --check` |
+| verify | `verify:static` | 全部 | 版本格式与日期校验 + `ruff check` + `ruff format --check` + `uv lock --check` |
 | verify | `verify:test` | 全部 | 全量 `pytest` |
 | verify | `verify:version` | 仅 tag | tag 与 `[project].version` 一致性 |
 | build | `build:wheel` | tag 自动；MR 手动 | Cython wheel + 产物门禁 + 安装冒烟 |
@@ -72,16 +72,48 @@ docker pull quay.io/pypa/manylinux_2_28_x86_64
 
 **发版**：
 
-1. 改 `pyproject.toml` 的 `[project].version`
-2. 提交并合入默认分支
+1. 按[版本机制](#project-version)更新版本，并同步 `uv.lock`
+2. 完成提交前检查，提交并合入默认分支
 3. `git tag v<version> && git push origin v<version>`
 
-tag pipeline 会先校验版本号，再编译、上传、建 Release。版本号写错时 `verify:version` 会在**编译开始之前**就失败，不浪费 8 分钟。
+tag pipeline 会先校验版本号，再编译、上传、建 Release。版本号写错时 `verify:version` 会在**编译开始之前**就失败。
 
 CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关测试自带 repo-local 的 `user.email` / `user.name`（见 `tests/helpers/git_tools.py`），镜像里有 `git` 二进制即可。
 
 `verify:test` 安装 Node.js、tmux 和 screen：分别覆盖 HTML 阅读器 JavaScript 交互与真实复用器 OSC 52 回归。
 本地缺相应依赖会产生明确跳过，不能把跳过当平台验收。Node.js 无 npm 依赖，只用于测试；研究脚本仍依赖 Python 标准库。
+
+<a id="project-version"></a>
+## 版本机制
+
+`pyproject.toml` 的 `[project].version` 是唯一版本来源，格式为 `aaa.bbb.YYMMDD`。
+前两段由维护者手工设定，日期段按**北京时间（UTC+8）**生成。例如，前两段为 `0.8`，
+2026 年 10 月 11 日生成 `0.8.261011`，2027 年 1 月 1 日生成 `0.8.270101`。
+各段使用无前导零的十进制整数；六位日期对应 2010–2099 年，并且必须是有效日历日期。
+CLI、Python 包元数据与 wheel 使用同一版本，Git tag 使用 `v<version>`。
+
+在提交前运行（脚本仅依赖 Python 3.12 标准库；更新还需要 `uv`）：
+
+```bash
+python scripts/project_version.py update
+python scripts/project_version.py check --today
+uv lock --check
+```
+
+`update` 保留当前版本的前两段，调用 `uv version --no-sync` 更新项目版本并重新锁定项目，
+不请求依赖升级，也不安装或同步开发环境。检查 diff 后，将 `pyproject.toml` 与 `uv.lock`
+一起提交。调整前两段时，先手工修改 `[project].version` 的前两段，再运行此命令。
+若锁定失败，命令会失败；修复原因后重跑，并确认两个文件一致，不提交半完成的更新。
+
+每次提交前都检查日期；同一天重复提交可以使用同一版本，无需制造版本差异。
+同一个版本只对应一次发布，不覆盖已发布产物或重写已发布 tag。
+需要同一天再次发布时，由维护者提高前两段之一。日期更新命令拒绝将已有版本倒退。
+
+版本在更新命令执行时写入源码；启动程序、构建 wheel 和重跑 CI 都不动态生成日期。
+CI 使用 `python scripts/project_version.py check` 检查格式和日历日期，tag 校验再要求
+与源码版本完全一致。CI 不要求版本日期等于运行当天，因此旧提交和跨日发布可重跑。
+`austere --version` 继续读取安装包元数据；源码版本更新后，使用 `uv run austere --version`
+同步可编辑安装并查看新版本。
 
 ## build job 里三条不能改的约束
 

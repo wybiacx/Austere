@@ -140,14 +140,23 @@ def test_pending_sqlite_rollback_rejects_writes_from_a_second_store(tmp_path):
     stale_snapshot = second.load(runtime.run.id)
     checkpoint = store.load_run_checkpoint(runtime.run.id, target.checkpoint_id)
     existing = ToolInvocationRecord(
-        invocation_id=f"{runtime.run.id}:existing", run_id=runtime.run.id, step_id="step", node_id="tools",
-        tool_call_id="call", batch_index=0, tool_name="read_file", arguments={},
+        invocation_id=f"{runtime.run.id}:existing",
+        run_id=runtime.run.id,
+        step_id="step",
+        node_id="tools",
+        tool_call_id="call",
+        batch_index=0,
+        tool_name="read_file",
+        arguments={},
     )
     runtime.tool_journal.record_planned(existing)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "unsaved original"}))
     pending = store.prepare_rollback(
         RollbackOperation(
-            operation_id="pending", checkpoint=checkpoint, original=runtime.snapshot(), restore_workspace=False,
+            operation_id="pending",
+            checkpoint=checkpoint,
+            original=runtime.snapshot(),
+            restore_workspace=False,
             revision=store.rollback_revision(runtime.run.id),
         )
     )
@@ -155,8 +164,13 @@ def test_pending_sqlite_rollback_rejects_writes_from_a_second_store(tmp_path):
     original_checkpoints = second.list_run_checkpoints(runtime.run.id)
     journal = SQLiteToolInvocationJournal(second)
     mutation = WorkspaceMutation(
-        mutation_id="blocked", run_id=runtime.run.id, checkpoint_id=target.checkpoint_id,
-        step_id="step", invocation_id="blocked", tool_name="write_file", operations=(),
+        mutation_id="blocked",
+        run_id=runtime.run.id,
+        checkpoint_id=target.checkpoint_id,
+        step_id="step",
+        invocation_id="blocked",
+        tool_name="write_file",
+        operations=(),
     )
     writes = (
         lambda: second.save(stale_snapshot),

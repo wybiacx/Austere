@@ -32,6 +32,10 @@ Project knowledge and task-specific documentation entry points belong in
   Do not rewrite historical records to make them describe the current implementation.
 - Do not run dependency sync, builds, or cleanup merely to inspect documentation.
   Stage, commit, or publish changes only when requested.
+- Before every commit, run `python scripts/project_version.py check --today`.
+  If stale, run `python scripts/project_version.py update`, then include
+  `pyproject.toml` and `uv.lock` in the commit. Keep the user-set major/minor;
+  follow the [version policy](doc/gitlab_ci.md#project-version) for Beijing dates.
 - API-key checks report existence only, never values, lengths, or transformed values.
 
 ## Verification Policy
@@ -40,6 +44,10 @@ Project knowledge and task-specific documentation entry points belong in
   core/app/TUI code changes or package-layout changes, run the full suite with
   `uv run pytest`. For import, packaging, or code-style changes, additionally run
   `uv run ruff check .`.
+- Run the full suite in an environment that supports the required cache access,
+  subprocesses, PTYs, and sandbox backends. If the execution sandbox blocks a
+  required capability, rerun the affected checks outside it with the required
+  authorization, and report the restriction.
 - Documentation-only edits do not trigger the full-suite requirement. Check changed
   claims, links, and anchors. For prompt/instruction edits, also run relevant
   structural tests and measure cost with

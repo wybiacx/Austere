@@ -62,9 +62,7 @@ def observe_browser(screenshot, monkeypatch):
                 browser = await playwright.chromium.launch(**kwargs)
                 rows = processes()
                 owned.update(descendants(rows))
-                browser_pid = next(
-                    pid for pid in owned if pid in rows and Path(rows[pid][1]).resolve() == executable
-                )
+                browser_pid = next(pid for pid in owned if pid in rows and Path(rows[pid][1]).resolve() == executable)
                 args = shlex.split(subprocess.check_output(["ps", "-p", str(browser_pid), "-o", "args="], text=True))
                 assert "--no-sandbox" not in args
                 profiles.add(Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--user-data-dir="))))

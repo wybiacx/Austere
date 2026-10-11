@@ -55,8 +55,10 @@ async def test_bare_plan_during_pending_rollback_keeps_repl_and_state_intact(tmp
     assert runtime.snapshot().history == original.history
     assert runtime.run_store.load(runtime.run.id) == saved
     messages = frontend.info_messages + frontend.error_messages
-    assert any("/rollback --retry" in message for message in messages) if plan_active else any(
-        "plan mode is off" in message for message in messages
+    assert (
+        any("/rollback --retry" in message for message in messages)
+        if plan_active
+        else any("plan mode is off" in message for message in messages)
     )
 
 

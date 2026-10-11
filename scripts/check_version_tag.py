@@ -5,18 +5,28 @@ import sys
 import tomllib
 from pathlib import Path
 
+if __package__:
+    from .project_version import validate_version
+else:
+    from project_version import validate_version
+
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "pyproject.toml"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify a release tag matches the packaged project version.")
-    parser.add_argument("tag", help="Release tag, e.g. v0.6.0 (a leading 'v' is optional).")
+    parser.add_argument("tag", help="Release tag, e.g. v0.8.261011 (a leading 'v' is optional).")
     args = parser.parse_args()
 
-    packaged = _packaged_version()
+    try:
+        packaged = _packaged_version()
+        validate_version(packaged)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"invalid packaged version: {exc}", file=sys.stderr)
+        return 1
     tag = args.tag.strip()
-    # 仓库的 tag 规范是 v<version>（v0.2.0 ... v0.6.0），裸版本号也接受。
+    # Tags use v<version>; a bare version is also accepted.
     normalized = tag[1:] if tag.startswith("v") else tag
 
     if not normalized:
@@ -26,7 +36,7 @@ def main() -> int:
     if normalized != packaged:
         print(
             f"release tag {tag!r} does not match pyproject version {packaged!r}\n"
-            f"  fix: bump [project].version in pyproject.toml, or retag as v{packaged}",
+            f"  fix: run python scripts/project_version.py update before committing, or use tag v{packaged}",
             file=sys.stderr,
         )
         return 1

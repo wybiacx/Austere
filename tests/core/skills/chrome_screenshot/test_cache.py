@@ -98,6 +98,7 @@ def test_cache_survives_separate_bash_calls(cache_check, shell_state, tmp_path, 
     monkeypatch.setattr(bash_server.tempfile, "mkdtemp", track_runtime)
     name, value = argv[0].split("=", 1)
     prefix = f"{name}={shlex.quote(value)} "
+
     def check(*, read_asset=False):
         command = prefix + shlex.join((with_asset_read(argv) if read_asset else argv)[1:])
         output = _text(bash_server.bash(command, "check persistent screenshot cache"))

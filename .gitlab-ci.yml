@@ -59,6 +59,8 @@ verify:static:
   extends: .uv-env
   stage: verify
   script:
+    # Validate the recorded date, not today's date: old pipelines must remain rerunnable.
+    - python scripts/project_version.py check
     - uv run ruff check .
     - uv run ruff format --check .
     # 防止改了 pyproject.toml 却忘记同步 uv.lock（--frozen 只是不更新 lock，并不校验）。

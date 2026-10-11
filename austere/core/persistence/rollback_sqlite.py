@@ -186,10 +186,13 @@ def _set_index_dirty(conn: sqlite3.Connection, dirty: bool) -> None:
     if not dirty and not progress.get("index_dirty", True):
         return
     progress.update(index_dirty=dirty, version=row[2] + 1)
-    if conn.execute(
-        "UPDATE rollback_operations SET version=?, progress_json=? WHERE operation_id=? AND version=?",
-        (progress["version"], json.dumps(progress, ensure_ascii=False), row[0], row[2]),
-    ).rowcount != 1:
+    if (
+        conn.execute(
+            "UPDATE rollback_operations SET version=?, progress_json=? WHERE operation_id=? AND version=?",
+            (progress["version"], json.dumps(progress, ensure_ascii=False), row[0], row[2]),
+        ).rowcount
+        != 1
+    ):
         raise RollbackProgressConflictError("rollback progress changed; reload before retrying")
 
 
@@ -198,9 +201,7 @@ def mark_index_dirty(conn: sqlite3.Connection) -> None:
     _set_index_dirty(conn, True)
 
 
-def acknowledge_index(
-    conn: sqlite3.Connection, expected: RollbackOperation | None = None
-) -> RollbackOperation | None:
+def acknowledge_index(conn: sqlite3.Connection, expected: RollbackOperation | None = None) -> RollbackOperation | None:
     """Called while the published projection is still protected by its write lock."""
     if expected is None:
         _set_index_dirty(conn, False)
@@ -209,9 +210,8 @@ def acknowledge_index(
     # Another projection/index publication may only advance these two fields.
     # Its latest projection is already indexed under this lock; keep unrelated
     # concurrent cleanup changes behind the existing progress conflict check.
-    if (
-        operation is None
-        or operation != replace(expected, version=operation.version, index_dirty=operation.index_dirty)
+    if operation is None or operation != replace(
+        expected, version=operation.version, index_dirty=operation.index_dirty
     ):
         raise RollbackProgressConflictError("rollback progress changed; reload before retrying")
     if operation is not None and not operation.pending and operation.index_dirty:

@@ -135,6 +135,7 @@ async def test_config_environment_is_browser_local(
             order.append(name)
             if directories:
                 assert directories[-1].is_dir()
+
         return close
 
     browser_api.chromium.launch.side_effect = launch
@@ -172,9 +173,7 @@ async def test_config_creation_failure_closes_driver(screenshot, options, browse
 @pytest.mark.asyncio
 @pytest.mark.parametrize("browser_api", ["linux"], indirect=True)
 @pytest.mark.parametrize("work_failure", [False, True])
-async def test_config_cleanup_failure_is_reported(
-    screenshot, options, browser_api, monkeypatch, work_failure
-):
+async def test_config_cleanup_failure_is_reported(screenshot, options, browser_api, monkeypatch, work_failure):
     remove = Mock(side_effect=PermissionError("config cleanup denied"))
     monkeypatch.setattr(screenshot, "shutil", SimpleNamespace(rmtree=remove))
     if work_failure:
