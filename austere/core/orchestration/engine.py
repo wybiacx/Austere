@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 from austere.core.artifacts import CONTENT_EXEMPT_ARTIFACT_SOURCES, Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
@@ -28,11 +29,14 @@ from austere.core.orchestration.node import NodeContext, NodeResult, ToolBatchPr
 from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.human import clear_human_state, is_awaiting_human
 from austere.core.runtime.run import Run, RunState
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 
 logger = logging.getLogger(__name__)
+
+InputBoundary = Literal["before_model", "before_pause", "closing"]
 
 
 class StepLimitExceeded(RuntimeError):
@@ -126,6 +130,7 @@ class GraphEngine:
         tool_reminder_provider: Callable[[Sequence[ToolObservation]], PendingReminders] | None = None,
         summary_reminder_provider: Callable[[], Sequence[RuntimeReminder]] | None = None,
         summary_context_provider: Callable[[], ContextWindow] | None = None,
+        input_boundary: Callable[[Run, InputBoundary], bool] | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
@@ -147,6 +152,13 @@ class GraphEngine:
         # Synchronous: no new cancellation point between summary commit and
         # advancing the graph's durable resume position.
         self.summary_context_provider = summary_context_provider
+        # In-process user input added to the running turn (must not raise
+        # for ordinary bookkeeping; synchronous). Called with "before_model"
+        # when advancing into the entry node with no open tool batch, with
+        # "before_pause" before a human-input pause (True continues the turn
+        # along the default edge instead of pausing), and with "closing"
+        # before the run completes.
+        self.input_boundary = input_boundary
 
     async def run(
         self,
@@ -185,11 +197,23 @@ class GraphEngine:
             if result.pause:
                 run.state.current_node = current
                 run.state.done = False
+                resume_to = graph_def.default_next(current) if is_awaiting_human(run.state) else None
+                # Same synchronous step as the pause decision: in-process user
+                # input either lands here and continues the turn, or the
+                # boundary closes acceptance before RUN_PAUSED — no input can
+                # slip in between and be stranded.
+                if resume_to is not None and self._input_boundary(run, "before_pause"):
+                    clear_human_state(run.state)
+                    current = resume_to
+                    run.state.current_node = current
+                    self._checkpoint(run, checkpoint)
+                    continue
                 self._emit(run, "", current, EventKind.RUN_PAUSED, {}, on_event)
                 self._checkpoint(run, checkpoint)
                 return run
             next_node = self._next_node(graph_def, current, result, run)
             if result.stop or next_node is None:
+                self._input_boundary(run, "closing")
                 run.state.current_node = None
                 run.state.done = True
                 self._emit(run, "", "", EventKind.RUN_COMPLETED, {}, on_event)
@@ -197,12 +221,21 @@ class GraphEngine:
                 return run
             current = next_node
             run.state.current_node = current
+            if current == graph_def.entry and not run.state.pending_tool_calls:
+                # The entry node precedes every model call, and no tool batch
+                # is open here: the safe point for mid-turn user input.
+                self._input_boundary(run, "before_model")
             self._checkpoint(run, checkpoint)
         raise StepLimitExceeded(
             f"graph exceeded max_auto_steps={self.max_auto_steps} before it paused, stopped, or completed. "
             "Send a new prompt to redirect, or type /resume to keep running "
             "from where it stopped."
         )
+
+    def _input_boundary(self, run: Run, boundary: InputBoundary) -> bool:
+        if self.input_boundary is None:
+            return False
+        return self.input_boundary(run, boundary)
 
     async def _run_node(
         self,

@@ -44,6 +44,7 @@ from austere.app.runtime.shared import (
     REMOVED_PLAN_NODES,
     RESUME_GRAPH_KEY,
 )
+from austere.app.runtime.steer import SteerInbox
 from austere.core.context import (
     NoticeSource,
     PendingReminders,
@@ -294,6 +295,9 @@ class AgentRuntimeV2:
     # User-initiated background-task kills awaiting their reminder. Keyed by
     # (kind, task_id) so a settling→killed retry stays one notice.
     _user_kill_notices: dict[tuple[str, str], task_control_mod.UserKillNotice] = field(init=False, default_factory=dict)
+    # In-process /steer input for the running react turn; opened and drained
+    # by AgentSession around each turn, never persisted.
+    steer_inbox: SteerInbox = field(init=False, default_factory=SteerInbox)
 
     _rollback_reload_required: bool = field(init=False, default=False)
 

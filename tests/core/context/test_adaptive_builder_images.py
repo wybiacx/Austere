@@ -149,6 +149,23 @@ async def test_m3_adaptive_builder_keeps_current_turn_images_through_tool_loop_a
 
 
 @pytest.mark.asyncio
+async def test_steer_message_keeps_current_turn_images_exempt():
+    store = HistoryStore()
+    store.append_message(_image_message("art_big", 7 * 1024 * 1024, count=2))
+    store.append_message(llm_from_dict({"role": "assistant", "content": "looking"}))
+    store.append_message(
+        llm_from_dict({"role": "user", "content": "also check the header"}),
+        metadata=HistoryMetadata(steer=True),
+    )
+
+    window = await _adaptive_window(store)
+
+    # A steer joins the running turn instead of starting one, so the
+    # over-budget current-turn images stay in the projection.
+    assert _user_image_flags(window.llm_messages) == [True, False]
+
+
+@pytest.mark.asyncio
 async def test_tool_result_image_current_turn_stays_exempt():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "read the shot"}))

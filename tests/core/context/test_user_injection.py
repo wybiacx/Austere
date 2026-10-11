@@ -175,6 +175,29 @@ def test_has_pending_wake_asks_only_wake_sources_and_is_fail_safe():
     )
 
 
+def test_inject_steer_message_flags_metadata_and_displays_after_append():
+    history = HistoryStore()
+    shown: list[int] = []
+
+    def display(event: ReminderDisplayEvent) -> None:
+        shown.append(len(history))
+        raise RuntimeError("ui down")  # must not undo the append
+
+    inject_user_message(
+        history,
+        LLMMessage(role="user", content=[TextBlock("also this")]),
+        run_id="run-1",
+        steer=True,
+        display_event=ReminderDisplayEvent(kind="user_steered", payload={"text": "also this"}),
+        display=display,
+    )
+
+    [item] = _messages(history)
+    assert item.metadata.steer is True
+    assert item.metadata.run_id == "run-1"
+    assert shown == [1]
+
+
 def test_inject_user_message_attaches_run_id():
     history = HistoryStore()
 

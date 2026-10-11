@@ -92,6 +92,25 @@ def test_compaction_notice_follows_summary_and_never_duplicates():
     assert "not a transcript" in texts[0]
 
 
+def test_compaction_after_steer_keeps_the_turns_earlier_reminders():
+    from austere.core.context.history_metadata import HistoryMetadata
+    from austere.core.orchestration.node import NodeResult
+    from austere.core.runtime.run import Run
+
+    store = HistoryStore()
+    store.append_message(llm_from_dict({"role": "user", "content": "turn"}))
+    _append_reminder(store, "before-steer")
+    store.append_message(llm_from_dict({"role": "user", "content": "also this"}), metadata=HistoryMetadata(steer=True))
+    run = Run(id="run_steer_carry", history=store)
+
+    GraphEngine()._persist_result(NodeResult(summary="sum"), run, "compact", "s1", emit=_noop_emit)
+
+    items = list(store.items())
+    summary_index = next(i for i, item in enumerate(items) if item.kind == HistoryItemKind.SUMMARY)
+    tail = [llm_text(item.content) for item in items[summary_index + 1 :] if item.metadata.runtime_reminder]
+    assert any("before-steer" in text for text in tail)
+
+
 def test_summary_channel_coerces_carry_to_no_carry():
     from austere.core.orchestration.node import NodeResult
     from austere.core.runtime.run import Run

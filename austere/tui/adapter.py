@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from prompt_toolkit import PromptSession
@@ -169,6 +169,8 @@ class TerminalAdapter(TerminalScreens):
             self._status["task_panel"] = tasks
             if self._controller is not None:
                 self._controller.invalidate()
+        if event.kind is EventKind.USER_STEERED and self._controller is not None:
+            self._controller.steer_landed(str(event.payload.get("steer_id", "")))
         on_event_v2(event)
         self._refresh_transcript()
 
@@ -228,6 +230,15 @@ class TerminalAdapter(TerminalScreens):
         """
         if self._controller is not None and self._controller.running:
             self._controller.set_draft(text)
+
+    def restore_steers(self, texts: Sequence[str]) -> None:
+        """Return steer the finished turn never delivered to the input box."""
+        if self._controller is None or not self._controller.running:
+            for text in texts:
+                self.print_info(f"/steer {text}")
+            return
+        self._controller.restore_steers(texts)
+        self.print_info(messages.text("adapter.steer.returned"))
 
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = "") -> str:
         if not self.interactive:

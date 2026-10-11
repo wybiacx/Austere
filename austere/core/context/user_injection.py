@@ -102,9 +102,28 @@ def has_pending_wake(sources: Iterable[NoticeSource]) -> bool:
     return False
 
 
-def inject_user_message(history: HistoryStore, message: LLMMessage, *, run_id: str) -> None:
-    """Append real user input (attachments already ingested by the caller)."""
-    history.append_message(message, metadata=HistoryMetadata(run_id=run_id))
+def inject_user_message(
+    history: HistoryStore,
+    message: LLMMessage,
+    *,
+    run_id: str,
+    steer: bool = False,
+    display_event: ReminderDisplayEvent | None = None,
+    display: Callable[[ReminderDisplayEvent], None] | None = None,
+) -> None:
+    """Append real user input (attachments already ingested by the caller).
+
+    ``steer=True`` marks input added to the still-running turn; such a
+    message must only be injected at a closed tool batch (the caller's
+    boundary guarantees it). ``display_event`` is emitted after the append,
+    fail-safe, under the same rule as reminder display events.
+    """
+    history.append_message(message, metadata=HistoryMetadata(run_id=run_id, steer=steer))
+    if display is not None and display_event is not None:
+        try:
+            display(display_event)
+        except Exception:
+            logger.exception("user message display event emission failed")
 
 
 def inject_reminders(

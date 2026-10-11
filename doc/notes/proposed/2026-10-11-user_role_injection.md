@@ -1,7 +1,7 @@
 # 统一 user 角色历史注入入口提案
 
 > 创建：2026-10-11。最后修改：2026-10-11（记录待决定问题的结论）。
-> 状态：提案。分两个阶段：第一阶段建立统一入口，正在 `feat/user-role-injection` 分支实施，尚未合并；第二阶段在入口之上实现进程内 [steer](#steer)，尚未开始。[待决定](#open-questions)中的问题已于 2026-10-11 确认。
+> 状态：提案。分两个阶段，均在 `feat/user-role-injection` 分支实施，尚未合并：第一阶段建立统一入口；第二阶段在入口之上实现进程内 [steer](#steer)。[待决定](#open-questions)中的问题已于 2026-10-11 确认，第二阶段的补充决策见[第二阶段实施决策](#steer-decisions)。现行契约以[steer](../../agent_reference.md#steer)为准。
 > 当前行为以[上下文与压缩](../../agent_reference.md#context-projection-and-compaction)和[后台工作](../../agent_reference.md#background-work)为准；实施前重新核对代码与测试。
 
 <a id="background"></a>
@@ -106,6 +106,17 @@ steer 指用户在回合进行中补充的指示：它是一条真实的 user �
 8. **运行实例替换**：load、clear、rollback 切换运行实例时，还没写入的 steer 退回输入框，不带进新的运行实例。
 9. **没有进行中的回合**：空闲时执行 `/steer <text>`，按普通输入开始新回合，并提示当前没有进行中的回合。
 10. **首版范围**：只支持文本，不支持附件；SDK 不提供 steer。
+
+<a id="steer-decisions"></a>
+### 第二阶段实施决策（2026-10-11）
+
+- 工具批次之后的注入点与上文第 2 条原措辞不同：不复用工具批次提醒注入点，而是在“推进到入口节点
+  `gate` 且没有未闭合工具调用时”写入。steer 因此排在本批次提醒之后、下一次模型调用之前，写入后经过
+  压缩预算检查；批次以 stop 结束时不会写入一个模型再也看不到的 steer。
+- 审批时选择“取消并交还用户”（`approval_canceled`）按 stop 处理：未写入的 steer 不写入，退回输入框。
+- 手动 `/compact` 回合不接收 steer，按“回合已关闭”处理（作为下一条普通消息）。
+- steer 不让当前回合的历史图片豁免失效，与“不结束回合”一致。
+- 第一版不支持撤回已接收的 steer；rollback 放回草稿时仍只放回回合的第一条用户输入。
 
 <a id="tradeoffs"></a>
 ## 取舍与风险

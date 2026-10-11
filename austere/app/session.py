@@ -113,6 +113,24 @@ class BackgroundKillResult(SessionCommandResult):
     notice_expected: bool = False
 
 
+SteerStatus = Literal["accepted", "closed", "no_turn"]
+
+
+@dataclass(frozen=True)
+class SteerAcceptance:
+    """Outcome of ``AgentSession.accept_steer``.
+
+    ``accepted``: queued for the running turn's next safe boundary (a
+    ``user_steered`` event with ``steer_id`` follows once it lands).
+    ``closed``: a turn is still settling but no longer accepts steer (it is
+    closing, or it is a manual compaction) — send the text as a new message.
+    ``no_turn``: nothing is running — send the text as a new message.
+    """
+
+    status: SteerStatus
+    steer_id: str = ""
+
+
 @dataclass(frozen=True)
 class SessionStatus:
     mode: str
@@ -158,6 +176,9 @@ class AgentSession:
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
         self._stop_reason = ""
+        # Steer text the last turn ended without injecting (stop, error,
+        # approval cancel, completion); the frontend takes it back.
+        self._returned_steers: list[str] = []
         # Generic wake doorbell: producers call notify_wake() (from the event
         # loop) to signal "re-check wake conditions". Background-task exits are
         # the first producer; future ones (e.g. subagents) reuse the same bell.
@@ -358,6 +379,25 @@ class AgentSession:
                 attachments=attachments,
             )
         )
+
+    def accept_steer(self, text: str) -> SteerAcceptance:
+        """Add text-only instructions to the running turn (synchronous).
+
+        Never starts a turn and never blocks: the caller decides what to do
+        with ``closed`` / ``no_turn`` (the TUI sends the text as a new
+        message). Not exposed through the SDK.
+        """
+        if not self._turn_active():
+            return SteerAcceptance("no_turn")
+        ticket = self.runtime.steer_inbox.accept(text)
+        if ticket is None:
+            return SteerAcceptance("closed")
+        return SteerAcceptance("accepted", ticket.id)
+
+    def take_returned_steers(self) -> tuple[str, ...]:
+        """Steer text the last turn ended without injecting, oldest first."""
+        returned, self._returned_steers = tuple(self._returned_steers), []
+        return returned
 
     async def submit_plan(
         self,
@@ -965,6 +1005,10 @@ class AgentSession:
         # Own the whole event/checkpoint lifecycle, including the interval
         # after the graph task is done but before this waiter resumes.
         self._turn_running = True
+        if graph_name != MANUAL_COMPACT_GRAPH:
+            # Manual compaction has no model loop to continue: it never
+            # accepts steer, so a /steer meanwhile becomes the next message.
+            self.runtime.steer_inbox.open()
         try:
             # sink 生命周期归 session：reset → 图事件 → TURN_FINISHED → flush，
             # turn 汇总事件落在窗口内（见 RunEventSink 协议注释）。reset 与
@@ -1017,6 +1061,7 @@ class AgentSession:
                 try:
                     self.events.flush_run_events()
                 finally:
+                    self._returned_steers.extend(ticket.text for ticket in self.runtime.steer_inbox.drain())
                     self._active_task = None
                     self._turn_running = False
 

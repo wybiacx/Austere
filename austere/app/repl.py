@@ -6,7 +6,7 @@ import asyncio
 import os
 import shlex
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -80,6 +80,10 @@ class ReplUI(Protocol):
     # default, so duck-typed UIs (test fakes, minimal frontends) may omit it —
     # they then simply never get a prefilled draft after a rollback.
     def prefill_input(self, text: str) -> None: ...
+
+    # Optional: put /steer text a finished turn never delivered back in the
+    # input box. Without it the loop prints the text as an info line.
+    def restore_steers(self, texts: Sequence[str]) -> None: ...
 
     # Background-wake surface. The loop reads these via getattr with defaults,
     # so duck-typed UIs (test fakes, minimal frontends) may omit all three —
@@ -230,6 +234,24 @@ async def _handle_command(
         session.cycle_approval_mode()
         repl_ui.print_info(f"approval mode: {session.approval_mode_label()}")
         repl_ui.print_blank()
+        return None
+    if cmd == "/steer":
+        # A running turn's /steer never reaches here (the input box hands it
+        # to the session directly). Arriving here means it was typed while
+        # idle or reached a turn that had already closed: the text is sent as
+        # a plain message, never re-dispatched as a command.
+        text = user_input[len(parts[0]) :].strip()
+        if not text:
+            repl_ui.print_error("usage: /steer <text>")
+            return None
+        repl_ui.print_info("no turn is running; sending /steer text as a new message")
+        repl_ui.print_blank()
+        try:
+            result = await _run_with_stop(session, repl_ui, lambda text=text: session.submit_message(text))
+            if result is not None:
+                _print_command_result(result, repl_ui)
+        except Exception as exc:
+            _print_repl_error(exc, session, repl_ui)
         return None
     if cmd in ("@planner", "/plan"):
         task = user_input[len(parts[0]) :].strip()
@@ -831,6 +853,21 @@ async def _run_with_stop(
             command_task.cancel()
             with suppress(asyncio.CancelledError):
                 await command_task
+        _restore_returned_steers(session, repl_ui)
+
+
+def _restore_returned_steers(session: AgentSession, repl_ui: ReplUI) -> None:
+    # Steer the turn ended without delivering (stop, error, approval cancel)
+    # goes back to the input box instead of being dropped.
+    returned = session.take_returned_steers()
+    if not returned:
+        return
+    restore = getattr(repl_ui, "restore_steers", None)
+    if callable(restore):
+        restore(returned)
+        return
+    for text in returned:
+        repl_ui.print_info(f"unsent /steer: {text}")
 
 
 def _print_command_result(result: SessionCommandResult, repl_ui: ReplUI) -> None:

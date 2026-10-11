@@ -78,11 +78,11 @@ def print_user_message(text: str, *, label: str = "") -> None:
     display.end_screen()
 
 
-def print_replayed_user_prompt(content: str) -> None:
+def print_replayed_user_prompt(content: str, *, steer: bool = False) -> None:
     # Match the live echo: a background-highlighted block (no rule wrapper),
     # separated from the surrounding replay output by the lazy-gap protocol —
     # which `print_user_message` now enters on its own, live and replay alike.
-    print_user_message(content)
+    print_user_message(content, label=messages.text("stream.steer.label") if steer else "")
 
 
 def print_replayed_approved_plan(plan_text: str) -> None:

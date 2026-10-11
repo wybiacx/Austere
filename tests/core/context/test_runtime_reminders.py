@@ -117,6 +117,29 @@ def test_carried_reminders_are_those_after_last_real_user_message():
     assert "current-note" in llm_text(carried[0])
 
 
+def test_steer_message_does_not_reset_the_carry():
+    store = HistoryStore()
+    store.append_message(llm_from_dict({"role": "user", "content": "turn"}))
+    _append_reminder(store, "before-steer")
+    store.append_message(
+        llm_from_dict({"role": "user", "content": "also do this"}),
+        metadata=HistoryMetadata(steer=True),
+    )
+    _append_reminder(store, "after-steer")
+
+    carried = carried_reminder_messages(store.items())
+
+    assert len(carried) == 2
+    assert "before-steer" in llm_text(carried[0])
+    assert "after-steer" in llm_text(carried[1])
+
+
+def test_history_metadata_round_trips_steer_flag():
+    decoded = HistoryMetadata.from_dict(HistoryMetadata(steer=True).to_dict())
+    assert decoded.steer is True
+    assert HistoryMetadata.from_dict({}).steer is False
+
+
 def test_carried_reminders_reset_by_summary_so_recompaction_never_duplicates():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "turn"}))

@@ -39,6 +39,10 @@ class EventKind(StrEnum):
     # payload 约定: {"duration_ms": int, "outcome": "ok"|"stopped"|"canceled"|"error"}；
     # ts 用构造默认的 time.time()——回放按 ts 排序定位该标记。
     TURN_FINISHED = "turn_finished"
+    # /steer 输入在当前回合的安全边界写入 history 之后由注入方发射（run scope，
+    # step_id==""、node_id==""）。payload 约定: {"steer_id": str, "text": str}。
+    # 持久化；回放从 history 中带 steer 标记的 user 消息渲染，忽略本事件以免重复。
+    USER_STEERED = "user_steered"
     # 后台任务退出通知注入模型历史时由注入方发射，紧跟注入完成之后。
     # 两种 scope：begin_turn/begin_wake_turn 通道为 run scope（step_id==""、
     # node_id==""），工具批次通道经 engine 的 emit 闭包为 step scope。
