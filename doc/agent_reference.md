@@ -815,7 +815,16 @@ UI 纯查看不能消费输出或完成通知，定时到期也不直接调用 L
 ### 通知生命周期
 
 三条注入路径：begin_turn、工具整批结束、idle wake；计划模式同样接收。
-wake 必须先成功写 checkpoint 再 mark；失败不能吞通知。doorbell 只降低延迟，正确性依赖 drain。
+所有 user 角色 history 写入都经 `core/context/user_injection.py`：`inject_user_message` 写用户输入，
+`inject_reminders` 负责暂缓、carry 拆分、元数据，并按“写入 → mark → 显示事件”顺序执行。
+工具批次未闭合时它返回 False，不写入也不 mark。唯一例外是引擎在摘要后重新写入压缩提示、carry 和再生投影；
+这是上下文保留，不 mark、不显示。
+一次性通知（崩溃恢复、丢失 subagent、中断、bash 完成、subagent 完成、用户 kill、定时提醒）登记在
+`AgentRuntimeV2.notice_sources`；带 `has_pending` 的来源可唤醒，`begin_wake_turn` 与
+`AgentSession.has_pending_background_wake` 只问登记表。wake 与 begin_turn 共用回合开启与同一次收集。
+wake 中可唤醒来源收集失败时直接抛出，不写入、不 mark，不开空回合；其他来源与其他通道仍跳过失败项。
+工具通道只在批次第一个 observation 的占位处收集一次。
+checkpoint 先于任何写入；失败不能吞通知。doorbell 只降低延迟，正确性依赖 drain。
 `--no-auto-wake` 关闭空闲唤醒，不关闭下一正常注入点的 bash/explore 通知；排队用户输入优先于 wake。
 
 <a id="background-output"></a>

@@ -9,6 +9,7 @@ from austere.core.context.runtime_reminders import (
     ReminderDisplayEvent,
     RuntimeReminder,
 )
+from austere.core.context.user_injection import PendingReminders
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import EventKind
@@ -117,10 +118,14 @@ def test_failure_settlement_drains_reminders_only_when_batch_is_complete(pending
     from austere.core.tools.contracts.call import ToolCall
 
     collected = []
+    marked = []
 
-    def provider(observation):
-        collected.append(observation.tool_call_id)
-        return [RuntimeReminder(name="notice", content="completed")]
+    def provider(observations):
+        collected.extend(observation.tool_call_id for observation in observations)
+        return PendingReminders(
+            (RuntimeReminder(name="notice", content="completed"),),
+            (lambda: marked.append(len(run.history)),),
+        )
 
     run = Run(id="partial-reminders", history=HistoryStore())
     remaining = [ToolCall(id="tail", name="echo", arguments="{}")] if pending else []
@@ -141,17 +146,21 @@ def test_failure_settlement_drains_reminders_only_when_batch_is_complete(pending
     assert run.state.pending_tool_calls == remaining
     assert collected == ([] if pending else ["call_1"])
     assert sum(item.metadata.runtime_reminder for item in run.history.items()) == (0 if pending else 1)
+    # Marked only once the notice is in history (tool result + reminder).
+    assert marked == ([] if pending else [2])
 
 
 def test_engine_splits_tool_batch_reminders_by_carry():
     from austere.core.orchestration.node import NodeResult
     from austere.core.runtime.run import Run
 
-    def provider(observation):
-        return [
-            RuntimeReminder(name="d", content="directive"),
-            RuntimeReminder(name="s", content="snapshot", carry=False),
-        ]
+    def provider(observations):
+        return PendingReminders(
+            (
+                RuntimeReminder(name="d", content="directive"),
+                RuntimeReminder(name="s", content="snapshot", carry=False),
+            )
+        )
 
     store = HistoryStore()
     run = Run(id="run_tool_split", history=store)
@@ -172,17 +181,19 @@ def test_engine_display_event_emit_failure_does_not_fail_node():
     from austere.core.orchestration.node import NodeResult
     from austere.core.runtime.run import Run
 
-    def provider(observation):
-        return [
-            RuntimeReminder(
-                name="background_task_completed",
-                content="notice",
-                display_event=ReminderDisplayEvent(
-                    kind=EventKind.BACKGROUND_TASK_NOTIFIED.value,
-                    payload={"tasks": []},
+    def provider(observations):
+        return PendingReminders(
+            (
+                RuntimeReminder(
+                    name="background_task_completed",
+                    content="notice",
+                    display_event=ReminderDisplayEvent(
+                        kind=EventKind.BACKGROUND_TASK_NOTIFIED.value,
+                        payload={"tasks": []},
+                    ),
                 ),
             )
-        ]
+        )
 
     def broken_emit(kind, payload):
         raise RuntimeError("ui down")
@@ -197,14 +208,16 @@ def test_engine_display_event_emit_failure_does_not_fail_node():
 
     assert "notice" in llm_text(list(store.items())[-1].content)
 
-    def bad_kind_provider(observation):
-        return [
-            RuntimeReminder(
-                name="x",
-                content="notice2",
-                display_event=ReminderDisplayEvent(kind="not-a-kind", payload={}),
+    def bad_kind_provider(observations):
+        return PendingReminders(
+            (
+                RuntimeReminder(
+                    name="x",
+                    content="notice2",
+                    display_event=ReminderDisplayEvent(kind="not-a-kind", payload={}),
+                ),
             )
-        ]
+        )
 
     engine = GraphEngine(tool_reminder_provider=bad_kind_provider)
     engine._persist_result(

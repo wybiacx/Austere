@@ -16,6 +16,7 @@ from austere.core.tools.implementations.subagent import SubagentRequest
 from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry
 from tests.helpers.llm_messages import llm_text
 from tests.helpers.runtime_background_reminders import _install_background_exits, _task_exit
+from tests.helpers.runtime_reminder_tools import inject_tool_batch
 from tests.helpers.runtime_reminders import _runtime
 from tests.helpers.runtime_subagent_reminders import _append_spawn_result, _install_subagent_completions, _sub_outcome
 
@@ -291,11 +292,16 @@ async def test_tool_channel_drains_the_kill_notice_once(tmp_path, monkeypatch):
         result=ToolResult(status="ok", text="done"),
     )
 
-    first = runtime.collect_tool_reminders(observation)
-    second = runtime.collect_tool_reminders(observation)
+    # Collecting alone only peeks: nothing is consumed until injected.
+    runtime.collect_tool_reminders([observation])
+    assert runtime._user_kill_notices
+
+    first = inject_tool_batch(runtime, [observation])
+    second = inject_tool_batch(runtime, [observation])
 
     assert any(reminder.name == "background_task_user_killed" for reminder in first)
     assert not any(reminder.name == "background_task_user_killed" for reminder in second)
+    assert runtime._user_kill_notices == {}
 
 
 @pytest.mark.asyncio
@@ -565,8 +571,8 @@ async def test_kill_notice_alone_opens_a_wake_turn(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_wake_checkpoint_failure_keeps_the_kill_notice(tmp_path, monkeypatch):
-    # The mailbox is drained by the trailing reminder pass, which runs after
-    # the wake checkpoint — a checkpoint failure must not consume the notice.
+    # The mailbox is a notice source peeked and marked only after the wake
+    # checkpoint — a checkpoint failure must not consume the notice.
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
     _install_shell_kill(monkeypatch, UserKillResult(status="killed", command="sleep 30", exit_code=-9))
@@ -587,9 +593,9 @@ async def test_wake_checkpoint_failure_keeps_the_kill_notice(tmp_path, monkeypat
 
 @pytest.mark.asyncio
 async def test_wake_turn_carries_the_kill_notice_along(tmp_path, monkeypatch):
-    # A wake opened by another task's completion drains the kill mailbox in
-    # the same turn (trailing append_runtime_reminders) — one wake, both
-    # stories.
+    # A wake opened by another task's completion delivers the kill mailbox in
+    # the same turn — one wake, both stories, in the begin_turn layout: one
+    # carried message, completion before kill.
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [_task_exit()])
     _install_shell_kill(monkeypatch, UserKillResult(status="killed", command="sleep 30", exit_code=-9))
@@ -602,3 +608,11 @@ async def test_wake_turn_carries_the_kill_notice_along(tmp_path, monkeypatch):
     assert "task 'abc123'" in appended  # the completion that woke the session
     assert "killed by the user" in appended
     assert runtime._user_kill_notices == {}
+    [carried] = [
+        llm_text(item.content)
+        for item in runtime.history.items()
+        if item.metadata.runtime_reminder and not item.metadata.runtime_reminder_no_carry
+    ]
+    assert carried.index("task 'abc123'") < carried.index("killed by the user")
+    kinds = [event.kind for event in runtime.run.events]
+    assert kinds.index(EventKind.BACKGROUND_TASK_NOTIFIED) < kinds.index(EventKind.BACKGROUND_TASK_KILLED)

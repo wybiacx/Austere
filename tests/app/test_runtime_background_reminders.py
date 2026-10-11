@@ -4,7 +4,10 @@ import os
 
 import pytest
 
+from austere.app.runtime import reminders as reminders_mod
+from austere.app.session import AgentSession
 from austere.core.agents import build_react_graph
+from austere.core.context import NoticeSource, PendingReminders, RuntimeReminder
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.plan import (
@@ -20,7 +23,7 @@ from tests.helpers.runtime_background_reminders import (
     _notified_events,
     _task_exit,
 )
-from tests.helpers.runtime_reminder_tools import _tool_call_chunks
+from tests.helpers.runtime_reminder_tools import _observation, _tool_call_chunks, inject_tool_batch
 from tests.helpers.runtime_reminders import _runtime
 
 
@@ -122,6 +125,92 @@ def test_begin_wake_turn_returns_none_without_pending(tmp_path, monkeypatch):
     assert len(runtime.history) == before
 
 
+def test_begin_turn_checkpoint_failure_does_not_consume_notification(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
+    before = len(runtime.history)
+
+    def broken_checkpoint(**kwargs):
+        raise RuntimeError("store down")
+
+    runtime.create_run_checkpoint = broken_checkpoint
+    with pytest.raises(RuntimeError, match="store down"):
+        runtime.begin_turn("hello")
+
+    assert len(runtime.history) == before
+    assert fake.marked == []
+    assert _notified_events(runtime.run) == []
+
+
+def test_wake_source_failure_raises_instead_of_opening_an_empty_turn(tmp_path, monkeypatch):
+    # A skipped wake source would run the model on no new message, and the
+    # still-pending notice would re-wake into another empty turn.
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
+    original_build = reminders_mod.build_background_completion_reminder
+
+    def broken_build(pending):
+        raise OSError("disk hiccup")
+
+    monkeypatch.setattr(reminders_mod, "build_background_completion_reminder", broken_build)
+    before = len(runtime.history)
+
+    for _ in range(2):
+        with pytest.raises(OSError, match="disk hiccup"):
+            runtime.begin_wake_turn()
+
+    assert len(runtime.history) == before
+    assert fake.marked == []
+    assert _notified_events(runtime.run) == []
+    assert runtime.has_pending_wake() is True
+
+    # Once the source recovers, the notice is still deliverable.
+    monkeypatch.setattr(reminders_mod, "build_background_completion_reminder", original_build)
+    assert runtime.begin_wake_turn() is runtime.run
+    assert "task 'abc123'" in llm_text(list(runtime.history.items())[-1].content)
+    assert fake.marked == ["abc123"]
+
+
+def test_wake_asks_only_the_notice_source_registry(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    mailbox = ["custom notice"]
+    session = AgentSession(runtime, background_wake=True)
+    assert session.has_pending_background_wake() is False
+    runtime.register_notice_source(
+        NoticeSource(
+            "custom",
+            lambda: PendingReminders(
+                tuple(RuntimeReminder("custom", text) for text in mailbox),
+                (mailbox.clear,),
+            ),
+            has_pending=lambda: bool(mailbox),
+        )
+    )
+
+    assert session.has_pending_background_wake() is True
+    assert runtime.begin_wake_turn() is runtime.run
+    assert "custom notice" in llm_text(list(runtime.history.items())[-1].content)
+    assert mailbox == []
+    assert runtime.begin_wake_turn() is None
+
+
+def test_tool_channel_keeps_notice_slot_at_first_observation(tmp_path, monkeypatch):
+    # Notices ride the batch's first observation, at the slot position
+    # between the plan-approval and the later observation providers — an
+    # approved exit later in the batch lands behind them.
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit()])
+    read = ToolObservation(
+        tool_call_id="c1", tool_name="read_file", arguments={}, result=ToolResult(status="ok", text="done")
+    )
+    exit_plan = _observation(data={"approved_file": "plan-1.md"})
+
+    names = [reminder.name for reminder in inject_tool_batch(runtime, [read, exit_plan])]
+
+    assert names.index("background_task_completed") < names.index("plan_approved")
+
+
 def test_begin_wake_turn_opens_with_completion_reminder(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     fake = _install_background_exits(monkeypatch, [_task_exit()])
@@ -214,19 +303,28 @@ def test_begin_turn_drains_pending_background_exit(tmp_path, monkeypatch):
 
 def test_tool_channel_drains_background_exit_once(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
-    _install_background_exits(monkeypatch, [_task_exit()])
-    observation = ToolObservation(
-        tool_call_id="c1",
-        tool_name="read_file",
-        arguments={},
-        result=ToolResult(status="ok", text="done"),
-    )
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
+    observations = [
+        ToolObservation(
+            tool_call_id=call_id,
+            tool_name="read_file",
+            arguments={},
+            result=ToolResult(status="ok", text="done"),
+        )
+        for call_id in ("c1", "c2")
+    ]
 
-    first = runtime.collect_tool_reminders(observation)
-    second = runtime.collect_tool_reminders(observation)
+    # Collecting alone only peeks: nothing is consumed until injected.
+    runtime.collect_tool_reminders(observations)
+    assert fake.marked == []
 
-    assert any(reminder.name == "background_task_completed" for reminder in first)
+    first = inject_tool_batch(runtime, observations)
+    second = inject_tool_batch(runtime, observations)
+
+    # One notice per batch, even with several observations.
+    assert [reminder.name for reminder in first].count("background_task_completed") == 1
     assert not any(reminder.name == "background_task_completed" for reminder in second)
+    assert fake.marked == ["abc123"]
 
 
 def test_begin_wake_turn_emits_run_scoped_notified_event(tmp_path, monkeypatch):

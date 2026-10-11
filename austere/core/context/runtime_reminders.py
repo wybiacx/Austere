@@ -169,10 +169,9 @@ def append_split_reminders(
 
     The no-carry flag is per-message metadata, so turn-scoped directives
     (``carry=True``) and regenerable projections (``carry=False``) must land
-    in separate messages — compaction carries only the former. This is the
-    single implementation for every injection point (begin_turn, the
-    engine's tool-batch hook, crash replay), so the split semantics cannot
-    silently diverge between them.
+    in separate messages — compaction carries only the former. Called only
+    by the user_injection entry point (``inject_reminders``), so the split
+    semantics cannot silently diverge between injection points.
     """
     carried = [reminder for reminder in reminders if reminder.carry]
     regenerable = [reminder for reminder in reminders if not reminder.carry]

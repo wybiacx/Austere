@@ -104,18 +104,18 @@ def test_collect_tool_reminders_is_fail_safe():
 def test_plan_approval_reminder_fires_only_for_ok_exit(tmp_path):
     runtime = _runtime(tmp_path)
 
-    reminders = runtime.collect_tool_reminders(_observation(data={"approved_file": "plan-1.md"}))
+    reminders = runtime.collect_tool_reminders([_observation(data={"approved_file": "plan-1.md"})]).reminders
     assert len(reminders) == 1
     assert plan_uri("plan-1.md") in reminders[0].content
     assert "Begin executing" in reminders[0].content
 
     # A legacy ok result without data still nudges, with the generic plans URI.
-    legacy = runtime.collect_tool_reminders(_observation())
+    legacy = runtime.collect_tool_reminders([_observation()]).reminders
     assert len(legacy) == 1
     assert "austere://plans/" in legacy[0].content
 
-    assert runtime.collect_tool_reminders(_observation(status="error")) == ()
-    assert runtime.collect_tool_reminders(_observation(name="read_file")) == ()
+    assert runtime.collect_tool_reminders([_observation(status="error")]).reminders == ()
+    assert runtime.collect_tool_reminders([_observation(name="read_file")]).reminders == ()
 
 
 @pytest.mark.asyncio

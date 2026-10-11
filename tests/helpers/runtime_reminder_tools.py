@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 
 from austere.app.runtime import AgentRuntimeV2
+from austere.core.context import RuntimeReminder, inject_reminders
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.llm import StreamChunk
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
@@ -22,6 +25,23 @@ def _observation(
         arguments={},
         result=ToolResult(status=status, text="done", data=data),
     )
+
+
+def inject_tool_batch(runtime: AgentRuntimeV2, observations: Sequence[ToolObservation]) -> tuple[RuntimeReminder, ...]:
+    """Close a tool batch the way GraphEngine does: collect, then inject.
+
+    The collector only peeks; marks run inside the injection, after the
+    append. Returns the injected reminders.
+    """
+    pending = runtime.collect_tool_reminders(observations)
+    inject_reminders(
+        runtime.history,
+        pending,
+        run_id=runtime.run.id,
+        batch_open=False,
+        extra=HistoryMetadata(node_id="tools"),
+    )
+    return pending.reminders
 
 
 def _tool_call_chunks(tool_id: str, name: str, arguments: dict, *, index: int = 0) -> list[StreamChunk]:

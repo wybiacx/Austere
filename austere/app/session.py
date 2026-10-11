@@ -27,7 +27,6 @@ from austere.app.runners import (
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2
 from austere.app.runtime.assembly import close_llm_client
 from austere.app.runtime.model_switch import ModelSwitchRejected, commit_model, prepare_model
-from austere.app.runtime.scheduled_reminders import has_pending_scheduled_reminders
 from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
@@ -442,23 +441,7 @@ class AgentSession:
             self.runtime.require_recovery_resolved()
         except RollbackPendingError:
             return False
-        # A stashed user-kill notice wakes unconditionally: the kill
-        # suppressed a completion notification the agent may be idle-waiting
-        # on, and the notice is not plan-gated.
-        user_kill_pending = bool(self.runtime._user_kill_notices)
-        subagent_pending = self._subagent_completions_pending()
-        return (
-            subagent_pending
-            or has_pending_scheduled_reminders(self.runtime)
-            or user_kill_pending
-            or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
-        )
-
-    def _subagent_completions_pending(self) -> bool:
-        registry = self.runtime.subagent_registry
-        if registry is None:
-            return False
-        return bool(registry.pending_completion_notifications(self.runtime.run.id))
+        return self.runtime.has_pending_wake()
 
     async def wait_for_background_wake(self) -> None:
         """Return when a wake-worthy background completion is pending.

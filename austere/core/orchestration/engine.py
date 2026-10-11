@@ -13,11 +13,12 @@ from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
+    ReminderDisplayEvent,
     RuntimeReminder,
-    append_split_reminders,
     carried_reminder_messages,
     runtime_reminder_message,
 )
+from austere.core.context.user_injection import PendingReminders, inject_reminders
 from austere.core.context.window import ContextUsageSnapshot, ContextWindow
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.errors import request_rejection
@@ -122,16 +123,18 @@ class GraphEngine:
         self,
         context_builder: ContextBuilder | None = None,
         max_auto_steps: int | None = None,
-        tool_reminder_provider: Callable[[ToolObservation], Sequence[RuntimeReminder]] | None = None,
+        tool_reminder_provider: Callable[[Sequence[ToolObservation]], PendingReminders] | None = None,
         summary_reminder_provider: Callable[[], Sequence[RuntimeReminder]] | None = None,
         summary_context_provider: Callable[[], ContextWindow] | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
-        # Observation-triggered runtime reminders (must not raise; the app
-        # layer passes a fail-safe collector). Appended after the WHOLE batch
-        # of observations so a user-role reminder never sits between two tool
-        # results of the same assistant tool_calls message.
+        # Batch-closing runtime reminders (must not raise; the app layer
+        # passes a fail-safe collector). Called once per closed batch with
+        # all of its observations; the result goes through inject_reminders
+        # after the WHOLE batch landed, so a user-role reminder never sits
+        # between two tool results of the same assistant tool_calls message,
+        # and the collector's marks run only once the notice is in history.
         self.tool_reminder_provider = tool_reminder_provider
         # Regenerable reminders (must not raise), re-run after every summary
         # the engine writes. CHANNEL CONTRACT: everything returned here is
@@ -348,6 +351,9 @@ class GraphEngine:
             # The summary paraphrase excludes reminders and projection reads
             # only items after it, so the still-open turn's reminders are
             # re-appended verbatim behind the summary to survive compaction.
+            # Deliberate exception to the user_injection entry point: this is
+            # context preservation, not a new injection — nothing is marked,
+            # counted, displayed, or deferred here.
             carried = carried_reminder_messages(run.history.items())
             run.history.append_summary(result.summary, metadata=meta)
             # Completion marker for the gate's no-progress guard: set only
@@ -387,20 +393,20 @@ class GraphEngine:
         # Reminder providers consume notifications. A partial commit must not
         # drain them or insert a user message into an unfinished tool batch.
         if tool_batch_complete and processed and self.tool_reminder_provider is not None:
-            reminders = [reminder for observation in processed for reminder in self.tool_reminder_provider(observation)]
-            append_split_reminders(run.history, reminders, meta)
-            # 提醒携带的显示事件在注入完成后发射(step-scoped,随 emit 闭包
-            # 同落 Step.events / run.events / on_event)。此刻模型侧通知已经
-            # 成立,发射的任何异常(kind 还原失败、下游 UI handler bug)都
-            # 不得把它变成节点失败。
-            for reminder in reminders:
-                display = reminder.display_event
-                if display is None:
-                    continue
-                try:
-                    emit(EventKind(display.kind), dict(display.payload))
-                except Exception:
-                    logger.exception("reminder display event emission failed")
+            # 显示事件是 step-scoped(随 emit 闭包同落 Step.events / run.events /
+            # on_event);入口保证它在写入和标记之后发射,且发射异常(kind 还原
+            # 失败、下游 UI handler bug)不会变成节点失败。
+            def display(event: ReminderDisplayEvent) -> None:
+                emit(EventKind(event.kind), dict(event.payload))
+
+            inject_reminders(
+                run.history,
+                self.tool_reminder_provider(processed),
+                run_id=run.id,
+                batch_open=False,
+                extra=HistoryMetadata(node_id=node_id, step_id=step_id),
+                display=display,
+            )
 
     def _process_artifacts(
         self,

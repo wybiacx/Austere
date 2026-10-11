@@ -32,19 +32,12 @@ from austere.app.runtime import rollback_recovery as rollback_recovery_mod
 from austere.app.runtime import task_control as task_control_mod
 from austere.app.runtime.recovery import build_tool_journal, reconcile_tool_journal_after_load
 from austere.app.runtime.reminders import (
-    append_runtime_reminders,
-    build_background_completion_reminder,
-    build_subagent_completion_reminder,
-    emit_reminder_display_events,
+    collect_tool_batch_reminders,
     ensure_plan_state_reminder,
+    inject_turn_reminders,
 )
 from austere.app.runtime.reminders import (
     register_builtin_providers as register_builtin_reminder_providers,
-)
-from austere.app.runtime.scheduled_reminders import (
-    has_pending_scheduled_reminders,
-    mark_scheduled_reminders,
-    peek_scheduled_reminders,
 )
 from austere.app.runtime.shared import (
     _LEGACY_ACTIVE_GRAPH_KEY,
@@ -52,12 +45,14 @@ from austere.app.runtime.shared import (
     RESUME_GRAPH_KEY,
 )
 from austere.core.context import (
+    NoticeSource,
+    PendingReminders,
     RuntimeReminder,
     RuntimeReminderProvider,
     ToolReminderProvider,
-    append_split_reminders,
     collect_runtime_reminders,
-    collect_tool_reminders,
+    has_pending_wake,
+    inject_user_message,
 )
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
@@ -125,7 +120,6 @@ from austere.core.tools.flow.safety_review import (
 )
 from austere.core.tools.implementations.reminder import ReminderRegistry
 from austere.core.tools.implementations.reminder.registry import invalidate_reminders
-from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
@@ -279,16 +273,19 @@ class AgentRuntimeV2:
     _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
     _current_project_memory_id: str = field(init=False, default="")
     # Internal registries, not part of the constructor/SDK surface.
-    # runtime_reminder_providers run once per user turn in begin_turn();
+    # notice_sources are the one-shot notifications every channel peeks and
+    # marks after injecting; those with has_pending can open an idle wake.
+    # runtime_reminder_providers are pure projections run at turn opening;
     # tool_reminder_providers run per tool observation after the batch lands
     # in history (wired into GraphEngine by the runners).
+    notice_sources: list[NoticeSource] = field(init=False, default_factory=list)
     runtime_reminder_providers: list[RuntimeReminderProvider] = field(init=False, default_factory=list)
     tool_reminder_providers: list[ToolReminderProvider] = field(init=False, default_factory=list)
     # summary_reminder_providers regenerate no-carry state projections right
     # after every summary the engine writes (wired via GraphEngine's
     # summary_reminder_provider by the runners).
     summary_reminder_providers: list[RuntimeReminderProvider] = field(init=False, default_factory=list)
-    # One-shot notices consumed by the built-in begin_turn reminder providers.
+    # One-shot notices peeked by the built-in notice sources.
     # In-process only, never persisted: losing one to a crash costs only the
     # advisory text (the synthesized observations stay in history).
     _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
@@ -432,90 +429,68 @@ class AgentRuntimeV2:
         # Plan mode is persistent: ordinary user input does NOT cancel it, so
         # a clarification exchange during planning stays in plan mode. Exit is
         # an approved exit_plan_mode call or an explicit user command.
-        self._cancel_pending_tool_calls_before_new_input()
-        # The gate's no-progress flag is scoped to one uninterrupted pass:
-        # new user input adds fresh compactable material, so "the last
-        # compaction could not shrink the context" no longer follows.
-        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
-        awaiting_human = is_awaiting_human(self.run.state)
-        self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start", summary=persistence_mod.input_checkpoint_summary(user_input))
-        user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
-        self.history.append_message(user_message)
-        append_runtime_reminders(self, on_event=on_event)
-        self.run.state.done = False
-        if awaiting_human:
-            mark_human_input_ready(self.run.state)
-            self.run.state.current_node = "human"
-        else:
-            clear_human_state(self.run.state)
-            self.run.state.current_node = None
+
+        def inject() -> None:
+            user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
+            inject_user_message(self.history, user_message, run_id=self.run.id)
+            inject_turn_reminders(self, on_event=on_event)
+
+        self._open_turn(checkpoint_summary=persistence_mod.input_checkpoint_summary(user_input), inject=inject)
         if self.force_compact:
             self.run.state.data["force_compact"] = True
             self.force_compact = False
         return self.run
 
     def begin_wake_turn(self, *, on_event: Callable[[Event], None] | None = None) -> Run | None:
-        """Start a turn with no user message, opened by a background-completion
-        reminder (bash task exits and/or subagent completions).
+        """Start a turn with no user message, opened by pending notices.
 
-        The wake mechanism only creates an injection opportunity: notification
-        content and the one-shot drain flag are shared with the begin_turn and
-        tool-batch channels. Returns None — leaving run state untouched — when
-        nothing is pending (already drained elsewhere), so a stale doorbell
-        never produces an empty turn whose history would end without a
-        user-role message. Both bash and subagent completions can wake a
-        planning session. The user-kill mailbox is the
-        third wake source (the kill suppressed a completion the agent may be
-        idle-waiting on); it is drained by the trailing
-        append_runtime_reminders pass, which runs after the checkpoint — a
-        checkpoint failure raises first and keeps the notice stashed.
+        The wake mechanism only creates an injection opportunity: it asks the
+        notice-source registry whether any wake-capable source has something
+        pending, then runs the same turn-opening pass as begin_turn. Returns
+        None — leaving run state untouched — when nothing is pending (already
+        delivered elsewhere), so a stale doorbell never produces an empty turn
+        whose history would end without a user-role message. For the same
+        reason a wake-capable source whose peek fails raises out of here
+        instead of being skipped: the turn would otherwise run the model on
+        no new message, and the still-pending notice would re-wake into
+        another empty turn.
 
-        Peek → checkpoint → append → mark, in that order: the checkpoint write
-        can fail (real store I/O, no internal catch), and a failure must not
-        consume the notification — marking only after the notice is in history
-        keeps the exit deliverable by a later channel. The whole sequence is
-        synchronous (no await), and nothing else drains while no turn is
+        Peek → checkpoint → append → mark: the checkpoint write can fail (real
+        store I/O, no internal catch) before anything is injected, and marks
+        run only once the notice is in history, so a failure keeps every
+        notification deliverable by a later channel. The whole sequence is
+        synchronous (no await), and nothing else injects while no turn is
         active, so peek/mark cannot race.
         """
         self.require_recovery_resolved()
-        bash_pending = shell_background.pending_exit_notifications(self.run.id)
-        subagent_pending = (
-            self.subagent_registry.pending_completion_notifications(self.run.id)
-            if self.subagent_registry is not None
-            else ()
-        )
-        if (
-            not bash_pending
-            and not subagent_pending
-            and not self._user_kill_notices
-            and not has_pending_scheduled_reminders(self)
-        ):
+        if not self.has_pending_wake():
             return None
+        self._open_turn(
+            checkpoint_summary="[background completion wake]",
+            inject=lambda: inject_turn_reminders(self, on_event=on_event, wake=True),
+        )
+        return self.run
+
+    def has_pending_wake(self) -> bool:
+        """True when a wake-capable notice source has something pending."""
+        return has_pending_wake(self.notice_sources)
+
+    def _open_turn(self, *, checkpoint_summary: str, inject: Callable[[], None]) -> None:
+        """Turn-opening steps shared by begin_turn and begin_wake_turn.
+
+        Close the previous turn's open tool batch, checkpoint, then inject.
+        The checkpoint precedes every injection so its failure consumes no
+        notification.
+        """
         self._cancel_pending_tool_calls_before_new_input()
+        # The gate's no-progress flag is scoped to one uninterrupted pass:
+        # new input adds fresh compactable material, so "the last
+        # compaction could not shrink the context" no longer follows.
         self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
         awaiting_human = is_awaiting_human(self.run.state)
         self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start", summary="[background completion wake]")
-        reminders: tuple[RuntimeReminder, ...] = ()
-        if bash_pending:
-            reminders += build_background_completion_reminder(bash_pending)
-        if subagent_pending:
-            reminders += build_subagent_completion_reminder(self, subagent_pending)
-        reminders += peek_scheduled_reminders(self)
-        append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
-        mark_scheduled_reminders(self)
-        if bash_pending:
-            shell_background.mark_exit_notified([entry.task_id for entry in bash_pending])
-        if subagent_pending:
-            self.subagent_registry.mark_notified([entry.task_id for entry in subagent_pending])
-        # Display emission strictly after append+mark: a checkpoint failure
-        # above never shows a bubble for an unconsumed notification, and a
-        # shown bubble always means the model-side notice is established.
-        emit_reminder_display_events(self, reminders, on_event)
-        # Remaining providers (recovery/interrupt notices, task snapshot); the
-        # background provider sees the marked tasks and contributes nothing.
-        append_runtime_reminders(self, on_event=on_event)
+        self.create_run_checkpoint(kind="turn_start", summary=checkpoint_summary)
+        inject()
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -523,7 +498,9 @@ class AgentRuntimeV2:
         else:
             clear_human_state(self.run.state)
             self.run.state.current_node = None
-        return self.run
+
+    def register_notice_source(self, source: NoticeSource) -> None:
+        self.notice_sources.append(source)
 
     def register_runtime_reminder_provider(self, provider: RuntimeReminderProvider) -> None:
         self.runtime_reminder_providers.append(provider)
@@ -534,13 +511,17 @@ class AgentRuntimeV2:
     def register_summary_reminder_provider(self, provider: RuntimeReminderProvider) -> None:
         self.summary_reminder_providers.append(provider)
 
-    def collect_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-        """Fail-safe collector the runners wire into GraphEngine."""
+    def collect_tool_reminders(self, observations: Sequence[ToolObservation]) -> PendingReminders:
+        """Fail-safe batch collector the runners wire into GraphEngine.
+
+        Peeks only; GraphEngine injects the result and the marks run after
+        the append.
+        """
         # GraphEngine calls this only after all observations of a closed
         # batch landed, before updating pending_tool_calls. This boundary
         # also exists when autosave (and the checkpoint callback) is off.
         rollback_recovery_mod.flush_abandon_notices(self.run, tool_batch_complete=True)
-        return collect_tool_reminders(self.tool_reminder_providers, observation)
+        return collect_tool_batch_reminders(self, observations)
 
     def collect_summary_reminders(self) -> tuple[RuntimeReminder, ...]:
         """Fail-safe collector the runners wire into GraphEngine."""
