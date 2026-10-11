@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 
 from austere.core.llm.anthropic_messages import (
@@ -118,7 +118,7 @@ async def test_phase1_anthropic_sdk_transport_error_after_delta_passes_through()
             {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "partial"}},
             anthropic.APIConnectionError(
                 message="peer closed connection",
-                request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"),
+                request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"),
             ),
         ]
     )
@@ -140,10 +140,10 @@ def _sdk_in_band_status_error(body: object) -> anthropic.APIStatusError:
     # What the anthropic SDK actually raises for an in-band `error` SSE event:
     # `_make_status_error` runs against the streaming response, whose HTTP
     # status is 200, so it falls through to the generic APIStatusError.
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     return anthropic.APIStatusError(
         str(body),
-        response=httpx.Response(200, request=request),
+        response=httpx2.Response(200, request=request),
         body=body,
     )
 
@@ -171,13 +171,13 @@ async def test_phase1_anthropic_sdk_in_band_status_error_is_normalized():
 
 @pytest.mark.asyncio
 async def test_phase1_anthropic_non_200_status_error_passes_through():
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
     llm.client = _FakeAnthropicClient(
         [
             anthropic.APIStatusError(
                 "internal error",
-                response=httpx.Response(500, request=request),
+                response=httpx2.Response(500, request=request),
                 body={"type": "error", "error": {"type": "api_error", "message": "internal error"}},
             ),
         ]

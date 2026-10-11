@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 import anthropic
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -40,7 +40,7 @@ async def test_sdk_stream_param_survives_provider_normalization_and_classificati
 
     def respond(request):
         requests.append(request.url.path)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             content=f"data: {json.dumps({'error': error})}\n\ndata: [DONE]\n\n",
@@ -50,7 +50,7 @@ async def test_sdk_stream_param_survives_provider_normalization_and_classificati
         provider=provider, model_name="unknown", api_key="test-only", base_url="https://test.invalid/v1"
     )
     await llm.client.close()
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
         async with openai.AsyncOpenAI(
             api_key="test-only", base_url="https://test.invalid/v1", http_client=http
         ) as client:
@@ -81,7 +81,7 @@ def test_native_stream_error_param_takes_precedence_over_message(shape):
         "param": "temperature",
     }
     if shape == "anthropic_sdk":
-        response = httpx.Response(200, request=httpx.Request("POST", "https://test.invalid"))
+        response = httpx2.Response(200, request=httpx2.Request("POST", "https://test.invalid"))
         normalized = _stream_error_from_status(
             anthropic.APIStatusError(error["message"], response=response, body={"error": error})
         )
@@ -104,7 +104,7 @@ def test_native_stream_error_param_takes_precedence_over_message(shape):
 def _error(provider, status, parameter):
     message = f"unsupported {parameter}; sensitive-provider-data"
     body = {"type": "invalid_request_error", "param": parameter, "message": message}
-    response = httpx.Response(status, request=httpx.Request("POST", "https://test.invalid"))
+    response = httpx2.Response(status, request=httpx2.Request("POST", "https://test.invalid"))
     if provider == "anthropic":
         return anthropic.BadRequestError(message, response=response, body={"error": body})
     return openai.APIStatusError(message, response=response, body=body)

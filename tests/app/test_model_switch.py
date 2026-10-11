@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -34,7 +34,7 @@ from tests.helpers.model_switch import FakeLLM, _session
 
 
 def _parameter_error(parameter="reasoning_effort"):
-    response = httpx.Response(400, request=httpx.Request("POST", "https://test.invalid"))
+    response = httpx2.Response(400, request=httpx2.Request("POST", "https://test.invalid"))
     body = {"param": parameter, "message": "sensitive-provider-data"}
     return openai.BadRequestError("sensitive-provider-data", response=response, body=body)
 

@@ -4,7 +4,7 @@ import json
 import ssl
 from copy import deepcopy
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -80,7 +80,7 @@ async def test_summary_preserves_native_generation_configuration_on_sdk_wire(opt
         observed.append(body)
         fields = {key: body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body}
         if fields != expected_output:
-            return httpx.Response(
+            return httpx2.Response(
                 400, json={"error": {"message": "unsupported output parameter", "type": "invalid_request_error"}}
             )
         chunk = {
@@ -92,7 +92,7 @@ async def test_summary_preserves_native_generation_configuration_on_sdk_wire(opt
                 {"index": 0, "finish_reason": "stop", "delta": {"content": "<summary>retained task</summary>"}}
             ],
         }
-        return httpx.Response(
+        return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
@@ -106,7 +106,7 @@ async def test_summary_preserves_native_generation_configuration_on_sdk_wire(opt
         api_key="not-needed",
         base_url="https://test.invalid/v1",
         max_retries=0,
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(backend)),
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(backend)),
     )
     try:
         messages = [llm_from_dict({"role": "user", "content": "retain the task"})]

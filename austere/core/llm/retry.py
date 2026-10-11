@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-import httpx
+import httpx2
 
 from austere.core.llm.base import StreamChunk
 from austere.core.llm.errors import (
@@ -28,7 +28,7 @@ LLM_RETRY_PHASE_MID_STREAM = "mid_stream_after_delta"
 # A server-provided Retry-After beats the schedule (429/503 know better than
 # we do), but proxy-supplied values are untrusted: cap the wait.
 RETRY_AFTER_CAP_SECONDS = 60.0
-LLM_REQUEST_TIMEOUT = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=30.0)
+LLM_REQUEST_TIMEOUT = httpx2.Timeout(connect=10.0, read=180.0, write=60.0, pool=30.0)
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
 _NON_RETRYABLE_STATUS_CODES = frozenset({400, 401, 403, 404, 422})
@@ -271,7 +271,14 @@ def _status_code(exc: BaseException) -> int | None:
 def _is_transport_error(exc: BaseException) -> bool:
     cls = type(exc)
     root_module = cls.__module__.split(".", 1)[0]
-    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "openai", "anthropic"}
+    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {
+        "httpx",
+        "httpcore",
+        "httpx2",
+        "httpcore2",
+        "openai",
+        "anthropic",
+    }
 
 
 def _provider_error_field(exc: BaseException, field: str) -> str | None:

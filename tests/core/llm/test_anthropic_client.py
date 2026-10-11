@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 
 from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
@@ -79,9 +79,9 @@ def test_phase1_anthropic_config_alias_is_registered(monkeypatch, tmp_path):
 async def test_phase1_anthropic_sdk_base_url_accepts_optional_v1_suffix(base_url):
     seen_urls = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen_urls.append(str(request.url))
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": "msg_test",
@@ -96,7 +96,7 @@ async def test_phase1_anthropic_sdk_base_url_accepts_optional_v1_suffix(base_url
             request=request,
         )
 
-    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     llm = AnthropicMessagesLLM(model_name="claude-test", api_key="test-key", base_url=base_url)
     llm.client = anthropic.AsyncAnthropic(
         api_key="test-key",

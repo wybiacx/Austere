@@ -5,19 +5,20 @@ description = "Austere LLM agent runtime and REPL"
 readme = "PACKAGE_README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "anthropic>=0.109.2",
-    "beautifulsoup4>=4.15.0",
-    "httpx>=0.28.1",
-    "markdownify>=1.2.2",
-    "mcp>=1.27.1",
-    "openai>=2.33.0",
+    "anthropic>=1.13.0,<2",
+    "beautifulsoup4>=4.15.0,<5",
+    "httpx>=0.28.1,<0.29",
+    "httpx2>=2.13.1,<3",
+    "markdownify>=1.2.3,<2",
+    "mcp>=2.3.0,<3",
+    "openai>=3.28.0,<4",
     "playwright>=1.63.0,<2",
-    "prompt-toolkit>=3.0.52",
-    "python-dotenv>=1.2.2",
-    "rich>=15.0.0",
-    "tavily>=1.1.0",
-    "tiktoken>=0.12.0",
-    "websockets>=15.0.1,<16",
+    "prompt-toolkit>=3.0.53,<4",
+    "python-dotenv>=1.2.4,<2",
+    "rich>=15.0.0,<16",
+    "tavily>=1.1.0,<2",
+    "tiktoken>=0.14.0,<0.15",
+    "websockets>=17.2,<18",
 ]
 
 [project.optional-dependencies]

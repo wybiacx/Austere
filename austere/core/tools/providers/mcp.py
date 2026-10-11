@@ -5,7 +5,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-import httpx
+import httpx2
 from mcp.client.session import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -98,14 +98,14 @@ def _find_error(exc: BaseException, error_type: type[E]) -> E | None:  # noqa: U
 
 
 def _raise_http_error(exc: Exception, config: MCPServerConfig) -> None:
-    http_err = _find_error(exc, httpx.HTTPStatusError)
+    http_err = _find_error(exc, httpx2.HTTPStatusError)
     if http_err is None:
-        connect_err = _find_error(exc, httpx.ConnectError)
+        connect_err = _find_error(exc, httpx2.ConnectError)
         if connect_err is not None:
             raise RuntimeError(
                 f"Cannot reach MCP server '{config.name}' at {config.url}. Is the server running and reachable?"
             ) from connect_err
-        timeout_err = _find_error(exc, httpx.TimeoutException)
+        timeout_err = _find_error(exc, httpx2.TimeoutException)
         if timeout_err is not None:
             raise RuntimeError(
                 f"Timed out connecting to MCP server '{config.name}' at {config.url}. "
@@ -131,10 +131,10 @@ def _extract_text(content: list[Any]) -> str:
 
 def _create_sse_http_client(
     headers: dict[str, str] | None = None,
-    timeout: httpx.Timeout | None = None,
-    auth: httpx.Auth | None = None,
+    timeout: httpx2.Timeout | None = None,
+    auth: httpx2.Auth | None = None,
     trust_env: bool = False,
-) -> httpx.AsyncClient:
+) -> httpx2.AsyncClient:
     kwargs: dict[str, Any] = {
         "follow_redirects": True,
         "trust_env": trust_env,
@@ -145,15 +145,15 @@ def _create_sse_http_client(
         kwargs["timeout"] = timeout
     if auth is not None:
         kwargs["auth"] = auth
-    return httpx.AsyncClient(**kwargs)
+    return httpx2.AsyncClient(**kwargs)
 
 
 def _sse_http_client_factory(config: MCPServerConfig):
     def factory(
         headers: dict[str, str] | None = None,
-        timeout: httpx.Timeout | None = None,
-        auth: httpx.Auth | None = None,
-    ) -> httpx.AsyncClient:
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
+    ) -> httpx2.AsyncClient:
         return _create_sse_http_client(
             headers=headers,
             timeout=timeout,
@@ -184,7 +184,7 @@ class MCPToolProvider(ToolProvider):
         self.provider_name = provider_name
         self._exit_stack: AsyncExitStack | None = None
         self._sessions: dict[str, ClientSession] = {}
-        self._http_clients: list[httpx.AsyncClient] = []
+        self._http_clients: list[httpx2.AsyncClient] = []
         self._tool_map: dict[str, str] = {}
         self._definitions: dict[str, ToolDefinition] = {}
 
@@ -206,21 +206,21 @@ class MCPToolProvider(ToolProvider):
         try:
             for config in self.server_configs:
                 if config.transport == "streamable-http":
-                    http_client = httpx.AsyncClient(headers=config.headers, trust_env=config.trust_env)
+                    http_client = httpx2.AsyncClient(headers=config.headers, trust_env=config.trust_env)
                     self._http_clients.append(http_client)
 
                     # Pre-flight: connect outside the exit stack so HTTP errors
                     # (401, connection refused) surface directly instead of
                     # through background-task cleanup inside streamable_http_client.
                     try:
-                        async with streamable_http_client(config.url, http_client=http_client) as (_r, _w, _):
+                        async with streamable_http_client(config.url, http_client=http_client) as (_r, _w):
                             async with ClientSession(_r, _w) as _pre:
                                 await _pre.initialize()
                     except Exception as exc:
                         _raise_http_error(exc, config)
 
                     # Pre-flight passed — register the real connection with the exit stack.
-                    read, write, _ = await self._exit_stack.enter_async_context(
+                    read, write = await self._exit_stack.enter_async_context(
                         streamable_http_client(config.url, http_client=http_client)
                     )
                     session = await self._exit_stack.enter_async_context(ClientSession(read, write))
@@ -306,7 +306,7 @@ class MCPToolProvider(ToolProvider):
             return ToolResult(status="error", text=f"Error executing {name}: {exc}", error=str(exc))
 
         text = _extract_text(result.content)
-        if result.isError:
+        if result.is_error:
             return ToolResult(status="error", text=f"Error: {text}", error=text)
         return ToolResult(status="ok", text=text)
 
@@ -327,7 +327,7 @@ class MCPToolProvider(ToolProvider):
             self._definitions[tool.name] = ToolDefinition(
                 name=tool.name,
                 description=tool.description or "",
-                schema=tool.inputSchema,
+                schema=tool.input_schema,
                 risk=risk,
                 provider=self.provider_name,
                 category=ToolCategory.MCP,

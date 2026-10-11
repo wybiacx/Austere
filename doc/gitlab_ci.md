@@ -111,13 +111,37 @@ python -m venv "$SMOKE_DIR"
 
 Windows 使用临时环境中的 `Scripts/python.exe` 和脚本绝对路径执行同样的 `-I` 检查。不要替换全局安装或开发环境。验证结束后只清理本次创建的临时环境和产物。
 
-`-I` 排除当前目录、`PYTHONPATH` 和用户 site-packages 的干扰；脚本还会验证目标模块实际来自 `.so`/`.pyd`，误用源码时明确失败。检查使用内存配置及临时 settings 文件，不需要 API key，不读取用户 `setting.json`，不调用模型服务，也不启动交互 REPL。它覆盖非空/空 provider 配置、候选过滤与初始选择保留，以及工具输出的最新行数文案、失败状态和附加说明。详情视口检查使用真实 `DetailRows`，验证首次返回、缓存命中、展开/折叠和仅渲染可见页；恢复检查验证对象及非对象 JSON 的解码与参数匹配；元数据检查覆盖普通字符串、字符串子类和 `StrEnum` 的归一化。这些无头检查不替代安装包的实际终端按键演练。
+`-I` 排除当前目录、`PYTHONPATH` 和用户 site-packages 的干扰；脚本还会验证目标模块位于已安装包目录，并默认要求 `.so`/`.pyd`，误用源码或 editable checkout 时明确失败。检查使用内存配置及临时 settings 文件，不需要 API key，不读取用户 `setting.json`，不调用模型服务，也不启动交互 REPL。它覆盖非空/空 provider 配置、候选过滤与初始选择保留，以及工具输出的最新行数文案、失败状态和附加说明。详情视口检查使用真实 `DetailRows`，验证首次返回、缓存命中、展开/折叠和仅渲染可见页；恢复检查验证对象及非对象 JSON 的解码与参数匹配；元数据检查覆盖普通字符串、字符串子类和 `StrEnum` 的归一化。这些无头检查不替代安装包的实际终端按键演练。
+
+三个 LLM adapter 都会实际构造 SDK 客户端，检查超时类型、四项超时值及 SDK 重试关闭状态，再通过
+HTTPX2 MockTransport 验证普通响应、SSE 流、结束事件与用量。MCP 检查启动真实 stdio 子进程，
+验证工具发现、输入 schema、成功/失败结果及连接关闭。检查不访问真实模型或远程 MCP 服务。
+
+纯 Python wheel 可使用同一运行检查，显式传入 `--pure-python`。此模式要求模块为已安装的 `.py`，
+仍拒绝从源码树加载；它不替代平台 wheel 的编译模块验证：
+
+```bash
+AUSTERE_BUILD_CYTHON=0 uv build --wheel --out-dir dist/pure
+# 在独立临时环境安装生成的 wheel 后执行：
+"$SMOKE_DIR/bin/python" -I "$PWD/scripts/check_wheel_runtime.py" --pure-python
+```
 
 角色检查还会从安装包读取 `security`、`intelligence` 正文并验证 framework contract，解析只含内置 `prompts.active` 的临时配置，以及调用编译后的 CLI `--list-prompts`。CLI 检查注入临时配置，不读取真实用户配置或 `.env`，不初始化模型或会话。
 
 研究图检查通过 ToolExecutor 验证技能 URI 读取，再复制技能到临时目录，以隔离且不加载 site-packages
 的 Python 执行独立脚本，覆盖建图、字段修改、校验和 JSON/Markdown/Mermaid/HTML 渲染。
 内容检查要求参考文档、脚本及阅读器资源完整；仅技能 scripts 目录的 Python 源码豁免编译和泄漏检查。
+
+## 运行依赖升级
+
+运行依赖以最新稳定主版本为维护目标，按 SDK、MCP、TUI/其他运行功能分批适配和验证。
+`pyproject.toml` 的下限记录本项目验证的版本，上限限制到下一主版本；`0.x` 依赖按次版本限制。
+版本范围不能保证兼容，更新后仍需运行相关测试。构建工具的已知兼容限制独立维护，不能直接移除。
+
+`uv.lock` 保存开发与 CI 使用的准确依赖组合。wheel 只携带发布依赖范围，普通安装不会复用项目锁文件。
+定向升级使用 `uv lock --upgrade-package <name>` 或 `uv sync --upgrade-package <name>`，每批运行相关测试。
+交付前按 [AGENTS 验证规范](../AGENTS.md#verification-policy) 运行完整检查，并将 wheel 安装到干净环境，
+用该次安装解析出的依赖执行运行检查。源码测试通过和安装依赖解析成功都不能替代此步骤。
 
 ## 排错
 

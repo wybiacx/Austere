@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -59,7 +59,7 @@ def _bare_api_error() -> openai.APIError:
     # class, with structured fields extracted from the error body.
     return openai.APIError(
         "Our servers are currently overloaded. Please try again later.",
-        httpx.Request("POST", "http://127.0.0.1/v1/chat/completions"),
+        httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions"),
         body={"message": "overloaded", "type": "server_error", "code": "overloaded"},
     )
 
@@ -100,7 +100,7 @@ async def test_api_error_subclass_passes_through():
         [
             openai.APIConnectionError(
                 message="peer closed connection",
-                request=httpx.Request("POST", "http://127.0.0.1/v1/chat/completions"),
+                request=httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions"),
             ),
         ]
     )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import importlib
 import io
@@ -7,6 +8,7 @@ import json
 import sys
 from contextlib import redirect_stdout
 from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType
@@ -14,16 +16,21 @@ from unittest.mock import patch
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Check an installed Austere wheel without model API calls.")
+    parser.add_argument("--pure-python", action="store_true", help="Require Python modules instead of extensions.")
+    args = parser.parse_args()
     try:
-        model_selection = _compiled_module("austere.app.model_selection")
-        tool_output = _compiled_module("austere.tui.stream.tool_output")
+        _check_installation(pure_python=args.pure_python)
+        model_selection = importlib.import_module("austere.app.model_selection")
+        tool_output = importlib.import_module("austere.tui.stream.tool_output")
         _check_model_selection(model_selection)
         _check_tool_output(tool_output)
-        _check_transcript(_compiled_module("austere.tui.transcript.viewport"))
-        _check_recovery(_compiled_module("austere.app.runtime.recovery"))
-        _check_history_metadata(_compiled_module("austere.core.context.history_metadata"))
-        _compiled_module("austere.core.prompts.presets")
-        _check_prompt_presets(_compiled_module("austere.app.config"))
+        _check_transcript(importlib.import_module("austere.tui.transcript.viewport"))
+        _check_recovery(importlib.import_module("austere.app.runtime.recovery"))
+        _check_history_metadata(importlib.import_module("austere.core.context.history_metadata"))
+        _check_prompt_presets(importlib.import_module("austere.app.config"))
+        asyncio.run(_check_llm_clients())
+        asyncio.run(_check_mcp_client())
         asyncio.run(_check_research())
         asyncio.run(_check_chrome_screenshot())
     except Exception as exc:
@@ -31,9 +38,40 @@ def main() -> int:
         return 1
     print(
         "wheel runtime checks passed (model selection, tool output, transcript, recovery, "
-        "history metadata, prompt presets, research graphs, Chrome skill)"
+        "history metadata, prompt presets, LLM clients and streams, MCP stdio, research graphs, Chrome skill)"
     )
     return 0
+
+
+def _check_installation(*, pure_python: bool) -> None:
+    installed = distribution("austere")
+    direct_url = json.loads(installed.read_text("direct_url.json") or "{}")
+    _require(
+        installed.read_text("WHEEL") is not None and not direct_url.get("dir_info", {}).get("editable"),
+        "runtime check requires a non-editable installed wheel",
+    )
+    package_root = Path(installed.locate_file("austere")).resolve()
+    for name in (
+        "austere.app.model_selection",
+        "austere.app.config",
+        "austere.app.runtime.recovery",
+        "austere.tui.stream.tool_output",
+        "austere.tui.transcript.viewport",
+        "austere.tui.transcript.model",
+        "austere.tui.transcript.detail_layout",
+        "austere.core.context.history_metadata",
+        "austere.core.prompts.presets",
+        "austere.core.llm.anthropic_messages",
+        "austere.core.llm.chat_completions_compatible",
+        "austere.core.llm.openai_responses",
+        "austere.core.llm.retry",
+        "austere.core.tools.providers.mcp",
+    ):
+        module = importlib.import_module(name) if pure_python else _compiled_module(name)
+        origin = Path(module.__file__ or "").resolve()
+        _require(origin.is_relative_to(package_root), f"{name} was not loaded from the installed wheel")
+        if pure_python:
+            _require(origin.suffix == ".py", f"expected a Python module for {name}, loaded {origin}")
 
 
 def _compiled_module(name: str) -> ModuleType:
@@ -104,8 +142,8 @@ def _check_tool_output(module: ModuleType) -> None:
 
 
 def _check_transcript(module: ModuleType) -> None:
-    model = _compiled_module("austere.tui.transcript.model")
-    detail = _compiled_module("austere.tui.transcript.detail_layout")
+    model = importlib.import_module("austere.tui.transcript.model")
+    detail = importlib.import_module("austere.tui.transcript.detail_layout")
     store = model.TranscriptStore()
     block_id = store.append(("summary",), {})
     pages = tuple(model.TranscriptBlock(index, 0, (f"detail {index}",), {}) for index in range(12))
@@ -210,6 +248,153 @@ def _check_prompt_presets(module: ModuleType) -> None:
         text = output.getvalue()
         _require("intelligence\tbuiltin\t*" in text, "listing lost the active shipped preset")
         _require("security\tbuiltin" in text and "react\tbuiltin" in text, "listing lost main-surface choices")
+
+
+async def _check_llm_clients() -> None:
+    import httpx2
+
+    from austere.core.llm import LLMFactory
+    from austere.core.llm.messages import LLMMessage, TextBlock
+
+    chat = {
+        "id": "chat-test",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "test",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+    response = {
+        "id": "resp-test",
+        "object": "response",
+        "created_at": 0,
+        "model": "test",
+        "status": "completed",
+        "output": [
+            {
+                "id": "msg-test",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "ok", "annotations": []}],
+            }
+        ],
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+    }
+    message = {
+        "id": "msg-test",
+        "type": "message",
+        "role": "assistant",
+        "model": "test",
+        "content": [{"type": "text", "text": "ok"}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }
+    cases = (
+        (
+            "chat_completions",
+            "/v1/chat/completions",
+            chat,
+            [
+                {
+                    **chat,
+                    "object": "chat.completion.chunk",
+                    "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+                },
+            ],
+        ),
+        (
+            "openai_responses",
+            "/v1/responses",
+            response,
+            [
+                {"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "delta": "ok"},
+                {"type": "response.completed", "response": response},
+            ],
+        ),
+        (
+            "anthropic_messages",
+            "/v1/messages",
+            message,
+            [
+                {"type": "message_start", "message": {**message, "content": [], "stop_reason": None}},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}},
+                {"type": "message_stop"},
+            ],
+        ),
+    )
+    for provider, path, body, events in cases:
+        # Construct the actual adapter before replacing its network transport.
+        llm = LLMFactory.create_llm(
+            provider=provider, model_name="test", api_key="test-only", base_url="https://test.invalid/v1"
+        )
+        requests = []
+
+        def respond(request, *, expected_path=path, response_body=body, stream_events=events, recorded=requests):
+            payload = json.loads(request.content)
+            recorded.append(payload)
+            _require(request.url.path == expected_path, "LLM SDK request path changed")
+            _require(payload["model"] == "test", "LLM SDK lost the model")
+            if not payload.get("stream"):
+                return httpx2.Response(200, json=response_body)
+            content = "".join(
+                (f"event: {event['type']}\n" if "type" in event else "") + f"data: {json.dumps(event)}\n\n"
+                for event in stream_events
+            )
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+        try:
+            _require(llm.client.max_retries == 0, f"{provider} enabled SDK retries")
+            _require(isinstance(llm.client.timeout, httpx2.Timeout), f"{provider} uses the wrong timeout type")
+            _require(
+                llm.client.timeout.as_dict() == {"connect": 10.0, "read": 180.0, "write": 60.0, "pool": 30.0},
+                f"{provider} changed timeout values",
+            )
+            original_client = llm.client
+            async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond), trust_env=False) as http:
+                llm.client = original_client.with_options(http_client=http)
+                await original_client.close()
+                messages = [LLMMessage(role="user", content=[TextBlock("hello")])]
+                result = await llm.generate(messages, max_tokens=2)
+                _require(result.message_raw.get("content") == "ok", f"{provider} lost the response text")
+                chunks = [chunk async for chunk in llm.generate_stream(messages, max_tokens=2)]
+                text = "".join(chunk.text for chunk in chunks if chunk.delta_type == "text")
+                _require(text == "ok", f"{provider} lost the stream text")
+                _require(chunks[-1].delta_type == "done", f"{provider} lost the stream completion")
+                _require(chunks[-1].usage["total_tokens"] == 2, f"{provider} lost the stream usage")
+                _require(len(requests) == 2, f"{provider} made unexpected requests")
+        finally:
+            await llm.close()
+
+
+async def _check_mcp_client() -> None:
+    from austere.core.tools.providers.mcp import MCPServerConfig, MCPToolProvider
+
+    server = (
+        "from mcp.server import MCPServer\n"
+        "from mcp.types import CallToolResult, TextContent\n"
+        "server = MCPServer('wheel-test')\n"
+        "@server.tool()\n"
+        "def echo(value: str) -> CallToolResult:\n"
+        "    return CallToolResult(content=[TextContent(type='text', text=value)], is_error=value == 'fail')\n"
+        "server.run(transport='stdio')\n"
+    )
+    provider = MCPToolProvider(
+        [MCPServerConfig(name="wheel-test", command=sys.executable, args=["-I", "-u", "-c", server])]
+    )
+    async with asyncio.timeout(30), provider:
+        tools = provider.list()
+        _require(len(tools) == 1 and tools[0].name == "echo", "MCP discovery failed")
+        _require("value" in tools[0].schema["properties"], "MCP input schema was lost")
+        result = await provider.invoke("echo", {"value": "ok"})
+        _require(result.status == "ok" and result.text == "ok", "MCP invocation failed")
+        failed = await provider.invoke("echo", {"value": "fail"})
+        _require(failed.status == "error", "MCP error result was treated as success")
+    _require(not provider.connected, "MCP provider did not close")
 
 
 async def _check_research() -> None:

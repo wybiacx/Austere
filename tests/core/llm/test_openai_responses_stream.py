@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -353,7 +353,7 @@ async def test_phase4_openai_responses_sdk_bare_api_error_is_normalized():
         [
             openai.APIError(
                 "Our servers are currently overloaded. Please try again later.",
-                httpx.Request("POST", "https://api.openai.com/v1/responses"),
+                httpx2.Request("POST", "https://api.openai.com/v1/responses"),
                 body={"message": "overloaded", "type": "server_error", "code": "overloaded"},
             ),
         ]
@@ -374,7 +374,7 @@ async def test_phase4_openai_responses_sdk_api_error_subclass_passes_through():
         [
             openai.APIConnectionError(
                 message="peer closed connection",
-                request=httpx.Request("POST", "https://api.openai.com/v1/responses"),
+                request=httpx2.Request("POST", "https://api.openai.com/v1/responses"),
             ),
         ]
     )

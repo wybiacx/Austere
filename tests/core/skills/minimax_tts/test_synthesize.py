@@ -118,7 +118,7 @@ def test_skill_resources_and_wheel_contract():
     patterns = config["tool"]["setuptools"]["package-data"]["austere.core.skills"]
     included = {path for pattern in patterns for path in builtin_skills_root().parent.glob(pattern)}
     assert {descriptor.root_path / resource for resource in resources | {"SKILL.md"}} <= included
-    assert "websockets>=15.0.1,<16" in config["project"]["dependencies"]
+    assert "websockets>=17.2,<18" in config["project"]["dependencies"]
     locked = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     austere = next(package for package in locked["package"] if package["name"] == "austere")
     assert {"name": "websockets"} in austere["dependencies"]
@@ -134,6 +134,34 @@ def test_default_payload(tts, options):
         "voice_setting": {"voice_id": "Chinese (Mandarin)_Warm_Girl", "speed": 1, "vol": 1, "pitch": 0},
         "audio_setting": {"format": "mp3", "sample_rate": 32000, "channel": 1, "bitrate": 128000},
     }
+
+
+@pytest.mark.asyncio
+async def test_real_websocket_transport(tts, options, monkeypatch):
+    from websockets.asyncio.server import serve
+
+    sent = []
+
+    async def handle(websocket):
+        await websocket.send(json.dumps(event("connected_success")))
+        sent.append(json.loads(await websocket.recv()))
+        await websocket.send(json.dumps(event("task_started")))
+        sent.append(json.loads(await websocket.recv()))
+        sent.append(json.loads(await websocket.recv()))
+        for frame in successful_frames()[2:]:
+            await websocket.send(json.dumps(frame))
+
+    monkeypatch.setenv("MINIMAX_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    async with asyncio.timeout(10), serve(handle, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(tts, "ENDPOINT", f"ws://127.0.0.1:{port}/tts")
+        result = await tts.synthesize(options)
+
+    assert result["ok"] is True
+    assert Path(options.output).read_bytes() == b"firstlasttail"
+    assert [payload["event"] for payload in sent] == ["task_start", "task_continue", "task_finish"]
+    assert sent[1]["text"] == options.text
 
 
 def test_custom_voice_controls_and_utf8_file(tts, tmp_path):

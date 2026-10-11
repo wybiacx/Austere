@@ -4,6 +4,7 @@ import ssl
 from datetime import UTC
 
 import httpx
+import httpx2
 import pytest
 
 from austere.core.llm.anthropic_messages import AnthropicMessagesLLM, AnthropicStreamError
@@ -21,16 +22,17 @@ from austere.core.llm.retry import (
 )
 
 
-def test_llm_clients_disable_sdk_retries_and_use_global_timeout():
-    llms = [
-        ChatCompletionsCompatibleLLM("model", "not-needed", "http://127.0.0.1/v1"),
-        OpenAIResponsesLLM("model", "not-needed"),
-        AnthropicMessagesLLM("model", "not-needed"),
-    ]
-
-    for llm in llms:
+@pytest.mark.asyncio
+@pytest.mark.parametrize("llm_class", [ChatCompletionsCompatibleLLM, OpenAIResponsesLLM, AnthropicMessagesLLM])
+async def test_llm_clients_disable_sdk_retries_and_use_global_timeout(llm_class):
+    llm = llm_class("model", "not-needed", "http://127.0.0.1/v1")
+    try:
         assert llm.client.max_retries == 0
         assert llm.client.timeout == LLM_REQUEST_TIMEOUT
+        assert isinstance(llm.client.timeout, httpx2.Timeout)
+        assert llm.client.timeout.as_dict() == {"connect": 10.0, "read": 180.0, "write": 60.0, "pool": 30.0}
+    finally:
+        await llm.close()
 
 
 def test_ssl_error_is_retryable_llm_error():
@@ -47,10 +49,10 @@ def test_non_retryable_http_status_codes_are_not_retryable():
         assert not is_retryable_llm_error(_StatusError(status_code))
 
 
-def test_httpx_transport_errors_are_retryable():
-    assert is_retryable_llm_error(httpx.RemoteProtocolError("server disconnected"))
-    assert is_retryable_llm_error(httpx.ReadTimeout("read timed out"))
-    assert is_retryable_llm_error(httpx.ConnectError("connect failed"))
+@pytest.mark.parametrize("http_library", [httpx, httpx2])
+@pytest.mark.parametrize("error_name", ["RemoteProtocolError", "ReadTimeout", "ConnectError"])
+def test_http_transport_errors_are_retryable(http_library, error_name):
+    assert is_retryable_llm_error(getattr(http_library, error_name)("transport failed"))
 
 
 def test_sdk_named_transport_errors_are_retryable():

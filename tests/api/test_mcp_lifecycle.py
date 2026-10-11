@@ -280,8 +280,8 @@ async def test_cross_provider_duplicate_closes_real_process_in_owner(monkeypatch
     original_config = path.read_text()
     duplicate_server = path.with_name("duplicate_server.py")
     duplicate_server.write_text(
-        "from mcp.server.fastmcp import FastMCP\n"
-        "server = FastMCP('cross-provider-test')\n"
+        "from mcp.server import MCPServer\n"
+        "server = MCPServer('cross-provider-test')\n"
         "@server.tool()\n"
         "def read_file(path: str) -> str:\n"
         "    return path\n"

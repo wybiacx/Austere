@@ -1,6 +1,6 @@
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
 
-server = FastMCP("sdk-lifecycle-test")
+server = MCPServer("sdk-lifecycle-test")
 
 
 @server.tool()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -331,11 +331,11 @@ async def test_native_effort_clears_extra_body_override_in_final_http_body(provi
 
     def capture(request):
         bodies.append(json.loads(request.content))
-        return httpx.Response(
+        return httpx2.Response(
             200, json={"id": "test", "object": "chat.completion", "created": 0, "model": "unknown", "choices": []}
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(capture)) as http:
         async with openai.AsyncOpenAI(
             api_key="test-only", base_url="https://test.invalid/v1", http_client=http
         ) as client:
@@ -400,11 +400,11 @@ async def test_reasoning_object_without_effort_keeps_its_path_in_http_and_defaul
 
     def capture(request):
         bodies.append(json.loads(request.content))
-        return httpx.Response(
+        return httpx2.Response(
             200, json={"id": "test", "object": "chat.completion", "created": 0, "model": "unknown", "choices": []}
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as http:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(capture)) as http:
         async with openai.AsyncOpenAI(
             api_key="test-only", base_url="https://test.invalid/v1", http_client=http
         ) as client:

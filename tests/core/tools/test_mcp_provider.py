@@ -3,8 +3,9 @@ from __future__ import annotations
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from austere.core.tools.providers import (
     MCPToolProvider,
@@ -19,12 +20,12 @@ class FakeMCPSession:
         self.calls = []
 
     async def list_tools(self):
-        return SimpleNamespace(
+        return ListToolsResult(
             tools=[
-                SimpleNamespace(
+                Tool(
                     name="calculate",
                     description="Calculate.",
-                    inputSchema={
+                    input_schema={
                         "type": "object",
                         "properties": {"expression": {"type": "string"}},
                         "required": ["expression"],
@@ -35,7 +36,7 @@ class FakeMCPSession:
 
     async def call_tool(self, name: str, arguments: dict):
         self.calls.append((name, arguments))
-        return SimpleNamespace(content=[SimpleNamespace(text="4")], isError=False)
+        return CallToolResult(content=[TextContent(type="text", text="4")], is_error=False)
 
 
 @pytest.mark.asyncio
@@ -77,6 +78,57 @@ def test_m2_mcp_provider_requires_connect_before_use():
 
     with pytest.raises(RuntimeError, match="connect"):
         provider.list()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_error", [False, True])
+async def test_streamable_http_sdk_roundtrip(monkeypatch, is_error):
+    methods = []
+
+    def respond(request):
+        import json
+
+        if request.method != "POST":
+            return httpx2.Response(405)
+        payload = json.loads(request.content)
+        method = payload["method"]
+        methods.append(method)
+        if "id" not in payload:
+            return httpx2.Response(202)
+        results = {
+            "initialize": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "test", "version": "1"},
+            },
+            "tools/list": {
+                "tools": [{"name": "calculate", "description": "Calculate.", "inputSchema": {"type": "object"}}]
+            },
+            "tools/call": {"content": [{"type": "text", "text": "4"}], "isError": is_error},
+        }
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "result": results[method]})
+
+    client_class = httpx2.AsyncClient
+    clients = []
+
+    def client_factory(**kwargs):
+        client = client_class(transport=httpx2.MockTransport(respond), **kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr("austere.core.tools.providers.mcp.httpx2.AsyncClient", client_factory)
+    provider = MCPToolProvider(
+        [MCPServerConfig(name="test", transport="streamable-http", url="https://test.invalid/mcp")]
+    )
+    async with provider:
+        assert provider.list()[0].schema == {"type": "object"}
+        result = await provider.invoke("calculate", {})
+        assert result.status == ("error" if is_error else "ok")
+        assert result.text == ("Error: 4" if is_error else "4")
+    assert methods.count("initialize") == 2
+    assert methods.count("tools/list") == methods.count("tools/call") == 1
+    assert clients and all(client.is_closed for client in clients)
+    assert not provider.connected
 
 
 @pytest.mark.asyncio
@@ -183,14 +235,14 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
                     SimpleNamespace(
                         name="calculate",
                         description="Calculate.",
-                        inputSchema={"type": "object", "properties": {}},
+                        input_schema={"type": "object", "properties": {}},
                     )
                 ]
             )
 
         async def call_tool(self, name: str, arguments: dict):
             self.calls.append((name, arguments))
-            return SimpleNamespace(content=[SimpleNamespace(text="ok")], isError=False)
+            return SimpleNamespace(content=[SimpleNamespace(text="ok")], is_error=False)
 
     def fake_stdio_client(params):
         captured["params"] = params
@@ -245,14 +297,14 @@ async def test_m2_mcp_provider_connects_to_sse_server_and_discovers_tools(monkey
                     SimpleNamespace(
                         name="execute_command",
                         description="Execute command.",
-                        inputSchema={"type": "object", "properties": {"command": {"type": "string"}}},
+                        input_schema={"type": "object", "properties": {"command": {"type": "string"}}},
                     )
                 ]
             )
 
         async def call_tool(self, name: str, arguments: dict):
             self.calls.append((name, arguments))
-            return SimpleNamespace(content=[SimpleNamespace(text="remote-ok")], isError=False)
+            return SimpleNamespace(content=[SimpleNamespace(text="remote-ok")], is_error=False)
 
     def fake_sse_client(url, *, headers=None, httpx_client_factory=None):
         captured["sse_args"] = (url, headers)
@@ -299,23 +351,23 @@ async def test_m2_mcp_provider_connects_to_sse_server_and_discovers_tools(monkey
     ("exc", "message"),
     [
         (
-            ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")]),
+            ExceptionGroup("unhandled errors in a TaskGroup", [httpx2.ConnectError("refused")]),
             "Cannot reach MCP server 'remote-bash'",
         ),
         (
-            ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ReadTimeout("timed out")]),
+            ExceptionGroup("unhandled errors in a TaskGroup", [httpx2.ReadTimeout("timed out")]),
             "Timed out connecting to MCP server 'remote-bash'",
         ),
         (
             ExceptionGroup(
                 "unhandled errors in a TaskGroup",
                 [
-                    httpx.HTTPStatusError(
+                    httpx2.HTTPStatusError(
                         "Unauthorized",
-                        request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
-                        response=httpx.Response(
+                        request=httpx2.Request("GET", "http://127.0.0.1:9020/sse"),
+                        response=httpx2.Response(
                             401,
-                            request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
+                            request=httpx2.Request("GET", "http://127.0.0.1:9020/sse"),
                         ),
                     )
                 ],
@@ -326,12 +378,12 @@ async def test_m2_mcp_provider_connects_to_sse_server_and_discovers_tools(monkey
             ExceptionGroup(
                 "unhandled errors in a TaskGroup",
                 [
-                    httpx.HTTPStatusError(
+                    httpx2.HTTPStatusError(
                         "Bad Gateway",
-                        request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
-                        response=httpx.Response(
+                        request=httpx2.Request("GET", "http://127.0.0.1:9020/sse"),
+                        response=httpx2.Response(
                             502,
-                            request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
+                            request=httpx2.Request("GET", "http://127.0.0.1:9020/sse"),
                         ),
                     )
                 ],
@@ -375,7 +427,7 @@ async def test_m2_mcp_provider_streamable_http_honors_trust_env(monkeypatch):
 
     class FailingHTTPContext:
         async def __aenter__(self):
-            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")])
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx2.ConnectError("refused")])
 
         async def __aexit__(self, exc_type, exc, tb):
             return None
@@ -414,7 +466,7 @@ async def test_m2_mcp_provider_streamable_http_honors_trust_env(monkeypatch):
 async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(monkeypatch):
     class FailingHTTPContext:
         async def __aenter__(self):
-            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")])
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx2.ConnectError("refused")])
 
         async def __aexit__(self, exc_type, exc, tb):
             return None
@@ -444,7 +496,7 @@ async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(m
 async def test_m2_mcp_provider_unwraps_http_timeout_from_exception_group(monkeypatch):
     class FailingHTTPContext:
         async def __aenter__(self):
-            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ReadTimeout("timed out")])
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx2.ReadTimeout("timed out")])
 
         async def __aexit__(self, exc_type, exc, tb):
             return None

@@ -171,6 +171,17 @@ def test_runtime_check_rejects_source_modules():
         check_wheel_runtime._compiled_module("austere.tui.transcript.viewport")
 
 
+def test_pure_runtime_check_rejects_editable_checkout():
+    with pytest.raises(AssertionError, match="requires a non-editable installed wheel"):
+        check_wheel_runtime._check_installation(pure_python=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("check", [check_wheel_runtime._check_llm_clients, check_wheel_runtime._check_mcp_client])
+async def test_dependency_runtime_checks_with_real_sdks(check):
+    await check()
+
+
 def test_subprocesses_fail_closed_and_keep_build_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(build_wheel, "ROOT", tmp_path)
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)

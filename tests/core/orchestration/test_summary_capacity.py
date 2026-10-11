@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -81,7 +81,7 @@ async def test_rejected_input_is_not_split_or_retried_and_history_is_unchanged(w
     model = SummaryLLM(reject=True)
     if wire_error != "stream":
         body = {"message": "context length exceeded" if wire_error == "sdk_capacity" else "unsupported parameter"}
-        response = httpx.Response(400, request=httpx.Request("POST", "https://test.invalid"))
+        response = httpx2.Response(400, request=httpx2.Request("POST", "https://test.invalid"))
         error = openai.BadRequestError(body["message"], response=response, body=body)
 
         async def rejected(messages, tools=None):
