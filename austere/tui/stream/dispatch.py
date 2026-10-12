@@ -110,6 +110,8 @@ def commit_pending_tool_blocks(*, turn_over: bool = False) -> None:
 
 def flush_event_stream_v2() -> None:
     commit_pending_tool_blocks(turn_over=True)
+    # Buffered text must settle its leading gap before the tail state is cleared.
+    get_display().hide()
     # Commit the blank owed after a trailing tool line before reset() drops
     # the tail state — otherwise the turn-done marker glues onto it.
     get_display().flush_transcript_gap()

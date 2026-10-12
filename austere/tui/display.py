@@ -206,9 +206,7 @@ class DisplayManager:
             self._stream_prior_tail = self._transcript_tail
             store = get_console().transcript
             self._transcript_stream = (
-                MarkdownTranscriptStream(store, gap_before=self._transcript_tail.startswith("tool"))
-                if store is not None
-                else None
+                MarkdownTranscriptStream(store, gap_before=self.owes_transcript_gap()) if store is not None else None
             )
         self._md_buffer += delta
         commit = split_committable_markdown(self._md_buffer)
@@ -544,8 +542,8 @@ class DisplayManager:
             if not block.strip():
                 continue
             is_first = not self._stream_printed_any
-            if is_first and self._transcript_tail.startswith("tool"):
-                # Tool blocks no longer trail a blank; supply the tool→text gap.
+            if is_first and self.owes_transcript_gap():
+                # Settle the preceding content's gap once, before the first block.
                 console.line(1)
             if self._stream_printed_any:
                 console.line(1)

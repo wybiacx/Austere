@@ -284,6 +284,124 @@ def test_background_notice_separates_following_tool(recording_console, monkeypat
     assert notice_tail in lines[following - 2]
 
 
+def _rendered_transcript_lines(console):
+    from austere.tui.transcript.render import render_block
+
+    store = console.transcript
+    if store is None:
+        return console.export_text().splitlines()
+    return [
+        "".join(text for _style, text in row)
+        for block in store.blocks
+        for row in render_block(block.for_display(store.expanded), console.width)
+    ]
+
+
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize(
+    "chunks", [("助手开始回复。",), ("助手", "开始", "回复。"), ("助手开始回复。\n\n", "后续段落。")]
+)
+@pytest.mark.parametrize("texts", [("请只读检查",), ("第一条指示", "第二条指示"), ("第一行\n最后一行",)])
+def test_steer_separates_following_assistant_text(recording_console, monkeypatch, retained, replay, chunks, texts):
+    from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
+    from austere.tui.stream import print_run_replay
+    from austere.tui.transcript.model import TranscriptStore
+
+    if retained:
+        monkeypatch.setattr(recording_console, "transcript", TranscriptStore())
+    display = v2_display.get_display()
+    deltas = [_event(EventKind.TEXT_DELTA, text=chunk) for chunk in chunks]
+    if replay:
+        entries = tuple(ReplayUserPrompt(text, steer=True) for text in texts)
+        entries += tuple(ReplayEvent(event) for event in deltas)
+        print_run_replay(ReplayView(entries=entries, event_backed=True))
+    else:
+        for index, text in enumerate(texts):
+            on_event_v2(_event(EventKind.USER_STEERED, steer_id=str(index), text=text))
+        for event in deltas:
+            on_event_v2(event)
+            display.flush_deferred_markdown(force=True)
+        display.hide()
+
+    lines = _rendered_transcript_lines(recording_console)
+    tail = next(i for i, line in enumerate(lines) if texts[-1].split("\n")[-1] in line)
+    response = next(i for i, line in enumerate(lines) if "助手开始回复。" in line)
+    assert response == tail + 2, lines
+    assert not lines[tail + 1].strip()
+    assert sum("助手开始回复。" in line for line in lines) == 1
+    assert sum("●" in line for line in lines) == 1
+    for text in texts:
+        for source_line in text.split("\n"):
+            assert sum(source_line in line for line in lines) == 1
+
+
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("source", ["user", "notice", "settled", "empty"])
+def test_assistant_text_respects_existing_gap_state(recording_console, monkeypatch, retained, source):
+    from austere.tui.screens import print_info, print_user_message
+    from austere.tui.transcript.model import TranscriptStore
+
+    if retained:
+        monkeypatch.setattr(recording_console, "transcript", TranscriptStore())
+    display = v2_display.get_display()
+    if source in ("user", "settled"):
+        print_user_message("前置用户消息")
+    elif source == "notice":
+        print_info("前置静态通知")
+    if source == "settled":
+        display.flush_transcript_gap(include_text=True)
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="助手正文"))
+    display.hide()
+
+    lines = _rendered_transcript_lines(recording_console)
+    response = next(i for i, line in enumerate(lines) if "助手正文" in line)
+    if source == "empty":
+        assert response == 0, lines
+    else:
+        assert response == 2, lines
+        assert lines[0].strip()
+        assert not lines[1].strip()
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_flush_buffered_assistant_text_keeps_steer_gap(recording_console, monkeypatch, retained):
+    from austere.tui.stream import flush_event_stream_v2
+    from austere.tui.transcript.model import TranscriptStore
+
+    if retained:
+        monkeypatch.setattr(recording_console, "transcript", TranscriptStore())
+    on_event_v2(_event(EventKind.USER_STEERED, steer_id="x", text="请保留间距"))
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="缓冲中的正文"))
+    flush_event_stream_v2()
+
+    lines = _rendered_transcript_lines(recording_console)
+    assert "请保留间距" in lines[0]
+    assert not lines[1].strip()
+    assert "缓冲中的正文" in lines[2]
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_retried_retained_assistant_text_keeps_steer_gap(recording_console, monkeypatch, published):
+    from austere.tui.transcript.model import TranscriptStore
+
+    monkeypatch.setattr(recording_console, "transcript", TranscriptStore())
+    display = v2_display.get_display()
+    on_event_v2(_event(EventKind.USER_STEERED, steer_id="x", text="请保留指示"))
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="撤回的正文"))
+    if published:
+        display.flush_deferred_markdown(force=True)
+    assert display.discard_stream() is False
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="替代正文"))
+    display.hide()
+
+    lines = _rendered_transcript_lines(recording_console)
+    assert "请保留指示" in lines[0]
+    assert not lines[1].strip()
+    assert "替代正文" in lines[2]
+    assert not any("撤回的正文" in line for line in lines)
+
+
 def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console):
     """turn 以工具行收尾时,flush 先补欠的空行再清状态——done 标记不粘连。"""
     from austere.tui.stream import flush_event_stream_v2
