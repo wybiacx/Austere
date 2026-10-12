@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from austere.core.context.history_metadata import HostContext as HostContext
 from austere.core.persistence.rollback_operation import RollbackRecoveryInfo as RollbackRecoveryInfo
 
 TurnStatus = Literal["completed", "paused", "stopped", "error"]
@@ -53,6 +54,8 @@ class SDKMessage:
     id: str = ""
     attachments: tuple[SDKArtifact, ...] = ()
     partial: bool = False
+    # Host context sent with a user message; ``content`` excludes it.
+    context: tuple[HostContext, ...] = ()
 
 
 @dataclass(frozen=True)

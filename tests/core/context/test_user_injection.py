@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from austere.core.context.history_metadata import HistoryMetadata
+from austere.core.context.history_metadata import HistoryMetadata, HostContext
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.runtime_reminders import ReminderDisplayEvent, RuntimeReminder
 from austere.core.context.user_injection import (
@@ -207,3 +207,16 @@ def test_inject_user_message_attaches_run_id():
     assert llm_text(item.content) == "hi"
     assert item.metadata.run_id == "run-1"
     assert item.metadata.runtime_reminder is False
+
+
+def test_inject_user_message_records_host_context():
+    history = HistoryStore()
+    context = (HostContext("Project", "alpha", ref="project:1"),)
+
+    inject_user_message(
+        history, LLMMessage(role="user", content=[TextBlock("hi")]), run_id="run-1", host_context=context
+    )
+
+    [item] = _messages(history)
+    assert item.metadata.host_context == context
+    assert item.metadata.steer is False

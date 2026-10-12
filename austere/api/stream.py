@@ -25,7 +25,7 @@ from austere.api.events import (
 )
 from austere.api.results import _messages, _tool_call_from_payload
 from austere.api.turn import await_cleanup
-from austere.api.types import TurnResult
+from austere.api.types import HostContext, TurnResult
 from austere.app.attachments import AttachmentInput
 from austere.core.runtime.event import Event, EventKind
 
@@ -44,12 +44,14 @@ class TurnStream:
         prompt: str | None,
         *,
         plan: bool = False,
+        context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> None:
         self._client = client
         self._prompt = prompt
         self._plan = plan
+        self._context = context
         self._attachments = attachments
         self._timeout = timeout
         self._execution: TurnExecution | None = None
@@ -73,6 +75,7 @@ class TurnStream:
         self._execution = self._client._begin(
             self._prompt,
             plan=self._plan,
+            context=self._context,
             attachments=self._attachments,
             timeout=self._timeout,
             events=self,

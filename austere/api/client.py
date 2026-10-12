@@ -21,6 +21,7 @@ from austere.api.turn import TurnExecution, await_cleanup
 from austere.api.types import (
     ClientStatus,
     HistorySnapshot,
+    HostContext,
     RecoveryWarning,
     RollbackRecoveryInfo,
     SessionInfo,
@@ -50,6 +51,23 @@ async def ask(
 ) -> TurnResult:
     async with Client(config, on_approval=on_approval, on_question=on_question) as client:
         return await client.ask(prompt, attachments=attachments, timeout=timeout)
+
+
+def _host_context(context: Sequence[HostContext] | None) -> tuple[HostContext, ...]:
+    if context is None:
+        return ()
+    if not isinstance(context, Sequence) or isinstance(context, str):
+        raise AustereConfigurationError("context must be a sequence of HostContext")
+    for item in context:
+        if not isinstance(item, HostContext):
+            raise AustereConfigurationError("context items must be HostContext")
+        if not isinstance(item.label, str) or not item.label.strip():
+            raise AustereConfigurationError("HostContext.label must be a non-empty string")
+        if not isinstance(item.content, str) or not item.content.strip():
+            raise AustereConfigurationError("HostContext.content must be a non-empty string")
+        if not isinstance(item.ref, str):
+            raise AustereConfigurationError("HostContext.ref must be a string")
+    return tuple(context)
 
 
 class Client:
@@ -215,11 +233,13 @@ class Client:
         prompt: str | None,
         *,
         plan: bool = False,
+        context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
         events: RunEventSink = NULL_RUN_EVENT_SINK,
     ) -> TurnExecution:
         runtime = self._require_runtime(idle=True)
+        host_context = _host_context(context)
         if plan:
             if not (prompt or "").strip():
                 raise AustereConfigurationError("a plan turn requires a non-empty task")
@@ -250,7 +270,7 @@ class Client:
             factory = session.resume_current
         else:
             submit = session.submit_plan if plan else session.submit_message
-            factory = partial(submit, prompt, attachments=attachments)
+            factory = partial(submit, prompt, attachments=attachments, context=host_context)
         self._interactions.stop_reason = None
         execution = TurnExecution(
             session,
@@ -277,24 +297,26 @@ class Client:
         prompt: str,
         *,
         plan: bool = False,
+        context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> TurnResult:
         if not isinstance(prompt, str):
             raise AustereConfigurationError("prompt must be a string")
-        return await self._begin(prompt, plan=plan, attachments=attachments, timeout=timeout).wait()
+        return await self._begin(prompt, plan=plan, context=context, attachments=attachments, timeout=timeout).wait()
 
     def stream(
         self,
         prompt: str,
         *,
         plan: bool = False,
+        context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> TurnStream:
         if not isinstance(prompt, str):
             raise AustereConfigurationError("prompt must be a string")
-        return TurnStream(self, prompt, plan=plan, attachments=attachments, timeout=timeout)
+        return TurnStream(self, prompt, plan=plan, context=context, attachments=attachments, timeout=timeout)
 
     def resume_stream(self, *, timeout: float | None = None) -> TurnStream:
         return TurnStream(self, None, timeout=timeout)

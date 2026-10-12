@@ -57,6 +57,7 @@ from austere.app.views import (
     build_task_panel_rows,
     build_tools_view,
 )
+from austere.core.context.history_metadata import HostContext
 from austere.core.llm.errors import request_rejection
 from austere.core.persistence import PersistenceError, RunCheckpoint
 from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
@@ -369,6 +370,7 @@ class AgentSession:
         text: str,
         *,
         attachments: Sequence[AttachmentInput] | None = None,
+        context: Sequence[HostContext] = (),
     ) -> SessionCommandResult:
         return await self._run_turn(
             lambda: run_react_v2(
@@ -377,6 +379,7 @@ class AgentSession:
                 on_event=self.events.on_event,
                 interactions=self.interactions,
                 attachments=attachments,
+                context=context,
             )
         )
 
@@ -404,6 +407,7 @@ class AgentSession:
         task: str,
         *,
         attachments: Sequence[AttachmentInput] | None = None,
+        context: Sequence[HostContext] = (),
     ) -> SessionCommandResult:
         return await self._run_turn(
             lambda: run_plan_v2(
@@ -412,6 +416,7 @@ class AgentSession:
                 on_event=self.events.on_event,
                 interactions=self.interactions,
                 attachments=attachments,
+                context=context,
             )
         )
 

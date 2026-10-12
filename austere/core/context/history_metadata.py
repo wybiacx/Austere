@@ -16,6 +16,7 @@ class HistoryMetadataKey(StrEnum):
     RUNTIME_REMINDER = "runtime_reminder"
     RUNTIME_REMINDER_NO_CARRY = "runtime_reminder_no_carry"
     STEER = "steer"
+    HOST_CONTEXT = "host_context"
     TOOL_CALL_ID = "tool_call_id"
     TOOL_NAME = "tool_name"
     ARGUMENTS = "arguments"
@@ -37,6 +38,15 @@ class HistoryMetadataKey(StrEnum):
     ARTIFACT_ID = "artifact_id"
     NAME = "name"
     KIND = "kind"
+
+
+@dataclass(frozen=True)
+class HostContext:
+    """Host-supplied context attached to a user message (label, text, opaque host reference)."""
+
+    label: str
+    content: str
+    ref: str = ""
 
 
 class PlanHandoffStatus(StrEnum):
@@ -62,6 +72,9 @@ class HistoryMetadata:
     # not start a new turn, so turn-boundary scans (reminder carry, image
     # exemption) must not treat it as one. Absent on older history.
     steer: bool = False
+    # Structured host context rendered into this user message, kept here so
+    # readers can split it from the user's own text without parsing.
+    host_context: tuple[HostContext, ...] = ()
     tool_call_id: str = ""
     tool_name: str = ""
     arguments: dict[str, Any] | None = None
@@ -100,6 +113,7 @@ class HistoryMetadata:
             runtime_reminder=_bool(source.get(HistoryMetadataKey.RUNTIME_REMINDER.value)),
             runtime_reminder_no_carry=_bool(source.get(HistoryMetadataKey.RUNTIME_REMINDER_NO_CARRY.value)),
             steer=_bool(source.get(HistoryMetadataKey.STEER.value)),
+            host_context=_host_context(source.get(HistoryMetadataKey.HOST_CONTEXT.value)),
             tool_call_id=_string(source.get(HistoryMetadataKey.TOOL_CALL_ID.value)),
             tool_name=_string(source.get(HistoryMetadataKey.TOOL_NAME.value)),
             arguments=_dict_or_none(source.get(HistoryMetadataKey.ARGUMENTS.value)),
@@ -155,6 +169,10 @@ class HistoryMetadata:
         self._put_bool(metadata, HistoryMetadataKey.RUNTIME_REMINDER, self.runtime_reminder)
         self._put_bool(metadata, HistoryMetadataKey.RUNTIME_REMINDER_NO_CARRY, self.runtime_reminder_no_carry)
         self._put_bool(metadata, HistoryMetadataKey.STEER, self.steer)
+        if self.host_context:
+            metadata[HistoryMetadataKey.HOST_CONTEXT.value] = [
+                {"label": item.label, "content": item.content, "ref": item.ref} for item in self.host_context
+            ]
         self._put_string(metadata, HistoryMetadataKey.TOOL_CALL_ID, self.tool_call_id)
         self._put_string(metadata, HistoryMetadataKey.TOOL_NAME, self.tool_name)
         if self.arguments is not None:
@@ -233,6 +251,20 @@ def _dict_or_none(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
     return dict(value) if isinstance(value, dict) else None
+
+
+def _host_context(value: Any) -> tuple[HostContext, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(
+        HostContext(
+            label=_string(item.get("label")),
+            content=_string(item.get("content")),
+            ref=_string(item.get("ref")),
+        )
+        for item in value
+        if isinstance(item, dict)
+    )
 
 
 def _int_or_none(value: Any) -> int | None:

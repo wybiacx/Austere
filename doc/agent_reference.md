@@ -26,7 +26,7 @@
    - [回合中补充指示（steer）](#steer)
 3. [Prompt、项目指令与 persona](#prompt-and-instructions)
 4. [上下文、压缩、图片与校准](#context-projection-and-compaction)
-   - [摘要压缩](#summary-compaction)、[历史图片](#historical-images)、[推理计数](#reasoning-token-counting)、[用量校准](#usage-anchored-context-calibration)
+   - [宿主上下文](#host-context)、[摘要压缩](#summary-compaction)、[历史图片](#historical-images)、[推理计数](#reasoning-token-counting)、[用量校准](#usage-anchored-context-calibration)
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
@@ -221,6 +221,25 @@ intelligence 在研究深度/验收要求未指定时先询问；无法提问时
 这是附件摄入的失败边界：不撤销此前已创建的 turn checkpoint、结束事件或 pending-call 结算，
 也不保证附件提交成功后的 graph 执行、历史追加和存档写入组成一个事务。
 
+<a id="host-context"></a>
+### 宿主上下文
+
+SDK `ask` / `stream` 的 `context`（`HostContext(label, content, ref="")` 序列）随用户正文进入同一条
+user 消息，经 `inject_user_message` 写入，不提升为系统指令。消息布局为
+`[正文] [宿主上下文] [附件摘要] [图片...]`，由 `app/attachments.py` 的 `ingest_user_attachments` 唯一负责；
+宿主上下文是一个文本块，每项渲染为下面的形式，多项之间空一行：
+
+```text
+<host-context label="…" ref="…">
+…content…
+</host-context>
+```
+
+属性值做 HTML 转义，`ref` 为空时省略；`content` 原样写入。history 元数据 `host_context` 保存
+`[{label, content, ref}]`，读回时按同一渲染函数（`render_host_context`）重算并剔除该文本块，不解析标签；
+因此 `SDKMessage.content` 只含正文，`SDKMessage.context` 返回各项，存档往返后仍可区分。代价是上下文正文
+在存档里存两份。旧存档没有该键时为空。`ref` 是宿主定义的字符串，Austere 不解析；首版只支持文本。
+
 <a id="summary-compaction"></a>
 ### 摘要压缩
 
@@ -396,7 +415,8 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
 
 - ask/stream 支持 attachments、timeout；resume/resume_stream 不追加用户消息。
   一个 Client 绑定一个 asyncio loop、一次一个操作；并发会话用不同 Client。
-- ask/stream 的 `plan=True` 发起计划回合（见[计划审阅](#sdk-plan-review)）。
+- ask/stream 的 `plan=True` 发起计划回合（见[计划审阅](#sdk-plan-review)）；`context` 附带结构化
+  宿主上下文（见[宿主上下文](#host-context)），校验失败在回合开始前抛 `AustereConfigurationError`。
 - start/close 可显式使用，close 幂等，先停止当前执行再释放资源。忙碌、未启动、关闭后重启或不可恢复
   抛 `AustereStateError`；启动失败/取消清理完后可重试 start，显式 close 后不可重启。
 - 内部单个生命周期 task 配对 runtime.start/close，让 MCP AnyIO cancel scope 在创建 task 内逆序退出。

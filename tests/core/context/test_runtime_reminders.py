@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
-from austere.core.context.history_metadata import HistoryMetadata
+from austere.core.context.history_metadata import HistoryMetadata, HostContext
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
@@ -138,6 +138,15 @@ def test_history_metadata_round_trips_steer_flag():
     decoded = HistoryMetadata.from_dict(HistoryMetadata(steer=True).to_dict())
     assert decoded.steer is True
     assert HistoryMetadata.from_dict({}).steer is False
+
+
+def test_history_metadata_round_trips_host_context():
+    context = (HostContext("Project", "alpha", ref="project:1"), HostContext("Snippet", "x = 1"))
+    encoded = HistoryMetadata(host_context=context).to_dict()
+    assert encoded["host_context"][1] == {"label": "Snippet", "content": "x = 1", "ref": ""}
+    assert HistoryMetadata.from_dict(encoded).host_context == context
+    assert HistoryMetadata.from_dict({}).host_context == ()
+    assert HistoryMetadata.from_dict({"host_context": "bad"}).host_context == ()
 
 
 def test_carried_reminders_reset_by_summary_so_recompaction_never_duplicates():

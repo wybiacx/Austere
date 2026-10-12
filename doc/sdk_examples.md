@@ -98,6 +98,35 @@ if __name__ == "__main__":
 `steer()` 不开新回合，也不排队：`closed` / `no_turn` 和 `returned_steers` 中的文本都由宿主作为新消息发送。
 规则见[回合中补充指示](agent_reference.md#sdk-steer)。
 
+## 附带宿主上下文
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    context = [
+        austere.HostContext("当前项目", "动量因子研究", ref="project:42"),
+        austere.HostContext("选中代码", "def signal(bar):\n    return bar.close > bar.open"),
+    ]
+    async with austere.Client(config) as client:
+        result = await client.ask("这个信号有什么问题？", context=context, timeout=120)
+        print(result.answer)
+        for message in client.history().messages:
+            if message.role == "user":
+                print(message.content, [(item.label, item.ref) for item in message.context])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+上下文与正文一起以用户身份发给模型；`history()` 中 `content` 只含正文，上下文在 `context` 中，
+`ref` 原样保留，供界面重放时关联业务对象。格式见[宿主上下文](agent_reference.md#host-context)。
+
 ## 接入审批与问答
 
 ```python

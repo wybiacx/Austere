@@ -20,9 +20,10 @@ from austere.api.types import (
     TurnResult,
     TurnStatus,
 )
+from austere.app.attachments import render_host_context
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.history_store import HistoryItem, HistoryItemKind
-from austere.core.llm.messages import ImageBlock, llm_message_text
+from austere.core.llm.messages import ImageBlock, TextBlock, llm_message_text
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human, is_waiting_for_human
 from austere.core.runtime.run import Run
@@ -147,13 +148,22 @@ def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
                 ref = run.artifacts.ref(block.artifact_id)
                 if ref is not None:
                     refs.append(_artifact_to_sdk(ref))
+        message = item.content
+        context = item.metadata.host_context
+        if context:
+            rendered = render_host_context(context)
+            message = replace(
+                message,
+                content=[b for b in message.content if not (isinstance(b, TextBlock) and b.text == rendered)],
+            )
         messages.append(
             SDKMessage(
                 role=item.content.role,
-                content=llm_message_text(item.content),
+                content=llm_message_text(message),
                 id=item.metadata.step_id or item.id,
                 attachments=tuple(refs),
                 partial=item.metadata.partial or item.metadata.interrupted,
+                context=context,
             )
         )
     return messages
