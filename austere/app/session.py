@@ -870,14 +870,15 @@ class AgentSession:
         return self.runtime.run
 
     @property
-    def history_length(self) -> int:
-        """Item count of the conversation history.
+    def landed_user_input_count(self) -> int:
+        """How many submitted user messages have entered history so far.
 
-        Frontends compare it across a command to answer one question: did the
+        Frontends compare it across a submit to answer one question: did the
         user's message actually land? A turn that raised before the message
-        entered history must not consume the attachments bound to it.
+        entered history must not consume the attachments bound to it — even
+        if opening the turn already appended other items (canceled tool calls).
         """
-        return len(self.runtime.history)
+        return self.runtime.landed_user_inputs
 
     def can_resume(self) -> bool:
         """Whether the current run has a resumable paused graph state."""

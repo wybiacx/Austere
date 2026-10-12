@@ -5,9 +5,11 @@ import asyncio
 import pytest
 
 from austere.app import repl as repl_module
+from austere.app.attachments import AttachmentSpec
 from austere.app.session import AgentSession
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.messages import ImageBlock
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.llm_messages import llm_text
@@ -56,6 +58,23 @@ async def test_steer_text_is_never_dispatched_as_a_command(tmp_path, text):
         if item.content.role == "user" and not item.metadata.runtime_reminder
     ]
     assert users == [text]
+    assert ui.error_messages == []
+
+
+@pytest.mark.asyncio
+async def test_idle_steer_carries_pending_attachments(tmp_path):
+    # Sent as a plain message, an idle /steer consumes the pending attachments
+    # like any other message instead of leaving them to be discarded.
+    llm = CaptureMessagesLLM()
+    session = _session(tmp_path, llm)
+    ui = RecordingReplUI()
+    pending = [AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")]
+
+    await repl_module._handle_command("/steer look at [image #1]", session, ui, pending_attachments=pending)
+
+    image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert [block.mime_type for block in image_blocks] == ["image/png"]
+    assert pending == []
     assert ui.error_messages == []
 
 

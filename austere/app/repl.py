@@ -145,7 +145,7 @@ async def repl_v2(
 
         repl_ui.print_blank()
         attachments = tuple(pending_attachments)
-        history_len = session.history_length
+        landed_before = session.landed_user_input_count
         try:
             result = await _run_with_stop(
                 session,
@@ -160,7 +160,7 @@ async def repl_v2(
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:
-            if session.history_length > history_len:
+            if session.landed_user_input_count > landed_before:
                 pending_attachments.clear()
             _print_repl_error(exc, session, repl_ui)
         # A failure before the user message entered history (e.g. ingest of a
@@ -239,18 +239,30 @@ async def _handle_command(
         # A running turn's /steer never reaches here (the input box hands it
         # to the session directly). Arriving here means it was typed while
         # idle or reached a turn that had already closed: the text is sent as
-        # a plain message, never re-dispatched as a command.
+        # a plain message, never re-dispatched as a command. Like any plain
+        # message it carries the pending attachments — a restored steer is put
+        # in front of the draft, so the draft's pasted images ride this input.
         text = user_input[len(parts[0]) :].strip()
         if not text:
             repl_ui.print_error("usage: /steer <text>")
             return None
         repl_ui.print_info("no turn is running; sending /steer text as a new message")
         repl_ui.print_blank()
+        attachments = tuple(pending_attachments or ())
+        landed_before = session.landed_user_input_count
         try:
-            result = await _run_with_stop(session, repl_ui, lambda text=text: session.submit_message(text))
+            result = await _run_with_stop(
+                session,
+                repl_ui,
+                lambda text=text, attachments=attachments: session.submit_message(text, attachments=attachments),
+            )
+            if result is not None and result.status in {"ok", "stopped"} and pending_attachments is not None:
+                pending_attachments.clear()
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:
+            if pending_attachments is not None and session.landed_user_input_count > landed_before:
+                pending_attachments.clear()
             _print_repl_error(exc, session, repl_ui)
         return None
     if cmd in ("@planner", "/plan"):
@@ -265,7 +277,7 @@ async def _handle_command(
             return None
         repl_ui.print_blank()
         attachments = tuple(pending_attachments or ())
-        history_len = session.history_length
+        landed_before = session.landed_user_input_count
         try:
             result = await _run_with_stop(
                 session,
@@ -277,7 +289,7 @@ async def _handle_command(
             if result is not None:
                 _print_command_result(result, repl_ui)
         except Exception as exc:
-            if pending_attachments is not None and session.history_length > history_len:
+            if pending_attachments is not None and session.landed_user_input_count > landed_before:
                 pending_attachments.clear()
             _print_repl_error(exc, session, repl_ui)
         return None
@@ -441,7 +453,7 @@ async def _handle_skill_command(
     task = user_input.split(maxsplit=2)[2] if len(parts) >= 3 else ""
     repl_ui.print_blank()
     attachments = tuple(pending_attachments or ())
-    history_len = session.history_length
+    landed_before = session.landed_user_input_count
     try:
         result = await _run_with_stop(
             session,
@@ -454,12 +466,12 @@ async def _handle_skill_command(
         )
         if result is not None and result.status in {"ok", "stopped"} and pending_attachments is not None:
             pending_attachments.clear()
-        elif pending_attachments is not None and session.history_length > history_len:
+        elif pending_attachments is not None and session.landed_user_input_count > landed_before:
             pending_attachments.clear()
         if result is not None:
             _print_command_result(result, repl_ui)
     except Exception as exc:
-        if pending_attachments is not None and session.history_length > history_len:
+        if pending_attachments is not None and session.landed_user_input_count > landed_before:
             pending_attachments.clear()
         _print_repl_error(exc, session, repl_ui)
 

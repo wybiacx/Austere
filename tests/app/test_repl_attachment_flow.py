@@ -10,6 +10,7 @@ from austere.app.attachments import (
 from austere.app.session import AgentSession, SessionCommandResult
 from austere.core.llm import SingleModelRouter
 from austere.core.llm.messages import ImageBlock
+from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.repl_commands import (
@@ -82,6 +83,30 @@ async def test_repl_submission_attachments_ride_their_own_message(tmp_path):
     image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
     assert image_blocks[0].source == "base64"
     assert image_blocks[0].mime_type == "image/png"
+    assert not frontend.error_messages
+
+
+@pytest.mark.asyncio
+async def test_repl_restored_steer_draft_sends_its_pasted_image(tmp_path):
+    # A stopped turn's unsent steer is put back as "/steer …" in front of the
+    # draft; submitting that idle must still send the draft's pasted image.
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
+    frontend = SubmissionReplUI(
+        [
+            PromptSubmission(text="/steer first\nlook at [image #1]", attachments=(spec,)),
+            PromptSubmission(text="/exit"),
+        ]
+    )
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert [block.mime_type for block in image_blocks] == ["image/png"]
+    assert not any("discarded" in message for message in frontend.info_messages)
     assert not frontend.error_messages
 
 
@@ -166,6 +191,34 @@ async def test_repl_attach_queue_retained_after_ingest_failure(tmp_path):
 
     assert sum("attachment not found" in message for message in frontend.error_messages) == 2
     assert not any("discarded" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_try", ["first try", "/plan first try", "/steer first try"])
+async def test_repl_attach_queue_retained_when_turn_opening_grew_history(tmp_path, first_try):
+    # The previous turn left unfinished tool calls: opening the next turn
+    # appends their canceled observations BEFORE the attachment ingest fails.
+    # History grew, but the user message never landed — the /attach queue must
+    # survive and fail again on the retry instead of being silently dropped.
+    runtime = _runtime(tmp_path)
+    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.run.state.pending_tool_calls = [ToolCall(id="c1", name="read_file", arguments="{}")]
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+
+    class DeletingReplUI(PromptingReplUI):
+        async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
+            text = await super().read_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut)
+            if text == first_try:
+                image_path.unlink(missing_ok=True)
+            return text
+
+    frontend = DeletingReplUI([f"/attach {image_path}", first_try, "second try", "/exit"])
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    assert sum("attachment not found" in message for message in frontend.error_messages) == 2
 
 
 @pytest.mark.asyncio

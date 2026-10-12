@@ -298,6 +298,12 @@ class AgentRuntimeV2:
     # In-process /steer input for the running react turn; opened and drained
     # by AgentSession around each turn, never persisted.
     steer_inbox: SteerInbox = field(init=False, default_factory=SteerInbox)
+    # Monotonic count of begin_turn user messages that entered history. Lives
+    # on the runtime (not the run) so load/clear never move it backwards;
+    # frontends compare it across a submit to decide whether bound attachments
+    # were consumed. History length cannot answer that: opening a turn may
+    # append canceled tool observations before the message's ingest fails.
+    landed_user_inputs: int = field(init=False, default=0)
 
     _rollback_reload_required: bool = field(init=False, default=False)
 
@@ -437,6 +443,7 @@ class AgentRuntimeV2:
         def inject() -> None:
             user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
             inject_user_message(self.history, user_message, run_id=self.run.id)
+            self.landed_user_inputs += 1
             inject_turn_reminders(self, on_event=on_event)
 
         self._open_turn(checkpoint_summary=persistence_mod.input_checkpoint_summary(user_input), inject=inject)

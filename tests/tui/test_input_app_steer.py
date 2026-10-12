@@ -138,6 +138,20 @@ def test_restore_puts_unsent_steer_before_the_current_draft():
     assert controller._buffer.text == "/steer only"
 
 
+def test_restored_steer_keeps_the_drafts_pasted_image_bound_when_idle():
+    controller, steered, _notices = _controller(active=False)
+    spec = AttachmentSpec(path="/tmp/x.png")
+    controller._draft_attachments["[image #1]"] = spec
+    controller._buffer.text = "look at [image #1]"
+
+    controller.restore_steers(["first"])
+    assert controller._accept(controller._buffer) is False
+
+    assert steered == []
+    # The REPL's /steer branch sends this as one plain message with the image.
+    assert controller._pending == [PromptSubmission(text="/steer first\nlook at [image #1]", attachments=(spec,))]
+
+
 @pytest.mark.parametrize("active", [False, True])
 def test_restored_steer_starting_with_slash_is_never_a_command(active):
     from austere.app.repl import _is_repl_command
