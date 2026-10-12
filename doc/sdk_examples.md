@@ -195,7 +195,19 @@ if __name__ == "__main__":
 
 `plan=True` 由宿主发起计划回合，`auto_plan=True` 允许 Agent 自行进入计划模式。带 feedback 的
 `deny` 会让 Agent 在同一回合修改计划并再次提交；不带 feedback 的 `deny` 或 `cancel` 结束回合。
-即使 `approval="auto"`，计划默认仍交给回调审阅。规则见[计划审阅](agent_reference.md#sdk-plan-review)。
+即使 `approval="auto"`，计划默认仍交给回调审阅。
+
+用户想放弃计划、直接对话时，宿主在空闲时退出计划模式；回合进行中要先停止：
+
+```python
+if client.status().plan_mode:
+    if client.status().state != "idle":
+        client.request_stop()  # 等当前回合结束后再退出
+    else:
+        await client.exit_plan_mode()  # 不等于批准计划
+```
+
+规则见[计划审阅](agent_reference.md#sdk-plan-review)。
 
 ## 外部通知与空闲唤醒
 

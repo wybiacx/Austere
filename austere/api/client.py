@@ -471,6 +471,24 @@ class Client:
         self._check_loop()
         return self._active.request_stop(reason) if self._active is not None else False
 
+    async def exit_plan_mode(self) -> bool:
+        """Leave plan mode while idle; True if it was active, False if not.
+
+        Leaving is not approving the plan: the agent is told plan mode was
+        closed. Raises ``AustereStateError`` during a turn (stop it first) or
+        while a rollback recovery is pending.
+        """
+        self._require_runtime(idle=True)
+        session = self._session
+        assert session is not None
+        result = session.exit_plan_mode()
+        if result.status == "blocked":
+            raise AustereStateError(f"Cannot leave plan mode now: {result.message}")
+        if result.status != "ok":
+            return False
+        self._dirty = True
+        return True
+
     def history(self) -> HistorySnapshot:
         return history_from_run(self._require_runtime(idle=True).run)
 

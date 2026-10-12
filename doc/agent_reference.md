@@ -488,6 +488,10 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
 计划需要审阅却没有 `on_approval` 时，`Client(...)`（`auto_plan`）或发起计划回合（`plan=True`）抛
 `AustereConfigurationError`，不进入一个注定被拒绝的计划。
 
+宿主主动退出用 `await exit_plan_mode()`，语义同 TUI 的裸 `/plan`：只在空闲时调用，回合中或有未完成
+回滚时抛 `AustereStateError`（先 stop 再退出）；返回 True 表示已退出，不在计划模式时返回 False。
+退出不等于批准：Agent 在下一回合看到计划模式已关闭，`ClientStatus.plan_mode` 随之为 False。
+
 ### 保存、恢复与后台任务
 
 - load_run 只接受明确 ID，不自动执行或回退 global latest；缺失抛 `AustereRunNotFoundError`，
