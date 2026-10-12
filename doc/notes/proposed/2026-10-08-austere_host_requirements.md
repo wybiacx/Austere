@@ -6,7 +6,7 @@
 
 ## 目标与边界
 
-提供一个无终端的 Python 进程，把 [SDK](2026-10-08-embedded_sdk_requirements.md) 转换成跨语言协议，让任何语言的宿主应用都能启动并驱动 Austere。首个使用方是 Trader 的 TS 应用。
+提供一个无终端的 Python 进程，把 [SDK](../implemented/2026-10-08-embedded_sdk_requirements.md) 转换成跨语言协议，让任何语言的宿主应用都能启动并驱动 Austere。首个使用方是 Trader 的 TS 应用。
 
 Host 是适配层：不实现模型循环、恢复逻辑或业务流程，也不代理业务工具调用。遇到 SDK 缺口时回到 SDK 补齐，不在 Host 中绕过公共接口。
 
@@ -42,7 +42,7 @@ Host 是适配层：不实现模型循环、恢复逻辑或业务流程，也不
 - 区分命令已受理、操作已完成和回合已结束；错误携带可定位的标识和必要的部分结果。
 - 会话忙碌时，`turn.start` 返回忙碌错误，不排队。前端自行排队，或改用 `turn.steer`。steer 返回 `closed` / `no_turn` 时，或经 `steer.returned` 退回时，前端把文本作为新消息发送。
 - 由通知唤醒的回合与普通回合使用相同的事件，在回合开始时标明触发来源。
-- 不提供产物事件，理由见 [SDK 提案](2026-10-08-embedded_sdk_requirements.md#不在本提案范围)。
+- 不提供产物事件，理由见 [SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md#不在本提案范围)。
 - 提供宿主可直接使用的协议类型（首先是 TS 类型），避免两端各自维护字段含义。
 
 ## 交互桥
@@ -67,7 +67,7 @@ Host 是适配层：不实现模型循环、恢复逻辑或业务流程，也不
 
 ## 配置与隔离
 
-- 所有配置由宿主显式传入：不读取用户本人的 Austere 设置（`read_settings=False`）；run 存储、记忆和 skills 的根目录指向宿主指定的位置。这依赖 SDK 的[资源路径配置](2026-10-08-embedded_sdk_requirements.md#资源路径配置)。
+- 所有配置由宿主显式传入：不读取用户本人的 Austere 设置（`read_settings=False`）；run 存储、记忆和 skills 的根目录指向宿主指定的位置。这依赖 SDK 的[资源路径配置](../implemented/2026-10-08-embedded_sdk_requirements.md#资源路径配置)。
 - 协议不返回凭据；API key 诊断只报告是否已设置。
 - Host 使用独立的 Python 环境，不受宿主业务依赖影响，例如量化项目的 NautilusTrader 依赖。
 

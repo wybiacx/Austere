@@ -115,7 +115,7 @@ steer 是回合运行中通过 TUI `/steer <text>` 或 SDK `Client.steer(text)` 
 history 但不开新回合：不调用 `begin_turn`、不建 turn_start checkpoint、不重置计划状态、不取消正在进行的
 工具调用。它只在进程内待处理（`app/runtime/steer.py` 的 `SteerInbox`），不持久化。SDK 接口见
 [SDK steer](#sdk-steer)；2026-10-11 “SDK 不提供 steer”的决定已由
-[应用嵌入 SDK 提案](notes/proposed/2026-10-08-embedded_sdk_requirements.md#steer)推翻。
+[应用嵌入 SDK 提案](notes/implemented/2026-10-08-embedded_sdk_requirements.md#steer)推翻。
 
 - 接收：`AgentSession.accept_steer(text)` 同步返回 `accepted` / `closed` / `no_turn`。只有 react
   回合接收；手动 `/compact` 回合返回 `closed`。TUI 在回合运行中按 Enter 时直接把 `/steer` 交给
