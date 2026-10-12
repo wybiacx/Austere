@@ -33,12 +33,14 @@ Host 是适配层：不实现模型循环、恢复逻辑或业务流程，也不
 | 宿主 → Host | 发送输入、停止回合、补充指示 | `turn.start/stop/steer` |
 | 宿主 → Host | 投递外部通知 | `session.notify` |
 | 宿主 → Host | 回答待处理交互 | `interaction.respond` |
+| 宿主 → Host | 列出和终止后台任务、退出计划、查询候选模型并切换模型与强度 | `task.list/kill`、`plan.exit`、`model.list/set` |
 | Host → 宿主 | 文本、消息和重试 | `text.delta/reset`、`message.completed` |
 | Host → 宿主 | 工具执行 | `tool.started/output/completed` |
+| Host → 宿主 | 后台任务开始和结束 | `task.started/finished` |
 | Host → 宿主 | 交互、steer 退回、回合结束和错误 | `interaction.requested`、`steer.returned`、`turn.finished`、`session.error` |
 
 - 明确请求与响应的关联、协议版本、参数校验、错误码和未知能力的处理方式。
-- `turn.start` 先返回受理结果，进度通过事件交付。回合运行中仍能处理 `turn.stop`、`turn.steer`、`interaction.respond` 和 `session.get_state`。
+- `turn.start` 先返回受理结果，进度通过事件交付。回合运行中仍能处理 `turn.stop`、`turn.steer`、`interaction.respond`、`task.list/kill` 和 `session.get_state`；`plan.exit` 和 `model.set` 只在空闲时受理，忙碌时返回忙碌错误。后台任务、退出计划和模型切换依赖的 SDK 能力见 [SDK 运行时能力提案](2026-10-12-sdk_runtime_capabilities.md)。
 - 区分命令已受理、操作已完成和回合已结束；错误携带可定位的标识和必要的部分结果。
 - 会话忙碌时，`turn.start` 返回忙碌错误，不排队。前端自行排队，或改用 `turn.steer`。steer 返回 `closed` / `no_turn` 时，或经 `steer.returned` 退回时，前端把文本作为新消息发送。
 - 由通知唤醒的回合与普通回合使用相同的事件，在回合开始时标明触发来源。
