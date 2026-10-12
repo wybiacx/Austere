@@ -9,8 +9,11 @@ from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
+from austere.api.background import BackgroundEventProjector
 from austere.api.errors import AustereExecutionError, AustereStateError
 from austere.api.events import (
+    BackgroundTaskFinished,
+    BackgroundTaskStarted,
     MessageCompleted,
     Retrying,
     TextDelta,
@@ -69,6 +72,7 @@ class TurnStream:
         self._terminal_sent = False
         self._failure_seen = False
         self._attempts: dict[str, int] = {}
+        self._background: BackgroundEventProjector | None = None
 
     async def __aenter__(self) -> TurnStream:
         if self._entered:
@@ -83,6 +87,7 @@ class TurnStream:
             timeout=self._timeout,
             events=self,
         )
+        self._background = BackgroundEventProjector(self._execution.session.runtime)
         assert self._execution.task is not None
         self._execution.task.add_done_callback(lambda task: self._changed.set())
         self._emit(TurnStarted, trigger=self._execution.trigger)
@@ -211,6 +216,8 @@ class TurnStream:
                 if message.role == "assistant":
                     self._emit(MessageCompleted, message_id=message_id, message=message)
         elif event.kind == EventKind.TOOL_CALL_STARTED:
+            if self._background is not None:
+                self._background.started(p)
             self._emit(
                 ToolStarted,
                 tool_call_id=str(p.get("tool_call_id", "")),
@@ -234,3 +241,13 @@ class TurnStream:
                 step_id=event.step_id,
                 tool_call=_tool_call_from_payload(p, node_id=event.node_id),
             )
+            if self._background is not None:
+                for kind, fields in self._background.completed(p, step_id=event.step_id):
+                    self._emit(BackgroundTaskStarted if kind == "started" else BackgroundTaskFinished, **fields)
+        elif event.kind in {
+            EventKind.BACKGROUND_TASK_NOTIFIED,
+            EventKind.SUBAGENT_TASK_NOTIFIED,
+            EventKind.BACKGROUND_TASK_KILLED,
+        }:
+            for fields in BackgroundEventProjector.notified(event):
+                self._emit(BackgroundTaskFinished, **fields)

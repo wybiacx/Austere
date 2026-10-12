@@ -228,6 +228,74 @@ def running_task_count(run_id: str) -> int:
     return len(running_task_rows(run_id))
 
 
+@dataclass(frozen=True)
+class BackgroundTaskState:
+    """Point-in-time state of one registered task (pure peek, any owner)."""
+
+    task_id: str
+    command: str
+    owner_run_id: str
+    exit_code: int | None
+    exit_notified: bool
+
+
+def _task_state(task: _BackgroundTask) -> BackgroundTaskState:
+    return BackgroundTaskState(
+        task_id=task.task_id,
+        command=task.command,
+        owner_run_id=task.owner_run_id,
+        exit_code=task.proc.poll(),
+        exit_notified=task.exit_notified,
+    )
+
+
+def task_state(task_id: str) -> BackgroundTaskState | None:
+    """State of a registered task, or None once it is gone (killed) or unknown."""
+    for registry in list(_REGISTRIES):
+        task = registry.tasks.get(task_id)
+        if task is not None:
+            return _task_state(task)
+    return None
+
+
+def task_for_invocation(invocation_id: str) -> BackgroundTaskState | None:
+    """The task a tool invocation spawned, matched by its spawn_invocation_id."""
+    if not invocation_id:
+        return None
+    for registry in list(_REGISTRIES):
+        for task in list(registry.tasks.values()):
+            if task.spawn_invocation_id == invocation_id:
+                return _task_state(task)
+    return None
+
+
+def terminate_tasks_for_runs(run_ids: Iterable[str]) -> tuple[str, ...]:
+    """Terminate still-running tasks owned by ``run_ids`` (embedder close path).
+
+    Unrestricted (empty-owner) tasks and tasks of other runs are left alone:
+    the registry is process-wide and may serve other sessions. Blocks for the
+    confirmation grace per task — call it off the event loop.
+    """
+    owners = {run_id for run_id in run_ids if run_id}
+    terminated: list[str] = []
+    for registry in list(_REGISTRIES):
+        for task in list(registry.tasks.values()):
+            if task.owner_run_id not in owners or task.proc.poll() is not None:
+                continue
+            # Same order as kill_task_for_user: suppress before the signal so
+            # the exit watcher cannot surface the kill as a normal exit.
+            task.exit_notified = True
+            registry._terminate(task.proc)
+            try:
+                task.proc.wait(timeout=_USER_KILL_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+            registry.tasks.pop(task.task_id, None)
+            shutil.rmtree(task.task_dir, ignore_errors=True)
+            terminated.append(task.task_id)
+    return tuple(terminated)
+
+
 def mark_exit_notified(task_ids: Iterable[str]) -> None:
     wanted = set(task_ids)
     for registry in list(_REGISTRIES):

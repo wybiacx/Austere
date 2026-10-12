@@ -11,6 +11,11 @@ from austere.api import (
     AusterePersistenceError,
     AustereRunNotFoundError,
     AustereStateError,
+    BackgroundKillResult,
+    BackgroundTask,
+    BackgroundTaskFinished,
+    BackgroundTaskKind,
+    BackgroundTaskStarted,
     Client,
     ClientConfig,
     ClientState,
@@ -58,6 +63,11 @@ from austere.api import (
 )
 
 __all__ = [
+    "BackgroundKillResult",
+    "BackgroundTask",
+    "BackgroundTaskFinished",
+    "BackgroundTaskKind",
+    "BackgroundTaskStarted",
     "MessageCompleted",
     "Retrying",
     "SDKEvent",

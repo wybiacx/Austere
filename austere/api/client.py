@@ -7,9 +7,11 @@ from collections.abc import Sequence
 from copy import deepcopy
 from functools import partial
 
+from austere.api.background import SESSION_KINDS, list_background_tasks
 from austere.api.config import ClientConfig
 from austere.api.errors import (
     AustereConfigurationError,
+    AustereExecutionError,
     AusterePersistenceError,
     AustereRunNotFoundError,
     AustereStateError,
@@ -20,6 +22,9 @@ from austere.api.results import history_from_run
 from austere.api.stream import TurnStream
 from austere.api.turn import TurnExecution, await_cleanup
 from austere.api.types import (
+    BackgroundKillResult,
+    BackgroundTask,
+    BackgroundTaskKind,
     ClientStatus,
     HistorySnapshot,
     HostContext,
@@ -38,6 +43,7 @@ from austere.app.session import AgentSession
 from austere.core.persistence.rollback_operation import RollbackPendingError
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.plan import is_plan_active
+from austere.core.tools.implementations.shell import background as shell_background
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +57,10 @@ async def ask(
     on_approval: ApprovalCallback | None = None,
     on_question: QuestionCallback | None = None,
 ) -> TurnResult:
+    if config is not None and config.background_explore:
+        # Closing at the end of ask() would cancel the background work before
+        # its result could ever reach the caller.
+        raise AustereConfigurationError("background_explore needs a long-lived Client; ask() closes on return")
     async with Client(config, on_approval=on_approval, on_question=on_question) as client:
         return await client.ask(prompt, attachments=attachments, timeout=timeout)
 
@@ -95,6 +105,9 @@ class Client:
         self._dirty = False
         self._lifecycle_task: asyncio.Task[None] | None = None
         self._close_requested: asyncio.Event | None = None
+        # Runs this Client executed turns in; background shell tasks can only
+        # start inside a turn, so these are the owners close() terminates.
+        self._turn_run_ids: set[str] = set()
 
     def _require_plan_reviewer(self, on_approval: ApprovalCallback | None, what: str) -> None:
         # Without a reviewer the headless rule denies exit_plan_mode, so the
@@ -215,6 +228,13 @@ class Client:
                 finally:
                     if self._session is not None:
                         self._session.disable_background_wake()
+                    if self._turn_run_ids:
+                        try:
+                            await asyncio.to_thread(
+                                shell_background.terminate_tasks_for_runs, tuple(self._turn_run_ids)
+                            )
+                        except Exception:
+                            logger.warning("failed to terminate SDK background shell tasks", exc_info=True)
                     if runtime is not None:
                         if failure is None:
                             await runtime.close()
@@ -299,6 +319,7 @@ class Client:
         )
         self._active = execution
         self._dirty = True
+        self._turn_run_ids.add(runtime.run.id)
         execution.start()
         return execution
 
@@ -410,6 +431,41 @@ class Client:
             return SteerResult("no_turn")
         acceptance = self._session.accept_steer(text)
         return SteerResult(acceptance.status, acceptance.steer_id)
+
+    def background_tasks(self) -> tuple[BackgroundTask, ...]:
+        """Still-running background shell tasks and explorations of the current run.
+
+        A pure peek usable at any time while open, including during a turn; it
+        never consumes output or the notification the agent is owed.
+        """
+        self._check_loop()
+        if self._closed or self._runtime is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        return list_background_tasks(self._runtime)
+
+    async def kill_background_task(self, kind: BackgroundTaskKind, task_id: str) -> BackgroundKillResult:
+        """Terminate a background task on the host's behalf, even mid-turn.
+
+        On ``killed`` the agent receives a kill notice at the next injection
+        point, or through ``wait_for_wake()`` while idle.
+        """
+        self._check_loop()
+        session_kind = SESSION_KINDS.get(kind) if isinstance(kind, str) else None
+        if session_kind is None:
+            raise AustereConfigurationError("kind must be 'shell' or 'explore'")
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise AustereConfigurationError("task_id must be a non-empty string")
+        session = self._session
+        if self._closed or session is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        result = await session.kill_background_task(session_kind, task_id)
+        if result.status == "ok":
+            return BackgroundKillResult("killed", result.message)
+        if result.status == "noop":
+            return BackgroundKillResult("already_finished", result.message)
+        if result.status == "not_found":
+            return BackgroundKillResult("not_found", result.message)
+        raise AustereExecutionError(result.message, run_id=self.run_id, code="background_kill_failed")
 
     def request_stop(self, reason: str = "SDK user requested stop") -> bool:
         self._check_loop()

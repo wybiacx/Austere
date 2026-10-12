@@ -443,6 +443,11 @@ class SubagentTaskRegistry:
     def set_progress_listener(self, listener: Callable[[Event], None] | None) -> None:
         self._progress_listener = listener
 
+    def status_of(self, task_id: str) -> SubagentTaskStatus | None:
+        """Current status of a retained record (pure peek), or None."""
+        record = self.tasks.get(task_id)
+        return record.status if record is not None else None
+
     def rows_for_display(self) -> tuple[SubagentTaskRow, ...]:
         now = time.monotonic()
         return tuple(

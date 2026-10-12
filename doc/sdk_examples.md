@@ -237,6 +237,43 @@ if __name__ == "__main__":
 `wake_stream()` / `wake()`。宿主应串行调度唤醒回合与用户消息：两者同时发起时，后到的一方会收到
 `AustereStateError`。规则见[外部通知与唤醒](agent_reference.md#sdk-wake)。
 
+## 后台任务
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek", background_explore=True)
+    async with austere.Client(config) as client:
+        async with client.stream("梳理支付模块的调用链，可以后台探索") as turn:
+            async for event in turn:
+                if event.type == "background_task_started":
+                    print("开始：", event.kind, event.task_id, event.description)
+                elif event.type == "background_task_finished":
+                    print("结束：", event.kind, event.task_id, event.reason)
+
+        for task in client.background_tasks():  # 只含运行中的任务
+            print(task.kind, task.task_id, task.description, round(task.elapsed_seconds))
+            # 用户在界面上点了终止：
+            result = await client.kill_background_task(task.kind, task.task_id)
+            print(result.status)  # killed / already_finished / not_found
+
+        # 完成或终止的通知经唤醒送达 Agent，见上一节的 wake_loop。
+        await client.wait_for_wake()
+        print((await client.wake()).answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`background_explore` 默认关闭，一次性 `austere.ask()` 中不能开启。列表和终止在回合进行中也可调用；
+开始/结束事件只出现在活动回合的流里，界面状态以列表为准。`close()` 会结束本 Client 启动的 bash
+后台进程。规则见[后台任务](agent_reference.md#sdk-background-tasks)。
+
 ## 保存与恢复
 
 ```python

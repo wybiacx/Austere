@@ -143,6 +143,32 @@ class SteerResult:
     steer_id: str = ""
 
 
+BackgroundTaskKind = Literal["shell", "explore"]
+
+
+@dataclass(frozen=True)
+class BackgroundTask:
+    """One still-running background task of the current run.
+
+    ``description`` is the shell command or the explore task summary;
+    ``detail`` is the shell explanation or the explorer's latest action.
+    """
+
+    kind: BackgroundTaskKind
+    task_id: str
+    description: str
+    elapsed_seconds: float
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackgroundKillResult:
+    """``killed``: terminated now; ``already_finished``: ended on its own; ``not_found``: unknown here."""
+
+    status: Literal["killed", "already_finished", "not_found"]
+    message: str = ""
+
+
 TurnTrigger = Literal["message", "plan", "resume", "wake"]
 ClientState = Literal[
     "not_started",

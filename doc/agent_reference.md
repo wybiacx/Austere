@@ -30,7 +30,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
-   - [steer](#sdk-steer)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
+   - [steer](#sdk-steer)、[后台任务](#sdk-background-tasks)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -498,9 +498,35 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
   resume 只请求未执行交互并继续尾部。已开始但无可靠结果的调用结算为不确定。
   `ToolBatchProgress` 携进度，不替换原异常/cause；没有建立 invocation 的调用不伪造 invocation_id。
 - request_stop 返回是否请求停止当前执行；timeout 含交互等待，不含 Client 启动。
-  流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不承诺杀死独立后台进程。
-- 公共 Client 不自行开启唤醒回合（由宿主拉取，见[外部通知与唤醒](#sdk-wake)），也不提供后台子代理、
-  跨进程审批、存档删除或新文件回滚的发起接口。
+  流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不结束后台任务。
+  close 另外结束后台任务，见[后台任务](#sdk-background-tasks)。
+- 公共 Client 不自行开启唤醒回合（由宿主拉取，见[外部通知与唤醒](#sdk-wake)），也不提供跨进程审批、
+  存档删除或新文件回滚的发起接口。
+
+<a id="sdk-background-tasks"></a>
+### 后台任务
+
+`ClientConfig.background_explore`（默认 False）开启后台 explore：explore 多出 `run_in_background`，
+并注册 `subagent_kill`，并发上限与超限报错见[探索](#explore)。一次性 `austere.ask()` 中开启时抛
+`AustereConfigurationError`，因为它结束时会取消后台工作。bash 后台任务不受此开关控制，始终对 Agent 开放。
+
+| 接口 | 语义 |
+|---|---|
+| `background_tasks()` | 同步，打开后任何时候都可调用（含回合中），不占单操作槽位。返回当前 run 中运行中的 `BackgroundTask`（`kind` 为 `shell` / `explore`，`task_id`、`description`（命令或任务简述）、`detail`（explanation 或最近动作）、`elapsed_seconds`）。纯查看，不消费输出或通知 |
+| `await kill_background_task(kind, task_id)` | 回合中也可调用，不占槽位，语义同[用户终止](#background-chips)。`BackgroundKillResult.status`：`killed`（Agent 将在下一个注入点或经唤醒收到终止通知）、`already_finished`（已自行结束，保留正常完成通知）、`not_found`（不存在或属于其他 run）。非法 kind 抛 `AustereConfigurationError`，终止过程出错抛 `AustereExecutionError(code="background_kill_failed")` |
+
+流事件只在活动回合中出现，任务状态以列表为准：
+
+- `background_task_started`（`kind`、`task_id`、`description`、`tool_call_id`、`step_id`）：发起后台任务的
+  工具调用完成时发出。
+- `background_task_finished`（`kind`、`task_id`、`reason`、`ended_by`、`exit_code`、`outcome`、`answer_uri`）：
+  表示 Agent 已得知该任务结束，不是进程退出的实时信号。来源是完成通知（shell 为 `exited`，explore 为
+  `completed`，`outcome` 为结局状态）、宿主终止通知（`killed` / `host`）、Agent 自己成功终止
+  （`killed` / `agent`），以及 `bash_output` 读到退出（`exited`）。空闲时结束的任务在唤醒回合的流中报告。
+  子代理终止仍在收尾、clear/load/close 结算等情况不发结束事件。
+
+close 先停止当前回合，再结束本 Client 回合中所用 run 拥有的运行中 bash 任务；bash 注册表是进程级的，
+其他 run 和无归属任务不受影响。后台子代理随 runtime 关闭取消。
 
 <a id="sdk-wake"></a>
 ### 外部通知与唤醒
@@ -513,8 +539,8 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
   槽位，可与回合并行等待；Client 关闭时抛 `AustereStateError`。宿主随后调用 `wake()` / `wake_stream()`
   开启无用户消息的唤醒回合（`turn_started.trigger="wake"`），没有待处理通知时抛 `AustereStateError`。
   唤醒与宿主新消息的先后由宿主串行决定；新消息回合开始时同样会写入待处理通知。
-- 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知和 bash 后台任务退出；后台 explore、
-  定时提醒和用户终止在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
+- 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知、bash 后台任务退出、宿主终止，以及
+  开启 `background_explore` 后的子代理完成；定时提醒在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
   在空闲且可唤醒时为真。唤醒通知不进入 `history()` 的可见消息。
 - bash 退出监听是进程级的，与“一会话一进程”一致；同进程多个 Client 时只有最后启动的 Client 收到
   bash 退出门铃，其余仍在下一个注入点送达。Client 关闭时只解除自己安装的监听，不影响之后启动的 Client，
@@ -548,6 +574,7 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 类型从 austere 导出，公共事件与原始 runtime Event 是不同契约。
 
 - run_id/turn_id/sequence/ts 为公共字段；每次 SDK 执行有新 turn_id，sequence 不是持久回放游标。
+- 后台任务的开始/结束事件见[后台任务](#sdk-background-tasks)。
   `turn_started.trigger` 标明触发来源，取值同 `ClientStatus.turn_trigger`。
 - text_reset 撤销同一 message 的失败尝试；message_completed 是替换值，不再追加一份。
 - tool_started 只代表进入处理，按 tool_call_id + step_id 关联。
@@ -995,7 +1022,8 @@ explore 的 core 只依赖 SubagentExecutor 协议，app 通过 FirstPartyToolCo
 #### 同步、后台与答案保存
 
 后台能力由前端门控：TTY CLI 有 registry，默认后台；piped/headless/公共 SDK 默认同步。
-HeadlessRuntimeConfig 可显式启用，但需宿主消费后续通知；公共 Client 不暴露此开关。
+HeadlessRuntimeConfig 可显式启用，但需宿主消费后续通知；公共 Client 经 `background_explore` 开启，
+见[SDK 后台任务](#sdk-background-tasks)。
 无 registry 时 schema 不列 run_in_background，也不承诺后台结果。
 
 registry 在新的 contextvars.Context 中创建 task，避免继承已结束的工具 sink。
