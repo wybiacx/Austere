@@ -126,6 +126,9 @@ class HostSession:
             "model.list": self._model_list,
             "model.reasoning_options": self._model_reasoning_options,
             "model.set": self._model_set,
+            "recovery.get": self._recovery_get,
+            "recovery.retry": self._recovery_retry,
+            "recovery.abandon": self._recovery_abandon,
         }
         for method, handler in handlers.items():
             dispatcher.register(method, self._guarded(method, handler))
@@ -381,6 +384,18 @@ class HostSession:
         result = await self.client.set_model(params["provider"], params["model"], params.get("reasoning", "default"))
         return mapping.model_switch(result)
 
+    # --- rollback recovery --------------------------------------------------
+
+    async def _recovery_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"recovery": mapping.recovery_info(self.client.rollback_recovery())}
+
+    async def _recovery_retry(self, params: dict[str, Any]) -> dict[str, Any]:
+        recovery = await self.client.retry_rollback(force=params.get("force", False))
+        return {"recovery": mapping.recovery_info(recovery)}
+
+    async def _recovery_abandon(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"recovery": mapping.recovery_info(await self.client.abandon_rollback())}
+
     # --- steer, notify and wake ---------------------------------------------
 
     async def _turn_steer(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -484,9 +499,15 @@ class HostSession:
                 self._wake_task.cancel()
                 await asyncio.gather(self._wake_task, return_exceptions=True)
             await self._slot_free.wait()
-            saved, save_error, save_failed = await self._final_save(client)
-            result.update(saved=saved, save_error=save_error)
-            failed = save_failed
+            if self._dirty:
+                # A pending rollback cannot coexist with unsaved work here: loading
+                # clears the flag and no turn can start before recovery is resolved.
+                try:
+                    await client.save_run()
+                    self._dirty = False
+                except AustereAPIError as exc:
+                    result.update(saved=False, save_error=str(exc))
+                    failed = True
             try:
                 await client.close()
             except Exception as exc:
@@ -498,16 +519,3 @@ class HostSession:
             self.exit_code = 1 if failed else 0
             logger.info("session closed: %s", result)
             self.finished.set()
-
-    async def _final_save(self, client: Client) -> tuple[bool, str | None, bool]:
-        """(saved, error, failed); skipping for a pending rollback is not a failure."""
-        if not self._dirty:
-            return True, None, False
-        if client.status().state == "recovery_required":
-            return False, "rollback recovery is pending; its recovery record keeps the saved state", False
-        try:
-            await client.save_run()
-        except AustereAPIError as exc:
-            return False, str(exc), True
-        self._dirty = False
-        return True, None, False
