@@ -15,6 +15,7 @@ from austere.api.errors import (
     AustereStateError,
 )
 from austere.api.interactions import ApprovalCallback, CallbackInteractions, QuestionCallback
+from austere.api.notices import HostNoticeQueue
 from austere.api.results import history_from_run
 from austere.api.stream import TurnStream
 from austere.api.turn import TurnExecution, await_cleanup
@@ -27,6 +28,7 @@ from austere.api.types import (
     SessionInfo,
     SteerResult,
     TurnResult,
+    TurnTrigger,
 )
 from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
@@ -82,6 +84,7 @@ class Client:
         if self._config.auto_plan:
             self._require_plan_reviewer(on_approval, "auto_plan=True")
         self._interactions = CallbackInteractions(on_approval, on_question, self._config.on_denied)
+        self._notices = HostNoticeQueue()
         self._runtime: AgentRuntimeV2 | None = None
         self._session: AgentSession | None = None
         self._active: TurnExecution | None = None
@@ -187,7 +190,11 @@ class Client:
                 approval_callback=self._interactions.request_tool_approval,
                 user_question_callback=self._interactions.request_user_questions,
             )
-            session = AgentSession(runtime, interactions=self._interactions)
+            runtime.register_notice_source(self._notices.notice_source())
+            # Wake is pull-based: the session only rings its doorbell; turns
+            # start when the host calls wake()/wake_stream().
+            session = AgentSession(runtime, interactions=self._interactions, background_wake=True)
+            session.enable_background_wake()
             self._runtime = runtime
             self._session = session
             ready.set()
@@ -233,6 +240,7 @@ class Client:
         prompt: str | None,
         *,
         plan: bool = False,
+        wake: bool = False,
         context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
@@ -261,16 +269,23 @@ class Client:
         bounded_steps = type(runtime.max_auto_steps) is int and runtime.max_auto_steps > 0
         if self._config.on_denied == "continue" and timeout is None and not bounded_steps:
             raise AustereConfigurationError("on_denied='continue' requires timeout or max_steps")
-        if prompt is None and not runtime.can_resume():
-            raise AustereStateError("This run cannot resume; send a new message instead")
         session = self._session
         assert session is not None
+        if wake:
+            if not session.has_pending_background_wake():
+                raise AustereStateError("No pending notification to wake on; await wait_for_wake() first")
+        elif prompt is None and not runtime.can_resume():
+            raise AustereStateError("This run cannot resume; send a new message instead")
         session.events = events
-        if prompt is None:
-            factory = session.resume_current
+        trigger: TurnTrigger
+        if wake:
+            factory, trigger = session.submit_background_wake, "wake"
+        elif prompt is None:
+            factory, trigger = session.resume_current, "resume"
         else:
             submit = session.submit_plan if plan else session.submit_message
             factory = partial(submit, prompt, attachments=attachments, context=host_context)
+            trigger = "plan" if plan else "message"
         self._interactions.stop_reason = None
         execution = TurnExecution(
             session,
@@ -278,7 +293,7 @@ class Client:
             timeout=timeout,
             on_done=self._turn_done,
             decision_reason=lambda: self._interactions.stop_reason,
-            trigger="resume" if prompt is None else "plan" if plan else "message",
+            trigger=trigger,
         )
         self._active = execution
         self._dirty = True
@@ -291,6 +306,13 @@ class Client:
         self._active = None
         if self._session is not None:
             self._session.events = NULL_RUN_EVENT_SINK
+        self._recheck_wake()
+
+    def _recheck_wake(self) -> None:
+        # wait_for_wake() may run alongside turns; a notice that found no
+        # injection point during a turn becomes wakeable only once idle.
+        if self._session is not None:
+            self._session.notify_wake()
 
     async def ask(
         self,
@@ -323,6 +345,52 @@ class Client:
 
     async def resume(self, *, timeout: float | None = None) -> TurnResult:
         return await self._begin(None, timeout=timeout).wait()
+
+    def notify(self, source: str, text: str) -> None:
+        """Queue an external notification (in-process only; lost when the process exits).
+
+        During a turn it lands at the next injection point without
+        interrupting; while idle it makes ``wait_for_wake()`` return. It is
+        information for the agent, never a user approval.
+        """
+        self._check_loop()
+        for name, value in (("source", source), ("text", text)):
+            if not isinstance(value, str) or not value.strip():
+                raise AustereConfigurationError(f"notification {name} must be a non-empty string")
+        if self._closed or self._session is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        self._notices.push(source, text)
+        self._session.notify_wake()
+
+    async def wait_for_wake(self) -> None:
+        """Return once the Client is idle with a wake-worthy notification pending.
+
+        Does not occupy the single-operation slot and never starts a turn;
+        follow it with ``wake()`` or ``wake_stream()``. Raises
+        ``AustereStateError`` when the Client is or becomes closed.
+        """
+        self._check_loop()
+        session, closing = self._session, self._close_requested
+        if self._closed or session is None or closing is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        waiter = asyncio.ensure_future(session.wait_for_background_wake())
+        closer = asyncio.ensure_future(closing.wait())
+        try:
+            await asyncio.wait({waiter, closer}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (waiter, closer):
+                task.cancel()
+            await asyncio.gather(waiter, closer, return_exceptions=True)
+        if self._closed or not waiter.done() or waiter.cancelled():
+            raise AustereStateError("Client closed while waiting for a wake")
+        waiter.result()
+
+    async def wake(self, *, timeout: float | None = None) -> TurnResult:
+        """Run a wake turn opened by pending notifications (no user message)."""
+        return await self._begin(None, wake=True, timeout=timeout).wait()
+
+    def wake_stream(self, *, timeout: float | None = None) -> TurnStream:
+        return TurnStream(self, None, wake=True, timeout=timeout)
 
     def steer(self, text: str) -> SteerResult:
         """Add text-only instructions to the running turn without starting one.
@@ -384,7 +452,9 @@ class Client:
             runtime.require_recovery_resolved()
         except RollbackPendingError:
             return ClientStatus("recovery_required", **common)
-        return ClientStatus("idle", **common)
+        session = self._session
+        wake_pending = session is not None and session.has_pending_background_wake()
+        return ClientStatus("idle", wake_pending=wake_pending, **common)
 
     def _info(self, warnings: tuple[RecoveryWarning, ...] = ()) -> SessionInfo:
         runtime = self._require_runtime()
@@ -429,6 +499,7 @@ class Client:
         self._dirty = False
         assert self._session is not None
         warnings = tuple(RecoveryWarning(code, text) for code, text in self._session.recovery_warnings(snapshot))
+        self._recheck_wake()
         return self._info(warnings)
 
     async def new_run(self, *, discard_unsaved: bool = False) -> SessionInfo:
@@ -437,6 +508,7 @@ class Client:
             await self._save_before_run_switch(runtime)
         runtime.clear_history()
         self._dirty = False
+        self._recheck_wake()
         return self._info()
 
     async def _save_before_run_switch(self, runtime: AgentRuntimeV2) -> None:
@@ -482,6 +554,7 @@ class Client:
             raise AusterePersistenceError(str(exc)) from exc
         if runtime.run is not previous_run:
             self._dirty = False
+        self._recheck_wake()
         return recovery
 
     async def abandon_rollback(self) -> RollbackRecoveryInfo:
@@ -491,4 +564,5 @@ class Client:
         except Exception as exc:
             raise AusterePersistenceError(str(exc)) from exc
         self._dirty = False
+        self._recheck_wake()
         return recovery

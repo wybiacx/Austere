@@ -30,7 +30,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
-   - [steer](#sdk-steer)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
+   - [steer](#sdk-steer)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -499,7 +499,25 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
   `ToolBatchProgress` 携进度，不替换原异常/cause；没有建立 invocation 的调用不伪造 invocation_id。
 - request_stop 返回是否请求停止当前执行；timeout 含交互等待，不含 Client 启动。
   流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不承诺杀死独立后台进程。
-- 公共 Client 不提供后台子代理自动唤醒、跨进程审批、存档删除或新文件回滚的发起接口。
+- 公共 Client 不自行开启唤醒回合（由宿主拉取，见[外部通知与唤醒](#sdk-wake)），也不提供后台子代理、
+  跨进程审批、存档删除或新文件回滚的发起接口。
+
+<a id="sdk-wake"></a>
+### 外部通知与唤醒
+
+- `notify(source, text)` 同步登记一条宿主通知，复用[后台通知](#background-work)的通知源与注入点：
+  回合运行中在下一个注入点（工具批次闭合后或下一回合开始时）以 runtime reminder 写入，不打断当前回合；
+  没有注入点就留到空闲。正文标明来源并说明它是信息、不是用户指令或批准；来源标签按单行值清洗，正文只
+  消解 reminder 信封标签。通知只在进程内保存，进程退出即丢失；哪些事件通知、通知哪个会话由宿主决定。
+- 唤醒是拉取式：`await wait_for_wake()` 在 Client 空闲、无未完成回滚且有可唤醒通知时返回，不占单操作
+  槽位，可与回合并行等待；Client 关闭时抛 `AustereStateError`。宿主随后调用 `wake()` / `wake_stream()`
+  开启无用户消息的唤醒回合（`turn_started.trigger="wake"`），没有待处理通知时抛 `AustereStateError`。
+  唤醒与宿主新消息的先后由宿主串行决定；新消息回合开始时同样会写入待处理通知。
+- 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知和 bash 后台任务退出；后台 explore、
+  定时提醒和用户终止在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
+  在空闲且可唤醒时为真。唤醒通知不进入 `history()` 的可见消息。
+- bash 退出监听是进程级的，与“一会话一进程”部署一致；同进程多个 Client 时只有最后启动的 Client 收到
+  bash 退出门铃，其余仍在下一个注入点送达。
 
 <a id="sdk-rollback-recovery"></a>
 ### SDK 中的未完成回滚

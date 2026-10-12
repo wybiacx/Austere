@@ -44,6 +44,7 @@ class TurnStream:
         prompt: str | None,
         *,
         plan: bool = False,
+        wake: bool = False,
         context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
@@ -51,6 +52,7 @@ class TurnStream:
         self._client = client
         self._prompt = prompt
         self._plan = plan
+        self._wake = wake
         self._context = context
         self._attachments = attachments
         self._timeout = timeout
@@ -75,6 +77,7 @@ class TurnStream:
         self._execution = self._client._begin(
             self._prompt,
             plan=self._plan,
+            wake=self._wake,
             context=self._context,
             attachments=self._attachments,
             timeout=self._timeout,

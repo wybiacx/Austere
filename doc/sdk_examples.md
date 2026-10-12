@@ -197,6 +197,46 @@ if __name__ == "__main__":
 `deny` 会让 Agent 在同一回合修改计划并再次提交；不带 feedback 的 `deny` 或 `cancel` 结束回合。
 即使 `approval="auto"`，计划默认仍交给回调审阅。规则见[计划审阅](agent_reference.md#sdk-plan-review)。
 
+## 外部通知与空闲唤醒
+
+```python
+import asyncio
+
+import austere
+
+
+async def wake_loop(client: austere.Client):
+    while True:
+        await client.wait_for_wake()
+        if client.status().state != "idle":
+            continue  # 宿主刚发起了新消息回合；待处理通知会在其中送达
+        async with client.wake_stream(timeout=300) as turn:
+            async for event in turn:
+                if event.type == "turn_started":
+                    print("唤醒回合：", event.trigger)
+            result = await turn.result()
+        print(result.answer)
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        waker = asyncio.create_task(wake_loop(client))
+        await client.ask("提交回测并等待结果", timeout=300)
+        # 宿主的业务服务在作业结束时投递通知：
+        client.notify("backtest-service", "回测 #17 完成：Sharpe 1.4，详情请查询作业 17")
+        await asyncio.sleep(60)
+        waker.cancel()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`notify()` 只在进程内排队，不会自行开回合；空闲时 `wait_for_wake()` 返回，由宿主决定何时调用
+`wake_stream()` / `wake()`。宿主应串行调度唤醒回合与用户消息：两者同时发起时，后到的一方会收到
+`AustereStateError`。规则见[外部通知与唤醒](agent_reference.md#sdk-wake)。
+
 ## 保存与恢复
 
 ```python

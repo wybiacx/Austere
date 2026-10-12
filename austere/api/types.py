@@ -167,5 +167,7 @@ class ClientStatus:
     interaction_tool_call_id: str = ""
     plan_mode: bool = False
     can_resume: bool = False
+    # Idle with a notification that wake()/wake_stream() can deliver.
+    wake_pending: bool = False
     last_status: TurnStatus | None = None
     last_finish_reason: FinishReason | None = None
