@@ -143,6 +143,71 @@ class SteerResult:
     steer_id: str = ""
 
 
+BackgroundTaskKind = Literal["shell", "explore"]
+
+
+@dataclass(frozen=True)
+class BackgroundTask:
+    """One still-running background task of the current run.
+
+    ``description`` is the shell command or the explore task summary;
+    ``detail`` is the shell explanation or the explorer's latest action.
+    """
+
+    kind: BackgroundTaskKind
+    task_id: str
+    description: str
+    elapsed_seconds: float
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackgroundKillResult:
+    """``killed``: terminated now; ``terminating``: requested but not confirmed yet
+    (explore only; the agent is told, the task stays listed, retry to confirm);
+    ``already_finished``: ended on its own; ``not_found``: unknown here."""
+
+    status: Literal["killed", "terminating", "already_finished", "not_found"]
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """One switchable model; pass ``provider`` / ``model`` to ``set_model``."""
+
+    provider: str
+    model: str
+    model_name: str
+    current: bool = False
+
+
+@dataclass(frozen=True)
+class ReasoningOptions:
+    """Reasoning choices for one model; ``default`` is the model's configured setting."""
+
+    provider: str
+    model: str
+    options: tuple[str, ...]
+    selected: str = "default"
+    default_reasoning: str = "default"
+    # Native effort values outside ``options`` are also accepted.
+    accepts_native: bool = False
+    disabled_reason: str = ""
+
+
+@dataclass(frozen=True)
+class ModelSwitchResult:
+    """``rejected`` leaves the current model unchanged; ``code`` says why."""
+
+    status: Literal["changed", "unchanged", "rejected"]
+    code: str
+    provider: str
+    model: str
+    model_name: str
+    reasoning: str
+    warning: str = ""
+
+
 TurnTrigger = Literal["message", "plan", "resume", "wake"]
 ClientState = Literal[
     "not_started",
@@ -171,3 +236,7 @@ class ClientStatus:
     wake_pending: bool = False
     last_status: TurnStatus | None = None
     last_finish_reason: FinishReason | None = None
+    # Current model as set_model() names it, and the effective reasoning setting.
+    provider: str | None = None
+    model: str | None = None
+    reasoning: str | None = None

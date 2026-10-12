@@ -25,6 +25,7 @@ __all__ = [
     "SUPPORTED_PROVIDERS",
     "ROLE_PROMPT",
     "list_prompt_presets",
+    "merge_llm_options",
     "resolve_config",
     "resolve_model_name",
     "resolve_prompt_profile",
@@ -508,6 +509,17 @@ def resolve_config(
         llm_config["capabilities"] = selection.capabilities
 
     return llm_config
+
+
+def merge_llm_options(llm_config: dict, options: dict[str, Any] | None) -> dict:
+    """Overlay embedder ``llm_options`` on a resolved config (top-level keys)."""
+    if not options:
+        return llm_config
+    forbidden = {"provider", "model_name", "api_key"}
+    blocked = sorted(forbidden.intersection(options))
+    if blocked:
+        raise ValueError(f"llm_options cannot override {', '.join(blocked)}")
+    return {**llm_config, **dict(options)}
 
 
 def resolve_safety_review_llm_config(settings: Settings | None) -> dict | None:

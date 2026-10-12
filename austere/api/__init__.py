@@ -9,6 +9,8 @@ from austere.api.errors import (
     AustereStateError,
 )
 from austere.api.events import (
+    BackgroundTaskFinished,
+    BackgroundTaskStarted,
     MessageCompleted,
     Retrying,
     SDKEvent,
@@ -36,11 +38,17 @@ from austere.api.interactions import (
 )
 from austere.api.stream import TurnStream
 from austere.api.types import (
+    BackgroundKillResult,
+    BackgroundTask,
+    BackgroundTaskKind,
     ClientState,
     ClientStatus,
     FinishReason,
     HistorySnapshot,
     HostContext,
+    ModelInfo,
+    ModelSwitchResult,
+    ReasoningOptions,
     RecoveryWarning,
     RollbackRecoveryInfo,
     SDKArtifact,
@@ -60,6 +68,11 @@ from austere.app.attachments import AttachmentInput, AttachmentSpec
 from austere.core.tools.providers import FilteredToolProvider, RiskLevel, ToolSelection
 
 __all__ = [
+    "BackgroundKillResult",
+    "BackgroundTask",
+    "BackgroundTaskFinished",
+    "BackgroundTaskKind",
+    "BackgroundTaskStarted",
     "MessageCompleted",
     "Retrying",
     "SDKEvent",
@@ -98,6 +111,9 @@ __all__ = [
     "FinishReason",
     "HistorySnapshot",
     "HostContext",
+    "ModelInfo",
+    "ModelSwitchResult",
+    "ReasoningOptions",
     "RecoveryWarning",
     "RollbackRecoveryInfo",
     "RiskLevel",

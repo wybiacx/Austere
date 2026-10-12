@@ -52,6 +52,10 @@ class UserKillNotice:
     # Shell spawn identity, used only when a same-run load/rollback replaced
     # the conversation while termination or residual-output IO was pending.
     spawn_invocation_id: str = ""
+    # Subagent only: the kill returned before the task confirmed its end.
+    # The model is still told (it can never get a completion), but observers
+    # such as the SDK must not report the task as finished yet.
+    settling: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,8 @@ class UserKillCommandOutcome:
     # `Killed by user` bubble, so "ok" alone must not be read as "the user
     # will see this somewhere else".
     notice_stashed: bool = False
+    # Subagent "ok" whose end is not confirmed yet: the kill can be retried.
+    settling: bool = False
 
 
 async def kill_background_task(rt: AgentRuntimeV2, kind: str, task_id: str) -> UserKillCommandOutcome:
@@ -133,16 +139,19 @@ async def kill_subagent_task(rt: AgentRuntimeV2, task_id: str) -> UserKillComman
         # yet, and if it finishes anyway the registry's _finish still writes
         # the answer file (then silently sheds the moot outcome) — the
         # reminder must not flatly claim nothing was preserved.
-        uri = subagent_uri(task_id) if result.status == "settling" else ""
+        settling = result.status == "settling"
+        uri = subagent_uri(task_id) if settling else ""
         stashed = _stash_notice(
-            rt, source_run, UserKillNotice(kind="subagent", task_id=task_id, label=result.task_brief, uri=uri)
+            rt,
+            source_run,
+            UserKillNotice(kind="subagent", task_id=task_id, label=result.task_brief, uri=uri, settling=settling),
         )
         message = (
             f"killed subagent task '{task_id}'"
             if result.status == "killed"
             else f"kill requested for subagent task '{task_id}'; it is still terminating"
         )
-        return UserKillCommandOutcome("ok", message, notice_stashed=stashed)
+        return UserKillCommandOutcome("ok", message, notice_stashed=stashed, settling=settling)
     if result.status in ("already_completed", "already_killed"):
         return UserKillCommandOutcome("noop", result.message)
     # Same deliberate not_found/not_owner fold as the shell path above.

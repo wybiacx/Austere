@@ -109,9 +109,13 @@ class BackgroundKillResult(SessionCommandResult):
     the notice never reached the mailbox (the run switched mid-kill) or
     nothing will drain it until the user speaks again (--no-auto-wake), so a
     successful kill can never end in silence.
+
+    `settling` marks an "ok" subagent kill whose end is not confirmed yet; the
+    task is still running and the kill can be retried.
     """
 
     notice_expected: bool = False
+    settling: bool = False
 
 
 SteerStatus = Literal["accepted", "closed", "no_turn"]
@@ -719,6 +723,7 @@ class AgentSession:
             outcome.message,
             self.runtime.run,
             notice_expected=notice_expected,
+            settling=outcome.settling,
         )
 
     def request_stop(self, reason: str = "user requested to stop the current turn") -> bool:

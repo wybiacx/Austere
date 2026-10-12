@@ -62,6 +62,11 @@ class _SubagentTask:
     latest_action: str = ""
     tool_calls: int = 0
     started_monotonic: float = field(default_factory=time.monotonic)
+    # Set by the first kill that observes the task actually settled; it owns
+    # the kill (and its notice). Concurrent or later kills (model vs. user)
+    # report it as already killed. An unconfirmed (settling) kill claims
+    # nothing, so a retry that sees the end can still report it.
+    kill_reported: bool = False
 
 
 @dataclass(frozen=True)
@@ -301,6 +306,14 @@ class SubagentTaskRegistry:
                 f"subagent task '{task_id}' already completed; its completion notification is on the way",
                 task_brief=record.task_brief,
             )
+        if record.kill_reported:
+            # Another caller's kill observed this ending first and owns it.
+            return SubagentKillResult(
+                "already_killed",
+                f"[killed subagent task '{task_id}'] (already terminated)",
+                task_brief=record.task_brief,
+            )
+        record.kill_reported = True
         record.status = "killed"
         record.notified = True
         return SubagentKillResult("killed", f"[killed subagent task '{task_id}']", task_brief=record.task_brief)
@@ -443,7 +456,13 @@ class SubagentTaskRegistry:
     def set_progress_listener(self, listener: Callable[[Event], None] | None) -> None:
         self._progress_listener = listener
 
-    def rows_for_display(self) -> tuple[SubagentTaskRow, ...]:
+    def rows_for_display(self, *, run_id: str | None = None) -> tuple[SubagentTaskRow, ...]:
+        """Snapshot rows; with ``run_id``, only records that run can see.
+
+        A run switch cancels other runs' tasks but they stay "running" until
+        the cancel settles, so ownership — the rule kill() enforces — is what
+        scopes a per-run listing.
+        """
         now = time.monotonic()
         return tuple(
             SubagentTaskRow(
@@ -455,6 +474,7 @@ class SubagentTaskRegistry:
                 tool_calls=record.tool_calls,
             )
             for record in self.tasks.values()
+            if run_id is None or not record.owner_run_id or record.owner_run_id == run_id
         )
 
     # -- internals -----------------------------------------------------------

@@ -272,7 +272,10 @@ def build_subagent_provider(
             caller_run_id = context.run_id if context is not None else ""
             result = await kill_registry.kill(task_id, caller_run_id=caller_run_id)
             ok = result.status in ("killed", "already_killed")
-            return ToolResult(status="ok" if ok else "error", text=result.message)
+            # Only a kill this call performed says so structurally; observers
+            # must not infer the killer from the task's final status.
+            metadata = {"background_kill": {"task_id": task_id}} if result.status == "killed" else {}
+            return ToolResult(status="ok" if ok else "error", text=result.message, display_metadata=metadata)
 
         provider.register(
             SUBAGENT_KILL_TOOL_NAME,

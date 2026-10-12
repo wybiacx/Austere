@@ -30,7 +30,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
-   - [steer](#sdk-steer)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
+   - [steer](#sdk-steer)、[后台任务](#sdk-background-tasks)、[模型切换](#sdk-model-switching)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -347,6 +347,7 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
   缺失/null 不作为路径证据；token budget 优先限制自动推断。
 - `/effort` 先精确匹配完整命名项（大小写/内部空格保留，不解析 shell 引号），否则仅接受合法单值；
   复用 `AgentSession.set_model`，无二次确认。`/model` 保留模型选择和确认。
+- SDK 入口与 `llm_options` 规则见 [SDK 模型切换](#sdk-model-switching)。
 
 #### 切换事务与拒绝恢复
 
@@ -447,7 +448,8 @@ SDK 不排队、不自动重发。交互等待期间接收的 steer 在该批工
 | closed | 已请求或完成 close |
 
 结束原因与能否继续不并入 state：`last_status` / `last_finish_reason` 是本 Client 最近一次执行的结果，
-`can_resume` 同 `TurnResult.can_resume`，`plan_mode` 表示 run 处于计划模式。`SessionInfo` 仍只描述保存或
+`can_resume` 同 `TurnResult.can_resume`，`plan_mode` 表示 run 处于计划模式。打开后 `provider` / `model`
+是当前模型（即 `set_model` 用的标识），`reasoning` 是实际推理设置的展示值，见[模型切换](#sdk-model-switching)。`SessionInfo` 仍只描述保存或
 加载后的 run 状态，不是实时状态。
 
 ### 本轮结果与累计历史
@@ -488,6 +490,10 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
 计划需要审阅却没有 `on_approval` 时，`Client(...)`（`auto_plan`）或发起计划回合（`plan=True`）抛
 `AustereConfigurationError`，不进入一个注定被拒绝的计划。
 
+宿主主动退出用 `await exit_plan_mode()`，语义同 TUI 的裸 `/plan`：只在空闲时调用，回合中或有未完成
+回滚时抛 `AustereStateError`（先 stop 再退出）；返回 True 表示已退出，不在计划模式时返回 False。
+退出不等于批准：Agent 在下一回合看到计划模式已关闭，`ClientStatus.plan_mode` 随之为 False。
+
 ### 保存、恢复与后台任务
 
 - load_run 只接受明确 ID，不自动执行或回退 global latest；缺失抛 `AustereRunNotFoundError`，
@@ -498,9 +504,60 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
   resume 只请求未执行交互并继续尾部。已开始但无可靠结果的调用结算为不确定。
   `ToolBatchProgress` 携进度，不替换原异常/cause；没有建立 invocation 的调用不伪造 invocation_id。
 - request_stop 返回是否请求停止当前执行；timeout 含交互等待，不含 Client 启动。
-  流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不承诺杀死独立后台进程。
-- 公共 Client 不自行开启唤醒回合（由宿主拉取，见[外部通知与唤醒](#sdk-wake)），也不提供后台子代理、
-  跨进程审批、存档删除或新文件回滚的发起接口。
+  流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不结束后台任务。
+  close 另外结束后台任务，见[后台任务](#sdk-background-tasks)。
+- 公共 Client 不自行开启唤醒回合（由宿主拉取，见[外部通知与唤醒](#sdk-wake)），也不提供跨进程审批、
+  存档删除或新文件回滚的发起接口。
+
+<a id="sdk-background-tasks"></a>
+### 后台任务
+
+`ClientConfig.background_explore`（默认 False）开启后台 explore：explore 多出 `run_in_background`，
+并注册 `subagent_kill`，并发上限与超限报错见[探索](#explore)。一次性 `austere.ask()` 中开启时抛
+`AustereConfigurationError`，因为它结束时会取消后台工作。bash 后台任务不受此开关控制，始终对 Agent 开放。
+
+| 接口 | 语义 |
+|---|---|
+| `background_tasks()` | 同步，打开后任何时候都可调用（含回合中），不占单操作槽位。返回当前 run 中运行中的 `BackgroundTask`（`kind` 为 `shell` / `explore`，`task_id`、`description`（命令或任务简述）、`detail`（explanation 或最近动作）、`elapsed_seconds`）。纯查看，不消费输出或通知 |
+| `await kill_background_task(kind, task_id)` | 回合中也可调用，不占槽位，语义同[用户终止](#background-chips)。`BackgroundKillResult.status`：`killed`（Agent 将在下一个注入点或经唤醒收到终止通知）、`terminating`（仅 explore：已请求终止但收尾未确认，Agent 同样收到通知，任务仍在列表中，宿主可重试）、`already_finished`（已自行结束，保留正常完成通知）、`not_found`（不存在或属于其他 run）。非法 kind 抛 `AustereConfigurationError`，终止过程出错抛 `AustereExecutionError(code="background_kill_failed")` |
+
+流事件只在活动回合中出现，任务状态以列表为准：
+
+- `background_task_started`（`kind`、`task_id`、`description`、`tool_call_id`、`step_id`）：发起后台任务的
+  工具调用完成时发出。
+- `background_task_finished`（`kind`、`task_id`、`reason`、`ended_by`、`exit_code`、`outcome`、`answer_uri`）：
+  表示 Agent 已得知该任务结束，不是进程退出的实时信号；每个任务在 Agent 第一次得知结束时报告一次。来源是完成
+  通知（shell 为 `exited`，explore 为 `completed`，`outcome` 为结局状态）、宿主终止通知（`killed` / `host`）、
+  Agent 自己成功终止（`killed` / `agent`），以及 Agent 第一次经 `bash_output` 读到退出、或对已自行退出的任务
+  调用 `bash_kill`（`exited`）。后两者取自工具的结构化结果；之后再读或清理同一任务不再报告，与宿主并发终止时
+  只由实际完成终止的一方报告一次（见[用户终止](#background-chips)）。空闲时结束的任务在唤醒回合的流中报告。
+  子代理宿主终止返回 `terminating`（终止通知带 `settling`）、clear/load/close 结算等情况不发结束事件。宿主重试时，
+  只有该次等待观察到终止才返回 `killed` 并按 `killed` / `host` 报告一次；收尾在重试前已自行完成时，重试得到
+  `already_finished`，不发结束事件，以列表为准。同一工具批次中并行的两次读取都在提交前看到退出时可能各报告一次；
+  Agent 的 kill 返回仍在终止、随后先由 `bash_output` 读到死亡时报告为 `exited`（退出码通常为信号码）。
+
+close 先停止当前回合，再结束本 Client 回合中所用 run 拥有的运行中 bash 任务；bash 注册表是进程级的，
+其他 run 和无归属任务不受影响。后台子代理随 runtime 关闭取消。
+
+<a id="sdk-model-switching"></a>
+### 模型与推理强度切换
+
+SDK 复用[会话内切换](#model-switching)的目录、准备后提交事务和拒绝恢复，不另行解析配置。
+
+| 接口 | 语义 |
+|---|---|
+| `models()` | 打开后任何时候可调用，返回 `ModelInfo`（`provider`、`model`、`model_name`、`current`）。候选来自设置文件的 provider/model 目录；没有目录（含 `read_settings=False`）时只有内置 DeepSeek 与 OpenRouter 加启动模型 |
+| `reasoning_options(provider, model)` | `ReasoningOptions`：`options`（首项 `default`）、`selected`、`default_reasoning`、`accepts_native`、`disabled_reason`。`accepts_native` 为真时，合法的单个原生值也可传给 `set_model`，不作白名单 |
+| `await set_model(provider, model, reasoning="default")` | 同时覆盖换模型与只改强度，只在空闲时调用。返回 `ModelSwitchResult`：`changed`、`unchanged`，或 `rejected`（`code` 为 `reasoning_unavailable` / `images` / `context_budget` / `prepare_error`，当前模型与历史不变）。`warning="cleanup_failed"` 表示已切换但旧客户端清理失败 |
+
+回合中、切换进行中或 run 带可续跑工作（暂停、待执行工具）时抛 `AustereStateError`；唯一例外同会话层：
+远端在任何输出前拒绝推理参数后，可只改同一模型的强度再显式 resume。未知候选或非法强度抛
+`AustereConfigurationError`；启动模型无法放进目录时 Client 仍可运行，但 `models()` / `set_model` 抛该错误。
+切换期间其他操作抛 `AustereStateError`。
+
+`llm_options` 绑定启动模型：切回该模型（含只改强度）时先合并 `llm_options`，再应用强度补丁，所选强度优先；
+其他候选只用目录自己的配置，不带 `base_url`、`extra_body` 等覆盖。需要自定义候选的宿主用 `settings_file`
+指向自己的设置文件（`read_settings=True`）。子代理跟随新选择，选择只在当前进程有效。
 
 <a id="sdk-wake"></a>
 ### 外部通知与唤醒
@@ -513,8 +570,13 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
   槽位，可与回合并行等待；Client 关闭时抛 `AustereStateError`。宿主随后调用 `wake()` / `wake_stream()`
   开启无用户消息的唤醒回合（`turn_started.trigger="wake"`），没有待处理通知时抛 `AustereStateError`。
   唤醒与宿主新消息的先后由宿主串行决定；新消息回合开始时同样会写入待处理通知。
-- 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知和 bash 后台任务退出；后台 explore、
-  定时提醒和用户终止在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
+- 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知、bash 后台任务退出、宿主终止，以及
+  开启 `background_explore` 后的子代理完成、开启 `reminders` 后的提醒到期；加载 run 或回滚作废的提醒也会
+  产生一次说明。
+- `ClientConfig.reminders`（默认 False）注册 `reminder_create` / `reminder_list` / `reminder_cancel`，
+  一次性 `austere.ask()` 中开启时抛 `AustereConfigurationError`。提醒由 Agent 经工具管理，宿主没有
+  列出或取消接口；到期后回合中在下一个注入点写入，空闲时让 `wait_for_wake()` 返回。计时器只在进程内有效，
+  其余语义见[会话提醒](#session-reminders)。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
   在空闲且可唤醒时为真。唤醒通知不进入 `history()` 的可见消息。
 - bash 退出监听是进程级的，与“一会话一进程”一致；同进程多个 Client 时只有最后启动的 Client 收到
   bash 退出门铃，其余仍在下一个注入点送达。Client 关闭时只解除自己安装的监听，不影响之后启动的 Client，
@@ -548,6 +610,7 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 类型从 austere 导出，公共事件与原始 runtime Event 是不同契约。
 
 - run_id/turn_id/sequence/ts 为公共字段；每次 SDK 执行有新 turn_id，sequence 不是持久回放游标。
+- 后台任务的开始/结束事件见[后台任务](#sdk-background-tasks)。
   `turn_started.trigger` 标明触发来源，取值同 `ClientStatus.turn_trigger`。
 - text_reset 撤销同一 message 的失败尝试；message_completed 是替换值，不再追加一份。
 - tool_started 只代表进入处理，按 tool_call_id + step_id 关联。
@@ -995,7 +1058,8 @@ explore 的 core 只依赖 SubagentExecutor 协议，app 通过 FirstPartyToolCo
 #### 同步、后台与答案保存
 
 后台能力由前端门控：TTY CLI 有 registry，默认后台；piped/headless/公共 SDK 默认同步。
-HeadlessRuntimeConfig 可显式启用，但需宿主消费后续通知；公共 Client 不暴露此开关。
+HeadlessRuntimeConfig 可显式启用，但需宿主消费后续通知；公共 Client 经 `background_explore` 开启，
+见[SDK 后台任务](#sdk-background-tasks)。
 无 registry 时 schema 不列 run_in_background，也不承诺后台结果。
 
 registry 在新的 contextvars.Context 中创建 task，避免继承已结束的工具 sink。
@@ -1019,6 +1083,14 @@ registry/task 不跨进程恢复；load 扫稳定 spawn/completion/kill/lost 标
 模型 kill 抑制完成通知，用户 kill 则必须另告知模型；成功 kill 也响 doorbell。
 
 - 已退出/完成任务拒绝 kill，保留正常完成通知，不谎称用户导致退出。
+- bash 用户 kill 在发信号前标记任务，直到保存日志后移出注册表；其间模型的 output/kill 返回
+  “terminated by the user”，不提交读取，也不把这次死亡报告为正常退出，结束只由 kill 通知说明。
+- 模型与用户并发 kill 同一任务时只有一方认领：bash 以移出注册表的一方为准（用户 kill 已标记时归用户），
+  后到的用户 kill 视为已退出、不暂存通知；子代理在收尾确认前每次 kill 都返回仍在终止、可重试，
+  确认结束后由第一个观察到结束的请求认领，其余得到已终止。
+  结构化标记只在 Agent 第一次得知结束时附带（任务上的 `end_reported`，完成通知送达或读取提交时设置）：模型的 kill
+  在本次（或之前未确认的一次）真正终止时于 `display_metadata.background_kill` 带任务 ID；`bash_output` 读到退出、
+  或 kill 一个已自行退出的任务时带 `background_exit`。供 SDK 等观察者判断归属，不从文本或任务消失推断。
 - bash 剩余日志从 offset 0 保存至 tool-output 的 bash-killed 文件；无 store 时内联尾部，
   该无 journal 引用文件不随普通 rollback pruning 删除。
 - 子任务保留 `[killed subagent task '<id>']` lost-scan 标记，不能改写协议字面量。
@@ -1039,7 +1111,8 @@ reminder_create 注册通知，不是命令或新授权。默认一次，显式�
 下一间隔从上次投递进模型历史开始，忙时每条最多一个 pending，不补发积压次数。
 list 纯查看，cancel 取消 timer 及未投递通知；正整数间隔/次数、非空消息最多 2000 字符、最多 50 条活动提醒。
 
-- 工具仅 CLI TTY 且 auto-wake 开启时列出；piped/headless/SDK/explorer 不提供，也无公共 SDK 开关。
+- 工具在 CLI TTY 且 auto-wake 开启时列出；piped/headless 默认不提供，explorer 禁止。公共 SDK 经
+  `ClientConfig.reminders` 开启，“到期唤醒空闲 Agent”要靠宿主的 `wait_for_wake()` 循环（见[SDK 唤醒](#sdk-wake)）。
   三个工具 SAFE，但不豁免 tool_selection。后续操作仍走普通策略/审批。
 - event-loop timer 用单调时钟；工具 created_at/next_due_at 为本地偏移 ISO 8601 秒精度，
   考虑目标时刻 DST；无 next 为 null，时间溢出在注册前拒绝。

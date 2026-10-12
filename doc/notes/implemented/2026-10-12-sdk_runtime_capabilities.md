@@ -1,12 +1,14 @@
 # SDK 运行时能力开放提案
 
-> 创建：2026-10-12。最后修改：2026-10-12。
-> 状态：提案，未实施。“现状”核对于 master（`e4730dad`，已合入应用嵌入 SDK 实施）的代码，实施前需再次核对。新增公共契约写入[公共 SDK 契约](../../agent_reference.md#sdk-api)，本文只保留需求与决策背景。
+> 创建：2026-10-12。最后修改：2026-10-12（状态改为已实施）。
+> 状态：已实施（仅 SDK；Host 见 [Host 提案](../proposed/2026-10-08-austere_host_requirements.md)）。四项能力在 `feat/sdk-runtime-capabilities` 分支逐项完成。正文保留实施前的需求与理由，不随代码更新；当前契约以[公共 SDK 契约](../../agent_reference.md#sdk-api)为准，入口为[后台任务](../../agent_reference.md#sdk-background-tasks)、[计划审阅](../../agent_reference.md#sdk-plan-review)、[唤醒与提醒](../../agent_reference.md#sdk-wake)、[模型切换](../../agent_reference.md#sdk-model-switching)。
+> 实施前重新核对“现状”的差异：子代理面板行包含已结束的记录，SDK 列表另行筛出运行中的任务；bash 后台注册表是进程级的，关闭时只能按 run 归属结束；完成通知事件不覆盖 Agent 自行终止和 `bash_output` 读到退出；后台启动结果自带任务 ID，“开始”事件无需新增 runtime 发出点；SDK 原先未构造 `ModelSelection`，也未把运行时覆盖和 `parent_selection` 接入。
+> [待定事项](#待定事项)的结论（2026-10-12 确认）：(1) “开始”由 SDK 在发起后台任务的工具调用完成时派生，“结束”表示 Agent 已得知结束（完成通知、宿主终止、Agent 自行终止、`bash_output` 读到退出），只在活动回合的流里出现，以列表为准；(2) 终止只覆盖 bash 与后台子代理，成功后触发唤醒检查；(3) `Client.close()` 结束本 Client 回合所用 run 拥有的 bash 任务，`runtime.close()` 与 CLI 不变；(4) 首版不提供宿主管理提醒的接口；(5) `llm_options` 绑定启动模型，切回时先合并再应用强度补丁，自定义候选沿用 `settings_file`，`read_settings=False` 时只有内置候选；(6) 命名见 SDK 契约，公共种类为 `shell` / `explore`。
 > 前置：[应用嵌入 SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)已实施（steer、宿主上下文、通知与拉取式唤醒、计划审阅、状态查询、资源路径）。本文沿用其约束，不重新讨论。
 
 ## 目标与边界
 
-把 runtime 和 `AgentSession` 已有、但公共 SDK 尚未开放的运行时能力接出来，让宿主（首先是 [Austere Host](2026-10-08-austere_host_requirements.md)）能像 TUI 一样管理后台工作、退出计划和切换模型。
+把 runtime 和 `AgentSession` 已有、但公共 SDK 尚未开放的运行时能力接出来，让宿主（首先是 [Austere Host](../proposed/2026-10-08-austere_host_requirements.md)）能像 TUI 一样管理后台工作、退出计划和切换模型。
 
 沿用的约束：一会话一进程；不在 Python 侧排队；只保证进程内可靠；不重写 agent loop；宿主只经公共接口，不访问 `austere.app` 内部对象。
 
@@ -92,7 +94,7 @@
 - 手动压缩、发起新的文件回滚、删除存档：等有实际需求再提。回滚涉及文件副作用，需要单独评估。
 - 运行中切换审批模式、“批准并改为 auto_edits”：属于 TUI 的交互便利。
 - 跨重启的后台任务或提醒恢复。
-- Host 的协议实现。对应命令的需求已补入 [Host 提案](2026-10-08-austere_host_requirements.md#命令与事件)：任务列出与终止、任务开始和结束事件、退出计划、切换模型、查询候选。
+- Host 的协议实现。对应命令的需求已补入 [Host 提案](../proposed/2026-10-08-austere_host_requirements.md#命令与事件)：任务列出与终止、任务开始和结束事件、退出计划、切换模型、查询候选。
 
 ## 成功标准与验证关注
 

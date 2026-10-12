@@ -518,6 +518,7 @@ def build_user_kill_reminder(notices: Sequence[UserKillNotice]) -> tuple[Runtime
                 "explanation": notice.explanation,
                 "uri": notice.uri,
                 "exit_code": notice.exit_code,
+                "settling": notice.settling,
             }
         )
     content = (

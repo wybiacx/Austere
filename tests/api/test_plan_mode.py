@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 import austere
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.core.llm import LLMFactory, StreamChunk
+from tests.helpers.llm_messages import llm_text
+from tests.helpers.rollback import _prepare_pending_rollback
 
 PLAN_V1 = "# Plan\n\n1. do the thing\n"
 PLAN_V2 = "# Plan\n\n1. do the thing\n2. add retries\n"
@@ -174,3 +177,70 @@ def test_headless_runtime_keeps_auto_plan_semantics_by_default():
     runtime = build_headless_runtime(austere.ClientConfig(provider="deepseek").to_runtime_config())
     assert runtime.policy.review_plans_in_auto is True
     assert runtime.plan_mode_tool is False
+
+
+class _RecordingLLM:
+    """Answers with text; the call numbered ``hold`` waits on ``gate``."""
+
+    def __init__(self, hold: int | None = None):
+        self.calls: list[str] = []
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.hold = hold
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls.append("\n".join(llm_text(message) for message in messages))
+        if len(self.calls) == self.hold:
+            self.entered.set()
+            await self.gate.wait()
+        for chunk in _text(f"answer {len(self.calls)}"):
+            yield chunk
+
+
+@pytest.mark.asyncio
+async def test_host_exits_plan_mode_while_idle(monkeypatch):
+    llm = _RecordingLLM()
+    _install(monkeypatch, llm)
+
+    async with austere.Client(_config(), on_approval=_Reviewer()) as client:
+        await client.ask("draft a plan", plan=True)
+        assert client.status().plan_mode is True
+        assert await client.exit_plan_mode() is True
+        assert client.status().plan_mode is False
+        assert await client.exit_plan_mode() is False
+        await client.ask("carry on")
+
+    assert "Mode: planning" in llm.calls[0]
+    assert "Mode: inactive" in llm.calls[1]
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_requires_an_idle_client(monkeypatch):
+    llm = _RecordingLLM(hold=1)
+    _install(monkeypatch, llm)
+
+    async with austere.Client(_config(), on_approval=_Reviewer()) as client:
+        turn = asyncio.create_task(client.ask("draft a plan", plan=True))
+        await llm.entered.wait()
+        with pytest.raises(austere.AustereStateError):
+            await client.exit_plan_mode()
+        llm.gate.set()
+        await turn
+        assert client.status().plan_mode is True
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_is_blocked_by_pending_rollback(monkeypatch, tmp_path):
+    _install(monkeypatch, _RecordingLLM())
+    config = austere.ClientConfig(
+        provider="deepseek", read_settings=False, run_store_path=tmp_path / "runs", memory_enabled=False
+    )
+    async with austere.Client(config, on_approval=_Reviewer()) as seed:
+        await seed.ask("draft a plan", plan=True)
+        _prepare_pending_rollback(seed._runtime)
+        run_id = seed.run_id
+
+    async with austere.Client(config, on_approval=_Reviewer()) as client:
+        await client.load_run(run_id)
+        with pytest.raises(austere.AustereStateError, match="rollback"):
+            await client.exit_plan_mode()

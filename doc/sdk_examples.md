@@ -195,7 +195,19 @@ if __name__ == "__main__":
 
 `plan=True` 由宿主发起计划回合，`auto_plan=True` 允许 Agent 自行进入计划模式。带 feedback 的
 `deny` 会让 Agent 在同一回合修改计划并再次提交；不带 feedback 的 `deny` 或 `cancel` 结束回合。
-即使 `approval="auto"`，计划默认仍交给回调审阅。规则见[计划审阅](agent_reference.md#sdk-plan-review)。
+即使 `approval="auto"`，计划默认仍交给回调审阅。
+
+用户想放弃计划、直接对话时，宿主在空闲时退出计划模式；回合进行中要先停止：
+
+```python
+if client.status().plan_mode:
+    if client.status().state != "idle":
+        client.request_stop()  # 等当前回合结束后再退出
+    else:
+        await client.exit_plan_mode()  # 不等于批准计划
+```
+
+规则见[计划审阅](agent_reference.md#sdk-plan-review)。
 
 ## 外部通知与空闲唤醒
 
@@ -233,9 +245,80 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+开启 `ClientConfig(reminders=True)` 后，Agent 可以用提醒工具安排后续跟进，到期时同样经
+`wait_for_wake()` 唤醒；提醒只在进程内有效，一次性 `austere.ask()` 中不能开启。
+
 `notify()` 只在进程内排队，不会自行开回合；空闲时 `wait_for_wake()` 返回，由宿主决定何时调用
 `wake_stream()` / `wake()`。宿主应串行调度唤醒回合与用户消息：两者同时发起时，后到的一方会收到
 `AustereStateError`。规则见[外部通知与唤醒](agent_reference.md#sdk-wake)。
+
+## 后台任务
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek", background_explore=True)
+    async with austere.Client(config) as client:
+        async with client.stream("梳理支付模块的调用链，可以后台探索") as turn:
+            async for event in turn:
+                if event.type == "background_task_started":
+                    print("开始：", event.kind, event.task_id, event.description)
+                elif event.type == "background_task_finished":
+                    print("结束：", event.kind, event.task_id, event.reason)
+
+        for task in client.background_tasks():  # 只含运行中的任务
+            print(task.kind, task.task_id, task.description, round(task.elapsed_seconds))
+            # 用户在界面上点了终止：
+            result = await client.kill_background_task(task.kind, task.task_id)
+            print(result.status)  # killed / terminating / already_finished / not_found
+
+        # 完成或终止的通知经唤醒送达 Agent，见上一节的 wake_loop。
+        await client.wait_for_wake()
+        print((await client.wake()).answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`background_explore` 默认关闭，一次性 `austere.ask()` 中不能开启。列表和终止在回合进行中也可调用；
+开始/结束事件只出现在活动回合的流里，界面状态以列表为准。`close()` 会结束本 Client 启动的 bash
+后台进程。规则见[后台任务](agent_reference.md#sdk-background-tasks)。
+
+## 切换模型与推理强度
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", settings_file="./austere-models.json")
+    async with austere.Client(config) as client:
+        status = client.status()
+        print("当前：", status.provider, status.model, status.reasoning)
+        for model in client.models():
+            options = client.reasoning_options(model.provider, model.model)
+            print(model.provider, model.model, model.current, options.options)
+
+        result = await client.set_model("ds", "pro", reasoning="max")  # 只在空闲时调用
+        if result.status == "rejected":
+            print("未切换：", result.code)  # 例如 context_budget、images
+        print((await client.ask("继续")).answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+候选来自 `settings_file` 中的 provider 和 model 目录；`read_settings=False` 时只有内置候选。`llm_options`
+只作用于启动时的模型，切回它时重新生效。回合进行中调用 `set_model` 抛 `AustereStateError`。
+规则见[模型切换](agent_reference.md#sdk-model-switching)。
 
 ## 保存与恢复
 

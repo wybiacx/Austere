@@ -6,10 +6,13 @@ import math
 from collections.abc import Sequence
 from copy import deepcopy
 from functools import partial
+from typing import Literal
 
+from austere.api.background import SESSION_KINDS, list_background_tasks
 from austere.api.config import ClientConfig
 from austere.api.errors import (
     AustereConfigurationError,
+    AustereExecutionError,
     AusterePersistenceError,
     AustereRunNotFoundError,
     AustereStateError,
@@ -20,9 +23,15 @@ from austere.api.results import history_from_run
 from austere.api.stream import TurnStream
 from austere.api.turn import TurnExecution, await_cleanup
 from austere.api.types import (
+    BackgroundKillResult,
+    BackgroundTask,
+    BackgroundTaskKind,
     ClientStatus,
     HistorySnapshot,
     HostContext,
+    ModelInfo,
+    ModelSwitchResult,
+    ReasoningOptions,
     RecoveryWarning,
     RollbackRecoveryInfo,
     SessionInfo,
@@ -31,13 +40,16 @@ from austere.api.types import (
     TurnTrigger,
 )
 from austere.app.attachments import AttachmentInput
+from austere.app.config import resolve_reasoning_display
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
-from austere.app.factory import build_headless_runtime
+from austere.app.factory import build_headless_runtime_with_selection
+from austere.app.model_selection import ModelSelection
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.core.persistence.rollback_operation import RollbackPendingError
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.plan import is_plan_active
+from austere.core.tools.implementations.shell import background as shell_background
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +63,11 @@ async def ask(
     on_approval: ApprovalCallback | None = None,
     on_question: QuestionCallback | None = None,
 ) -> TurnResult:
+    # Closing at the end of ask() would cancel background work and timers
+    # before their results could ever reach the caller.
+    for name in ("background_explore", "reminders"):
+        if config is not None and getattr(config, name):
+            raise AustereConfigurationError(f"{name} needs a long-lived Client; ask() closes on return")
     async with Client(config, on_approval=on_approval, on_question=on_question) as client:
         return await client.ask(prompt, attachments=attachments, timeout=timeout)
 
@@ -95,6 +112,11 @@ class Client:
         self._dirty = False
         self._lifecycle_task: asyncio.Task[None] | None = None
         self._close_requested: asyncio.Event | None = None
+        # Runs this Client executed turns in; background shell tasks can only
+        # start inside a turn, so these are the owners close() terminates.
+        self._turn_run_ids: set[str] = set()
+        # set_model awaits client preparation; nothing else may start meanwhile.
+        self._switching_model = False
 
     def _require_plan_reviewer(self, on_approval: ApprovalCallback | None, what: str) -> None:
         # Without a reviewer the headless rule denies exit_plan_mode, so the
@@ -171,7 +193,7 @@ class Client:
 
     async def close(self) -> None:
         self._check_loop()
-        if self._busy:
+        if self._busy or self._switching_model:
             raise AustereStateError("Cannot close while another Client operation is active")
         self._closed = True
         if self._lifecycle_task is not None:
@@ -185,7 +207,7 @@ class Client:
         runtime = None
         failure: BaseException | None = None
         try:
-            runtime = build_headless_runtime(self._config.to_runtime_config())
+            runtime, selection = build_headless_runtime_with_selection(self._config.to_runtime_config())
             await runtime.start(
                 approval_callback=self._interactions.request_tool_approval,
                 user_question_callback=self._interactions.request_user_questions,
@@ -193,7 +215,14 @@ class Client:
             runtime.register_notice_source(self._notices.notice_source())
             # Wake is pull-based: the session only rings its doorbell; turns
             # start when the host calls wake()/wake_stream().
-            session = AgentSession(runtime, interactions=self._interactions, background_wake=True)
+            session = AgentSession(
+                runtime,
+                interactions=self._interactions,
+                background_wake=True,
+                model=runtime.llm_config.get("model_name", ""),
+                reasoning=resolve_reasoning_display(runtime.llm_config),
+                model_selection=selection,
+            )
             session.enable_background_wake()
             self._runtime = runtime
             self._session = session
@@ -215,6 +244,13 @@ class Client:
                 finally:
                     if self._session is not None:
                         self._session.disable_background_wake()
+                    if self._turn_run_ids:
+                        try:
+                            await asyncio.to_thread(
+                                shell_background.terminate_tasks_for_runs, tuple(self._turn_run_ids)
+                            )
+                        except Exception:
+                            logger.warning("failed to terminate SDK background shell tasks", exc_info=True)
                     if runtime is not None:
                         if failure is None:
                             await runtime.close()
@@ -233,7 +269,7 @@ class Client:
         self._check_loop()
         if self._closed or self._runtime is None:
             raise AustereStateError("Client is not open; use 'async with Client(...)'")
-        if self._busy or (idle and self._active is not None):
+        if self._busy or self._switching_model or (idle and self._active is not None):
             raise AustereStateError("A Client operation is already active")
         return self._runtime
 
@@ -299,6 +335,7 @@ class Client:
         )
         self._active = execution
         self._dirty = True
+        self._turn_run_ids.add(runtime.run.id)
         execution.start()
         return execution
 
@@ -411,9 +448,153 @@ class Client:
         acceptance = self._session.accept_steer(text)
         return SteerResult(acceptance.status, acceptance.steer_id)
 
+    def background_tasks(self) -> tuple[BackgroundTask, ...]:
+        """Still-running background shell tasks and explorations of the current run.
+
+        A pure peek usable at any time while open, including during a turn; it
+        never consumes output or the notification the agent is owed.
+        """
+        self._check_loop()
+        if self._closed or self._runtime is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        return list_background_tasks(self._runtime)
+
+    async def kill_background_task(self, kind: BackgroundTaskKind, task_id: str) -> BackgroundKillResult:
+        """Terminate a background task on the host's behalf, even mid-turn.
+
+        On ``killed`` or ``terminating`` the agent receives a kill notice at the
+        next injection point, or through ``wait_for_wake()`` while idle.
+        ``terminating`` (explore only) means the end is not confirmed yet: the
+        task stays listed and no finished event is emitted until a retry
+        returns ``killed``.
+        """
+        self._check_loop()
+        session_kind = SESSION_KINDS.get(kind) if isinstance(kind, str) else None
+        if session_kind is None:
+            raise AustereConfigurationError("kind must be 'shell' or 'explore'")
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise AustereConfigurationError("task_id must be a non-empty string")
+        session = self._session
+        if self._closed or session is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        result = await session.kill_background_task(session_kind, task_id)
+        if result.status == "ok":
+            return BackgroundKillResult("terminating" if result.settling else "killed", result.message)
+        if result.status == "noop":
+            return BackgroundKillResult("already_finished", result.message)
+        if result.status == "not_found":
+            return BackgroundKillResult("not_found", result.message)
+        raise AustereExecutionError(result.message, run_id=self.run_id, code="background_kill_failed")
+
     def request_stop(self, reason: str = "SDK user requested stop") -> bool:
         self._check_loop()
         return self._active.request_stop(reason) if self._active is not None else False
+
+    async def exit_plan_mode(self) -> bool:
+        """Leave plan mode while idle; True if it was active, False if not.
+
+        Leaving is not approving the plan: the agent is told plan mode was
+        closed. Raises ``AustereStateError`` during a turn (stop it first) or
+        while a rollback recovery is pending.
+        """
+        self._require_runtime(idle=True)
+        session = self._session
+        assert session is not None
+        result = session.exit_plan_mode()
+        if result.status == "blocked":
+            raise AustereStateError(f"Cannot leave plan mode now: {result.message}")
+        if result.status != "ok":
+            return False
+        self._dirty = True
+        return True
+
+    def _model_selection(self) -> ModelSelection:
+        self._check_loop()
+        session = self._session
+        if self._closed or session is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        if session.model_selection is None:
+            raise AustereConfigurationError("Model switching is unavailable: the starting model is not in the catalog")
+        return session.model_selection
+
+    def models(self) -> tuple[ModelInfo, ...]:
+        """Switchable models from the settings catalog (built-ins without one)."""
+        selection = self._model_selection()
+        return tuple(
+            ModelInfo(choice.provider, choice.model, choice.model_name, choice == selection.current)
+            for choice in selection.candidates()
+        )
+
+    def reasoning_options(self, provider: str, model: str) -> ReasoningOptions:
+        """Reasoning choices for one candidate; pass one as ``set_model(reasoning=...)``."""
+        self._model_selection()
+        assert self._session is not None
+        view = self._session.reasoning_options_view(provider, model)
+        if view.issue or view.model is None:
+            detail = f" ({view.error_type})" if view.error_type else ""
+            raise AustereConfigurationError(f"No reasoning options for {provider}/{model}: {view.issue}{detail}")
+        return ReasoningOptions(
+            provider=view.model.provider,
+            model=view.model.model,
+            options=tuple(view.options),
+            selected=view.selected,
+            default_reasoning=view.default_reasoning,
+            accepts_native=view.accepts_native,
+            disabled_reason=view.disabled_reason or "",
+        )
+
+    async def set_model(self, provider: str, model: str, reasoning: str = "default") -> ModelSwitchResult:
+        """Switch model and/or reasoning while idle; later turns use the new choice.
+
+        Raises ``AustereStateError`` while busy or while the run holds
+        resumable work, ``AustereConfigurationError`` for an unknown model or
+        option. Preparation rejections return ``status="rejected"`` and leave
+        the current model and history unchanged.
+        """
+        for name, value in (("provider", provider), ("model", model), ("reasoning", reasoning)):
+            if not isinstance(value, str) or not value.strip():
+                raise AustereConfigurationError(f"{name} must be a non-empty string")
+        self._require_runtime(idle=True)
+        self._model_selection()
+        session = self._session
+        assert session is not None
+        self._switching_model = True
+        try:
+            result = await session.set_model(provider, model, reasoning)
+        finally:
+            self._switching_model = False
+            # The session reports no wake while switching, so a notice that
+            # arrived meanwhile only becomes wakeable now.
+            self._recheck_wake()
+        view = result.view
+        code = view.code
+        if result.status == "blocked" and code == "busy":
+            raise AustereStateError("Cannot switch models while a turn is active")
+        if result.status == "blocked" and code == "paused":
+            raise AustereStateError("The run holds resumable work; resume it or send a message before switching")
+        if result.status == "blocked" and code == "unavailable":
+            raise AustereConfigurationError("Model switching is unavailable for this configuration")
+        if result.status == "error" and code == "config_error":
+            detail = f" ({view.error_type})" if view.error_type else ""
+            raise AustereConfigurationError(f"{provider}/{model} with reasoning {reasoning!r} is not available{detail}")
+        current = session.model_selection
+        assert current is not None
+        status: Literal["changed", "unchanged", "rejected"]
+        if result.status == "ok":
+            status = "changed"
+        elif result.status == "noop":
+            status = "unchanged"
+        else:
+            status = "rejected"
+        return ModelSwitchResult(
+            status=status,
+            code=code,
+            provider=current.current.provider,
+            model=current.current.model,
+            model_name=current.current.model_name,
+            reasoning=session.reasoning,
+            warning="cleanup_failed" if code == "cleanup_warning" else "",
+        )
 
     def history(self) -> HistorySnapshot:
         return history_from_run(self._require_runtime(idle=True).run)
@@ -431,10 +612,15 @@ class Client:
             return ClientStatus("closed", **last_fields)
         if runtime is None:
             return ClientStatus("starting" if self._busy else "not_started", **last_fields)
+        session = self._session
+        selection = session.model_selection if session is not None else None
         common = {
             "run_id": runtime.run.id,
             "plan_mode": is_plan_active(runtime.run.state),
             "can_resume": runtime.can_resume(),
+            "provider": selection.current.provider if selection else runtime.model_provider_alias,
+            "model": selection.current.model if selection else runtime.llm_config.get("model_name"),
+            "reasoning": session.reasoning if session is not None else None,
             **last_fields,
         }
         active = self._active

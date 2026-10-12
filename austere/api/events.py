@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from austere.api.types import SDKMessage, SDKToolCall, TurnResult, TurnTrigger
+from austere.api.types import BackgroundTaskKind, SDKMessage, SDKToolCall, TurnResult, TurnTrigger
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -88,6 +88,36 @@ class UserSteered(SDKEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class BackgroundTaskStarted(SDKEvent):
+    """A tool call in this turn started a background task."""
+
+    kind: BackgroundTaskKind
+    task_id: str
+    description: str
+    tool_call_id: str
+    step_id: str
+    type: Literal["background_task_started"] = field(default="background_task_started", init=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class BackgroundTaskFinished(SDKEvent):
+    """The agent has learned that a background task ended.
+
+    ``reason`` is ``exited`` (shell), ``completed`` (explore; ``outcome`` holds
+    its status) or ``killed`` (``ended_by`` names the agent or the host).
+    """
+
+    kind: BackgroundTaskKind
+    task_id: str
+    reason: Literal["exited", "completed", "killed"]
+    ended_by: Literal["", "agent", "host"] = ""
+    exit_code: int | None = None
+    outcome: str = ""
+    answer_uri: str = ""
+    type: Literal["background_task_finished"] = field(default="background_task_finished", init=False)
+
+
+@dataclass(frozen=True, kw_only=True)
 class TurnFinished(SDKEvent):
     result: TurnResult
     type: Literal["turn_finished"] = field(default="turn_finished", init=False)
@@ -103,5 +133,7 @@ TurnEvent = (
     | ToolCompleted
     | Retrying
     | UserSteered
+    | BackgroundTaskStarted
+    | BackgroundTaskFinished
     | TurnFinished
 )
