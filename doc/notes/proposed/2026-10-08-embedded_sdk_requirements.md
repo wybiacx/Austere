@@ -37,7 +37,7 @@
 
 - steer：`AgentSession.accept_steer` / `take_returned_steers`，见 [steer](../../agent_reference.md#steer)。
 - 空闲唤醒：通知源登记 `NoticeSource`、`AgentSession.notify_wake`、`begin_wake_turn`，见[后台通知](../../agent_reference.md#background-work)。SDK 不开启唤醒，SDK 内后台任务完成后也不会自动开启回合。
-- 计划模式：计划审阅以 `exit_plan_mode` 的工具审批进行流转。headless 装配默认 `plan_mode_tool=False`，`ClientConfig` 未开放这个开关，`Client` 也没有 `submit_plan`。
+- 计划模式：计划审阅以 `exit_plan_mode` 的工具审批进行流转，审批预览携带计划文件全文，SDK 原样转为 `ApprovalRequest.preview`；`ApprovalDecision` 可以附带反馈，拒绝即打回修改。headless 装配默认 `plan_mode_tool=False`，`ClientConfig` 未开放这个开关，`Client` 也没有 `submit_plan`。
 - memory 根目录：runtime 支持 `memory_root`，`ClientConfig` 未开放。
 
 ## 缺口与需求
@@ -87,9 +87,20 @@
 
 ### 计划审阅
 
-现状：见“现有能力”。嵌入方无法让 Agent 进入计划模式，也无法主动发起计划回合。
+现状：审阅本身已经可以经 `on_approval` 完成，计划内容、批准和带反馈的打回都已具备（见“现有能力”）。缺口有两处：
 
-需求：开放计划模式，包括 Agent 自主进入计划模式的开关和宿主主动发起计划回合；审批请求要携带可展示的计划内容，宿主经交互回调审阅。
+- 无法进入计划模式：Agent 不能自主进入，宿主也不能主动发起计划回合。
+- `approval="auto"` 会自动批准 `exit_plan_mode`（`build_default_tool_policy` 中的 `plan_exit_requires_review` 规则配合 auto 审批）。宿主为了少弹审批而选择 auto 时，计划审阅会被静默跳过。这一行为源于早期 eval 的设定，并非嵌入场景的需要。
+
+需求：
+
+- `ClientConfig` 开放 Agent 自主进入计划模式的开关；`Client` 提供宿主主动发起计划回合的入口，对应 `AgentSession.submit_plan`。
+- `ClientConfig` 增加独立开关，决定 auto 审批下是否仍审阅计划，**默认不跳过**：即使审批为 auto，`exit_plan_mode` 仍交给 `on_approval`。本提案只定 SDK 的开关和默认值；CLI/TUI 与 eval 的 auto 语义是否调整，留待之后处理 eval 时再定。
+
+约束：
+
+- 复用 `on_approval`，不新增专门的回调；审阅的批准、拒绝和反馈语义与其他审批一致。
+- SDK 不为计划审阅增加类型标记；宿主按工具名 `exit_plan_mode` 识别，Host 的映射见[交互桥](2026-10-08-austere_host_requirements.md#交互桥)。
 
 ### 资源路径配置
 
@@ -119,6 +130,7 @@
 
 - Host 只通过公共接口就能完成会话驱动、状态查询、steer、通知唤醒、计划审阅和交互，不访问 `austere.app` 内部对象。
 - 宿主上下文确实送达模型，并在历史和重放中与正文可区分。
+- 默认配置下，审批设为 auto 时计划审阅仍然交给宿主；关闭该开关后才自动批准。
 - 指定总根目录且不读取用户设置时，Agent 不读写 `~/.austere` 下的内容。
 - 新增行为有 SDK 测试覆盖，既有调用方保持兼容；公共契约写入 [SDK 契约](../../agent_reference.md#sdk-api)。
 
@@ -127,4 +139,4 @@
 - 状态查询和唤醒观察入口的具体类型与方法名。
 - 上下文项的 history 元数据格式，以及模型看到的呈现格式。
 - SDK 内 bash、explore 等后台任务完成时，是否同时开启唤醒。
-- 计划审阅使用 `on_approval` 还是专门的回调；未提供回调时的默认行为。
+- 开启计划模式但未提供 `on_approval` 时的行为：按现有 headless 规则，`exit_plan_mode` 会被拒绝，计划永远无法通过。
