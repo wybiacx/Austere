@@ -24,12 +24,12 @@
 | [compact_strategy](proposed/2026-08-01-compact_strategy.md) | 当时的工具结果淘汰方案与状态表；该机制已被 summary-only 替代，当前见[压缩契约](../agent_reference.md#summary-compaction)。 |
 | [model_managed_context](proposed/2026-09-17-model_managed_context.md) | 模型管理上下文的讨论提案；context_inspect/context_edit 与 history URI 是提议，不能当作可用工具。写作时的压缩现状也已变化。 |
 | [resource_query](proposed/2026-09-19-resource_query.md) | 原始资源问答提议，后按缩小范围实现网页问答；没有通用 query_resource。见[网页问答](../agent_reference.md#web-page-questions-and-cache)。 |
-| [embedded_sdk_requirements](proposed/2026-10-08-embedded_sdk_requirements.md) | 应用嵌入 SDK 的需求、设计取向、边界与成功标准；实施时重新核对公共能力缺口。 |
-| [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | TS/Python 接入的候选架构、协议能力、交互流程与部署取舍；不绑定具体实现版本。 |
-| [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | Trader 工具能力、资产版本、长任务、权限和结果管理的业务提案。 |
-| [session_hosting_design](proposed/2026-10-10-session_hosting_design.md) | Trader 与 Agent Team 共用托管的推荐设计；保留 A/B 范围、候选接口、关键流程与成功标准，实施时适配代码现状。 |
+| [embedded_sdk_requirements](proposed/2026-10-08-embedded_sdk_requirements.md) | 应用嵌入的单会话 SDK 提案（2026-10-12 修订）：核对于当日的现有能力与约束，以及 steer、宿主上下文、通知唤醒、计划审阅、资源路径等缺口；开放 steer 推翻了 user_role_injection 中“SDK 不提供 steer”的决定。未实施。 |
+| [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | 无终端 Host 与跨语言协议提案（2026-10-12 修订）：首版 stdio、一会话一进程、协议带 session_id、可靠性只做进程内。命令名为示例。未实施。 |
+| [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | 驱动嵌入需求的 Trader 业务场景（2026-10-12 修订）：职责边界、MCP 工具能力、资产版本、作业通知与实盘确认。工具包归量化应用项目。 |
 | [message_gateway](rejected/2026-10-10-message_gateway.md) | 已否决（2026-10-11）。把统一注入入口的需求扩展成了投递生命周期协议；其中仍有效的投递约束由 user_role_injection 继承。 |
 | [message_gateway 执行方案与交接](rejected/2026-10-10-message_gateway_execution_plan.md) | 已否决（2026-10-11）。持久消息账本、queue／steer 与强制持久存储方案，曾在 feat/message-gateway 分支上实施，未合入 master；重做见 user_role_injection。 |
+| [session_hosting_design](rejected/2026-10-10-session_hosting_design.md) | 已否决（2026-10-12）。以尚未开始的 Agent Team 驱动通用多会话托管，并在托管层排队输入、分 A/B 规划跨重启可靠性；改为一会话一进程、前端排队加 steer、只做进程内，见 SDK 与 Host 提案。 |
 | [stage0_remote_bash](archived/2026-06-24-stage0_remote_bash.md) | remote-bash 上的 Stage 0 离线验证，作为 future_direction 当时的证据，不作为当前测试报告。 |
 | [v2_direction](implemented/2026-05-18-v2_direction.md) | runtime-first 方向及 M0–M6 里程碑史；当前分层见[架构](../v2_architecture.md)。 |
 | [austere_resource_architecture](implemented/2026-06-20-austere_resource_architecture.md) | 资源模型设计推导；namespace 已扩展，当前能力与注册条件见[资源契约](../agent_reference.md#resources)。 |

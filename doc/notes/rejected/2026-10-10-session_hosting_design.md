@@ -4,6 +4,13 @@
 > 状态：设计提案。保留目标、推荐方案、候选接口、关键流程、分阶段范围和成功标准。
 > 本文描述预期设计，不绑定某次 Git 状态，也不把现有代码的类结构、私有成员或测试写成未来实现前提。
 > 实施时核对[公共 SDK 契约](../../agent_reference.md#sdk-api)、[会话边界](../../agent_reference.md#agent-session-protocol)和[前端接入](../../frontend_integration.md)，调整实现映射。
+> 否决：2026-10-12。以下正文保留为历史记录，不代表当前方向。否决原因：
+> - 以尚未开始的 Agent Team 作为第二使用方，驱动出一层通用多会话托管；Team 应只做兼容性检查，不驱动当前设计。
+> - 托管层在内存中排队输入，由此衍生操作引用、取消排队项、停止后暂停派发、历史替换后输入失效等复杂度，与已否决的[消息网关](2026-10-10-message_gateway.md)属同类扩展。改为前端自行排队，并开放 steer。
+> - 嵌入首版采用一会话一进程，多会话由宿主应用管理，Python 侧不需要多会话管理层。
+> - 可靠性只做进程内，A/B 分阶段与持久队列、跨重启去重、对账不再保留。
+>
+> 当前方向见[应用嵌入 SDK 提案](../proposed/2026-10-08-embedded_sdk_requirements.md)和 [Austere Host 提案](../proposed/2026-10-08-austere_host_requirements.md)。
 
 ## 背景与要解决的问题
 
@@ -24,10 +31,10 @@ Agent Team 需要管理能够接收后续任务和消息的成员，而不只是
 
 | 相关提案 | 负责的内容 |
 | --- | --- |
-| [通用 SDK](2026-10-08-embedded_sdk_requirements.md) | 单会话公共能力、输入输出、交互和资源生命周期 |
+| [通用 SDK](../proposed/2026-10-08-embedded_sdk_requirements.md) | 单会话公共能力、输入输出、交互和资源生命周期 |
 | 本文 | 多会话归属、调度、观察与控制，以及最小托管和可靠性增强的分界 |
-| [Host](2026-10-08-austere_host_requirements.md) | TS/Python 进程、传输协议和连接管理 |
-| [量化项目工具包](2026-10-08-quant_tools_requirements.md) | Trader 业务工具、资产版本、实验和外部作业 |
+| [Host](../proposed/2026-10-08-austere_host_requirements.md) | TS/Python 进程、传输协议和连接管理 |
+| [量化项目工具包](../proposed/2026-10-08-quant_tools_requirements.md) | Trader 业务工具、资产版本、实验和外部作业 |
 
 <a id="responsibilities"></a>
 ## 推荐架构与职责
@@ -120,7 +127,7 @@ B 不作为 A 的默认前置；但依赖可靠受理的具体产品功能必须
 A/B 的目标和可靠性差异应保留，具体实现内容根据动工时的现有能力调整。
 
 A/B 讨论的是 Agent 输入和托管操作的可靠性。外部业务作业的身份、去重和结果查询由业务服务独立负责，
-不因使用 A 而降低要求，也不由 B 替代；具体业务边界见[量化任务与取消](2026-10-08-quant_tools_requirements.md#任务与取消)。
+不因使用 A 而降低要求，也不由 B 替代；具体业务边界见[量化任务与取消](../proposed/2026-10-08-quant_tools_requirements.md)。
 
 <a id="interfaces"></a>
 ## 候选能力与接口形态
@@ -222,7 +229,7 @@ Manager 整体退出还要处理正在初始化的会话；一个会话失败不
 Trader 的 Host 将 TS 操作映射到托管入口，负责认证、传输和进程管理。
 通用会话驱动和交互状态集中维护，TS 继续拥有项目、资产、代码版本和实验之间的业务关系。
 量化作业有独立生命周期；关闭 Agent 或聊天界面不自动表示取消回测、模拟或实盘。
-业务工具由应用提供，托管层按会话使用宿主指定的工具范围；接入与装配职责见[SDK 的业务工具接入](2026-10-08-embedded_sdk_requirements.md#tool-integration)。
+业务工具由应用提供，托管层按会话使用宿主指定的工具范围；接入与装配职责见[SDK 的业务工具接入](../proposed/2026-10-08-embedded_sdk_requirements.md)。
 
 Team 服务在托管能力之上维护成员关系、角色、消息权限和团队任务。启动成员可复用会话创建，发送任务复用输入，观察和停止复用操作控制。
 父成员结束一个回合不自然推导出所有成员退出；级联关闭属于 Team 策略。

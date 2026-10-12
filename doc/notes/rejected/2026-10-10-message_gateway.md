@@ -83,9 +83,9 @@ Gateway 表示接收边界，Inbox 表示待投递状态；两者是职责名称
 | Host / 会话托管层 | 外部身份与授权、目标会话选择、操作队列、并发额度和对外结果 | 不绕过单会话执行边界直接修改 core history |
 | 来源服务 | 产生事实、管理自身任务或计时器、按约定确认通知 | 不因通知被消费就宣称后续业务操作完成 |
 
-与[会话托管提案](../proposed/2026-10-10-session_hosting_design.md#responsibilities)互补：托管层管理“哪个会话执行哪个操作”，网关管理“信息如何安全进入该 Agent”。
+与[会话托管提案](2026-10-10-session_hosting_design.md#responsibilities)互补：托管层管理“哪个会话执行哪个操作”，网关管理“信息如何安全进入该 Agent”。
 托管层已受理但尚未派发的操作由托管层持有；派发到运行实例后的投递由网关负责，不建立两份各自推进的权威队列。
-稳定会话、Run 和当前执行实例的区分应复用托管层的[身份约定](../proposed/2026-10-10-session_hosting_design.md#identity)，但网关也能独立用于没有 Manager 的 CLI 或 SDK。
+稳定会话、Run 和当前执行实例的区分应复用托管层的[身份约定](2026-10-10-session_hosting_design.md#identity)，但网关也能独立用于没有 Manager 的 CLI 或 SDK。
 
 <a id="message-semantics"></a>
 ## 消息类型与边界
@@ -186,7 +186,7 @@ Gateway 表示接收边界，Inbox 表示待投递状态；两者是职责名称
 
 初期可限定为进程内接收与重复抑制，并让已投递内容沿既有 Run 存储保存。
 如果要求“接收成功即跨重启不丢失”，则必须进一步设计 pending、history 提交和 ack 之间的持久关联、幂等恢复与对账；只在内存设置 notified 标志不能提供该保证。
-该增强应与托管层的[持久输入可靠性](../proposed/2026-10-10-session_hosting_design.md#phase-b)协调，不分别承诺两套 exactly-once。
+该增强应与托管层的[持久输入可靠性](2026-10-10-session_hosting_design.md#phase-b)协调，不分别承诺两套 exactly-once。
 
 ### 逻辑投递与压缩保留
 

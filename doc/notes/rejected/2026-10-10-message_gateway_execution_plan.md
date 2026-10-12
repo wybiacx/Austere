@@ -26,7 +26,7 @@
 3. [前端接入](../../frontend_integration.md)：`AgentSession` 使用约束、事件桥、turn／后台通知事件和交互桥；[SDK 示例](../../sdk_examples.md)：公共输入、流式结果及恢复用法。现行入口与本文目标有差异，实施时要明确更新契约，而不是把本文当作已有 API。
 4. [TUI 契约](../../tui_contract.md)：分层、主输入框、全屏会话、回合展示及验收章节。queue／steer 接入会涉及预输入、Esc、附件与事件生命周期。
 5. [测试布局](../../test_suite_layout.md)：测试归属、共享 helper 和 HOME／平台隔离；涉及提醒指令文案时再读 [Prompt 治理](../../prompt_governance.md)。
-6. [消息网关原提案](2026-10-10-message_gateway.md)：问题背景和被讨论的边界；[会话托管提案的身份约定](../proposed/2026-10-10-session_hosting_design.md#identity)及[持久化考虑](../proposed/2026-10-10-session_hosting_design.md#phase-b-recovery)：仅用于理解协作边界，不把完整托管层纳入本次实施。
+6. [消息网关原提案](2026-10-10-message_gateway.md)：问题背景和被讨论的边界；[会话托管提案的身份约定](2026-10-10-session_hosting_design.md#identity)及[持久化考虑](2026-10-10-session_hosting_design.md#phase-b-recovery)：仅用于理解协作边界，不把完整托管层纳入本次实施。
 
 ### 执行前的代码阅读顺序
 
