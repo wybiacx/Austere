@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sys
+import threading
+import time
 
 import pytest
 
@@ -261,4 +264,118 @@ async def test_close_terminates_only_this_clients_shell_tasks(monkeypatch, tmp_p
         assert proc.poll() is None
 
     assert proc.wait(timeout=5) is not None
-    assert shell_background.task_state(task_id) is None
+    assert all(task_id not in registry.tasks for registry in shell_background._REGISTRIES)
+
+
+@posix_only
+@pytest.mark.asyncio
+# 0.5s stretches the kill's full-log snapshot (what a large log costs), so the
+# read sees the process dead while the task is still registered.
+@pytest.mark.parametrize("snapshot_delay", [0.0, 0.5])
+async def test_host_kill_during_an_agent_output_wait_is_reported_once_as_host(monkeypatch, tmp_path, snapshot_delay):
+    original = shell_background._read_new_chunk
+
+    def snapshot(task, offset, *, flush_partial=False):
+        if inspect.stack()[1].function == "kill_task_for_user":
+            time.sleep(snapshot_delay)
+        return original(task, offset, flush_partial=flush_partial)
+
+    monkeypatch.setattr(shell_background, "_read_new_chunk", snapshot)
+    llm = _ScriptedLLM(
+        ("tool", "bash", {"command": "sleep 30", "explanation": "long", "run_in_background": True}),
+        ("tool", "bash_output", lambda: {"task_id": client.background_tasks()[0].task_id, "wait": 10}),
+        ("text", "done"),
+    )
+    _install(monkeypatch, llm)
+
+    async with austere.Client(_config(tmp_path), on_approval=_approve) as client:
+        turn = asyncio.create_task(_drain(client.stream("start and watch it")))
+        while len(llm.calls) < 2:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.3)  # bash_output is now blocked in its wait
+        [task] = client.background_tasks()
+        killed = await client.kill_background_task("shell", task.task_id)
+        events = await turn
+        # The kill already returned, so its notice is stashed: either the turn
+        # delivered it, or it waits for a wake turn. Drain that too so a
+        # duplicate end could not hide.
+        if client.status().wake_pending:
+            events += await _drain(client.wake_stream())
+
+    assert killed.status == "killed"
+    [read] = [e.tool_call for e in _of(events, austere.ToolCompleted) if e.tool_call.name == "bash_output"]
+    assert "terminated by the user" in read.result_text
+    finished = _of(events, austere.BackgroundTaskFinished)
+    assert [(event.task_id, event.reason, event.ended_by) for event in finished] == [(task.task_id, "killed", "host")]
+
+
+@pytest.mark.asyncio
+async def test_a_new_run_does_not_list_the_previous_runs_explorations(monkeypatch, tmp_path):
+    executor = _GatedExecutor()
+    llm = _ScriptedLLM(("tool", "explore", _explore_args()), ("text", "spawned"))
+    _install(monkeypatch, llm, executor)
+
+    async with austere.Client(_config(tmp_path, background_explore=True)) as client:
+        await client.ask("look around")
+        await executor.started.wait()
+        [old] = client.background_tasks()
+        await client.new_run()
+        listed = client.background_tasks()
+        killed = await client.kill_background_task("explore", old.task_id)
+
+    assert listed == ()
+    assert killed.status == "not_found"
+
+
+@posix_only
+@pytest.mark.asyncio
+async def test_host_kill_inside_an_agent_kill_is_reported_once_as_host(monkeypatch, tmp_path):
+    from austere.core.tools.implementations.shell import posix as bash_server
+
+    entered, release = threading.Event(), threading.Event()
+    original = bash_server._wait_after_terminate
+
+    def held_wait(proc):
+        # The agent's kill has signalled; hold it before its own pop.
+        entered.set()
+        release.wait(5)
+        return original(proc)
+
+    monkeypatch.setattr(bash_server, "_wait_after_terminate", held_wait)
+    target: dict[str, str] = {}
+
+    def kill_args():
+        target["task_id"] = client.background_tasks()[0].task_id
+        return dict(target)
+
+    llm = _ScriptedLLM(
+        ("tool", "bash", {"command": "sleep 30", "explanation": "long", "run_in_background": True}),
+        ("tool", "bash_kill", kill_args),
+        ("text", "done"),
+    )
+    _install(monkeypatch, llm)
+
+    async with austere.Client(_config(tmp_path), on_approval=_approve) as client:
+        turn = asyncio.create_task(_drain(client.stream("start then stop it")))
+        while len(llm.calls) < 2:
+            await asyncio.sleep(0.01)
+        assert await asyncio.to_thread(entered.wait, 5)
+        task_id = target["task_id"]
+        host = await client.kill_background_task("shell", task_id)
+        release.set()
+        events = await turn
+        if client.status().wake_pending:
+            events += await _drain(client.wake_stream())
+
+    [kill_call] = [e.tool_call for e in _of(events, austere.ToolCompleted) if e.tool_call.name == "bash_kill"]
+    # Whoever actually ended it claims it, exactly once: the host when its kill
+    # found the process alive, else the agent whose signal already landed.
+    finished = _of(events, austere.BackgroundTaskFinished)
+    if host.status == "killed":
+        assert "terminated by the user" in kill_call.result_text
+        expected = "host"
+    else:
+        assert host.status == "already_finished"
+        assert kill_call.result_text.startswith(f"[killed background task '{task_id}'")
+        expected = "agent"
+    assert [(event.task_id, event.reason, event.ended_by) for event in finished] == [(task_id, "killed", expected)]

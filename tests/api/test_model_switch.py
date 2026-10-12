@@ -199,3 +199,30 @@ async def test_inheriting_subagents_follow_the_switch(monkeypatch, tmp_path):
         assert seen["parent_selection"]() == ("deepseek", "deepseek-v4-pro")
         await client.set_model("openrouter", "openai/gpt-5.4-mini")
         assert seen["parent_selection"]() == ("openrouter", "openai/gpt-5.4-mini")
+
+
+@pytest.mark.asyncio
+async def test_notification_during_a_switch_wakes_once_the_switch_ends(monkeypatch, tmp_path):
+    factory = _install(monkeypatch)
+    release = asyncio.Event()
+    closing = asyncio.Event()
+
+    async with austere.Client(_config(tmp_path)) as client:
+        await client.ask("hello")
+        old = factory.created[0]
+
+        async def slow_close():
+            closing.set()
+            await release.wait()
+
+        old.close = slow_close
+        waiter = asyncio.create_task(client.wait_for_wake())
+        switch = asyncio.create_task(client.set_model("openrouter", "openai/gpt-5.4-mini"))
+        await closing.wait()
+        client.notify("ci", "build 88 is green")
+        await asyncio.sleep(0.05)
+        assert not waiter.done()
+        release.set()
+        await switch
+        await asyncio.wait_for(waiter, timeout=1)
+        assert client.status().wake_pending is True

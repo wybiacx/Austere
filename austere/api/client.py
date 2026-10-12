@@ -560,6 +560,9 @@ class Client:
             result = await session.set_model(provider, model, reasoning)
         finally:
             self._switching_model = False
+            # The session reports no wake while switching, so a notice that
+            # arrived meanwhile only becomes wakeable now.
+            self._recheck_wake()
         view = result.view
         code = view.code
         if result.status == "blocked" and code == "busy":

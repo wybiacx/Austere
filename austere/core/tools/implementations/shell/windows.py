@@ -113,8 +113,8 @@ class WindowsExecutionToolset:
     def shell_output(self, task_id: str, wait: int = 0) -> str | ToolResult:
         return self._call(shell_output, task_id=task_id, wait=wait)
 
-    def shell_kill(self, task_id: str) -> str:
-        return shell_kill(task_id)
+    def shell_kill(self, task_id: str) -> str | ToolResult:
+        return shell_kill(task_id, structured=True)
 
 
 def _apply_config(
@@ -367,7 +367,7 @@ def shell_output(task_id: str, wait: int = 0) -> str | ToolResult:
     )
 
 
-def shell_kill(task_id: str) -> str:
+def shell_kill(task_id: str, *, structured: bool = False) -> str | ToolResult:
     """Terminate a background task started with run_in_background."""
     return kill_task(
         _background_registry,
@@ -375,6 +375,7 @@ def shell_kill(task_id: str) -> str:
         terminate=_terminate_process_tree,
         wait_after_terminate=_wait_after_terminate,
         tool_name="shell_kill",
+        structured=structured,
     )
 
 

@@ -87,7 +87,7 @@ class TurnStream:
             timeout=self._timeout,
             events=self,
         )
-        self._background = BackgroundEventProjector(self._execution.session.runtime)
+        self._background = BackgroundEventProjector()
         assert self._execution.task is not None
         self._execution.task.add_done_callback(lambda task: self._changed.set())
         self._emit(TurnStarted, trigger=self._execution.trigger)
@@ -216,8 +216,6 @@ class TurnStream:
                 if message.role == "assistant":
                     self._emit(MessageCompleted, message_id=message_id, message=message)
         elif event.kind == EventKind.TOOL_CALL_STARTED:
-            if self._background is not None:
-                self._background.started(p)
             self._emit(
                 ToolStarted,
                 tool_call_id=str(p.get("tool_call_id", "")),

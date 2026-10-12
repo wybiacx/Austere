@@ -617,3 +617,20 @@ async def test_mark_notified_sheds_outcome_body(tmp_path):
     assert registry.pending_completion_notifications(RUN_ID) == ()
     result = await registry.kill(task_id, caller_run_id=RUN_ID)
     assert result.status == "already_completed" and "already completed" in result.message
+
+
+@pytest.mark.asyncio
+async def test_concurrent_kills_let_only_the_first_claim_the_kill(tmp_path):
+    # Model and user killing the same task at once: both wait for the same
+    # settle, but only the first request may report (and notify) the kill.
+    executor = _GatedExecutor()
+    registry = _registry(tmp_path, executor)
+    task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
+
+    first, second = await asyncio.gather(
+        registry.kill(task_id, caller_run_id=RUN_ID),
+        registry.kill(task_id, caller_run_id=RUN_ID),
+    )
+
+    assert (first.status, second.status) == ("killed", "already_killed")
+    assert registry.tasks[task_id].status == "killed"

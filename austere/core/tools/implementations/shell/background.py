@@ -68,6 +68,10 @@ class _BackgroundTask:
     # The creating tool invocation survives in conversation history. Unlike
     # owner_run_id, it distinguishes tasks discarded by a same-run rollback.
     spawn_invocation_id: str = ""
+    # Set by kill_task_for_user before it signals the process; the task is
+    # popped at the end of that kill. In between, a death the model observes
+    # is the user's kill, never a normal exit (the user-kill notice owns it).
+    user_kill_pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -247,15 +251,6 @@ def _task_state(task: _BackgroundTask) -> BackgroundTaskState:
         exit_code=task.proc.poll(),
         exit_notified=task.exit_notified,
     )
-
-
-def task_state(task_id: str) -> BackgroundTaskState | None:
-    """State of a registered task, or None once it is gone (killed) or unknown."""
-    for registry in list(_REGISTRIES):
-        task = registry.tasks.get(task_id)
-        if task is not None:
-            return _task_state(task)
-    return None
 
 
 def task_for_invocation(invocation_id: str) -> BackgroundTaskState | None:
@@ -478,10 +473,10 @@ def read_task_output(
         # commit nothing: the output stays readable for the next read and the
         # exit still owes its notification.
         return f"[background read of task '{task_id}' canceled]"
-    if registry.tasks.get(task_id) is not task:
-        # The user killed the task while this read was waiting: the log is
-        # gone with the task dir and the user-kill notice owns the exit story,
-        # so commit nothing and say what happened.
+    if task.user_kill_pending or registry.tasks.get(task_id) is not task:
+        # The user killed the task while this read was waiting (the kill may
+        # still be snapshotting the log before its pop): the user-kill notice
+        # owns the exit story, so commit nothing and say what happened.
         return f"[background task '{task_id}' was terminated by the user]"
     exited = exit_code is not None
     status = _status_text(exit_code)
@@ -506,6 +501,9 @@ def read_task_output(
             text=_format_background_output(status, chunk),
             data={"background_status": status, "output": chunk},
             output=ToolResultOutput(full_text=chunk, background_status=status),
+            # This read is what tells the model the task ended (the exit is
+            # marked seen with it), so say so structurally for observers.
+            display_metadata={"background_exit": {"task_id": task_id, "exit_code": exit_code}} if exited else {},
         )
     return _format_output(chunk, "", f"[{status}]")
 
@@ -517,11 +515,15 @@ def kill_task(
     terminate: Callable[[subprocess.Popen[str]], None],
     wait_after_terminate: Callable[[subprocess.Popen[str]], bool],
     tool_name: str,
-) -> str:
+    structured: bool = False,
+) -> str | ToolResult:
     """Terminate a background task started with run_in_background.
 
     `terminate`/`wait_after_terminate` come from the calling facade so its
     module globals stay the source of truth (and stay monkeypatchable).
+    With `structured`, a kill this call performed carries
+    ``display_metadata["background_kill"]`` so observers need not infer who
+    ended the task; the text is the same either way.
     """
     task = registry.tasks.get(task_id)
     if task is None:
@@ -529,6 +531,9 @@ def kill_task(
     owner_error = _check_task_owner(task)
     if owner_error is not None:
         return owner_error
+    if task.user_kill_pending:
+        # The user's kill is already ending it and will notify the model.
+        return f"[background task '{task_id}' was terminated by the user]"
     terminate(task.proc)
     wait_after_terminate(task.proc)
     code = task.proc.poll()
@@ -539,12 +544,18 @@ def kill_task(
         # dies it must not come back as a completion notification.
         task.exit_notified = True
         return f"[background task '{task_id}' still terminating; retry {tool_name}]"
-    registry.tasks.pop(task_id, None)
+    # A user kill that started meanwhile owns the ending (and its notice); the
+    # pop settles the remaining race, so exactly one side claims the kill.
+    if task.user_kill_pending or registry.tasks.pop(task_id, None) is not task:
+        return f"[background task '{task_id}' was terminated by the user]"
     # The task is gone from the registry, so its log is no longer reachable via
     # the output tool; reclaim the task dir now instead of waiting for process
     # exit.
     shutil.rmtree(task.task_dir, ignore_errors=True)
-    return f"[killed background task '{task_id}'; exit code {code}]"
+    text = f"[killed background task '{task_id}'; exit code {code}]"
+    if not structured:
+        return text
+    return ToolResult(status="ok", text=text, data=text, display_metadata={"background_kill": {"task_id": task_id}})
 
 
 def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
@@ -581,6 +592,7 @@ def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
         # registered task would read as a normal exit and deliver a "killed by
         # signal 9" completion notification alongside the user-kill notice.
         task.exit_notified = True
+        task.user_kill_pending = True
         # The registry-held callable is the same facade lambda kill_task takes
         # as a parameter (deferring to the facade's module globals, so it
         # stays monkeypatchable); shutdown() terminates through it the same
@@ -597,7 +609,10 @@ def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
         # Pop even when the exit is not confirmed yet: SIGKILL cannot be
         # caught, the popped task can never notify, and the registry root is
         # reaped at process exit. No "still terminating" retry state.
-        registry.tasks.pop(task_id, None)
+        if registry.tasks.pop(task_id, None) is not task:
+            # The model's own kill removed it first and already told the
+            # model; this kill must not stash a second, contradicting notice.
+            return UserKillResult(status="already_exited", command=task.command, exit_code=task.proc.poll())
         shutil.rmtree(task.task_dir, ignore_errors=True)
         return UserKillResult(
             status="killed",

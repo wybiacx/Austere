@@ -11,7 +11,7 @@ from typing import Any
 
 from austere.api.types import BackgroundTask, BackgroundTaskKind
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
+from austere.app.views import build_shell_task_rows
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell.provider import execution_tool_name
@@ -27,10 +27,12 @@ def list_background_tasks(runtime: AgentRuntimeV2) -> tuple[BackgroundTask, ...]
         BackgroundTask("shell", row.task_id, row.command, row.elapsed_seconds, row.explanation)
         for row in build_shell_task_rows(runtime)
     )
-    # The panel rows keep finished records too; the list is running-only.
+    # Registry rows keep finished records too; the list is running-only and,
+    # like the shell rows, scoped to what the current run owns.
+    registry = runtime.subagent_registry
     explore = tuple(
         BackgroundTask("explore", row.task_id, row.task_brief, row.elapsed_seconds, row.latest_action)
-        for row in build_subagent_panel_rows(runtime)
+        for row in (registry.rows_for_display(run_id=runtime.run.id) if registry is not None else ())
         if row.status == "running"
     )
     return shell + explore
@@ -46,42 +48,26 @@ class BackgroundEventProjector:
     Started: the spawning tool call completed (explore result metadata, or the
     shell task registered under the call's invocation id). Finished: a
     completion / host-kill notification reached the agent, or one of the
-    agent's own kill/output calls was observed to end a running task. The
-    latter compares registry state across the call instead of parsing text.
+    agent's own calls reported structurally that it ended the task (kill) or
+    showed the agent its exit (output read). Nothing is inferred from text
+    or from a task disappearing, which a concurrent host kill can also cause.
     """
 
-    def __init__(self, runtime: AgentRuntimeV2) -> None:
-        self._runtime = runtime
+    def __init__(self) -> None:
         shell = execution_tool_name()
         self._shell_spawn = shell
-        self._shell_ending = {f"{shell}_output", f"{shell}_kill"}
-        # tool_call_id -> task_id observed running/unseen when the call started.
-        self._watched: dict[str, tuple[BackgroundTaskKind, str]] = {}
-
-    def started(self, payload: dict[str, Any]) -> None:
-        name = payload.get("name")
-        task_id = (payload.get("arguments") or {}).get("task_id")
-        call_id = str(payload.get("tool_call_id", ""))
-        if not isinstance(task_id, str) or not task_id:
-            return
-        if name in self._shell_ending:
-            state = shell_background.task_state(task_id)
-            if state is not None and not state.exit_notified:
-                self._watched[call_id] = ("shell", task_id)
-        elif name == SUBAGENT_KILL_TOOL_NAME:
-            registry = self._runtime.subagent_registry
-            if registry is not None and registry.status_of(task_id) == "running":
-                self._watched[call_id] = ("explore", task_id)
+        self._kill_kinds: dict[str, BackgroundTaskKind] = {f"{shell}_kill": "shell", SUBAGENT_KILL_TOOL_NAME: "explore"}
+        self._shell_output = f"{shell}_output"
 
     def completed(self, payload: dict[str, Any], *, step_id: str) -> list[tuple[str, dict[str, Any]]]:
         """Return ``(event, fields)`` pairs; event is ``started`` or ``finished``."""
         name = payload.get("name")
         call_id = str(payload.get("tool_call_id", ""))
-        watched = self._watched.pop(call_id, None)
         if payload.get("status") != "ok":
             return []
+        metadata = payload.get("display_metadata") or {}
         if name == SUBAGENT_TOOL_NAME:
-            spawn = (payload.get("display_metadata") or {}).get("subagent_background")
+            spawn = metadata.get("subagent_background")
             if isinstance(spawn, dict) and spawn.get("task_id"):
                 return [
                     (
@@ -114,21 +100,14 @@ class BackgroundEventProjector:
                     },
                 )
             ]
-        if watched is None:
-            return []
-        kind, task_id = watched
-        if kind == "explore":
-            registry = self._runtime.subagent_registry
-            if registry is None or registry.status_of(task_id) != "killed":
-                return []
-            return [("finished", {"kind": "explore", "task_id": task_id, "reason": "killed", "ended_by": "agent"})]
-        state = shell_background.task_state(task_id)
-        if state is None:
-            # The agent's kill removed the task from the registry.
-            return [("finished", {"kind": "shell", "task_id": task_id, "reason": "killed", "ended_by": "agent"})]
-        if state.exit_code is not None and state.exit_notified:
-            fields = {"kind": "shell", "task_id": task_id, "reason": "exited", "exit_code": state.exit_code}
-            return [("finished", fields)]
+        killed = metadata.get("background_kill")
+        if name in self._kill_kinds and isinstance(killed, dict) and killed.get("task_id"):
+            fields = {"kind": self._kill_kinds[name], "task_id": str(killed["task_id"]), "reason": "killed"}
+            return [("finished", {**fields, "ended_by": "agent"})]
+        exited = metadata.get("background_exit")
+        if name == self._shell_output and isinstance(exited, dict) and exited.get("task_id"):
+            fields = {"kind": "shell", "task_id": str(exited["task_id"]), "reason": "exited"}
+            return [("finished", {**fields, "exit_code": _int_or_none(exited.get("exit_code"))})]
         return []
 
     @staticmethod

@@ -62,6 +62,9 @@ class _SubagentTask:
     latest_action: str = ""
     tool_calls: int = 0
     started_monotonic: float = field(default_factory=time.monotonic)
+    # First kill request owns the kill; a concurrent one (model vs. user)
+    # waits for the same settle but reports it as already killed.
+    kill_requested: bool = False
 
 
 @dataclass(frozen=True)
@@ -272,11 +275,20 @@ class SubagentTaskRegistry:
                 f"[killed subagent task '{task_id}'] (already terminated)",
                 task_brief=record.task_brief,
             )
+        claimed = not record.kill_requested
+        record.kill_requested = True
         record.handle.cancel()
         # asyncio.wait 不取消、不冒泡任务结果,按 done 集合判定收尾——不能用
         # wait_for:它靠 CancelledError 冒泡转 TimeoutError,任何吞取消的等待
         # 内层都会让超时分支静默变成误报成功。
         done, _ = await asyncio.wait({record.handle}, timeout=_KILL_SETTLE_SECONDS)
+        if not claimed and record.status != "completed":
+            # Another caller's kill owns this ending (and its notice).
+            return SubagentKillResult(
+                "already_killed",
+                f"[killed subagent task '{task_id}'] (already terminated)",
+                task_brief=record.task_brief,
+            )
         if not done:
             # Not confirmed settled: keep the record so the kill can be
             # retried. The exit WAS explicitly requested, though — if the
@@ -443,12 +455,13 @@ class SubagentTaskRegistry:
     def set_progress_listener(self, listener: Callable[[Event], None] | None) -> None:
         self._progress_listener = listener
 
-    def status_of(self, task_id: str) -> SubagentTaskStatus | None:
-        """Current status of a retained record (pure peek), or None."""
-        record = self.tasks.get(task_id)
-        return record.status if record is not None else None
+    def rows_for_display(self, *, run_id: str | None = None) -> tuple[SubagentTaskRow, ...]:
+        """Snapshot rows; with ``run_id``, only records that run can see.
 
-    def rows_for_display(self) -> tuple[SubagentTaskRow, ...]:
+        A run switch cancels other runs' tasks but they stay "running" until
+        the cancel settles, so ownership — the rule kill() enforces — is what
+        scopes a per-run listing.
+        """
         now = time.monotonic()
         return tuple(
             SubagentTaskRow(
@@ -460,6 +473,7 @@ class SubagentTaskRegistry:
                 tool_calls=record.tool_calls,
             )
             for record in self.tasks.values()
+            if run_id is None or not record.owner_run_id or record.owner_run_id == run_id
         )
 
     # -- internals -----------------------------------------------------------
