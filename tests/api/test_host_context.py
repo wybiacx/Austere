@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 import austere
+from austere.app.attachments import render_host_context
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.llm.messages import ImageBlock, TextBlock
 
@@ -146,3 +147,16 @@ async def test_invalid_context_is_rejected_before_the_turn(monkeypatch, tmp_path
             await client.ask("go", context=context)
         assert client.status().state == "idle"
         assert client.history().messages == []
+
+
+@pytest.mark.asyncio
+async def test_prompt_equal_to_the_rendering_is_kept(monkeypatch, tmp_path):
+    _install(monkeypatch)
+    prompt = render_host_context(CONTEXT)
+
+    async with austere.Client(_config(tmp_path, run_store="memory")) as client:
+        result = await client.ask(prompt, context=CONTEXT)
+        history = client.history()
+
+    for messages in (result.messages, history.messages):
+        assert (messages[0].content, messages[0].context) == (prompt, CONTEXT)

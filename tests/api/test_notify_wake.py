@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import weakref
 
 import pytest
 
@@ -218,3 +220,25 @@ def test_notice_content_defuses_the_reminder_envelope():
 
     assert "</runtime-reminder>" not in reminder.content
     assert reminder.content.startswith("External notification from evil[/runtime-reminder] source,")
+
+
+@pytest.mark.asyncio
+async def test_close_releases_only_its_own_exit_listener(monkeypatch, tmp_path):
+    _install(monkeypatch, _RecordingLLM())
+    monkeypatch.setattr(shell_background, "_task_exit_listener", None)
+
+    first = austere.Client(_config(tmp_path))
+    async with first:
+        session_ref = weakref.ref(first._session)
+        assert shell_background._task_exit_listener is not None
+    del first
+    gc.collect()
+    assert shell_background._task_exit_listener is None
+    assert session_ref() is None
+
+    older, newer = austere.Client(_config(tmp_path)), austere.Client(_config(tmp_path))
+    await older.start()
+    async with newer:
+        armed = shell_background._task_exit_listener
+        await older.close()
+        assert shell_background._task_exit_listener is armed

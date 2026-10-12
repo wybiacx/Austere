@@ -151,11 +151,17 @@ def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
         message = item.content
         context = item.metadata.host_context
         if context:
+            # The context block is the last text block equal to the rendering:
+            # it follows the prompt, and the attachment summary never matches.
+            # A prompt that happens to equal the rendering must survive.
             rendered = render_host_context(context)
-            message = replace(
-                message,
-                content=[b for b in message.content if not (isinstance(b, TextBlock) and b.text == rendered)],
-            )
+            blocks = list(message.content)
+            for index in range(len(blocks) - 1, -1, -1):
+                block = blocks[index]
+                if isinstance(block, TextBlock) and block.text == rendered:
+                    del blocks[index]
+                    break
+            message = replace(message, content=blocks)
         messages.append(
             SDKMessage(
                 role=item.content.role,

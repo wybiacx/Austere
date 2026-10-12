@@ -213,6 +213,8 @@ class Client:
                         if active.task is not None:
                             await asyncio.shield(active.task)
                 finally:
+                    if self._session is not None:
+                        self._session.disable_background_wake()
                     if runtime is not None:
                         if failure is None:
                             await runtime.close()

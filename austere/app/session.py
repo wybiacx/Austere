@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Literal
@@ -185,6 +185,7 @@ class AgentSession:
         # the first producer; future ones (e.g. subagents) reuse the same bell.
         self._wake_event = asyncio.Event()
         self._background_wake_enabled = False
+        self._task_exit_listener: Callable[[shell_background.BackgroundTaskExit], None] | None = None
 
     def read_tool_output(self, reference: ToolOutputReference, offset: int = 0) -> ToolOutputPage:
         """Read one bounded slice for a human-facing viewer, not model/tool execution.
@@ -464,6 +465,7 @@ class AgentSession:
                 pass
 
         shell_background.set_task_exit_listener(_on_task_exit)
+        self._task_exit_listener = _on_task_exit
         registry = self.runtime.subagent_registry
         if registry is not None:
             # Same doorbell, second producer. Subagent completions fire on
@@ -473,6 +475,19 @@ class AgentSession:
         if self.runtime.reminder_registry is not None:
             self.runtime.reminder_registry.set_listener(self.notify_wake)
         self._background_wake_enabled = True
+
+    def disable_background_wake(self) -> None:
+        """Release the process-global exit listener this session installed.
+
+        The listener closes over the session, so leaving it installed keeps a
+        closed session and its runtime alive. A listener another session
+        installed later is left in place. Subagent and reminder listeners live
+        on this session's runtime and go away with it.
+        """
+        if self._task_exit_listener is not None:
+            shell_background.clear_task_exit_listener(self._task_exit_listener)
+            self._task_exit_listener = None
+        self._background_wake_enabled = False
 
     def notify_wake(self) -> None:
         """Ring the wake doorbell (event-loop thread). Generic entry point for

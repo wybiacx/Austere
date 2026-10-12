@@ -123,6 +123,13 @@ def set_task_exit_listener(listener: Callable[[BackgroundTaskExit], None] | None
     _task_exit_listener = listener
 
 
+def clear_task_exit_listener(listener: Callable[[BackgroundTaskExit], None]) -> None:
+    """Uninstall ``listener`` only while it is still the installed one."""
+    global _task_exit_listener
+    if _task_exit_listener is listener:
+        _task_exit_listener = None
+
+
 def _task_exit_snapshot(task: _BackgroundTask, exit_code: int) -> BackgroundTaskExit:
     return BackgroundTaskExit(
         task_id=task.task_id,

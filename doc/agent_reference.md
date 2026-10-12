@@ -516,8 +516,9 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
 - 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知和 bash 后台任务退出；后台 explore、
   定时提醒和用户终止在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
   在空闲且可唤醒时为真。唤醒通知不进入 `history()` 的可见消息。
-- bash 退出监听是进程级的，与“一会话一进程”部署一致；同进程多个 Client 时只有最后启动的 Client 收到
-  bash 退出门铃，其余仍在下一个注入点送达。
+- bash 退出监听是进程级的，与“一会话一进程”一致；同进程多个 Client 时只有最后启动的 Client 收到
+  bash 退出门铃，其余仍在下一个注入点送达。Client 关闭时只解除自己安装的监听，不影响之后启动的 Client，
+  也不让已关闭的会话被监听留住。
 
 <a id="sdk-rollback-recovery"></a>
 ### SDK 中的未完成回滚
