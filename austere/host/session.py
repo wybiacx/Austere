@@ -10,16 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from austere.api import (
-    ApprovalDecision,
-    ApprovalRequest,
     AttachmentSpec,
     AustereAPIError,
     AustereExecutionError,
     Client,
     ClientConfig,
     HostContext,
-    QuestionRequest,
-    QuestionResponse,
     RiskLevel,
     SessionInfo,
     ToolSelection,
@@ -29,6 +25,7 @@ from austere.api import (
 )
 from austere.host import mapping, protocol
 from austere.host.dispatch import Dispatcher, Handler, Outbound, Reply, RpcError, event_message
+from austere.host.interactions import InteractionBridge
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +93,7 @@ class HostSession:
         self._auto_wake = True
         self._wake_suspended = False
         self._shutdown_task: asyncio.Task[dict[str, Any]] | None = None
+        self._bridge = InteractionBridge(self.emit, lambda: self.session_id or "", self._current_turn_id)
         self.finished = asyncio.Event()
         self.exit_code = 0
 
@@ -113,6 +111,7 @@ class HostSession:
             "turn.start": self._turn_start,
             "turn.resume": self._turn_resume,
             "turn.stop": self._turn_stop,
+            "interaction.respond": self._respond,
         }
         for method, handler in handlers.items():
             dispatcher.register(method, self._guarded(method, handler))
@@ -172,7 +171,7 @@ class HostSession:
                 supported=[protocol.PROTOCOL_VERSION],
             )
         config = client_config(params["config"])
-        client = Client(config, on_approval=self._on_approval, on_question=self._on_question)
+        client = Client(config, on_approval=self._bridge.on_approval, on_question=self._bridge.on_question)
         self._opening = True
         try:
             try:
@@ -203,11 +202,12 @@ class HostSession:
 
     def _state(self) -> dict[str, Any]:
         assert self.session_id is not None
+        kind, interaction_id = self._bridge.current() or (None, None)
         return mapping.session_state(
             self.session_id,
             self.client.status(),
-            interaction_kind=None,
-            interaction_id=None,
+            interaction_kind=kind,
+            interaction_id=interaction_id,
             auto_wake=self._auto_wake,
             auto_wake_suspended=self._wake_suspended,
         )
@@ -325,11 +325,12 @@ class HostSession:
 
     # --- interactions -------------------------------------------------------
 
-    async def _on_approval(self, request: ApprovalRequest) -> ApprovalDecision:
-        return ApprovalDecision("cancel")
+    def _current_turn_id(self) -> str | None:
+        return self._client.status().turn_id if self._client is not None else None
 
-    async def _on_question(self, request: QuestionRequest) -> QuestionResponse:
-        return QuestionResponse(canceled=True)
+    async def _respond(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._bridge.respond(params["interaction_id"], params["response"])
+        return {}
 
     # --- lifecycle ----------------------------------------------------------
 
@@ -370,6 +371,7 @@ class HostSession:
 
     async def _shutdown(self) -> dict[str, Any]:
         self._closing = True
+        self._bridge.closing = True
         result: dict[str, Any] = {"saved": True, "save_error": None, "close_error": None}
         failed = False
         try:
