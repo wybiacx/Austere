@@ -13,6 +13,7 @@ from austere.api import (
     AttachmentSpec,
     AustereAPIError,
     AustereExecutionError,
+    AustereStateError,
     Client,
     ClientConfig,
     HostContext,
@@ -20,6 +21,7 @@ from austere.api import (
     SessionInfo,
     ToolSelection,
     TurnEvent,
+    TurnFinished,
     TurnStarted,
     TurnStream,
 )
@@ -92,6 +94,10 @@ class HostSession:
         self._dirty = False
         self._auto_wake = True
         self._wake_suspended = False
+        self._backpressured = False
+        # Set whenever something that may let a wake start changes (slot freed, suspension lifted, output drained).
+        self._wake_check = asyncio.Event()
+        self._wake_task: asyncio.Task[None] | None = None
         self._shutdown_task: asyncio.Task[dict[str, Any]] | None = None
         self._bridge = InteractionBridge(self.emit, lambda: self.session_id or "", self._current_turn_id)
         self.finished = asyncio.Event()
@@ -111,6 +117,8 @@ class HostSession:
             "turn.start": self._turn_start,
             "turn.resume": self._turn_resume,
             "turn.stop": self._turn_stop,
+            "turn.steer": self._turn_steer,
+            "session.notify": self._notify,
             "interaction.respond": self._respond,
         }
         for method, handler in handlers.items():
@@ -154,6 +162,7 @@ class HostSession:
     def _release(self) -> None:
         self._slot = None
         self._slot_free.set()
+        self._wake_check.set()
 
     @property
     def client(self) -> Client:
@@ -191,6 +200,8 @@ class HostSession:
         self._client = client
         self.session_id = params["session_id"]
         self._auto_wake = params.get("auto_wake", True)
+        if self._auto_wake:
+            self._wake_task = asyncio.get_running_loop().create_task(self._wake_loop())
         return {
             "state": self._state(),
             "session": mapping.session_info(info) if info is not None else None,
@@ -288,16 +299,19 @@ class HostSession:
     async def _pump(self, stream: TurnStream, first: asyncio.Future[TurnStarted], gate: asyncio.Event) -> None:
         """Drain the SDK stream continuously; emitting never waits on the frontend."""
         turn_id: str | None = None
+        trigger = ""
         try:
             try:
                 async for event in stream:
                     if not first.done():
                         # turn_started is always the first stream event.
                         assert isinstance(event, TurnStarted)
-                        turn_id = event.turn_id
+                        turn_id, trigger = event.turn_id, event.trigger
                         first.set_result(event)
                         await gate.wait()
                     self._emit_turn_event(event)
+                    if isinstance(event, TurnFinished):
+                        self._note_outcome(trigger, event.result.status, event.turn_id)
             except AustereExecutionError:
                 pass  # turn.finished already carried the error result
             except Exception as exc:
@@ -323,6 +337,60 @@ class HostSession:
         for method, params in mapping.turn_event(self.session_id, event):
             self.emit(method, params)
 
+    def _note_outcome(self, trigger: str, status: str, turn_id: str) -> None:
+        """A failed wake turn suspends auto wake so it cannot restart failing turns in a loop."""
+        if trigger == "wake" and status == "error":
+            if self._auto_wake and not self._wake_suspended:
+                self._wake_suspended = True
+                self.emit_error(
+                    "auto_wake_suspended",
+                    "a wake turn failed; auto wake resumes after session.notify or a turn that ends without error",
+                    turn_id=turn_id,
+                )
+        elif status != "error" and self._wake_suspended:
+            self._wake_suspended = False
+            self._wake_check.set()
+
+    # --- steer, notify and wake ---------------------------------------------
+
+    async def _turn_steer(self, params: dict[str, Any]) -> dict[str, Any]:
+        result = self.client.steer(params["text"])
+        return {"status": result.status, "steer_id": result.steer_id}
+
+    async def _notify(self, params: dict[str, Any]) -> dict[str, Any]:
+        self.client.notify(params["source"], params["text"])
+        if self._wake_suspended:
+            self._wake_suspended = False
+            self._wake_check.set()
+        return {}
+
+    def _can_auto_wake(self) -> bool:
+        return not (self._closing or self._wake_suspended or self._backpressured or self._slot is not None)
+
+    async def _wake_loop(self) -> None:
+        """Pull wakes from the SDK and start wake turns; a frontend turn.start that loses the race gets busy."""
+        client = self.client
+        while not self._closing:
+            try:
+                await client.wait_for_wake()
+            except AustereStateError:
+                return  # the client closed
+            if not self._can_auto_wake():
+                self._wake_check.clear()
+                if not self._can_auto_wake():
+                    await self._wake_check.wait()
+                continue
+            self._claim("wake")
+            try:
+                await self._begin_turn(client.wake_stream(), reply=False)
+            except (AustereAPIError, RpcError) as exc:
+                # e.g. the notification was consumed by a turn that started first.
+                logger.info("wake turn not started: %s", exc)
+                await asyncio.sleep(0.05)
+            finally:
+                if self._slot == "wake":
+                    self._release()
+
     # --- interactions -------------------------------------------------------
 
     def _current_turn_id(self) -> str | None:
@@ -345,11 +413,14 @@ class HostSession:
 
     def on_backpressure(self) -> None:
         logger.warning("protocol output backlog exceeded; stopping the current turn")
+        self._backpressured = True
         if self._client is not None and self._client.request_stop("Host output backpressure"):
             self.emit_error("output_backpressure", "the frontend is not reading output; the current turn was stopped")
 
     def on_drained(self) -> None:
         logger.info("protocol output backlog drained")
+        self._backpressured = False
+        self._wake_check.set()
 
     def on_input_closed(self) -> None:
         logger.info("stdin closed; shutting down")
@@ -379,6 +450,9 @@ class HostSession:
             if client is None:
                 return result
             client.request_stop("Host session closing")
+            if self._wake_task is not None:
+                self._wake_task.cancel()
+                await asyncio.gather(self._wake_task, return_exceptions=True)
             await self._slot_free.wait()
             saved, save_error, save_failed = await self._final_save(client)
             result.update(saved=saved, save_error=save_error)
