@@ -80,6 +80,10 @@ class HeadlessRuntimeConfig:
     # review plans — or with approval="auto", which auto-approves the plan
     # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
+    # Keep exit_plan_mode on the approval callback even under approval="auto"
+    # (see PolicySet.review_plans_in_auto). Off here to keep eval/headless
+    # auto semantics; the public SDK ClientConfig defaults it on.
+    review_plans_in_auto: bool = False
     # Resident prompt profile for the main surface (see
     # AgentRuntimeV2.prompt_profile). Subagent runtimes select "explorer".
     prompt_profile: Literal["react", "explorer"] = "react"
@@ -334,6 +338,7 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
             prompt_profile = resolved_profile
     policy = build_default_tool_policy()
     policy.approval_mode = _approval_mode(config.approval)
+    policy.review_plans_in_auto = config.review_plans_in_auto
     home = Path(config.home).expanduser() if config.home is not None else Path.home() / ".austere"
     run_store_path = Path(config.run_store_path).expanduser() if config.run_store_path is not None else home
     memory_root = Path(config.memory_root).expanduser() if config.memory_root is not None else home / "memory"

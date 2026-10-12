@@ -10,6 +10,7 @@ from austere.api.types import FinishReason
 from austere.app.interactions import HEADLESS_AUTO_DENY_REASON
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.user_question import AskUserQuestionResult
 from austere.core.tools.implementations.user_question.answers import build_question_answer
 from austere.core.tools.implementations.user_question.provider import normalize_ask_user_questions
@@ -122,6 +123,16 @@ class CallbackInteractions:
         except Exception as exc:
             raise AustereExecutionError(f"Approval callback failed: {exc}", code="interaction_error") from exc
         approved = decision.action == "approve"
+        if invocation.tool_name == EXIT_PLAN_MODE_TOOL and decision.action == "deny" and decision.feedback.strip():
+            # Plan revision, as in the TUI: the denied exit carries the
+            # feedback and the same turn keeps planning, regardless of
+            # on_denied (which governs finding alternatives to a denial).
+            return ToolApprovalResult(
+                approved=False,
+                feedback=decision.feedback,
+                continue_batch=False,
+                continue_graph=True,
+            )
         proceed = approved or (decision.action == "deny" and self.on_denied == "continue")
         if not proceed:
             self.stop_reason = "approval_canceled" if decision.action == "cancel" else "approval_denied"

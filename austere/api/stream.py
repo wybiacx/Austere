@@ -42,11 +42,13 @@ class TurnStream:
         client: Client,
         prompt: str | None,
         *,
+        plan: bool = False,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> None:
         self._client = client
         self._prompt = prompt
+        self._plan = plan
         self._attachments = attachments
         self._timeout = timeout
         self._execution: TurnExecution | None = None
@@ -69,6 +71,7 @@ class TurnStream:
         self._entered = True
         self._execution = self._client._begin(
             self._prompt,
+            plan=self._plan,
             attachments=self._attachments,
             timeout=self._timeout,
             events=self,

@@ -427,6 +427,15 @@ SDK 不重试整个回合；宿主 CancelledError 在必要收尾后原样传播
 cancel、未回答问题始终停止；approval=auto 不自动回答问题。
 回调异常/非法返回产生 interaction_error，不放行工具；预览是临时数据，不进入 SDK 事件或历史。
 
+<a id="sdk-plan-review"></a>
+计划审阅复用 `on_approval`，按 `tool_name == "exit_plan_mode"` 识别，`preview.content` 是计划全文。
+approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny 是打回：feedback 进入拒绝结果，
+同一回合继续修改并再次提交，不受 `on_denied` 影响；不带 feedback 的 deny 和 cancel 按普通审批处理。
+宿主用 `ask` / `stream` 的 `plan=True`（任务不得为空）发起计划回合；`auto_plan=True` 让 Agent 可自行进入。
+`approval="auto"` 时 `review_plans_in_auto`（默认 True）仍把计划交给 `on_approval`，设为 False 才自动批准。
+计划需要审阅却没有 `on_approval` 时，`Client(...)`（`auto_plan`）或发起计划回合（`plan=True`）抛
+`AustereConfigurationError`，不进入一个注定被拒绝的计划。
+
 ### 保存、恢复与后台任务
 
 - load_run 只接受明确 ID，不自动执行或回退 global latest；缺失抛 `AustereRunNotFoundError`，
@@ -476,8 +485,8 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 - 工具参数/输出仍可能含业务敏感内容，SDK 不是宿主的授权或脱敏代理。
 
 `system_prompt` 走 persona 契约；`tool_selection=ToolSelection(...)` 在 listing 层裁剪，deny 优先。
-`read_settings=False` 隔离用户配置。SDK 默认 manual + host；自动进入计划的开关默认关闭，
-不应把这个默认描述为“所有计划文件工具都不注册”，其注册条件见[计划模式](#plan-mode)。
+`read_settings=False` 隔离用户配置。SDK 默认 manual + host；自动进入计划的开关 `auto_plan` 默认关闭，
+不应把这个默认描述为“所有计划文件工具都不注册”，其注册条件见[计划模式](#plan-mode)，审阅见[计划审阅](#sdk-plan-review)。
 
 <a id="sdk-resource-paths"></a>
 资源路径：`home` 替代 `~/.austere`，runs 存储（`run_store_path`，含各 run 的 plans/subagents/web/
@@ -655,12 +664,13 @@ PlanFileStore 在持久 run 的 `plan/` 或 memory run 的惰性临时目录中�
 修改产生 display_diff；TUI 起草不反复展开正文。每个 run 可保留多份计划，批准后仍可按 URI 回读。
 
 提供 plan_state_provider 时三个 plan-only 工具恒注册，并要求 plan_file_store/current_run_id；
-它们豁免 tool_selection，模式外在审批前拒绝。enter 另由开关与 selection 控制，headless 默认不开 enter。
+它们豁免 tool_selection，模式外在审批前拒绝。enter 另由开关与 selection 控制，headless 默认不开 enter（SDK 为 `auto_plan`）。
 explorer 结构性不注册所有计划工具，也拒绝显式规划。
 
 ### 审批、批次与恢复
 
-exit 按名称 REQUIRE_APPROVAL：manual/auto_edits 走人工，headless 无回调拒绝；auto 在回调前自动批准。
+exit 按名称 REQUIRE_APPROVAL：manual/auto_edits 走人工，headless 无回调拒绝；auto 在回调前自动批准，
+除非 `PolicySet.review_plans_in_auto` 为真（CLI/TUI/eval 关闭，公共 SDK 默认开启，见[计划审阅](#sdk-plan-review)）。
 预览从指针文件取正文，未置位显示错误，不误展示旧计划。人审可批准、批准并启用 auto_edits、
 反馈修订、返回用户；反馈进入 denied result，取消保持计划模式并回 human。
 

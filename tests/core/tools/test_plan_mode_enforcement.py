@@ -62,6 +62,18 @@ def test_default_policy_requires_review_for_exit_plan_mode():
     assert policy.should_auto_approve(invocation) is True
 
 
+def test_review_plans_in_auto_keeps_only_exit_plan_mode_for_review(tmp_path):
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.AUTO
+    policy.review_plans_in_auto = True
+    store = BashApprovalPrefixStore(tmp_path)
+    store.add("git status *")
+    store.install_into_policy(policy)
+
+    assert policy.should_auto_approve(_invocation(EXIT_PLAN_MODE_TOOL)) is False
+    assert policy.should_auto_approve(_invocation("write_file")) is True
+
+
 def test_exit_plan_mode_rule_survives_bash_prefix_policy_rebuild(tmp_path):
     policy = build_default_tool_policy()
     store = BashApprovalPrefixStore(tmp_path)

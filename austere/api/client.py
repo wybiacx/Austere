@@ -5,6 +5,7 @@ import logging
 import math
 from collections.abc import Sequence
 from copy import deepcopy
+from functools import partial
 
 from austere.api.config import ClientConfig
 from austere.api.errors import (
@@ -51,6 +52,8 @@ class Client:
         on_question: QuestionCallback | None = None,
     ) -> None:
         self._config = deepcopy(config or ClientConfig())
+        if self._config.auto_plan:
+            self._require_plan_reviewer(on_approval, "auto_plan=True")
         self._interactions = CallbackInteractions(on_approval, on_question, self._config.on_denied)
         self._runtime: AgentRuntimeV2 | None = None
         self._session: AgentSession | None = None
@@ -61,6 +64,15 @@ class Client:
         self._dirty = False
         self._lifecycle_task: asyncio.Task[None] | None = None
         self._close_requested: asyncio.Event | None = None
+
+    def _require_plan_reviewer(self, on_approval: ApprovalCallback | None, what: str) -> None:
+        # Without a reviewer the headless rule denies exit_plan_mode, so the
+        # plan could never be approved; fail before starting such a turn.
+        review_required = self._config.approval != "auto" or self._config.review_plans_in_auto
+        if on_approval is None and review_required:
+            raise AustereConfigurationError(
+                f"{what} requires on_approval to review plans (or approval='auto' with review_plans_in_auto=False)"
+            )
 
     @property
     def run_id(self) -> str | None:
@@ -192,11 +204,16 @@ class Client:
         self,
         prompt: str | None,
         *,
+        plan: bool = False,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
         events: RunEventSink = NULL_RUN_EVENT_SINK,
     ) -> TurnExecution:
         runtime = self._require_runtime(idle=True)
+        if plan:
+            if not (prompt or "").strip():
+                raise AustereConfigurationError("a plan turn requires a non-empty task")
+            self._require_plan_reviewer(self._interactions.on_approval, "plan=True")
         try:
             runtime.require_recovery_resolved()
         except RollbackPendingError as exc:
@@ -219,11 +236,11 @@ class Client:
         session = self._session
         assert session is not None
         session.events = events
-        factory = (
-            session.resume_current
-            if prompt is None
-            else lambda: session.submit_message(prompt, attachments=attachments)
-        )
+        if prompt is None:
+            factory = session.resume_current
+        else:
+            submit = session.submit_plan if plan else session.submit_message
+            factory = partial(submit, prompt, attachments=attachments)
         self._interactions.stop_reason = None
         execution = TurnExecution(
             session,
@@ -246,23 +263,25 @@ class Client:
         self,
         prompt: str,
         *,
+        plan: bool = False,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> TurnResult:
         if not isinstance(prompt, str):
             raise AustereConfigurationError("prompt must be a string")
-        return await self._begin(prompt, attachments=attachments, timeout=timeout).wait()
+        return await self._begin(prompt, plan=plan, attachments=attachments, timeout=timeout).wait()
 
     def stream(
         self,
         prompt: str,
         *,
+        plan: bool = False,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> TurnStream:
         if not isinstance(prompt, str):
             raise AustereConfigurationError("prompt must be a string")
-        return TurnStream(self, prompt, attachments=attachments, timeout=timeout)
+        return TurnStream(self, prompt, plan=plan, attachments=attachments, timeout=timeout)
 
     def resume_stream(self, *, timeout: float | None = None) -> TurnStream:
         return TurnStream(self, None, timeout=timeout)

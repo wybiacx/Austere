@@ -101,6 +101,40 @@ if __name__ == "__main__":
 
 一次性 `austere.ask()` 同样接受 `on_approval` 和 `on_question`。
 
+## 计划审阅
+
+```python
+import asyncio
+
+import austere
+
+
+async def review(request: austere.ApprovalRequest) -> austere.ApprovalDecision:
+    if request.tool_name != "exit_plan_mode":
+        return austere.ApprovalDecision("deny")
+    plan = request.preview.content if request.preview else ""
+    print(plan)
+    # 将这里替换为实际 UI：批准，或附带修改意见打回。
+    if "测试" not in plan:
+        return austere.ApprovalDecision("deny", feedback="补充测试步骤")
+    return austere.ApprovalDecision("approve")
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek", auto_plan=True)
+    async with austere.Client(config, on_approval=review) as client:
+        result = await client.ask("为登录模块加上重试", plan=True, timeout=600)
+        print(result.answer, result.finish_reason)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`plan=True` 由宿主发起计划回合，`auto_plan=True` 允许 Agent 自行进入计划模式。带 feedback 的
+`deny` 会让 Agent 在同一回合修改计划并再次提交；不带 feedback 的 `deny` 或 `cancel` 结束回合。
+即使 `approval="auto"`，计划默认仍交给回调审阅。规则见[计划审阅](agent_reference.md#sdk-plan-review)。
+
 ## 保存与恢复
 
 ```python
