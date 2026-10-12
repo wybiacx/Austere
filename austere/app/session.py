@@ -385,7 +385,7 @@ class AgentSession:
 
         Never starts a turn and never blocks: the caller decides what to do
         with ``closed`` / ``no_turn`` (the TUI sends the text as a new
-        message). Not exposed through the SDK.
+        message). The SDK exposes it as ``Client.steer``.
         """
         if not self._turn_active():
             return SteerAcceptance("no_turn")

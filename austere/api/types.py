@@ -105,6 +105,9 @@ class TurnResult:
     duration_ms: int = 0
     can_resume: bool = False
     error: SDKError | None = None
+    # Steer text accepted during this turn that never reached the model,
+    # oldest first; the host sends it as a new message.
+    returned_steers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,14 @@ class SessionInfo:
     state: Literal["waiting", "resumable", "done", "incomplete"]
     can_resume: bool
     warnings: tuple[RecoveryWarning, ...] = ()
+
+
+@dataclass(frozen=True)
+class SteerResult:
+    """``accepted``: lands in the running turn; ``closed`` / ``no_turn``: send as a new message."""
+
+    status: Literal["accepted", "closed", "no_turn"]
+    steer_id: str = ""
 
 
 TurnTrigger = Literal["message", "plan", "resume", "wake"]

@@ -51,6 +51,7 @@ def result_from_run(
     status: TurnStatus | None = None,
     finish_reason: FinishReason | None = None,
     error: SDKError | None = None,
+    returned_steers: tuple[str, ...] = (),
 ) -> TurnResult:
     steps = run.state.steps[cursor.step_index :]
     items = list(islice(run.history.items(), cursor.history_index, None))
@@ -84,6 +85,7 @@ def result_from_run(
         duration_ms=duration_ms,
         can_resume=can_resume,
         error=error,
+        returned_steers=returned_steers,
     )
 
 

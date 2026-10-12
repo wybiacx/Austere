@@ -65,6 +65,39 @@ if __name__ == "__main__":
 `texts` 可以绑定到宿主应用的界面。中途重试会发送 `text_reset`，应清除对应消息的临时文本；
 `message_completed` 是完整替换值，不应再追加一次。流上下文提前退出时会停止并等待当前回合收尾。
 
+## 回合中补充指示
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        async with client.stream("检查测试覆盖", timeout=300) as turn:
+            async for event in turn:
+                if event.type == "turn_started":
+                    # 宿主收到用户在回合运行中的新输入时调用 steer。
+                    receipt = client.steer("重点看错误处理分支")
+                    if receipt.status != "accepted":
+                        print("回合已结束，改作新消息发送")
+                elif event.type == "user_steered":
+                    print("已送达：", event.text)
+            result = await turn.result()
+
+        for text in result.returned_steers:
+            await client.ask(text, timeout=300)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`steer()` 不开新回合，也不排队：`closed` / `no_turn` 和 `returned_steers` 中的文本都由宿主作为新消息发送。
+规则见[回合中补充指示](agent_reference.md#sdk-steer)。
+
 ## 接入审批与问答
 
 ```python

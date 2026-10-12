@@ -21,6 +21,7 @@ from austere.api.events import (
     TurnEvent,
     TurnFinished,
     TurnStarted,
+    UserSteered,
 )
 from austere.api.results import _messages, _tool_call_from_payload
 from austere.api.turn import await_cleanup
@@ -219,6 +220,8 @@ class TurnStream:
                 stream=p.get("stream", "combined"),
                 text=p["text"],
             )
+        elif event.kind == EventKind.USER_STEERED:
+            self._emit(UserSteered, steer_id=str(p.get("steer_id", "")), text=str(p.get("text", "")))
         elif event.kind in {EventKind.TOOL_CALL_COMPLETED, EventKind.TOOL_DENIED}:
             self._emit(
                 ToolCompleted,

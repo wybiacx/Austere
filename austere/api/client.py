@@ -24,6 +24,7 @@ from austere.api.types import (
     RecoveryWarning,
     RollbackRecoveryInfo,
     SessionInfo,
+    SteerResult,
     TurnResult,
 )
 from austere.app.attachments import AttachmentInput
@@ -300,6 +301,23 @@ class Client:
 
     async def resume(self, *, timeout: float | None = None) -> TurnResult:
         return await self._begin(None, timeout=timeout).wait()
+
+    def steer(self, text: str) -> SteerResult:
+        """Add text-only instructions to the running turn without starting one.
+
+        ``closed`` / ``no_turn`` mean the text did not enter this turn; send it
+        as a new message. Accepted text that the turn ends without injecting
+        comes back in ``TurnResult.returned_steers``.
+        """
+        self._check_loop()
+        if not isinstance(text, str) or not text.strip():
+            raise AustereConfigurationError("steer text must be a non-empty string")
+        if self._closed or self._session is None:
+            raise AustereStateError("Client is not open; use 'async with Client(...)'")
+        if self._active is None:
+            return SteerResult("no_turn")
+        acceptance = self._session.accept_steer(text)
+        return SteerResult(acceptance.status, acceptance.steer_id)
 
     def request_stop(self, reason: str = "SDK user requested stop") -> bool:
         self._check_loop()

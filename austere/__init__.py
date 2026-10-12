@@ -38,6 +38,7 @@ from austere.api import (
     SDKToolCall,
     SDKUsage,
     SessionInfo,
+    SteerResult,
     TextDelta,
     TextReset,
     ToolCompleted,
@@ -51,6 +52,7 @@ from austere.api import (
     TurnStatus,
     TurnStream,
     TurnTrigger,
+    UserSteered,
     ask,
 )
 
@@ -103,9 +105,11 @@ __all__ = [
     "SDKToolCall",
     "SDKUsage",
     "SessionInfo",
+    "SteerResult",
     "ToolSelection",
     "TurnResult",
     "TurnStatus",
     "TurnTrigger",
+    "UserSteered",
     "ask",
 ]

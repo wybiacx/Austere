@@ -30,7 +30,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
-   - [状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
+   - [steer](#sdk-steer)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -111,9 +111,11 @@ GraphEngine 推进节点、记录 Step、提交结果与恢复位置；`core/age
 <a id="steer"></a>
 ### 回合中补充指示（steer）
 
-steer 是回合运行中通过 TUI `/steer <text>` 补充的真实 user 消息，写入 history 但不开新回合：
-不调用 `begin_turn`、不建 turn_start checkpoint、不重置计划状态、不取消正在进行的工具调用。
-它只在进程内待处理（`app/runtime/steer.py` 的 `SteerInbox`），不持久化；SDK 不提供。
+steer 是回合运行中通过 TUI `/steer <text>` 或 SDK `Client.steer(text)` 补充的真实 user 消息，写入
+history 但不开新回合：不调用 `begin_turn`、不建 turn_start checkpoint、不重置计划状态、不取消正在进行的
+工具调用。它只在进程内待处理（`app/runtime/steer.py` 的 `SteerInbox`），不持久化。SDK 接口见
+[SDK steer](#sdk-steer)；2026-10-11 “SDK 不提供 steer”的决定已由
+[应用嵌入 SDK 提案](notes/proposed/2026-10-08-embedded_sdk_requirements.md#steer)推翻。
 
 - 接收：`AgentSession.accept_steer(text)` 同步返回 `accepted` / `closed` / `no_turn`。只有 react
   回合接收；手动 `/compact` 回合返回 `closed`。TUI 在回合运行中按 Enter 时直接把 `/steer` 交给
@@ -399,6 +401,16 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
   抛 `AustereStateError`；启动失败/取消清理完后可重试 start，显式 close 后不可重启。
 - 内部单个生命周期 task 配对 runtime.start/close，让 MCP AnyIO cancel scope 在创建 task 内逆序退出。
   取消 close 等待者不打断收尾，真实清理错误仍传播。
+
+<a id="sdk-steer"></a>
+### 回合中补充指示
+
+`steer(text)` 同步返回 `SteerResult`，回合运行中可调用，不占单操作槽位，语义与
+[steer](#steer) 相同：`accepted` 表示进入当前回合待写入；`closed`（回合正在收尾）和 `no_turn`（空闲）
+表示没有进入，由宿主作为新消息发送。Client 未打开或已关闭抛 `AustereStateError`，空文本抛
+`AustereConfigurationError`，只支持文本。写入 history 时流发出 `user_steered`（`steer_id`、`text`）；
+回合结束时仍未写入的文本按接收顺序放在 `TurnResult.returned_steers`（出错时在 `partial_result` 上），
+SDK 不排队、不自动重发。交互等待期间接收的 steer 在该批工具闭合后写入。
 
 <a id="sdk-status"></a>
 ### 状态查询

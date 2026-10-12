@@ -20,6 +20,7 @@ from austere.api.events import (
     TurnEvent,
     TurnFinished,
     TurnStarted,
+    UserSteered,
 )
 from austere.api.interactions import (
     ApprovalCallback,
@@ -49,6 +50,7 @@ from austere.api.types import (
     SDKToolCall,
     SDKUsage,
     SessionInfo,
+    SteerResult,
     TurnResult,
     TurnStatus,
     TurnTrigger,
@@ -105,9 +107,11 @@ __all__ = [
     "SDKToolCall",
     "SDKUsage",
     "SessionInfo",
+    "SteerResult",
     "ToolSelection",
     "TurnResult",
     "TurnStatus",
     "TurnTrigger",
+    "UserSteered",
     "ask",
 ]

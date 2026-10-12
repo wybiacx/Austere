@@ -79,6 +79,15 @@ class Retrying(SDKEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class UserSteered(SDKEvent):
+    """An accepted steer reached history and the running turn continues with it."""
+
+    steer_id: str
+    text: str
+    type: Literal["user_steered"] = field(default="user_steered", init=False)
+
+
+@dataclass(frozen=True, kw_only=True)
 class TurnFinished(SDKEvent):
     result: TurnResult
     type: Literal["turn_finished"] = field(default="turn_finished", init=False)
@@ -93,5 +102,6 @@ TurnEvent = (
     | ToolOutputDelta
     | ToolCompleted
     | Retrying
+    | UserSteered
     | TurnFinished
 )
