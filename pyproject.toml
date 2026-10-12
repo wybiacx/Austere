@@ -46,6 +46,8 @@ include = ["austere", "austere.*"]
 # Built-in skills ship as Markdown data alongside the compiled package.
 "austere.core.skills" = ["builtin/**/*.md", "builtin/*/scripts/**/*.py", "builtin/*/scripts/**/*.html", "builtin/*/scripts/**/*.css", "builtin/*/scripts/**/*.js"]
 "austere.core.prompts" = ["builtin/*.md"]
+# Generated TypeScript protocol types for host applications (scripts/generate_host_protocol_ts.py).
+"austere.host" = ["protocol.ts"]
 
 [tool.uv]
 package = true
