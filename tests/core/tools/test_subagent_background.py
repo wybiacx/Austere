@@ -634,3 +634,43 @@ async def test_concurrent_kills_let_only_the_first_claim_the_kill(tmp_path):
 
     assert (first.status, second.status) == ("killed", "already_killed")
     assert registry.tasks[task_id].status == "killed"
+
+
+class _HonorsCancelLater:
+    """Swallows every cancel until `honor` is set — teardown longer than the settle window."""
+
+    def __init__(self) -> None:
+        self.honor = False
+
+    async def __call__(self, request, *, on_event=None):
+        while True:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if self.honor:
+                    raise
+
+
+@pytest.mark.asyncio
+async def test_kill_retry_stays_settling_until_the_task_ends(tmp_path, monkeypatch):
+    import austere.core.tools.implementations.subagent.background as background_module
+
+    monkeypatch.setattr(background_module, "_KILL_SETTLE_SECONDS", 0.05)
+    executor = _HonorsCancelLater()
+    registry = _registry(tmp_path, executor)
+    task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
+    await asyncio.sleep(0)  # let the task reach its first await before the cancel
+
+    # An unconfirmed kill claims nothing: a retry while the task still runs
+    # must stay honest instead of reporting an ending nobody observed.
+    first = await registry.kill(task_id, caller_run_id=RUN_ID)
+    second = await registry.kill(task_id, caller_run_id=RUN_ID)
+    assert (first.status, second.status) == ("settling", "settling")
+    assert registry.tasks[task_id].status == "running"
+
+    # The retry that observes the end owns it.
+    executor.honor = True
+    third = await registry.kill(task_id, caller_run_id=RUN_ID)
+    assert third.status == "killed"
+    assert registry.tasks[task_id].status == "killed"
+    assert registry.pending_completion_notifications(RUN_ID) == ()

@@ -47,7 +47,8 @@ class BackgroundEventProjector:
 
     Started: the spawning tool call completed (explore result metadata, or the
     shell task registered under the call's invocation id). Finished: a
-    completion / host-kill notification reached the agent, or one of the
+    completion / host-kill notification reached the agent (except a host kill
+    still settling), or one of the
     agent's own calls reported structurally that it ended the task (kill) or
     showed the agent its exit (output read). Nothing is inferred from text
     or from a task disappearing, which a concurrent host kill can also cause.
@@ -145,5 +146,7 @@ class BackgroundEventProjector:
                     "exit_code": _int_or_none(task.get("exit_code")),
                 }
                 for task in tasks
+                # A settling subagent kill has not confirmed the end yet.
+                if task.get("settling") is not True
             ]
         return []

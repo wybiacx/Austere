@@ -179,7 +179,7 @@ run/step/node/call 信息冲突时，不再降级猜测。旧记录没有 invoca
 | `user_steered` | `steer_id`、`text` | durable | 支持 steer 时必需：steer 已写入 history，live 渲染为带 steer 标签的用户消息并移除对应待处理项；run scope。回放从 history 中带 `steer` 标记的消息渲染（`ReplayUserPrompt.steer`），`build_replay_view` 不输出本事件 |
 | `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
 | `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost, summary_truncated?, answer_persisted?}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md`。TUI 头行显示任务标签、调用数、耗时，所有状态另起 `⎿` 行，异常原因接在状态之后；`cost.failure_reason` 为可选字段，旧记录回退摘要首个非空行。摘要、URI 和计量仍保留在事件中；新增可选布尔字段说明摘要是否截断、答案是否成功保存，旧记录缺字段时完整性未知。Ctrl+O 通过事件的父运行 ID 读取答案，不能使用 `cost.run_id` |
-| `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
+| `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code, settling?}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
 | `subagent_progress` | `task_id`、`phase`（spawned/tool_call/denied/node_failed/killing/finished/killed）、`action` | live-only，且**绝不进 `run.events`** | 可选：后台子代理实时面板；无 listener 时直接丢弃 |
 
 三个 `*_notified` / `*_killed` 事件共享同一套 scope 约定：`begin_turn` /
@@ -187,7 +187,8 @@ run/step/node/call 信息冲突时，不再降级猜测。旧记录没有 invoca
 emit 闭包是 step scope——消费方两种都要认。`explanation` 是 UI-only 的人类可读
 说明（缺失时回落到 `command` / `label`）。`background_task_killed` 的
 `exit_code` 在 kill 的确认宽限内未观测到退出时是 `null`，**不得当作真实退出
-码**。
+码**。`settling` 为真表示子代理在等待窗口内尚未确认结束（任务仍在运行）；
+旧记录缺该字段时按已结束处理。
 
 ### 会话提醒
 

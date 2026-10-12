@@ -192,6 +192,59 @@ async def test_host_kill_reports_each_outcome_and_notifies_the_agent(monkeypatch
     assert llm.saw(2, "killed by the user")
 
 
+class _HonorsCancelLater:
+    """Swallows every cancel until `honor` is set — teardown longer than the settle window."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.honor = False
+
+    async def __call__(self, request, *, on_event=None):
+        self.started.set()
+        while True:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if self.honor:
+                    raise
+
+
+@pytest.mark.asyncio
+async def test_settling_host_kill_is_not_reported_finished_until_a_retry_confirms_it(monkeypatch, tmp_path):
+    from austere.core.tools.implementations.subagent import background as subagent_background
+
+    monkeypatch.setattr(subagent_background, "_KILL_SETTLE_SECONDS", 0.05)
+    executor = _HonorsCancelLater()
+    llm = _ScriptedLLM(("tool", "explore", _explore_args()), ("text", "spawned"), ("text", "noted"), ("text", "ok"))
+    _install(monkeypatch, llm, executor)
+
+    async with austere.Client(_config(tmp_path, background_explore=True)) as client:
+        events = await _drain(client.stream("look around"))
+        task_id = _of(events, austere.BackgroundTaskStarted)[0].task_id
+        await executor.started.wait()
+
+        settling = await client.kill_background_task("explore", task_id)
+        await asyncio.wait_for(client.wait_for_wake(), timeout=2)
+        first_wake = await _drain(client.wake_stream())
+        still_listed = [task.task_id for task in client.background_tasks()]
+
+        executor.honor = True
+        confirmed = await client.kill_background_task("explore", task_id)
+        await asyncio.wait_for(client.wait_for_wake(), timeout=2)
+        second_wake = await _drain(client.wake_stream())
+
+    # The agent learns of the kill right away, but the task has not ended:
+    # no finished event while it is still listed as running.
+    assert settling.status == "killed"
+    assert _of(first_wake, austere.BackgroundTaskFinished) == []
+    assert still_listed == [task_id]
+    assert confirmed.status == "killed"
+    finished = _of(second_wake, austere.BackgroundTaskFinished)
+    assert [(event.kind, event.task_id, event.reason, event.ended_by) for event in finished] == [
+        ("explore", task_id, "killed", "host")
+    ]
+
+
 @pytest.mark.asyncio
 async def test_host_kill_is_allowed_mid_turn(monkeypatch, tmp_path):
     executor = _GatedExecutor()

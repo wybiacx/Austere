@@ -112,6 +112,7 @@ async def test_shell_kill_persists_output_and_injects_reminder(tmp_path, monkeyp
         "explanation": "watch the frontend build",
         "uri": notice.uri,
         "exit_code": -9,
+        "settling": False,
     }
 
     # Drained exactly once: the second turn injects no further kill notice.
@@ -237,6 +238,8 @@ async def test_settling_subagent_kill_points_at_the_possible_answer(tmp_path, mo
     outcome = await runtime.kill_background_task("subagent", task_id)
     assert outcome.status == "ok"
     assert "still terminating" in outcome.message
+    # Observers (the SDK) must not report this unconfirmed kill as finished.
+    assert runtime._user_kill_notices[("subagent", task_id)].settling is True
 
     # The swallowed cancel later completes: the answer file lands silently.
     stubborn.release.set()

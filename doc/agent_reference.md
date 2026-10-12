@@ -530,7 +530,9 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
   `completed`，`outcome` 为结局状态）、宿主终止通知（`killed` / `host`）、Agent 自己成功终止
   （`killed` / `agent`），以及 `bash_output` 读到退出（`exited`）。后两者取自工具的结构化结果，与宿主并发终止时
   只由实际完成终止的一方报告一次（见[用户终止](#background-chips)）。空闲时结束的任务在唤醒回合的流中报告。
-  子代理终止仍在收尾、clear/load/close 结算等情况不发结束事件。
+  子代理终止仍在收尾（终止通知带 `settling`）、clear/load/close 结算等情况不发结束事件。宿主重试时，只有该次
+  等待观察到终止才按 `killed` / `host` 报告一次；收尾在重试前已自行完成时，重试得到 `already_finished`，
+  不发结束事件，以列表为准。
 
 close 先停止当前回合，再结束本 Client 回合中所用 run 拥有的运行中 bash 任务；bash 注册表是进程级的，
 其他 run 和无归属任务不受影响。后台子代理随 runtime 关闭取消。
@@ -1082,7 +1084,8 @@ registry/task 不跨进程恢复；load 扫稳定 spawn/completion/kill/lost 标
 - bash 用户 kill 在发信号前标记任务，直到保存日志后移出注册表；其间模型的 output/kill 返回
   “terminated by the user”，不提交读取，也不把这次死亡报告为正常退出，结束只由 kill 通知说明。
 - 模型与用户并发 kill 同一任务时只有一方认领：bash 以移出注册表的一方为准（用户 kill 已标记时归用户），
-  后到的用户 kill 视为已退出、不暂存通知；子代理以先发起的请求为准，后到者等同一收尾后得到已终止。
+  后到的用户 kill 视为已退出、不暂存通知；子代理在收尾确认前每次 kill 都返回仍在终止、可重试，
+  确认结束后由第一个观察到结束的请求认领，其余得到已终止。
   模型的 kill 只在本次真正终止时于 `display_metadata.background_kill` 带任务 ID，`bash_output` 读到退出时带
   `background_exit`，供 SDK 等观察者判断归属，不从文本或任务消失推断。
 - bash 剩余日志从 offset 0 保存至 tool-output 的 bash-killed 文件；无 store 时内联尾部，

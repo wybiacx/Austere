@@ -62,9 +62,11 @@ class _SubagentTask:
     latest_action: str = ""
     tool_calls: int = 0
     started_monotonic: float = field(default_factory=time.monotonic)
-    # First kill request owns the kill; a concurrent one (model vs. user)
-    # waits for the same settle but reports it as already killed.
-    kill_requested: bool = False
+    # Set by the first kill that observes the task actually settled; it owns
+    # the kill (and its notice). Concurrent or later kills (model vs. user)
+    # report it as already killed. An unconfirmed (settling) kill claims
+    # nothing, so a retry that sees the end can still report it.
+    kill_reported: bool = False
 
 
 @dataclass(frozen=True)
@@ -275,20 +277,11 @@ class SubagentTaskRegistry:
                 f"[killed subagent task '{task_id}'] (already terminated)",
                 task_brief=record.task_brief,
             )
-        claimed = not record.kill_requested
-        record.kill_requested = True
         record.handle.cancel()
         # asyncio.wait 不取消、不冒泡任务结果,按 done 集合判定收尾——不能用
         # wait_for:它靠 CancelledError 冒泡转 TimeoutError,任何吞取消的等待
         # 内层都会让超时分支静默变成误报成功。
         done, _ = await asyncio.wait({record.handle}, timeout=_KILL_SETTLE_SECONDS)
-        if not claimed and record.status != "completed":
-            # Another caller's kill owns this ending (and its notice).
-            return SubagentKillResult(
-                "already_killed",
-                f"[killed subagent task '{task_id}'] (already terminated)",
-                task_brief=record.task_brief,
-            )
         if not done:
             # Not confirmed settled: keep the record so the kill can be
             # retried. The exit WAS explicitly requested, though — if the
@@ -313,6 +306,14 @@ class SubagentTaskRegistry:
                 f"subagent task '{task_id}' already completed; its completion notification is on the way",
                 task_brief=record.task_brief,
             )
+        if record.kill_reported:
+            # Another caller's kill observed this ending first and owns it.
+            return SubagentKillResult(
+                "already_killed",
+                f"[killed subagent task '{task_id}'] (already terminated)",
+                task_brief=record.task_brief,
+            )
+        record.kill_reported = True
         record.status = "killed"
         record.notified = True
         return SubagentKillResult("killed", f"[killed subagent task '{task_id}']", task_brief=record.task_brief)
