@@ -10,6 +10,7 @@ from austere.api.types import FinishReason
 from austere.app.interactions import HEADLESS_AUTO_DENY_REASON
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.user_question import AskUserQuestionResult
 from austere.core.tools.implementations.user_question.answers import build_question_answer
 from austere.core.tools.implementations.user_question.provider import normalize_ask_user_questions
@@ -97,23 +98,38 @@ class CallbackInteractions:
         self.on_question = on_question
         self.on_denied = on_denied
         self.stop_reason: FinishReason | None = None
+        # The host callback currently being awaited: (kind, tool_call_id).
+        self.pending: tuple[Literal["approval", "question"], str] | None = None
+
+    async def _await_host(
+        self, kind: Literal["approval", "question"], invocation: ToolInvocation, call: Awaitable[Any]
+    ) -> Any:
+        self.pending = (kind, invocation.tool_call_id)
+        try:
+            return await call
+        finally:
+            self.pending = None
 
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         try:
             if self.on_approval is None:
                 decision = ApprovalDecision("deny")
             else:
-                decision = await self.on_approval(
-                    ApprovalRequest(
-                        run_id=invocation.run_id,
-                        tool_call_id=invocation.tool_call_id,
-                        step_id=invocation.step_id,
-                        tool_name=invocation.tool_name,
-                        arguments=deepcopy(invocation.arguments),
-                        risk=invocation.risk.value if invocation.risk else None,
-                        execution_sandboxed=invocation.execution_sandboxed,
-                        preview=ApprovalPreview(**asdict(invocation.preview)) if invocation.preview else None,
-                    )
+                decision = await self._await_host(
+                    "approval",
+                    invocation,
+                    self.on_approval(
+                        ApprovalRequest(
+                            run_id=invocation.run_id,
+                            tool_call_id=invocation.tool_call_id,
+                            step_id=invocation.step_id,
+                            tool_name=invocation.tool_name,
+                            arguments=deepcopy(invocation.arguments),
+                            risk=invocation.risk.value if invocation.risk else None,
+                            execution_sandboxed=invocation.execution_sandboxed,
+                            preview=ApprovalPreview(**asdict(invocation.preview)) if invocation.preview else None,
+                        )
+                    ),
                 )
             if not isinstance(decision, ApprovalDecision) or decision.action not in {"approve", "deny", "cancel"}:
                 raise ValueError("approval callback must return ApprovalDecision")
@@ -122,6 +138,16 @@ class CallbackInteractions:
         except Exception as exc:
             raise AustereExecutionError(f"Approval callback failed: {exc}", code="interaction_error") from exc
         approved = decision.action == "approve"
+        if invocation.tool_name == EXIT_PLAN_MODE_TOOL and decision.action == "deny" and decision.feedback.strip():
+            # Plan revision, as in the TUI: the denied exit carries the
+            # feedback and the same turn keeps planning, regardless of
+            # on_denied (which governs finding alternatives to a denial).
+            return ToolApprovalResult(
+                approved=False,
+                feedback=decision.feedback,
+                continue_batch=False,
+                continue_graph=True,
+            )
         proceed = approved or (decision.action == "deny" and self.on_denied == "continue")
         if not proceed:
             self.stop_reason = "approval_canceled" if decision.action == "cancel" else "approval_denied"
@@ -154,7 +180,7 @@ class CallbackInteractions:
                         for q in questions
                     ),
                 )
-                response = await self.on_question(request)
+                response = await self._await_host("question", invocation, self.on_question(request))
             if not isinstance(response, QuestionResponse) or type(response.canceled) is not bool:
                 raise ValueError("question callback must return QuestionResponse")
             if not isinstance(response.feedback, str) or not isinstance(response.answers, dict):

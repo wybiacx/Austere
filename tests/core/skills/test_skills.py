@@ -66,7 +66,7 @@ def test_registry_scans_global_and_project(tmp_path):
     _write_skill(global_root, "alpha", description="global alpha")
     _write_skill(project_root, "beta", description="project beta")
 
-    registry = SkillRegistry(global_root=global_root, project_roots=[project_root])
+    registry = SkillRegistry(global_roots=[global_root], project_roots=[project_root])
     names = {d.name: d.source for d in registry.descriptors()}
 
     assert names == {"alpha": "global", "beta": "project"}
@@ -78,7 +78,7 @@ def test_registry_project_overrides_global(tmp_path):
     _write_skill(global_root, "shared", description="global version")
     _write_skill(project_root, "shared", description="project version")
 
-    registry = SkillRegistry(global_root=global_root, project_roots=[project_root])
+    registry = SkillRegistry(global_roots=[global_root], project_roots=[project_root])
     descriptors = registry.descriptors()
 
     assert len(descriptors) == 1
@@ -96,14 +96,14 @@ def test_registry_skips_missing_and_bad_skills(tmp_path):
     no_desc.mkdir(parents=True)
     (no_desc / "SKILL.md").write_text("---\nname: nodesc\n---\nbody\n", encoding="utf-8")
 
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     names = [d.name for d in registry.descriptors()]
 
     assert names == ["good"]
 
 
 def test_registry_empty_roots_returns_nothing(tmp_path):
-    registry = SkillRegistry(global_root=tmp_path / "missing", project_roots=[tmp_path / "nope"])
+    registry = SkillRegistry(global_roots=[tmp_path / "missing"], project_roots=[tmp_path / "nope"])
     assert registry.descriptors() == ()
     assert registry.get("anything") is None
 
@@ -111,7 +111,7 @@ def test_registry_empty_roots_returns_nothing(tmp_path):
 def test_registry_caches_descriptors_until_reload(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "first", description="first")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
 
     assert [d.name for d in registry.descriptors()] == ["first"]
 
@@ -133,7 +133,7 @@ def test_registry_builtin_tier_and_user_override(tmp_path):
     _write_skill(builtin_root, "shared", description="built-in shared")
     _write_skill(global_root, "shared", description="user shared")
 
-    registry = SkillRegistry(builtin_root=builtin_root, global_root=global_root)
+    registry = SkillRegistry(builtin_root=builtin_root, global_roots=[global_root])
     by_name = {d.name: d for d in registry.descriptors()}
 
     assert by_name["stock"].source == "builtin"
@@ -366,7 +366,7 @@ def test_load_skill_body_strips_frontmatter_and_lists_resources(tmp_path):
         body="Step one.\nStep two.",
         extra={"reference.md": "ref", "scripts/run.py": "print('hi')"},
     )
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     loaded = load_skill_body(registry.get("demo"))
 
     assert loaded.body == "Step one.\nStep two."
@@ -384,7 +384,7 @@ def test_load_skill_body_raises_oserror_when_file_gone(tmp_path):
     # (the type the /skill command catches to suggest /skill reload).
     root = tmp_path / "skills"
     _write_skill(root, "gone", description="vanishing")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     descriptor = registry.get("gone")
     assert descriptor is not None
 
@@ -399,7 +399,7 @@ def test_load_skill_body_raises_unicode_error_on_non_utf8(tmp_path):
     # by the /skill command).
     root = tmp_path / "skills"
     _write_skill(root, "binary", description="will turn binary")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     descriptor = registry.get("binary")
     assert descriptor is not None
 
@@ -414,7 +414,7 @@ def test_load_skill_body_raises_unicode_error_on_non_utf8(tmp_path):
 def test_skill_tool_definition_is_safe_builtin(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "demo")
-    provider = build_skill_provider(SkillRegistry(global_root=root))
+    provider = build_skill_provider(SkillRegistry(global_roots=[root]))
 
     definition = provider.list()[0]
     assert definition.name == "skill"
@@ -428,7 +428,7 @@ def test_skill_tool_definition_is_safe_builtin(tmp_path):
 async def test_skill_tool_returns_body(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "demo", body="Follow these steps.")
-    provider = build_skill_provider(SkillRegistry(global_root=root))
+    provider = build_skill_provider(SkillRegistry(global_roots=[root]))
 
     result = await provider.invoke("skill", {"name": "demo"})
     assert result.status == "ok"
@@ -439,7 +439,7 @@ async def test_skill_tool_returns_body(tmp_path):
 async def test_skill_tool_unknown_name_returns_hint(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "demo")
-    provider = build_skill_provider(SkillRegistry(global_root=root))
+    provider = build_skill_provider(SkillRegistry(global_roots=[root]))
 
     result = await provider.invoke("skill", {"name": "missing"})
     assert result.status == "error"
@@ -451,7 +451,7 @@ async def test_skill_tool_unknown_name_returns_hint(tmp_path):
 async def test_skill_tool_missing_cached_file_suggests_reload(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "gone")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     assert registry.get("gone") is not None
     (root / "gone" / "SKILL.md").unlink()
     provider = build_skill_provider(registry)
@@ -467,7 +467,7 @@ async def test_skill_tool_missing_cached_file_suggests_reload(tmp_path):
 async def test_skill_tool_non_utf8_cached_file_suggests_reload(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "binary")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     assert registry.get("binary") is not None
     (root / "binary" / "SKILL.md").write_bytes(b"\xff\xfe\x00\x01not utf-8")
     provider = build_skill_provider(registry)
@@ -490,7 +490,7 @@ def test_reload_reflects_new_skill_in_manifest(tmp_path):
     # Mirrors runtime.reload_skills(): registry.reload() then rebuild the manifest.
     root = tmp_path / "skills"
     _write_skill(root, "one", description="first one")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
 
     before = skill_manifest_instruction(registry.descriptors())
     assert "one: first one" in before.content
@@ -505,7 +505,7 @@ def test_reload_reflects_new_skill_in_manifest(tmp_path):
 def test_skill_manifest_lists_skills(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "code-review", description="review diffs")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
 
     source = skill_manifest_instruction(registry.descriptors())
     assert source is not None
@@ -519,7 +519,7 @@ def test_skill_manifest_lists_skills(tmp_path):
 async def test_skill_manifest_injected_between_memory_and_safety(tmp_path):
     root = tmp_path / "skills"
     _write_skill(root, "demo", description="demo skill")
-    registry = SkillRegistry(global_root=root)
+    registry = SkillRegistry(global_roots=[root])
     # Inject a memory stand-in at the real memory priority (56) so the test
     # actually verifies the sandwich: memory (56) < manifest (57) < safety (70).
     memory = static_instruction("memory", "MEMORY_MARKER", priority=56)

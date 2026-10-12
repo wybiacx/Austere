@@ -20,9 +20,10 @@ from austere.api.types import (
     TurnResult,
     TurnStatus,
 )
+from austere.app.attachments import render_host_context
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.history_store import HistoryItem, HistoryItemKind
-from austere.core.llm.messages import ImageBlock, llm_message_text
+from austere.core.llm.messages import ImageBlock, TextBlock, llm_message_text
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human, is_waiting_for_human
 from austere.core.runtime.run import Run
@@ -51,6 +52,7 @@ def result_from_run(
     status: TurnStatus | None = None,
     finish_reason: FinishReason | None = None,
     error: SDKError | None = None,
+    returned_steers: tuple[str, ...] = (),
 ) -> TurnResult:
     steps = run.state.steps[cursor.step_index :]
     items = list(islice(run.history.items(), cursor.history_index, None))
@@ -84,6 +86,7 @@ def result_from_run(
         duration_ms=duration_ms,
         can_resume=can_resume,
         error=error,
+        returned_steers=returned_steers,
     )
 
 
@@ -145,13 +148,28 @@ def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
                 ref = run.artifacts.ref(block.artifact_id)
                 if ref is not None:
                     refs.append(_artifact_to_sdk(ref))
+        message = item.content
+        context = item.metadata.host_context
+        if context:
+            # The context block is the last text block equal to the rendering:
+            # it follows the prompt, and the attachment summary never matches.
+            # A prompt that happens to equal the rendering must survive.
+            rendered = render_host_context(context)
+            blocks = list(message.content)
+            for index in range(len(blocks) - 1, -1, -1):
+                block = blocks[index]
+                if isinstance(block, TextBlock) and block.text == rendered:
+                    del blocks[index]
+                    break
+            message = replace(message, content=blocks)
         messages.append(
             SDKMessage(
                 role=item.content.role,
-                content=llm_message_text(item.content),
+                content=llm_message_text(message),
                 id=item.metadata.step_id or item.id,
                 attachments=tuple(refs),
                 partial=item.metadata.partial or item.metadata.interrupted,
+                context=context,
             )
         )
     return messages

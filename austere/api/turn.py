@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from austere.api.errors import AustereExecutionError
 from austere.api.results import ResultCursor, result_from_run
-from austere.api.types import FinishReason, SDKError, TurnResult, TurnStatus
+from austere.api.types import FinishReason, SDKError, TurnResult, TurnStatus, TurnTrigger
 from austere.app.session import AgentSession
 from austere.core.orchestration.engine import StepLimitExceeded
 
@@ -41,9 +41,11 @@ class TurnExecution:
         timeout: float | None,
         on_done: Callable[[], None],
         decision_reason: Callable[[], FinishReason | None],
+        trigger: TurnTrigger = "message",
     ) -> None:
         self.session = session
         self.factory = factory
+        self.trigger = trigger
         self.timeout = timeout
         self.on_done = on_done
         self.decision_reason = decision_reason
@@ -57,7 +59,9 @@ class TurnExecution:
         self.task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
-        self.task = asyncio.create_task(self._drive())
+        # Eager: the session takes turn ownership (and opens the steer inbox)
+        # before this returns, so a host that sees "running" can steer at once.
+        self.task = asyncio.Task(self._drive(), loop=asyncio.get_running_loop(), eager_start=True)
 
     def request_stop(self, reason: str, *, finish_reason: FinishReason = "user_stop") -> bool:
         if self.task is not None and self.task.done():
@@ -128,6 +132,8 @@ class TurnExecution:
                     status=status,
                     finish_reason=reason,
                     error=SDKError(reason or "execution_error", str(cause)) if cause else None,
+                    # The session drained its inbox before the factory returned.
+                    returned_steers=self.session.take_returned_steers(),
                 )
                 if self.result.status == "error":
                     error = self.result.error or SDKError(self.result.finish_reason, self.result.finish_reason)

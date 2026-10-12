@@ -11,7 +11,7 @@
 
 用户提出构想，与 Agent 交流后形成卡片、代码和执行结果。应用维护因子 Pool 与策略 Pool，并接入数据、回测、模拟和实盘可视化。工具包使 Agent 能通过应用业务接口完成这些工作。
 
-工具包归量化应用项目所有；本文放在 Austere 提案目录中，用于记录依赖与边界。Austere 侧的接口见 [SDK 提案](2026-10-08-embedded_sdk_requirements.md)，进程与协议接入见 [Host 提案](2026-10-08-austere_host_requirements.md)。
+工具包归量化应用项目所有；本文放在 Austere 提案目录中，用于记录依赖与边界。Austere 侧的接口见 [SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)，进程与协议接入见 [Host 提案](2026-10-08-austere_host_requirements.md)。
 
 ## 职责边界
 

@@ -17,7 +17,7 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from austere.core.context.history_metadata import HistoryMetadata
+from austere.core.context.history_metadata import HistoryMetadata, HostContext
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.runtime_reminders import ReminderDisplayEvent, RuntimeReminder, append_split_reminders
 from austere.core.llm.messages import LLMMessage
@@ -108,6 +108,7 @@ def inject_user_message(
     *,
     run_id: str,
     steer: bool = False,
+    host_context: Sequence[HostContext] = (),
     display_event: ReminderDisplayEvent | None = None,
     display: Callable[[ReminderDisplayEvent], None] | None = None,
 ) -> None:
@@ -115,10 +116,13 @@ def inject_user_message(
 
     ``steer=True`` marks input added to the still-running turn; such a
     message must only be injected at a closed tool batch (the caller's
-    boundary guarantees it). ``display_event`` is emitted after the append,
-    fail-safe, under the same rule as reminder display events.
+    boundary guarantees it). ``host_context`` records the structured context
+    the caller already rendered into ``message``. ``display_event`` is emitted
+    after the append, fail-safe, under the same rule as reminder display events.
     """
-    history.append_message(message, metadata=HistoryMetadata(run_id=run_id, steer=steer))
+    history.append_message(
+        message, metadata=HistoryMetadata(run_id=run_id, steer=steer, host_context=tuple(host_context))
+    )
     if display is not None and display_event is not None:
         try:
             display(display_event)

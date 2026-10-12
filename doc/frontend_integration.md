@@ -20,14 +20,15 @@
 ## 推荐接入结构
 
 常规外部应用优先使用公共 `austere.Client(ClientConfig(...))`：`stream()` / `resume_stream()`
-提供类型化异步事件流，`on_approval` / `on_question` 接入人工交互，`request_stop()` 负责停止。
+提供类型化异步事件流，`on_approval` / `on_question` 接入人工交互，`request_stop()` 负责停止，
+`status()` 同步查询会话状态（见[状态查询](agent_reference.md#sdk-status)），不要从事件或日志文本推断。
 SDK 已通过 `AgentSession` 管理回合和资源生命周期；用法见 [SDK 使用示例](sdk_examples.md)，
 接口契约见 [SDK API](agent_reference.md#sdk-api)。每个 Client 一个活动会话，宿主自行管理用户隔离和 HTTP 生命周期。
 
 SDK 不直接暴露下文的原始 Event：它投影白名单字段，处理文本重试重置，并在流上下文退出时
 停止和等待当前回合。缓冲上限 1024 条／8 MiB，超限明确报错；流不是无限缓存或授权／脱敏代理。
-交互回调可 await 前端响应，但不能阻塞 asyncio loop。跨进程审批、HTTP 协议和后台自动唤醒
-不属于当前公共 SDK 能力。
+交互回调可 await 前端响应，但不能阻塞 asyncio loop。外部通知与空闲唤醒由宿主拉取
+（见[外部通知与唤醒](agent_reference.md#sdk-wake)）；跨进程审批和 HTTP 协议不属于当前公共 SDK 能力。
 
 需要 SDK 之外的计划审阅、后台唤醒或底层 view 查询时，GUI / WebUI 可在自身适配层中实现三类对象：
 

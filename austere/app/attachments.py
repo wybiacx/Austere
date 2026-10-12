@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import mimetypes
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from austere.core.artifacts import Artifact, ArtifactStore
+from austere.core.context.history_metadata import HostContext
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 
@@ -41,13 +43,32 @@ class PromptSubmission:
     attachments: tuple[AttachmentSpec, ...] = ()
 
 
+def render_host_context(context: Sequence[HostContext]) -> str:
+    """The model-facing text of a message's host context (one text block).
+
+    Readers locate the block by re-rendering the items recorded in history
+    metadata, so this must stay deterministic.
+    """
+    parts = []
+    for item in context:
+        attributes = f'label="{html.escape(item.label, quote=True)}"'
+        if item.ref:
+            attributes += f' ref="{html.escape(item.ref, quote=True)}"'
+        parts.append(f"<host-context {attributes}>\n{item.content}\n</host-context>")
+    return "\n\n".join(parts)
+
+
 def ingest_user_attachments(
     prompt: str,
     attachments: Sequence[AttachmentInput] | None,
     artifact_store: ArtifactStore,
+    *,
+    context: Sequence[HostContext] = (),
 ) -> LLMMessage:
     specs = [_coerce_attachment_spec(attachment) for attachment in attachments or ()]
     blocks = [TextBlock(prompt)] if prompt else []
+    if context:
+        blocks.append(TextBlock(render_host_context(context)))
     if not specs:
         return LLMMessage(role="user", content=blocks)
 
@@ -80,7 +101,7 @@ def user_prompt_text(message: LLMMessage) -> str:
     """The prompt the user actually typed, without the generated summary.
 
     ``ingest_user_attachments`` lays a user message out as ``[prompt?]
-    [attachment summary] [attachment blocks...]`` and skips the prompt block
+    [host context?] [attachment summary] [attachment blocks...]`` and skips the prompt block
     entirely when the prompt is empty — so "the first text block" is the
     summary, not the prompt, for an attachment-only message. This reads that
     layout back; keeping it next to the writer is what stops the two from

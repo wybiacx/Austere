@@ -11,6 +11,7 @@ from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
 from austere.app.runtime.reminders import ensure_plan_state_reminder
 from austere.app.runtime.scheduled_reminders import ensure_reminder_invalidations
 from austere.core.agents import build_manual_compact_graph, build_react_graph
+from austere.core.context.history_metadata import HostContext
 from austere.core.orchestration.engine import GraphEngine, StepLimitExceeded
 from austere.core.runtime.event import Event
 from austere.core.runtime.human import is_waiting_for_human
@@ -31,8 +32,9 @@ async def run_react_v2(
     on_event: OnEvent | None = None,
     interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
     attachments: Sequence[AttachmentInput] | None = None,
+    context: Sequence[HostContext] = (),
 ) -> Run:
-    run = runtime.begin_turn(user_input, attachments=attachments, on_event=on_event)
+    run = runtime.begin_turn(user_input, attachments=attachments, on_event=on_event, context=context)
     await _execute_with_reason_capture(runtime, run, on_event=on_event, interactions=interactions)
     return run
 
@@ -44,8 +46,9 @@ async def run_plan_v2(
     on_event: OnEvent | None = None,
     interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
     attachments: Sequence[AttachmentInput] | None = None,
+    context: Sequence[HostContext] = (),
 ) -> Run:
-    run = runtime.begin_plan_turn(user_input, attachments=attachments, on_event=on_event)
+    run = runtime.begin_plan_turn(user_input, attachments=attachments, on_event=on_event, context=context)
     await _execute_with_reason_capture(runtime, run, on_event=on_event, interactions=interactions)
     return run
 

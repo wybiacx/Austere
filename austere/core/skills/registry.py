@@ -25,6 +25,7 @@ class SkillRegistry:
     Layout: ``<root>/<name>/SKILL.md``. The directory name is the authoritative
     skill name; a mismatching ``name`` in frontmatter is ignored. Precedence is
     built-in < global < project: a user skill overrides a same-named built-in.
+    Within the global and project tiers, a later root overrides an earlier one.
     Malformed or description-less skills are skipped (never raised), since a
     skill with no description has no discovery basis.
     """
@@ -33,11 +34,11 @@ class SkillRegistry:
         self,
         *,
         builtin_root: Path | None = None,
-        global_root: Path | None = None,
+        global_roots: Iterable[Path] = (),
         project_roots: Iterable[Path] = (),
     ) -> None:
         self._builtin_root = builtin_root
-        self._global_root = global_root
+        self._global_roots = tuple(global_roots)
         self._project_roots = tuple(project_roots)
         self._cache: tuple[SkillDescriptor, ...] | None = None
 
@@ -65,8 +66,8 @@ class SkillRegistry:
         if self._builtin_root is not None:
             for descriptor in self._scan(self._builtin_root, "builtin"):
                 by_name[descriptor.name] = descriptor
-        if self._global_root is not None:
-            for descriptor in self._scan(self._global_root, "global"):
+        for root in self._global_roots:
+            for descriptor in self._scan(root, "global"):
                 by_name[descriptor.name] = descriptor
         for root in self._project_roots:
             for descriptor in self._scan(root, "project"):

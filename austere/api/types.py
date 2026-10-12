@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from austere.core.context.history_metadata import HostContext as HostContext
 from austere.core.persistence.rollback_operation import RollbackRecoveryInfo as RollbackRecoveryInfo
 
 TurnStatus = Literal["completed", "paused", "stopped", "error"]
@@ -53,6 +54,8 @@ class SDKMessage:
     id: str = ""
     attachments: tuple[SDKArtifact, ...] = ()
     partial: bool = False
+    # Host context sent with a user message; ``content`` excludes it.
+    context: tuple[HostContext, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,9 @@ class TurnResult:
     duration_ms: int = 0
     can_resume: bool = False
     error: SDKError | None = None
+    # Steer text accepted during this turn that never reached the model,
+    # oldest first; the host sends it as a new message.
+    returned_steers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -127,3 +133,41 @@ class SessionInfo:
     state: Literal["waiting", "resumable", "done", "incomplete"]
     can_resume: bool
     warnings: tuple[RecoveryWarning, ...] = ()
+
+
+@dataclass(frozen=True)
+class SteerResult:
+    """``accepted``: lands in the running turn; ``closed`` / ``no_turn``: send as a new message."""
+
+    status: Literal["accepted", "closed", "no_turn"]
+    steer_id: str = ""
+
+
+TurnTrigger = Literal["message", "plan", "resume", "wake"]
+ClientState = Literal[
+    "not_started",
+    "starting",
+    "idle",
+    "running",
+    "awaiting_interaction",
+    "recovery_required",
+    "closed",
+]
+
+
+@dataclass(frozen=True)
+class ClientStatus:
+    """Live Client state; the last turn's outcome and resumability are separate fields."""
+
+    state: ClientState
+    run_id: str | None = None
+    turn_id: str | None = None
+    turn_trigger: TurnTrigger | None = None
+    interaction: Literal["approval", "question"] | None = None
+    interaction_tool_call_id: str = ""
+    plan_mode: bool = False
+    can_resume: bool = False
+    # Idle with a notification that wake()/wake_stream() can deliver.
+    wake_pending: bool = False
+    last_status: TurnStatus | None = None
+    last_finish_reason: FinishReason | None = None

@@ -139,8 +139,10 @@ def memory_root_path(rt: AgentRuntimeV2) -> Path:
     return (Path.home() / ".austere" / "memory").resolve(strict=False)
 
 
-def skills_root_path() -> Path:
-    return (Path.home() / ".austere" / "skills").resolve(strict=False)
+def skills_root_paths(rt: AgentRuntimeV2) -> tuple[Path, ...]:
+    if rt.global_skill_roots is not None:
+        return tuple(Path(root).expanduser().resolve(strict=False) for root in rt.global_skill_roots)
+    return ((Path.home() / ".austere" / "skills").resolve(strict=False),)
 
 
 def current_workspace_id(rt: AgentRuntimeV2) -> str:
@@ -190,11 +192,11 @@ def write_memory_index_if_missing(path: Path, content: str) -> None:
 
 def filesystem_readonly_roots(rt: AgentRuntimeV2) -> list[str]:
     # Skill roots sit outside the workspace (built-in ships in the package,
-    # global lives under ~/.austere/skills), so expose them read-only here
+    # global roots default to ~/.austere/skills), so expose them read-only here
     # to let read_file load a skill's bundled files. Project skills already
     # live inside the workspace, so they are not (and must not be) added —
     # that would make them unwritable.
-    roots = [str(builtin_skills_root()), str(skills_root_path())]
+    roots = [str(builtin_skills_root()), *(str(root) for root in skills_root_paths(rt))]
     if rt.tool_output_store is not None:
         roots.append(str(rt.tool_output_store.output_dir(rt.run.id)))
     # The plan file is readable by real path but writable only through the

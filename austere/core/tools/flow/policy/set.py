@@ -83,10 +83,14 @@ class PolicySet:
         default_reason: str = "",
         auto_approve: bool = False,
         approval_mode: ApprovalMode | str | None = None,
+        review_plans_in_auto: bool = False,
     ):
         self.rules = rules or []
         self.default_decision = default_decision
         self.default_reason = default_reason
+        # Keep exit_plan_mode on the human review path even in AUTO mode.
+        # Off for CLI/TUI/eval (auto approves the plan); the SDK turns it on.
+        self.review_plans_in_auto = review_plans_in_auto
         # Session-level approval mode. ToolExecutor consults this only after
         # a rule has returned REQUIRE_APPROVAL, so DENY rules still win.
         # Sessions flip this in response to the user (e.g. Shift+Tab) so the
@@ -108,7 +112,7 @@ class PolicySet:
         if inv.risk == RiskLevel.USER_INPUT:
             return False
         if self.approval_mode == ApprovalMode.AUTO:
-            return True
+            return not (self.review_plans_in_auto and inv.tool_name == "exit_plan_mode")
         if self.approval_mode == ApprovalMode.AUTO_EDITS:
             return inv.risk in {RiskLevel.READS_FS, RiskLevel.WRITES_FS}
         return False

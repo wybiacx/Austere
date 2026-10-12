@@ -1,7 +1,8 @@
 # 应用嵌入通用 SDK 提案
 
-> 创建：2026-10-08。最后修改：2026-10-12。
-> 状态：提案，未实施。“现有能力”核对于 2026-10-12 的代码，实施前需重新核对；新增公共契约写入[公共 SDK 契约](../../agent_reference.md#sdk-api)，本文只保留需求与决策背景。
+> 创建：2026-10-08。最后修改：2026-10-12（状态改为已实施）。
+> 状态：已实施（仅 SDK；Host 见 [Host 提案](../proposed/2026-10-08-austere_host_requirements.md)）。六项缺口在 `feat/embedded-sdk-gaps` 分支完成，[待定事项](#待定事项)已于 2026-10-12 确认。正文保留实施前的需求与理由，不随代码更新；当前契约以[公共 SDK 契约](../../agent_reference.md#sdk-api)为准。
+> 实施时确认的决定与差异：计划审阅中，`exit_plan_mode` 上带 feedback 的 deny 视为打回，同一回合继续修改，不受 `on_denied` 影响（原“与其他审批一致”的表述不再成立）；计划需要审阅却没有 `on_approval` 时报配置错误；唤醒为拉取式（`wait_for_wake` 加 `wake` / `wake_stream`），SDK 中可唤醒的来源是宿主通知与 bash 后台任务；SDK 原本已注册 write/update/exit 三个计划工具，只缺 enter 开关。
 > 2026-10-12 修订：与需求重新对齐。[会话托管提案](../rejected/2026-10-10-session_hosting_design.md)已否决，嵌入首版改为一会话一进程；新增 steer、外部通知唤醒、计划审阅和资源路径配置等需求。
 
 ## 目标与边界
@@ -13,8 +14,8 @@
 | 文档 | 负责内容 |
 | --- | --- |
 | 本文 | 单会话 Python SDK：现有能力、缺口和需求 |
-| [Austere Host](2026-10-08-austere_host_requirements.md) | 无终端进程、跨语言协议和部署模型，不含业务 |
-| [量化项目工具包](2026-10-08-quant_tools_requirements.md) | 驱动场景：Trader 的业务工具、资产和作业，归应用项目所有 |
+| [Austere Host](../proposed/2026-10-08-austere_host_requirements.md) | 无终端进程、跨语言协议和部署模型，不含业务 |
+| [量化项目工具包](../proposed/2026-10-08-quant_tools_requirements.md) | 驱动场景：Trader 的业务工具、资产和作业，归应用项目所有 |
 
 ## 现有能力
 
@@ -100,7 +101,7 @@
 约束：
 
 - 复用 `on_approval`，不新增专门的回调；审阅的批准、拒绝和反馈语义与其他审批一致。
-- SDK 不为计划审阅增加类型标记；宿主按工具名 `exit_plan_mode` 识别，Host 的映射见[交互桥](2026-10-08-austere_host_requirements.md#交互桥)。
+- SDK 不为计划审阅增加类型标记；宿主按工具名 `exit_plan_mode` 识别，Host 的映射见[交互桥](../proposed/2026-10-08-austere_host_requirements.md#交互桥)。
 
 ### 资源路径配置
 
@@ -121,7 +122,7 @@
 
 ## 不在本提案范围
 
-- 多会话管理：首版一会话一进程，见 [Host 部署模型](2026-10-08-austere_host_requirements.md#deployment)。需要一进程多会话时，在 `austere/api/sessions.py` 新增公开模块，届时另行提案。
+- 多会话管理：首版一会话一进程，见 [Host 部署模型](../proposed/2026-10-08-austere_host_requirements.md#deployment)。需要一进程多会话时，在 `austere/api/sessions.py` 新增公开模块，届时另行提案。
 - 产物事件：业务产物由宿主自己的业务服务创建，并由它刷新界面；聊天展示使用 `tool_completed` 已有的 `result_text` 和 `filesystem_effect`。
 - 进程内 Python 工具注册：首版业务工具经 MCP 接入，出现 Python 宿主时再提。
 - 跨重启可靠受理：只做进程内。出现无人值守触发场景（定时任务、webhook 等提交方不在场的情况）时再单独提案。

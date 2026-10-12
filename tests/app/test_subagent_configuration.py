@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -276,3 +277,20 @@ async def test_child_context_pressure_uses_own_capped_window(tmp_path, observed_
         assert [reminder.name for reminder in spawn.reminders(_observation())] == ["subagent_budget_wind_down"]
     finally:
         await parent.close()
+
+
+@pytest.mark.asyncio
+async def test_child_runtime_follows_the_parent_skill_roots(tmp_path, observed_spawns):
+    path = tmp_path / "settings.json"
+    _write(path, _settings_data())
+    execute = subagent.build_subagent_spawn_executor(
+        settings=load_settings(path),
+        parent_provider="test",
+        parent_model="main",
+        workspaces=[str(tmp_path)],
+        skill_roots=[tmp_path / "app-skills"],
+    )
+    assert (await execute(_REQUEST)).status == "completed"
+    child = observed_spawns[-1].runtime
+    assert child._skills_root_paths() == ((tmp_path / "app-skills").resolve(),)
+    assert str(Path.home() / ".austere" / "skills") not in child._filesystem_readonly_roots()

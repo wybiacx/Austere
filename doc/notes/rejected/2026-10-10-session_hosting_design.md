@@ -10,7 +10,7 @@
 > - 嵌入首版采用一会话一进程，多会话由宿主应用管理，Python 侧不需要多会话管理层。
 > - 可靠性只做进程内，A/B 分阶段与持久队列、跨重启去重、对账不再保留。
 >
-> 当前方向见[应用嵌入 SDK 提案](../proposed/2026-10-08-embedded_sdk_requirements.md)和 [Austere Host 提案](../proposed/2026-10-08-austere_host_requirements.md)。
+> 当前方向见[应用嵌入 SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)和 [Austere Host 提案](../proposed/2026-10-08-austere_host_requirements.md)。
 
 ## 背景与要解决的问题
 
@@ -31,7 +31,7 @@ Agent Team 需要管理能够接收后续任务和消息的成员，而不只是
 
 | 相关提案 | 负责的内容 |
 | --- | --- |
-| [通用 SDK](../proposed/2026-10-08-embedded_sdk_requirements.md) | 单会话公共能力、输入输出、交互和资源生命周期 |
+| [通用 SDK](../implemented/2026-10-08-embedded_sdk_requirements.md) | 单会话公共能力、输入输出、交互和资源生命周期 |
 | 本文 | 多会话归属、调度、观察与控制，以及最小托管和可靠性增强的分界 |
 | [Host](../proposed/2026-10-08-austere_host_requirements.md) | TS/Python 进程、传输协议和连接管理 |
 | [量化项目工具包](../proposed/2026-10-08-quant_tools_requirements.md) | Trader 业务工具、资产版本、实验和外部作业 |
@@ -229,7 +229,7 @@ Manager 整体退出还要处理正在初始化的会话；一个会话失败不
 Trader 的 Host 将 TS 操作映射到托管入口，负责认证、传输和进程管理。
 通用会话驱动和交互状态集中维护，TS 继续拥有项目、资产、代码版本和实验之间的业务关系。
 量化作业有独立生命周期；关闭 Agent 或聊天界面不自动表示取消回测、模拟或实盘。
-业务工具由应用提供，托管层按会话使用宿主指定的工具范围；接入与装配职责见[SDK 的业务工具接入](../proposed/2026-10-08-embedded_sdk_requirements.md)。
+业务工具由应用提供，托管层按会话使用宿主指定的工具范围；接入与装配职责见[SDK 的业务工具接入](../implemented/2026-10-08-embedded_sdk_requirements.md)。
 
 Team 服务在托管能力之上维护成员关系、角色、消息权限和团队任务。启动成员可复用会话创建，发送任务复用输入，观察和停止复用操作控制。
 父成员结束一个回合不自然推导出所有成员退出；级联关闭属于 Team 策略。

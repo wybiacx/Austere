@@ -34,6 +34,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from copy import deepcopy
+from pathlib import Path
 
 from austere.app.interactions import DENY_CONTINUE_USER_INTERACTION_PORT
 from austere.app.settings_file import Settings
@@ -128,6 +129,7 @@ def build_subagent_spawn_executor(
     parent_model: str | None,
     workspaces: Sequence[str],
     parent_selection: Callable[[], tuple[str, str | None]] | None = None,
+    skill_roots: Sequence[Path] | None = None,
 ) -> SubagentExecutor:
     """Build the spawn executor closure for one parent runtime.
 
@@ -139,6 +141,9 @@ def build_subagent_spawn_executor(
     # Settings dataclasses contain mutable mappings; isolate the whole session snapshot.
     settings = deepcopy(settings)
     workspace_list = [str(path) for path in workspaces]
+    # The child keeps skills disabled, but its read-only roots still expose
+    # the global skill tier; follow the parent's tier instead of ~/.austere.
+    child_skill_roots = list(skill_roots) if skill_roots is not None else None
 
     async def execute(
         request: SubagentRequest,
@@ -183,6 +188,7 @@ def build_subagent_spawn_executor(
                 # instruct write/execute actions a read-only surface denies.
                 memory_enabled=False,
                 skills_enabled=False,
+                skills_dirs=child_skill_roots,
                 # Strict git scope: without it a workspace nested in a larger
                 # repository lets default git calls walk up and expose
                 # sibling content the read-only boundary promises to exclude.

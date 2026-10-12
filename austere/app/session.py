@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Literal
@@ -57,6 +57,7 @@ from austere.app.views import (
     build_task_panel_rows,
     build_tools_view,
 )
+from austere.core.context.history_metadata import HostContext
 from austere.core.llm.errors import request_rejection
 from austere.core.persistence import PersistenceError, RunCheckpoint
 from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
@@ -184,6 +185,7 @@ class AgentSession:
         # the first producer; future ones (e.g. subagents) reuse the same bell.
         self._wake_event = asyncio.Event()
         self._background_wake_enabled = False
+        self._task_exit_listener: Callable[[shell_background.BackgroundTaskExit], None] | None = None
 
     def read_tool_output(self, reference: ToolOutputReference, offset: int = 0) -> ToolOutputPage:
         """Read one bounded slice for a human-facing viewer, not model/tool execution.
@@ -369,6 +371,7 @@ class AgentSession:
         text: str,
         *,
         attachments: Sequence[AttachmentInput] | None = None,
+        context: Sequence[HostContext] = (),
     ) -> SessionCommandResult:
         return await self._run_turn(
             lambda: run_react_v2(
@@ -377,6 +380,7 @@ class AgentSession:
                 on_event=self.events.on_event,
                 interactions=self.interactions,
                 attachments=attachments,
+                context=context,
             )
         )
 
@@ -385,7 +389,7 @@ class AgentSession:
 
         Never starts a turn and never blocks: the caller decides what to do
         with ``closed`` / ``no_turn`` (the TUI sends the text as a new
-        message). Not exposed through the SDK.
+        message). The SDK exposes it as ``Client.steer``.
         """
         if not self._turn_active():
             return SteerAcceptance("no_turn")
@@ -404,6 +408,7 @@ class AgentSession:
         task: str,
         *,
         attachments: Sequence[AttachmentInput] | None = None,
+        context: Sequence[HostContext] = (),
     ) -> SessionCommandResult:
         return await self._run_turn(
             lambda: run_plan_v2(
@@ -412,6 +417,7 @@ class AgentSession:
                 on_event=self.events.on_event,
                 interactions=self.interactions,
                 attachments=attachments,
+                context=context,
             )
         )
 
@@ -459,6 +465,7 @@ class AgentSession:
                 pass
 
         shell_background.set_task_exit_listener(_on_task_exit)
+        self._task_exit_listener = _on_task_exit
         registry = self.runtime.subagent_registry
         if registry is not None:
             # Same doorbell, second producer. Subagent completions fire on
@@ -468,6 +475,19 @@ class AgentSession:
         if self.runtime.reminder_registry is not None:
             self.runtime.reminder_registry.set_listener(self.notify_wake)
         self._background_wake_enabled = True
+
+    def disable_background_wake(self) -> None:
+        """Release the process-global exit listener this session installed.
+
+        The listener closes over the session, so leaving it installed keeps a
+        closed session and its runtime alive. A listener another session
+        installed later is left in place. Subagent and reminder listeners live
+        on this session's runtime and go away with it.
+        """
+        if self._task_exit_listener is not None:
+            shell_background.clear_task_exit_listener(self._task_exit_listener)
+            self._task_exit_listener = None
+        self._background_wake_enabled = False
 
     def notify_wake(self) -> None:
         """Ring the wake doorbell (event-loop thread). Generic entry point for

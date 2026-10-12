@@ -65,6 +65,68 @@ if __name__ == "__main__":
 `texts` 可以绑定到宿主应用的界面。中途重试会发送 `text_reset`，应清除对应消息的临时文本；
 `message_completed` 是完整替换值，不应再追加一次。流上下文提前退出时会停止并等待当前回合收尾。
 
+## 回合中补充指示
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        async with client.stream("检查测试覆盖", timeout=300) as turn:
+            async for event in turn:
+                if event.type == "turn_started":
+                    # 宿主收到用户在回合运行中的新输入时调用 steer。
+                    receipt = client.steer("重点看错误处理分支")
+                    if receipt.status != "accepted":
+                        print("回合已结束，改作新消息发送")
+                elif event.type == "user_steered":
+                    print("已送达：", event.text)
+            result = await turn.result()
+
+        for text in result.returned_steers:
+            await client.ask(text, timeout=300)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`steer()` 不开新回合，也不排队：`closed` / `no_turn` 和 `returned_steers` 中的文本都由宿主作为新消息发送。
+规则见[回合中补充指示](agent_reference.md#sdk-steer)。
+
+## 附带宿主上下文
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    context = [
+        austere.HostContext("当前项目", "动量因子研究", ref="project:42"),
+        austere.HostContext("选中代码", "def signal(bar):\n    return bar.close > bar.open"),
+    ]
+    async with austere.Client(config) as client:
+        result = await client.ask("这个信号有什么问题？", context=context, timeout=120)
+        print(result.answer)
+        for message in client.history().messages:
+            if message.role == "user":
+                print(message.content, [(item.label, item.ref) for item in message.context])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+上下文与正文一起以用户身份发给模型；`history()` 中 `content` 只含正文，上下文在 `context` 中，
+`ref` 原样保留，供界面重放时关联业务对象。格式见[宿主上下文](agent_reference.md#host-context)。
+
 ## 接入审批与问答
 
 ```python
@@ -100,6 +162,80 @@ if __name__ == "__main__":
 回调应异步等待用户响应，不阻塞事件循环。
 
 一次性 `austere.ask()` 同样接受 `on_approval` 和 `on_question`。
+
+## 计划审阅
+
+```python
+import asyncio
+
+import austere
+
+
+async def review(request: austere.ApprovalRequest) -> austere.ApprovalDecision:
+    if request.tool_name != "exit_plan_mode":
+        return austere.ApprovalDecision("deny")
+    plan = request.preview.content if request.preview else ""
+    print(plan)
+    # 将这里替换为实际 UI：批准，或附带修改意见打回。
+    if "测试" not in plan:
+        return austere.ApprovalDecision("deny", feedback="补充测试步骤")
+    return austere.ApprovalDecision("approve")
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek", auto_plan=True)
+    async with austere.Client(config, on_approval=review) as client:
+        result = await client.ask("为登录模块加上重试", plan=True, timeout=600)
+        print(result.answer, result.finish_reason)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`plan=True` 由宿主发起计划回合，`auto_plan=True` 允许 Agent 自行进入计划模式。带 feedback 的
+`deny` 会让 Agent 在同一回合修改计划并再次提交；不带 feedback 的 `deny` 或 `cancel` 结束回合。
+即使 `approval="auto"`，计划默认仍交给回调审阅。规则见[计划审阅](agent_reference.md#sdk-plan-review)。
+
+## 外部通知与空闲唤醒
+
+```python
+import asyncio
+
+import austere
+
+
+async def wake_loop(client: austere.Client):
+    while True:
+        await client.wait_for_wake()
+        if client.status().state != "idle":
+            continue  # 宿主刚发起了新消息回合；待处理通知会在其中送达
+        async with client.wake_stream(timeout=300) as turn:
+            async for event in turn:
+                if event.type == "turn_started":
+                    print("唤醒回合：", event.trigger)
+            result = await turn.result()
+        print(result.answer)
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek")
+    async with austere.Client(config) as client:
+        waker = asyncio.create_task(wake_loop(client))
+        await client.ask("提交回测并等待结果", timeout=300)
+        # 宿主的业务服务在作业结束时投递通知：
+        client.notify("backtest-service", "回测 #17 完成：Sharpe 1.4，详情请查询作业 17")
+        await asyncio.sleep(60)
+        waker.cancel()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+`notify()` 只在进程内排队，不会自行开回合；空闲时 `wait_for_wake()` 返回，由宿主决定何时调用
+`wake_stream()` / `wake()`。宿主应串行调度唤醒回合与用户消息：两者同时发起时，后到的一方会收到
+`AustereStateError`。规则见[外部通知与唤醒](agent_reference.md#sdk-wake)。
 
 ## 保存与恢复
 
@@ -220,3 +356,32 @@ if __name__ == "__main__":
 工具筛选限制模型能看到的工具，不会放宽执行时的策略检查。默认遇到需要审批的调用仍会拒绝并停止；
 如需拒绝后继续，可显式设置 `ClientConfig.on_denied="continue"`，并提供有限的步数或执行时限。
 停止或超时不等于回滚已经发生的副作用。
+
+## 隔离运行目录
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(
+        workspace=".",
+        provider="deepseek",
+        read_settings=False,
+        home="~/.my-app/austere",
+        skills_dirs=["./app_skills", "~/.my-app/austere/skills"],
+    )
+    async with austere.Client(config) as client:
+        result = await client.ask("分析项目", timeout=120)
+        print(result.answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+runs 存储和 memory 默认放在 `home` 下，也可以用 `run_store_path`、`memory_root` 单独指定。
+`skills_dirs` 替换全局 skills 层，后列的目录覆盖前列的同名 skill。设置文件不跟随 `home`；
+本例关闭了设置读取，凭据需来自环境变量。规则见[资源路径](agent_reference.md#sdk-resource-paths)。

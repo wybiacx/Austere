@@ -21,10 +21,11 @@ from austere.api.events import (
     TurnEvent,
     TurnFinished,
     TurnStarted,
+    UserSteered,
 )
 from austere.api.results import _messages, _tool_call_from_payload
 from austere.api.turn import await_cleanup
-from austere.api.types import TurnResult
+from austere.api.types import HostContext, TurnResult
 from austere.app.attachments import AttachmentInput
 from austere.core.runtime.event import Event, EventKind
 
@@ -42,11 +43,17 @@ class TurnStream:
         client: Client,
         prompt: str | None,
         *,
+        plan: bool = False,
+        wake: bool = False,
+        context: Sequence[HostContext] | None = None,
         attachments: Sequence[AttachmentInput] | None = None,
         timeout: float | None = None,
     ) -> None:
         self._client = client
         self._prompt = prompt
+        self._plan = plan
+        self._wake = wake
+        self._context = context
         self._attachments = attachments
         self._timeout = timeout
         self._execution: TurnExecution | None = None
@@ -69,13 +76,16 @@ class TurnStream:
         self._entered = True
         self._execution = self._client._begin(
             self._prompt,
+            plan=self._plan,
+            wake=self._wake,
+            context=self._context,
             attachments=self._attachments,
             timeout=self._timeout,
             events=self,
         )
         assert self._execution.task is not None
         self._execution.task.add_done_callback(lambda task: self._changed.set())
-        self._emit(TurnStarted)
+        self._emit(TurnStarted, trigger=self._execution.trigger)
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
@@ -216,6 +226,8 @@ class TurnStream:
                 stream=p.get("stream", "combined"),
                 text=p["text"],
             )
+        elif event.kind == EventKind.USER_STEERED:
+            self._emit(UserSteered, steer_id=str(p.get("steer_id", "")), text=str(p.get("text", "")))
         elif event.kind in {EventKind.TOOL_CALL_COMPLETED, EventKind.TOOL_DENIED}:
             self._emit(
                 ToolCompleted,

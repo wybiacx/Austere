@@ -26,10 +26,11 @@
    - [回合中补充指示（steer）](#steer)
 3. [Prompt、项目指令与 persona](#prompt-and-instructions)
 4. [上下文、压缩、图片与校准](#context-projection-and-compaction)
-   - [摘要压缩](#summary-compaction)、[历史图片](#historical-images)、[推理计数](#reasoning-token-counting)、[用量校准](#usage-anchored-context-calibration)
+   - [宿主上下文](#host-context)、[摘要压缩](#summary-compaction)、[历史图片](#historical-images)、[推理计数](#reasoning-token-counting)、[用量校准](#usage-anchored-context-calibration)
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
+   - [steer](#sdk-steer)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -110,9 +111,11 @@ GraphEngine 推进节点、记录 Step、提交结果与恢复位置；`core/age
 <a id="steer"></a>
 ### 回合中补充指示（steer）
 
-steer 是回合运行中通过 TUI `/steer <text>` 补充的真实 user 消息，写入 history 但不开新回合：
-不调用 `begin_turn`、不建 turn_start checkpoint、不重置计划状态、不取消正在进行的工具调用。
-它只在进程内待处理（`app/runtime/steer.py` 的 `SteerInbox`），不持久化；SDK 不提供。
+steer 是回合运行中通过 TUI `/steer <text>` 或 SDK `Client.steer(text)` 补充的真实 user 消息，写入
+history 但不开新回合：不调用 `begin_turn`、不建 turn_start checkpoint、不重置计划状态、不取消正在进行的
+工具调用。它只在进程内待处理（`app/runtime/steer.py` 的 `SteerInbox`），不持久化。SDK 接口见
+[SDK steer](#sdk-steer)；2026-10-11 “SDK 不提供 steer”的决定已由
+[应用嵌入 SDK 提案](notes/implemented/2026-10-08-embedded_sdk_requirements.md#steer)推翻。
 
 - 接收：`AgentSession.accept_steer(text)` 同步返回 `accepted` / `closed` / `no_turn`。只有 react
   回合接收；手动 `/compact` 回合返回 `closed`。TUI 在回合运行中按 Enter 时直接把 `/steer` 交给
@@ -217,6 +220,25 @@ intelligence 在研究深度/验收要求未指定时先询问；无法提问时
 再替换引用；同 ID 的最后一项生效，已有 ID 的顺序不变。自定义 ArtifactStore 也必须实现此批次接口。
 这是附件摄入的失败边界：不撤销此前已创建的 turn checkpoint、结束事件或 pending-call 结算，
 也不保证附件提交成功后的 graph 执行、历史追加和存档写入组成一个事务。
+
+<a id="host-context"></a>
+### 宿主上下文
+
+SDK `ask` / `stream` 的 `context`（`HostContext(label, content, ref="")` 序列）随用户正文进入同一条
+user 消息，经 `inject_user_message` 写入，不提升为系统指令。消息布局为
+`[正文] [宿主上下文] [附件摘要] [图片...]`，由 `app/attachments.py` 的 `ingest_user_attachments` 唯一负责；
+宿主上下文是一个文本块，每项渲染为下面的形式，多项之间空一行：
+
+```text
+<host-context label="…" ref="…">
+…content…
+</host-context>
+```
+
+属性值做 HTML 转义，`ref` 为空时省略；`content` 原样写入。history 元数据 `host_context` 保存
+`[{label, content, ref}]`，读回时按同一渲染函数（`render_host_context`）重算并剔除该文本块，不解析标签；
+因此 `SDKMessage.content` 只含正文，`SDKMessage.context` 返回各项，存档往返后仍可区分。代价是上下文正文
+在存档里存两份。旧存档没有该键时为空。`ref` 是宿主定义的字符串，Austere 不解析；首版只支持文本。
 
 <a id="summary-compaction"></a>
 ### 摘要压缩
@@ -393,10 +415,40 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
 
 - ask/stream 支持 attachments、timeout；resume/resume_stream 不追加用户消息。
   一个 Client 绑定一个 asyncio loop、一次一个操作；并发会话用不同 Client。
+- ask/stream 的 `plan=True` 发起计划回合（见[计划审阅](#sdk-plan-review)）；`context` 附带结构化
+  宿主上下文（见[宿主上下文](#host-context)），校验失败在回合开始前抛 `AustereConfigurationError`。
 - start/close 可显式使用，close 幂等，先停止当前执行再释放资源。忙碌、未启动、关闭后重启或不可恢复
   抛 `AustereStateError`；启动失败/取消清理完后可重试 start，显式 close 后不可重启。
 - 内部单个生命周期 task 配对 runtime.start/close，让 MCP AnyIO cancel scope 在创建 task 内逆序退出。
   取消 close 等待者不打断收尾，真实清理错误仍传播。
+
+<a id="sdk-steer"></a>
+### 回合中补充指示
+
+`steer(text)` 同步返回 `SteerResult`，回合运行中可调用，不占单操作槽位，语义与
+[steer](#steer) 相同：`accepted` 表示进入当前回合待写入；`closed`（回合正在收尾）和 `no_turn`（空闲）
+表示没有进入，由宿主作为新消息发送。Client 未打开或已关闭抛 `AustereStateError`，空文本抛
+`AustereConfigurationError`，只支持文本。写入 history 时流发出 `user_steered`（`steer_id`、`text`）；
+回合结束时仍未写入的文本按接收顺序放在 `TurnResult.returned_steers`（出错时在 `partial_result` 上），
+SDK 不排队、不自动重发。交互等待期间接收的 steer 在该批工具闭合后写入。
+
+<a id="sdk-status"></a>
+### 状态查询
+
+`status()` 同步返回 `ClientStatus`，任何时候都可调用，包括回合运行中和 close 之后，不受单操作约束。
+
+| state | 含义 |
+|---|---|
+| not_started / starting | 尚未 start / start 进行中 |
+| idle | 已打开且空闲，可以发起新回合 |
+| running | 有回合在执行；`turn_id`、`turn_trigger`（message/plan/resume/wake）有值 |
+| awaiting_interaction | 回合正在等待 `on_approval` / `on_question`；`interaction` 和 `interaction_tool_call_id` 有值 |
+| recovery_required | 空闲但有未完成回滚，需先处理[回滚恢复](#sdk-rollback-recovery) |
+| closed | 已请求或完成 close |
+
+结束原因与能否继续不并入 state：`last_status` / `last_finish_reason` 是本 Client 最近一次执行的结果，
+`can_resume` 同 `TurnResult.can_resume`，`plan_mode` 表示 run 处于计划模式。`SessionInfo` 仍只描述保存或
+加载后的 run 状态，不是实时状态。
 
 ### 本轮结果与累计历史
 
@@ -427,6 +479,15 @@ SDK 不重试整个回合；宿主 CancelledError 在必要收尾后原样传播
 cancel、未回答问题始终停止；approval=auto 不自动回答问题。
 回调异常/非法返回产生 interaction_error，不放行工具；预览是临时数据，不进入 SDK 事件或历史。
 
+<a id="sdk-plan-review"></a>
+计划审阅复用 `on_approval`，按 `tool_name == "exit_plan_mode"` 识别，`preview.content` 是计划全文。
+approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny 是打回：feedback 进入拒绝结果，
+同一回合继续修改并再次提交，不受 `on_denied` 影响；不带 feedback 的 deny 和 cancel 按普通审批处理。
+宿主用 `ask` / `stream` 的 `plan=True`（任务不得为空）发起计划回合；`auto_plan=True` 让 Agent 可自行进入。
+`approval="auto"` 时 `review_plans_in_auto`（默认 True）仍把计划交给 `on_approval`，设为 False 才自动批准。
+计划需要审阅却没有 `on_approval` 时，`Client(...)`（`auto_plan`）或发起计划回合（`plan=True`）抛
+`AustereConfigurationError`，不进入一个注定被拒绝的计划。
+
 ### 保存、恢复与后台任务
 
 - load_run 只接受明确 ID，不自动执行或回退 global latest；缺失抛 `AustereRunNotFoundError`，
@@ -438,7 +499,26 @@ cancel、未回答问题始终停止；approval=auto 不自动回答问题。
   `ToolBatchProgress` 携进度，不替换原异常/cause；没有建立 invocation 的调用不伪造 invocation_id。
 - request_stop 返回是否请求停止当前执行；timeout 含交互等待，不含 Client 启动。
   流上下文退出、close 和宿主取消都收尾当前回合；停止不等于回滚，也不承诺杀死独立后台进程。
-- 公共 Client 不提供后台子代理自动唤醒、跨进程审批、存档删除或新文件回滚的发起接口。
+- 公共 Client 不自行开启唤醒回合（由宿主拉取，见[外部通知与唤醒](#sdk-wake)），也不提供后台子代理、
+  跨进程审批、存档删除或新文件回滚的发起接口。
+
+<a id="sdk-wake"></a>
+### 外部通知与唤醒
+
+- `notify(source, text)` 同步登记一条宿主通知，复用[后台通知](#background-work)的通知源与注入点：
+  回合运行中在下一个注入点（工具批次闭合后或下一回合开始时）以 runtime reminder 写入，不打断当前回合；
+  没有注入点就留到空闲。正文标明来源并说明它是信息、不是用户指令或批准；来源标签按单行值清洗，正文只
+  消解 reminder 信封标签。通知只在进程内保存，进程退出即丢失；哪些事件通知、通知哪个会话由宿主决定。
+- 唤醒是拉取式：`await wait_for_wake()` 在 Client 空闲、无未完成回滚且有可唤醒通知时返回，不占单操作
+  槽位，可与回合并行等待；Client 关闭时抛 `AustereStateError`。宿主随后调用 `wake()` / `wake_stream()`
+  开启无用户消息的唤醒回合（`turn_started.trigger="wake"`），没有待处理通知时抛 `AustereStateError`。
+  唤醒与宿主新消息的先后由宿主串行决定；新消息回合开始时同样会写入待处理通知。
+- 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知和 bash 后台任务退出；后台 explore、
+  定时提醒和用户终止在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
+  在空闲且可唤醒时为真。唤醒通知不进入 `history()` 的可见消息。
+- bash 退出监听是进程级的，与“一会话一进程”一致；同进程多个 Client 时只有最后启动的 Client 收到
+  bash 退出门铃，其余仍在下一个注入点送达。Client 关闭时只解除自己安装的监听，不影响之后启动的 Client，
+  也不让已关闭的会话被监听留住。
 
 <a id="sdk-rollback-recovery"></a>
 ### SDK 中的未完成回滚
@@ -468,6 +548,7 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 类型从 austere 导出，公共事件与原始 runtime Event 是不同契约。
 
 - run_id/turn_id/sequence/ts 为公共字段；每次 SDK 执行有新 turn_id，sequence 不是持久回放游标。
+  `turn_started.trigger` 标明触发来源，取值同 `ClientStatus.turn_trigger`。
 - text_reset 撤销同一 message 的失败尝试；message_completed 是替换值，不再追加一份。
 - tool_started 只代表进入处理，按 tool_call_id + step_id 关联。
 - 不透传系统提示、内部摘要、私有推理或任意 provider metadata。
@@ -476,8 +557,16 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 - 工具参数/输出仍可能含业务敏感内容，SDK 不是宿主的授权或脱敏代理。
 
 `system_prompt` 走 persona 契约；`tool_selection=ToolSelection(...)` 在 listing 层裁剪，deny 优先。
-`read_settings=False` 隔离用户配置。SDK 默认 manual + host；自动进入计划的开关默认关闭，
-不应把这个默认描述为“所有计划文件工具都不注册”，其注册条件见[计划模式](#plan-mode)。
+`read_settings=False` 隔离用户配置。SDK 默认 manual + host；自动进入计划的开关 `auto_plan` 默认关闭，
+不应把这个默认描述为“所有计划文件工具都不注册”，其注册条件见[计划模式](#plan-mode)，审阅见[计划审阅](#sdk-plan-review)。
+
+<a id="sdk-resource-paths"></a>
+资源路径：`home` 替代 `~/.austere`，runs 存储（`run_store_path`，含各 run 的 plans/subagents/web/
+tool_outputs）、memory（`memory_root`，默认 `<home>/memory`）和全局 skills（`skills_dirs`，默认
+`(<home>/skills,)`）都默认跟随它，并可逐项覆盖。`skills_dirs` 替换整个全局层，按顺序扫描、后者覆盖
+同名，项目 skills 仍覆盖全局层；这些目录都以只读真实根暴露，子代理继承同一组目录。设置文件不跟随
+`home`，仍由 `read_settings` / `settings_file` 决定。指定 `home` 且 `read_settings=False` 时，SDK
+运行不读写 `~/.austere`；工作区内的 `.austere/`（项目 skills、bash 前缀）不受影响。
 
 <a id="agent-session-protocol"></a>
 ### AgentSession 边界
@@ -647,12 +736,13 @@ PlanFileStore 在持久 run 的 `plan/` 或 memory run 的惰性临时目录中�
 修改产生 display_diff；TUI 起草不反复展开正文。每个 run 可保留多份计划，批准后仍可按 URI 回读。
 
 提供 plan_state_provider 时三个 plan-only 工具恒注册，并要求 plan_file_store/current_run_id；
-它们豁免 tool_selection，模式外在审批前拒绝。enter 另由开关与 selection 控制，headless 默认不开 enter。
+它们豁免 tool_selection，模式外在审批前拒绝。enter 另由开关与 selection 控制，headless 默认不开 enter（SDK 为 `auto_plan`）。
 explorer 结构性不注册所有计划工具，也拒绝显式规划。
 
 ### 审批、批次与恢复
 
-exit 按名称 REQUIRE_APPROVAL：manual/auto_edits 走人工，headless 无回调拒绝；auto 在回调前自动批准。
+exit 按名称 REQUIRE_APPROVAL：manual/auto_edits 走人工，headless 无回调拒绝；auto 在回调前自动批准，
+除非 `PolicySet.review_plans_in_auto` 为真（CLI/TUI/eval 关闭，公共 SDK 默认开启，见[计划审阅](#sdk-plan-review)）。
 预览从指针文件取正文，未置位显示错误，不误展示旧计划。人审可批准、批准并启用 auto_edits、
 反馈修订、返回用户；反馈进入 denied result，取消保持计划模式并回 human。
 
@@ -1035,8 +1125,8 @@ Skill 是按需手册，不是新的权限层。只把 name/description 放入 m
 <a id="discovery-and-registry"></a>
 #### 发现与 registry
 
-优先级 project > global > built-in：`<workspace>/.austere/skills/`、`~/.austere/skills/`、
-`core/skills/builtin/`。目录名决定 skill 名，frontmatter 的不匹配 name 忽略；无 description 跳过。
+优先级 project > global > built-in：`<workspace>/.austere/skills/`、`~/.austere/skills/`（SDK 可用
+`skills_dirs` 换成多个目录，见[资源路径](#sdk-resource-paths)）、`core/skills/builtin/`。目录名决定 skill 名，frontmatter 的不匹配 name 忽略；无 description 跳过。
 目录/描述按会话缓存，reload 重扫；正文每次 live 读，新增/移除/改 frontmatter 需 reload。
 
 <a id="the-skill-tool"></a>
@@ -1127,7 +1217,7 @@ XDG 配置隔离与成功/超时清理回归（需可用 OS sandbox），不等�
 ### 持久记忆
 
 默认开启，CLI --no-memory 或 ClientConfig(memory_enabled=False) 同时关闭资源和指令注入。
-默认根 `~/.austere/memory/`，启动创建缺失 index：root、global、projects/<workspace_id>。
+默认根 `~/.austere/memory/`（SDK 跟随 `home` 或 `memory_root`），启动创建缺失 index：root、global、projects/<workspace_id>。
 workspace_id 为项目 identity path 的 sha256 前 16 字符；identity 使用第一工作区最近 .git 祖先，
 无仓库才取工作区本身，所以同 checkout 子目录共享项目 memory。
 

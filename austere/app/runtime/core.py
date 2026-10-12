@@ -57,7 +57,7 @@ from austere.core.context import (
 )
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
-from austere.core.context.history_metadata import HistoryMetadata
+from austere.core.context.history_metadata import HistoryMetadata, HostContext
 from austere.core.context.history_store import HistoryStore
 from austere.core.instructions import (
     InstructionBundle,
@@ -190,6 +190,9 @@ class AgentRuntimeV2:
     run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
     memory_enabled: bool = True
     memory_root: str | Path | None = None
+    # Global skill tier, scanned in order (a later root overrides an earlier
+    # same-named skill). None = ~/.austere/skills.
+    global_skill_roots: Sequence[str | Path] | None = None
     # Skills surface: gates the skill tool registration AND the Available
     # Skills manifest layer together (same-birth-same-death — a manifest
     # without the tool, or the tool without the manifest, would each be a
@@ -323,7 +326,7 @@ class AgentRuntimeV2:
             instructions_mod.bootstrap_memory_store(self)
         self.skill_registry = SkillRegistry(
             builtin_root=builtin_skills_root(),
-            global_root=self._skills_root_path(),
+            global_roots=self._skills_root_paths(),
             project_roots=[path / ".austere" / "skills" for path in self._workspace_roots],
         )
         if self.instructions is None:
@@ -434,6 +437,7 @@ class AgentRuntimeV2:
         *,
         attachments: Sequence[AttachmentInput] | None = None,
         on_event: Callable[[Event], None] | None = None,
+        context: Sequence[HostContext] = (),
     ) -> Run:
         self.require_recovery_resolved()
         # Plan mode is persistent: ordinary user input does NOT cancel it, so
@@ -441,8 +445,8 @@ class AgentRuntimeV2:
         # an approved exit_plan_mode call or an explicit user command.
 
         def inject() -> None:
-            user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
-            inject_user_message(self.history, user_message, run_id=self.run.id)
+            user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts, context=context)
+            inject_user_message(self.history, user_message, run_id=self.run.id, host_context=context)
             self.landed_user_inputs += 1
             inject_turn_reminders(self, on_event=on_event)
 
@@ -553,6 +557,7 @@ class AgentRuntimeV2:
         *,
         attachments: Sequence[AttachmentInput] | None = None,
         on_event: Callable[[Event], None] | None = None,
+        context: Sequence[HostContext] = (),
     ) -> Run:
         """User-initiated plan-mode entry: flip the flag, then an ordinary turn.
 
@@ -562,7 +567,7 @@ class AgentRuntimeV2:
         if self.prompt_profile == "explorer":
             raise ValueError("explorer runtimes cannot enter plan mode")
         activate_plan_mode(self.run.state, user_input, entered_by="user")
-        return self.begin_turn(user_input, attachments=attachments, on_event=on_event)
+        return self.begin_turn(user_input, attachments=attachments, on_event=on_event, context=context)
 
     def exit_plan_mode(self) -> bool:
         """Explicit user exit (bare ``/plan``). Returns False when not active."""
@@ -830,8 +835,8 @@ class AgentRuntimeV2:
     def _resolve_runtime_instructions(self) -> InstructionBundle:
         return instructions_mod.resolve_runtime_instructions(self)
 
-    def _skills_root_path(self) -> Path:
-        return instructions_mod.skills_root_path()
+    def _skills_root_paths(self) -> tuple[Path, ...]:
+        return instructions_mod.skills_root_paths(self)
 
     def _current_workspace_id(self) -> str:
         return instructions_mod.current_workspace_id(self)
