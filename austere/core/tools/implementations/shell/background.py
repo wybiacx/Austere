@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
 from austere.core.tools.flow.execution_context import (
@@ -72,6 +72,14 @@ class _BackgroundTask:
     # popped at the end of that kill. In between, a death the model observes
     # is the user's kill, never a normal exit (the user-kill notice owns it).
     user_kill_pending: bool = False
+    # The agent has been shown this task's end (a delivered completion notice
+    # or an output read that saw the exit). Unlike exit_notified, which also
+    # marks suppressed exits (unconfirmed model kill, user kill, close), this
+    # is what lets observers report each task's end exactly once.
+    end_reported: bool = False
+    # The model's kill signalled the task but could not confirm its death; a
+    # later kill that finds it dead still reports the ending as the agent's.
+    agent_kill_requested: bool = False
 
 
 @dataclass(frozen=True)
@@ -292,11 +300,13 @@ def terminate_tasks_for_runs(run_ids: Iterable[str]) -> tuple[str, ...]:
 
 
 def mark_exit_notified(task_ids: Iterable[str]) -> None:
+    """Commit delivered completion notices: the agent has now seen these ends."""
     wanted = set(task_ids)
     for registry in list(_REGISTRIES):
         for task in list(registry.tasks.values()):
             if task.task_id in wanted:
                 task.exit_notified = True
+                task.end_reported = True
 
 
 class BackgroundRegistry:
@@ -484,6 +494,7 @@ def read_task_output(
         # Decorate only the running status: the model must be able to tell
         # "waited and it is still going" from a plain no-wait snapshot.
         status = f"{status} (wait timed out after {budget:g}s)"
+    first_exit = exited and not task.end_reported
 
     def _commit() -> None:
         # Both mutations mean "the model received this": the output is consumed
@@ -492,6 +503,7 @@ def read_task_output(
         task.read_offset = offset
         if exited:
             task.exit_notified = True
+            task.end_reported = True
 
     if not defer_tool_commit(_commit):
         _commit()
@@ -501,9 +513,9 @@ def read_task_output(
             text=_format_background_output(status, chunk),
             data={"background_status": status, "output": chunk},
             output=ToolResultOutput(full_text=chunk, background_status=status),
-            # This read is what tells the model the task ended (the exit is
-            # marked seen with it), so say so structurally for observers.
-            display_metadata={"background_exit": {"task_id": task_id, "exit_code": exit_code}} if exited else {},
+            # Only the read that first shows the model the exit says so
+            # structurally; later reads of the same exit are not a new end.
+            display_metadata={"background_exit": {"task_id": task_id, "exit_code": exit_code}} if first_exit else {},
         )
     return _format_output(chunk, "", f"[{status}]")
 
@@ -521,9 +533,11 @@ def kill_task(
 
     `terminate`/`wait_after_terminate` come from the calling facade so its
     module globals stay the source of truth (and stay monkeypatchable).
-    With `structured`, a kill this call performed carries
-    ``display_metadata["background_kill"]`` so observers need not infer who
-    ended the task; the text is the same either way.
+    With `structured`, a kill that first shows the model the task's end says
+    so structurally: ``display_metadata["background_kill"]`` when the agent's
+    kill ended it, ``background_exit`` when it had already exited on its own
+    (the pop below means no completion notice will follow). The text is the
+    same either way.
     """
     task = registry.tasks.get(task_id)
     if task is None:
@@ -534,6 +548,7 @@ def kill_task(
     if task.user_kill_pending:
         # The user's kill is already ending it and will notify the model.
         return f"[background task '{task_id}' was terminated by the user]"
+    code_before = task.proc.poll()
     terminate(task.proc)
     wait_after_terminate(task.proc)
     code = task.proc.poll()
@@ -543,6 +558,7 @@ def kill_task(
         # exit was explicitly requested, though — when the process eventually
         # dies it must not come back as a completion notification.
         task.exit_notified = True
+        task.agent_kill_requested = True
         return f"[background task '{task_id}' still terminating; retry {tool_name}]"
     # A user kill that started meanwhile owns the ending (and its notice); the
     # pop settles the remaining race, so exactly one side claims the kill.
@@ -555,7 +571,13 @@ def kill_task(
     text = f"[killed background task '{task_id}'; exit code {code}]"
     if not structured:
         return text
-    return ToolResult(status="ok", text=text, data=text, display_metadata={"background_kill": {"task_id": task_id}})
+    if task.end_reported:
+        metadata: dict[str, Any] = {}
+    elif code_before is None or task.agent_kill_requested:
+        metadata = {"background_kill": {"task_id": task_id}}
+    else:
+        metadata = {"background_exit": {"task_id": task_id, "exit_code": code_before}}
+    return ToolResult(status="ok", text=text, data=text, display_metadata=metadata)
 
 
 def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:

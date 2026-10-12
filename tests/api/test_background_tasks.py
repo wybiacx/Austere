@@ -235,7 +235,7 @@ async def test_settling_host_kill_is_not_reported_finished_until_a_retry_confirm
 
     # The agent learns of the kill right away, but the task has not ended:
     # no finished event while it is still listed as running.
-    assert settling.status == "killed"
+    assert settling.status == "terminating"
     assert _of(first_wake, austere.BackgroundTaskFinished) == []
     assert still_listed == [task_id]
     assert confirmed.status == "killed"
@@ -297,6 +297,32 @@ async def test_agent_kill_and_observed_exit_finish_shell_tasks(monkeypatch, tmp_
     [short] = _of(third, austere.BackgroundTaskStarted)
     exited = _of(third, austere.BackgroundTaskFinished)
     assert [(event.task_id, event.reason, event.exit_code) for event in exited] == [(short.task_id, "exited", 0)]
+
+
+@posix_only
+@pytest.mark.asyncio
+async def test_a_shell_end_is_reported_once_across_rereads_and_a_cleanup_kill(monkeypatch, tmp_path):
+    llm = _ScriptedLLM(
+        ("tool", "bash", {"command": "sleep 0.3", "explanation": "short", "run_in_background": True}),
+        ("tool", "bash_output", lambda: {"task_id": client.background_tasks()[0].task_id, "wait": 10}),
+        ("text", "finished"),
+    )
+    _install(monkeypatch, llm)
+
+    async with austere.Client(_config(tmp_path), on_approval=_approve) as client:
+        first = await _drain(client.stream("run it"))
+        [started] = _of(first, austere.BackgroundTaskStarted)
+        llm.push(
+            ("tool", "bash_output", {"task_id": started.task_id}),
+            ("tool", "bash_kill", {"task_id": started.task_id}),
+            ("text", "cleaned up"),
+        )
+        second = await _drain(client.stream("read it again, then clean up"))
+
+    completed = [event.tool_call.name for event in _of(second, austere.ToolCompleted)]
+    assert completed == ["bash_output", "bash_kill"]
+    finished = _of(first + second, austere.BackgroundTaskFinished)
+    assert [(event.task_id, event.reason, event.ended_by) for event in finished] == [(started.task_id, "exited", "")]
 
 
 @posix_only

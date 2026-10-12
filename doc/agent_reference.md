@@ -519,20 +519,22 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
 | 接口 | 语义 |
 |---|---|
 | `background_tasks()` | 同步，打开后任何时候都可调用（含回合中），不占单操作槽位。返回当前 run 中运行中的 `BackgroundTask`（`kind` 为 `shell` / `explore`，`task_id`、`description`（命令或任务简述）、`detail`（explanation 或最近动作）、`elapsed_seconds`）。纯查看，不消费输出或通知 |
-| `await kill_background_task(kind, task_id)` | 回合中也可调用，不占槽位，语义同[用户终止](#background-chips)。`BackgroundKillResult.status`：`killed`（Agent 将在下一个注入点或经唤醒收到终止通知）、`already_finished`（已自行结束，保留正常完成通知）、`not_found`（不存在或属于其他 run）。非法 kind 抛 `AustereConfigurationError`，终止过程出错抛 `AustereExecutionError(code="background_kill_failed")` |
+| `await kill_background_task(kind, task_id)` | 回合中也可调用，不占槽位，语义同[用户终止](#background-chips)。`BackgroundKillResult.status`：`killed`（Agent 将在下一个注入点或经唤醒收到终止通知）、`terminating`（仅 explore：已请求终止但收尾未确认，Agent 同样收到通知，任务仍在列表中，宿主可重试）、`already_finished`（已自行结束，保留正常完成通知）、`not_found`（不存在或属于其他 run）。非法 kind 抛 `AustereConfigurationError`，终止过程出错抛 `AustereExecutionError(code="background_kill_failed")` |
 
 流事件只在活动回合中出现，任务状态以列表为准：
 
 - `background_task_started`（`kind`、`task_id`、`description`、`tool_call_id`、`step_id`）：发起后台任务的
   工具调用完成时发出。
 - `background_task_finished`（`kind`、`task_id`、`reason`、`ended_by`、`exit_code`、`outcome`、`answer_uri`）：
-  表示 Agent 已得知该任务结束，不是进程退出的实时信号。来源是完成通知（shell 为 `exited`，explore 为
-  `completed`，`outcome` 为结局状态）、宿主终止通知（`killed` / `host`）、Agent 自己成功终止
-  （`killed` / `agent`），以及 `bash_output` 读到退出（`exited`）。后两者取自工具的结构化结果，与宿主并发终止时
+  表示 Agent 已得知该任务结束，不是进程退出的实时信号；每个任务在 Agent 第一次得知结束时报告一次。来源是完成
+  通知（shell 为 `exited`，explore 为 `completed`，`outcome` 为结局状态）、宿主终止通知（`killed` / `host`）、
+  Agent 自己成功终止（`killed` / `agent`），以及 Agent 第一次经 `bash_output` 读到退出、或对已自行退出的任务
+  调用 `bash_kill`（`exited`）。后两者取自工具的结构化结果；之后再读或清理同一任务不再报告，与宿主并发终止时
   只由实际完成终止的一方报告一次（见[用户终止](#background-chips)）。空闲时结束的任务在唤醒回合的流中报告。
-  子代理终止仍在收尾（终止通知带 `settling`）、clear/load/close 结算等情况不发结束事件。宿主重试时，只有该次
-  等待观察到终止才按 `killed` / `host` 报告一次；收尾在重试前已自行完成时，重试得到 `already_finished`，
-  不发结束事件，以列表为准。
+  子代理宿主终止返回 `terminating`（终止通知带 `settling`）、clear/load/close 结算等情况不发结束事件。宿主重试时，
+  只有该次等待观察到终止才返回 `killed` 并按 `killed` / `host` 报告一次；收尾在重试前已自行完成时，重试得到
+  `already_finished`，不发结束事件，以列表为准。同一工具批次中并行的两次读取都在提交前看到退出时可能各报告一次；
+  Agent 的 kill 返回仍在终止、随后先由 `bash_output` 读到死亡时报告为 `exited`（退出码通常为信号码）。
 
 close 先停止当前回合，再结束本 Client 回合中所用 run 拥有的运行中 bash 任务；bash 注册表是进程级的，
 其他 run 和无归属任务不受影响。后台子代理随 runtime 关闭取消。
@@ -1086,8 +1088,9 @@ registry/task 不跨进程恢复；load 扫稳定 spawn/completion/kill/lost 标
 - 模型与用户并发 kill 同一任务时只有一方认领：bash 以移出注册表的一方为准（用户 kill 已标记时归用户），
   后到的用户 kill 视为已退出、不暂存通知；子代理在收尾确认前每次 kill 都返回仍在终止、可重试，
   确认结束后由第一个观察到结束的请求认领，其余得到已终止。
-  模型的 kill 只在本次真正终止时于 `display_metadata.background_kill` 带任务 ID，`bash_output` 读到退出时带
-  `background_exit`，供 SDK 等观察者判断归属，不从文本或任务消失推断。
+  结构化标记只在 Agent 第一次得知结束时附带（任务上的 `end_reported`，完成通知送达或读取提交时设置）：模型的 kill
+  在本次（或之前未确认的一次）真正终止时于 `display_metadata.background_kill` 带任务 ID；`bash_output` 读到退出、
+  或 kill 一个已自行退出的任务时带 `background_exit`。供 SDK 等观察者判断归属，不从文本或任务消失推断。
 - bash 剩余日志从 offset 0 保存至 tool-output 的 bash-killed 文件；无 store 时内联尾部，
   该无 journal 引用文件不随普通 rollback pruning 删除。
 - 子任务保留 `[killed subagent task '<id>']` lost-scan 标记，不能改写协议字面量。

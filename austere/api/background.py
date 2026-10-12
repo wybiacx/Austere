@@ -50,15 +50,17 @@ class BackgroundEventProjector:
     completion / host-kill notification reached the agent (except a host kill
     still settling), or one of the
     agent's own calls reported structurally that it ended the task (kill) or
-    showed the agent its exit (output read). Nothing is inferred from text
-    or from a task disappearing, which a concurrent host kill can also cause.
+    first showed the agent its exit (output read, or a kill of a task that had
+    already exited). Tools mark only that first observation, so each end is
+    reported once. Nothing is inferred from text or from a task disappearing,
+    which a concurrent host kill can also cause.
     """
 
     def __init__(self) -> None:
         shell = execution_tool_name()
         self._shell_spawn = shell
         self._kill_kinds: dict[str, BackgroundTaskKind] = {f"{shell}_kill": "shell", SUBAGENT_KILL_TOOL_NAME: "explore"}
-        self._shell_output = f"{shell}_output"
+        self._shell_exit_reporters = frozenset({f"{shell}_output", f"{shell}_kill"})
 
     def completed(self, payload: dict[str, Any], *, step_id: str) -> list[tuple[str, dict[str, Any]]]:
         """Return ``(event, fields)`` pairs; event is ``started`` or ``finished``."""
@@ -106,7 +108,7 @@ class BackgroundEventProjector:
             fields = {"kind": self._kill_kinds[name], "task_id": str(killed["task_id"]), "reason": "killed"}
             return [("finished", {**fields, "ended_by": "agent"})]
         exited = metadata.get("background_exit")
-        if name == self._shell_output and isinstance(exited, dict) and exited.get("task_id"):
+        if name in self._shell_exit_reporters and isinstance(exited, dict) and exited.get("task_id"):
             fields = {"kind": "shell", "task_id": str(exited["task_id"]), "reason": "exited"}
             return [("finished", {**fields, "exit_code": _int_or_none(exited.get("exit_code"))})]
         return []

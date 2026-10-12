@@ -163,9 +163,11 @@ class BackgroundTask:
 
 @dataclass(frozen=True)
 class BackgroundKillResult:
-    """``killed``: terminated now; ``already_finished``: ended on its own; ``not_found``: unknown here."""
+    """``killed``: terminated now; ``terminating``: requested but not confirmed yet
+    (explore only; the agent is told, the task stays listed, retry to confirm);
+    ``already_finished``: ended on its own; ``not_found``: unknown here."""
 
-    status: Literal["killed", "already_finished", "not_found"]
+    status: Literal["killed", "terminating", "already_finished", "not_found"]
     message: str = ""
 
 

@@ -11,7 +11,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.execution_context import reset_tool_execution_context
 from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import posix as bash_server
-from tests.helpers.bash_server import _run_context_token, _start_background_task_as
+from tests.helpers.bash_server import _background_task_id, _run_context_token, _start_background_task_as
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 
@@ -38,6 +38,25 @@ def _agent_kill(task_id: str, *, terminate=None, wait_after_terminate=None):
             tool_name="bash_kill",
             structured=True,
         )
+    finally:
+        reset_tool_execution_context(token)
+
+
+def _start_exited_task_as(run_id: str) -> str:
+    token = _run_context_token(run_id)
+    try:
+        started = bash_server.bash("true", "exit at once", run_in_background=True)
+    finally:
+        reset_tool_execution_context(token)
+    task_id = _background_task_id(started)
+    bash_server._background_tasks[task_id].proc.wait(5)
+    return task_id
+
+
+def _agent_read(task_id: str):
+    token = _run_context_token("run-a")
+    try:
+        return background.read_task_output(bash_server._background_registry, task_id, preserve_full_output=True)
     finally:
         reset_tool_execution_context(token)
 
@@ -77,6 +96,48 @@ def test_model_kill_reports_structurally_only_what_it_killed():
     assert result.text.startswith(f"[killed background task '{task_id}'")
     assert result.display_metadata == {"background_kill": {"task_id": task_id}}
     assert _agent_kill(task_id) == f"Error: unknown background task '{task_id}'"
+
+
+def test_only_the_first_observation_of_an_exit_is_reported():
+    read_twice = _start_exited_task_as("run-a")
+    notified = _start_exited_task_as("run-a")
+    try:
+        reads = [_agent_read(read_twice), _agent_read(read_twice)]
+        assert [read.display_metadata for read in reads] == [
+            {"background_exit": {"task_id": read_twice, "exit_code": 0}},
+            {},
+        ]
+        # A delivered completion notice already told the agent.
+        background.mark_exit_notified([notified])
+        assert _agent_read(notified).display_metadata == {}
+    finally:
+        _agent_kill(read_twice)
+        _agent_kill(notified)
+
+
+def test_killing_an_exited_task_reports_only_an_unseen_exit():
+    unseen = _start_exited_task_as("run-a")
+    seen = _start_exited_task_as("run-a")
+    background.mark_exit_notified([seen])
+
+    # The kill pops the task, so no completion notice can follow: this result
+    # is how the agent learns the exit, and it was not the agent's doing.
+    assert _agent_kill(unseen).display_metadata == {"background_exit": {"task_id": unseen, "exit_code": 0}}
+    assert _agent_kill(seen).display_metadata == {}
+    assert not _registered(unseen) and not _registered(seen)
+
+
+def test_retried_agent_kill_reports_the_kill_after_an_unconfirmed_death():
+    task_id = _start_background_task_as("run-a")
+    proc = bash_server._background_tasks[task_id].proc
+    first = _agent_kill(task_id, terminate=lambda proc: None, wait_after_terminate=lambda proc: False)
+    assert first == f"[background task '{task_id}' still terminating; retry bash_kill]"
+    # The requested termination lands between the two calls.
+    bash_server._terminate_process_group(proc)
+    proc.wait(5)
+
+    retried = _agent_kill(task_id)
+    assert retried.display_metadata == {"background_kill": {"task_id": task_id}}
 
 
 def test_agent_calls_during_a_host_kill_defer_to_the_kill_notice():

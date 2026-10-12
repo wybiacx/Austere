@@ -69,6 +69,8 @@ class UserKillCommandOutcome:
     # `Killed by user` bubble, so "ok" alone must not be read as "the user
     # will see this somewhere else".
     notice_stashed: bool = False
+    # Subagent "ok" whose end is not confirmed yet: the kill can be retried.
+    settling: bool = False
 
 
 async def kill_background_task(rt: AgentRuntimeV2, kind: str, task_id: str) -> UserKillCommandOutcome:
@@ -149,7 +151,7 @@ async def kill_subagent_task(rt: AgentRuntimeV2, task_id: str) -> UserKillComman
             if result.status == "killed"
             else f"kill requested for subagent task '{task_id}'; it is still terminating"
         )
-        return UserKillCommandOutcome("ok", message, notice_stashed=stashed)
+        return UserKillCommandOutcome("ok", message, notice_stashed=stashed, settling=settling)
     if result.status in ("already_completed", "already_killed"):
         return UserKillCommandOutcome("noop", result.message)
     # Same deliberate not_found/not_owner fold as the shell path above.

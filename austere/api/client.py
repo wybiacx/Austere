@@ -462,8 +462,11 @@ class Client:
     async def kill_background_task(self, kind: BackgroundTaskKind, task_id: str) -> BackgroundKillResult:
         """Terminate a background task on the host's behalf, even mid-turn.
 
-        On ``killed`` the agent receives a kill notice at the next injection
-        point, or through ``wait_for_wake()`` while idle.
+        On ``killed`` or ``terminating`` the agent receives a kill notice at the
+        next injection point, or through ``wait_for_wake()`` while idle.
+        ``terminating`` (explore only) means the end is not confirmed yet: the
+        task stays listed and no finished event is emitted until a retry
+        returns ``killed``.
         """
         self._check_loop()
         session_kind = SESSION_KINDS.get(kind) if isinstance(kind, str) else None
@@ -476,7 +479,7 @@ class Client:
             raise AustereStateError("Client is not open; use 'async with Client(...)'")
         result = await session.kill_background_task(session_kind, task_id)
         if result.status == "ok":
-            return BackgroundKillResult("killed", result.message)
+            return BackgroundKillResult("terminating" if result.settling else "killed", result.message)
         if result.status == "noop":
             return BackgroundKillResult("already_finished", result.message)
         if result.status == "not_found":

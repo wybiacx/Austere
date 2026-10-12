@@ -274,7 +274,7 @@ async def main():
             print(task.kind, task.task_id, task.description, round(task.elapsed_seconds))
             # 用户在界面上点了终止：
             result = await client.kill_background_task(task.kind, task.task_id)
-            print(result.status)  # killed / already_finished / not_found
+            print(result.status)  # killed / terminating / already_finished / not_found
 
         # 完成或终止的通知经唤醒送达 Agent，见上一节的 wake_loop。
         await client.wait_for_wake()
