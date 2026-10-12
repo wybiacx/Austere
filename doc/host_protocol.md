@@ -4,7 +4,7 @@
 Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0 把一个 SDK 会话开放给任何语言的宿主应用。
 本文是 Host 协议契约的唯一归属文档。Host 只是 SDK 之上的适配层，回合、交互、后台任务、模型切换和回滚的语义以
 [SDK 契约](agent_reference.md#sdk-api)为准，本文只写协议层的形状、映射和附加规则。需求与取舍的来历见
-[Host 提案](notes/proposed/2026-10-08-austere_host_requirements.md)（历史记录，不作为当前依据）。
+[Host 提案](notes/implemented/2026-10-08-austere_host_requirements.md)（历史记录，不作为当前依据）。
 
 - 代码：`austere/host/`，只依赖公共 SDK `austere.api`（边界测试 `tests/integration/test_layer_boundaries.py`）。
 - 协议定义：`austere/host/protocol.py` 是唯一来源；TS 类型 `austere/host/protocol.ts` 由它生成，见 [TS 类型](#host-typescript)。

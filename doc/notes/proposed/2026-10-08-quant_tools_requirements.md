@@ -11,7 +11,7 @@
 
 用户提出构想，与 Agent 交流后形成卡片、代码和执行结果。应用维护因子 Pool 与策略 Pool，并接入数据、回测、模拟和实盘可视化。工具包使 Agent 能通过应用业务接口完成这些工作。
 
-工具包归量化应用项目所有；本文放在 Austere 提案目录中，用于记录依赖与边界。Austere 侧的接口见 [SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)，进程与协议接入见 [Host 提案](2026-10-08-austere_host_requirements.md)。
+工具包归量化应用项目所有；本文放在 Austere 提案目录中，用于记录依赖与边界。Austere 侧的接口见 [SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)，进程与协议接入见 [Host 提案](../implemented/2026-10-08-austere_host_requirements.md)。
 
 ## 职责边界
 
@@ -40,7 +40,7 @@
 
 - 代码读写不单设业务工具，由 Agent 使用 Austere 原生的读写和 shell 工具完成，范围由应用通过 `tool_selection` 和工作区控制。
 - 稳定的项目规范写成应用自带的 skills，经 SDK 的 skills 目录配置提供；随版本变化的 Nautilus 文档经 MCP 查询。
-- 业务工具经 MCP 接入：由 TS 提供 streamable-http server，每个会话通过请求头携带项目和授权信息，详见 [Host 的业务工具接入](2026-10-08-austere_host_requirements.md#业务工具接入)。工具入口调用应用服务，不重复实现界面已有的业务逻辑。
+- 业务工具经 MCP 接入：由 TS 提供 streamable-http server，每个会话通过请求头携带项目和授权信息，详见 [Host 的业务工具接入](../implemented/2026-10-08-austere_host_requirements.md#业务工具接入)。工具入口调用应用服务，不重复实现界面已有的业务逻辑。
 - Agent 创建资产或提交实验后，界面由 TS 业务服务自己刷新；聊天面板使用工具完成事件中已有的返回内容和文件修改信息，Austere 不提供产物事件。
 
 ## 卡片与资产关联
