@@ -180,8 +180,8 @@ async def test_client_start_failure_closes_runtime(monkeypatch):
             close_calls.append(True)
 
     monkeypatch.setattr(
-        "austere.api.client.build_headless_runtime",
-        lambda config: _FailingRuntime(),
+        "austere.api.client.build_headless_runtime_with_selection",
+        lambda config: (_FailingRuntime(), None),
     )
 
     client = austere.Client(config=austere.ClientConfig(provider="deepseek", run_store="memory"))

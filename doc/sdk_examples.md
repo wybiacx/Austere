@@ -289,6 +289,37 @@ if __name__ == "__main__":
 开始/结束事件只出现在活动回合的流里，界面状态以列表为准。`close()` 会结束本 Client 启动的 bash
 后台进程。规则见[后台任务](agent_reference.md#sdk-background-tasks)。
 
+## 切换模型与推理强度
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", settings_file="./austere-models.json")
+    async with austere.Client(config) as client:
+        status = client.status()
+        print("当前：", status.provider, status.model, status.reasoning)
+        for model in client.models():
+            options = client.reasoning_options(model.provider, model.model)
+            print(model.provider, model.model, model.current, options.options)
+
+        result = await client.set_model("ds", "pro", reasoning="max")  # 只在空闲时调用
+        if result.status == "rejected":
+            print("未切换：", result.code)  # 例如 context_budget、images
+        print((await client.ask("继续")).answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+候选来自 `settings_file` 中的 provider 和 model 目录；`read_settings=False` 时只有内置候选。`llm_options`
+只作用于启动时的模型，切回它时重新生效。回合进行中调用 `set_model` 抛 `AustereStateError`。
+规则见[模型切换](agent_reference.md#sdk-model-switching)。
+
 ## 保存与恢复
 
 ```python

@@ -169,6 +169,43 @@ class BackgroundKillResult:
     message: str = ""
 
 
+@dataclass(frozen=True)
+class ModelInfo:
+    """One switchable model; pass ``provider`` / ``model`` to ``set_model``."""
+
+    provider: str
+    model: str
+    model_name: str
+    current: bool = False
+
+
+@dataclass(frozen=True)
+class ReasoningOptions:
+    """Reasoning choices for one model; ``default`` is the model's configured setting."""
+
+    provider: str
+    model: str
+    options: tuple[str, ...]
+    selected: str = "default"
+    default_reasoning: str = "default"
+    # Native effort values outside ``options`` are also accepted.
+    accepts_native: bool = False
+    disabled_reason: str = ""
+
+
+@dataclass(frozen=True)
+class ModelSwitchResult:
+    """``rejected`` leaves the current model unchanged; ``code`` says why."""
+
+    status: Literal["changed", "unchanged", "rejected"]
+    code: str
+    provider: str
+    model: str
+    model_name: str
+    reasoning: str
+    warning: str = ""
+
+
 TurnTrigger = Literal["message", "plan", "resume", "wake"]
 ClientState = Literal[
     "not_started",
@@ -197,3 +234,7 @@ class ClientStatus:
     wake_pending: bool = False
     last_status: TurnStatus | None = None
     last_finish_reason: FinishReason | None = None
+    # Current model as set_model() names it, and the effective reasoning setting.
+    provider: str | None = None
+    model: str | None = None
+    reasoning: str | None = None

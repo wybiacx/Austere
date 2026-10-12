@@ -515,3 +515,19 @@ def test_manual_thinking_display_and_budget_validation():
         )
     with pytest.raises(ValueError, match="only support effort"):
         apply_reasoning_option({"provider": "openai_responses"}, {"reasoning": {"max_tokens": 2048}})
+
+
+def test_llm_options_bind_to_the_starting_model_before_effort_patches(tmp_path):
+    catalog = _catalog(tmp_path, llm_options={"temperature": 0.9, "reasoning_effort": "low"})
+    start = catalog.resolve(catalog.current)
+    assert (start.config["temperature"], start.config["reasoning_effort"]) == (0.9, "low")
+    patched = catalog.resolve(catalog.current, "max")
+    assert (patched.config["temperature"], patched.config["reasoning_effort"]) == (0.9, "max")
+    other = catalog.resolve(ModelChoice("ds", "small", "deepseek-v4-flash"))
+    assert other.config["temperature"] != 0.9
+
+
+def test_llm_options_keep_their_forbidden_keys_rule(tmp_path):
+    catalog = _catalog(tmp_path, llm_options={"api_key": "leak"})
+    with pytest.raises(ValueError, match="cannot override api_key"):
+        catalog.resolve(catalog.current)

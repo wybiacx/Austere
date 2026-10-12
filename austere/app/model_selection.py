@@ -6,7 +6,13 @@ import json
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from austere.app.config import DEFAULT_MODELS, resolve_config, resolve_reasoning_display, resolve_runtime_settings
+from austere.app.config import (
+    DEFAULT_MODELS,
+    merge_llm_options,
+    resolve_config,
+    resolve_reasoning_display,
+    resolve_runtime_settings,
+)
 from austere.app.reasoning import ReasoningControls, apply_reasoning_option, native_reasoning_patch, reasoning_controls
 from austere.app.settings_file import Settings
 
@@ -59,8 +65,10 @@ class ModelSelection:
         compact_threshold: float | None = None,
         max_steps: int | None = None,
         retry_delays: tuple[float, ...] | None = None,
+        llm_options: dict | None = None,
     ):
         self._settings = deepcopy(settings)
+        self._llm_options = deepcopy(llm_options)
         self._overrides = {
             "token_budget": token_budget,
             "compact_threshold": compact_threshold,
@@ -89,6 +97,9 @@ class ModelSelection:
                 provider = builtin_provider
             self.current = ModelChoice(provider, name, name)
         self.option = "default"
+        # Embedder llm_options were written for the starting model only; other
+        # candidates keep their catalog config (base_url etc. must not leak).
+        self._initial = self.current
 
         choices = []
         if self._settings and self._settings.providers:
@@ -111,7 +122,11 @@ class ModelSelection:
     def _config(self, choice: ModelChoice) -> dict:
         if choice not in self.candidates():
             raise ValueError("the selected model is not available in this session")
-        return resolve_config(choice.provider, choice.model, settings=self._settings)
+        config = resolve_config(choice.provider, choice.model, settings=self._settings)
+        if choice == self._initial:
+            # Before any reasoning patch, so a chosen effort still wins.
+            config = merge_llm_options(config, self._llm_options)
+        return config
 
     def options(self, choice: ModelChoice) -> dict[str, dict]:
         return self.controls(choice).options

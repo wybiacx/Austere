@@ -9,6 +9,7 @@ from typing import Any, Literal
 from dotenv import load_dotenv
 
 from austere.app.config import (
+    merge_llm_options,
     resolve_config,
     resolve_prompt_profile,
     resolve_provider_model_selection,
@@ -17,6 +18,7 @@ from austere.app.config import (
     resolve_sandbox_writable,
     resolve_web_fetch_llm_config,
 )
+from austere.app.model_selection import ModelSelection
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import Settings, load_settings
 from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
@@ -301,15 +303,35 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     # The explorer prompt/surface invariant is enforced by the AgentRuntimeV2
     # constructor itself (see _validate_explorer_surface) so a directly
     # constructed runtime cannot bypass it; this factory adds nothing.
+    runtime, _ = build_headless_runtime_with_selection(config, model_switching=False)
+    return runtime
+
+
+def build_headless_runtime_with_selection(
+    config: HeadlessRuntimeConfig, *, model_switching: bool = True
+) -> tuple[AgentRuntimeV2, ModelSelection | None]:
+    """Like build_headless_runtime, plus the in-session model catalog (SDK).
+
+    The selection is built from the same settings snapshot, runtime overrides
+    and llm_options as the runtime. None means switching is unavailable for
+    this configuration; the runtime itself is unaffected.
+    """
     if config.env_file is not None:
         load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
 
     settings = load_settings(config.settings_file) if config.read_settings else None
-    return _build_headless_runtime(config, settings=settings)
+    return _assemble_headless(config, settings=settings, model_switching=model_switching)
 
 
 def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings | None) -> AgentRuntimeV2:
     """Assemble from an already-loaded snapshot; None means no settings, not reload."""
+    runtime, _ = _assemble_headless(config, settings=settings, model_switching=False)
+    return runtime
+
+
+def _assemble_headless(
+    config: HeadlessRuntimeConfig, *, settings: Settings | None, model_switching: bool
+) -> tuple[AgentRuntimeV2, ModelSelection | None]:
     # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
     provider, model = resolve_provider_model_selection(config.provider, config.model, settings)
     # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
@@ -324,7 +346,24 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
     )
     workspaces = _normalize_workspaces(config.workspace)
     llm_config = resolve_config(provider, model, settings=settings)
-    llm_config = _merge_llm_options(llm_config, config.llm_options)
+    llm_config = merge_llm_options(llm_config, config.llm_options)
+    selection: ModelSelection | None = None
+    if model_switching:
+        try:
+            selection = ModelSelection(
+                settings=settings,
+                provider=provider,
+                model=model,
+                token_budget=config.token_budget,
+                compact_threshold=config.compact_threshold,
+                max_steps=config.max_steps,
+                retry_delays=tuple(config.retry_delays) if config.retry_delays is not None else None,
+                llm_options=config.llm_options,
+            )
+        except ValueError:
+            # A start the catalog cannot represent (e.g. a raw model under a
+            # file alias) still runs; it just cannot switch.
+            selection = None
     # Main-surface persona: system_prompt > setting.json prompts.active >
     # built-in react. Guarded to the react main surface so explorer subagent
     # runtimes (and any embedder selecting "explorer") are structurally
@@ -376,13 +415,15 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
             parent_provider=provider,
             parent_model=model,
             workspaces=[str(path) for path in workspaces],
+            # Inheriting subagents follow an in-session switch, like the CLI.
+            parent_selection=selection.parent_selection if selection is not None else None,
             skill_roots=skill_roots,
         )
         if config.subagent_tool
         else None
     )
 
-    return AgentRuntimeV2(
+    runtime = AgentRuntimeV2(
         llm_config=llm_config,
         model_provider_alias=provider,
         policy=policy,
@@ -418,6 +459,7 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
         git_confine_to_workspace=config.git_confine_to_workspace,
         tool_vision=config.tool_vision,
     )
+    return runtime, selection
 
 
 def _normalize_workspaces(workspace: str | Path | Sequence[str | Path] | None) -> list[Path]:
@@ -438,16 +480,6 @@ def _approval_mode(approval: ApprovalSetting) -> ApprovalMode:
         return ApprovalMode(approval)
     except ValueError:
         raise ValueError(f"unknown approval setting: {approval}") from None
-
-
-def _merge_llm_options(llm_config: dict, options: dict[str, Any] | None) -> dict:
-    if not options:
-        return llm_config
-    forbidden = {"provider", "model_name", "api_key"}
-    blocked = sorted(forbidden.intersection(options))
-    if blocked:
-        raise ValueError(f"llm_options cannot override {', '.join(blocked)}")
-    return {**llm_config, **dict(options)}
 
 
 def _build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:

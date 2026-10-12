@@ -30,7 +30,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
-   - [steer](#sdk-steer)、[后台任务](#sdk-background-tasks)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
+   - [steer](#sdk-steer)、[后台任务](#sdk-background-tasks)、[模型切换](#sdk-model-switching)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -347,6 +347,7 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
   缺失/null 不作为路径证据；token budget 优先限制自动推断。
 - `/effort` 先精确匹配完整命名项（大小写/内部空格保留，不解析 shell 引号），否则仅接受合法单值；
   复用 `AgentSession.set_model`，无二次确认。`/model` 保留模型选择和确认。
+- SDK 入口与 `llm_options` 规则见 [SDK 模型切换](#sdk-model-switching)。
 
 #### 切换事务与拒绝恢复
 
@@ -447,7 +448,8 @@ SDK 不排队、不自动重发。交互等待期间接收的 steer 在该批工
 | closed | 已请求或完成 close |
 
 结束原因与能否继续不并入 state：`last_status` / `last_finish_reason` 是本 Client 最近一次执行的结果，
-`can_resume` 同 `TurnResult.can_resume`，`plan_mode` 表示 run 处于计划模式。`SessionInfo` 仍只描述保存或
+`can_resume` 同 `TurnResult.can_resume`，`plan_mode` 表示 run 处于计划模式。打开后 `provider` / `model`
+是当前模型（即 `set_model` 用的标识），`reasoning` 是实际推理设置的展示值，见[模型切换](#sdk-model-switching)。`SessionInfo` 仍只描述保存或
 加载后的 run 状态，不是实时状态。
 
 ### 本轮结果与累计历史
@@ -531,6 +533,26 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
 
 close 先停止当前回合，再结束本 Client 回合中所用 run 拥有的运行中 bash 任务；bash 注册表是进程级的，
 其他 run 和无归属任务不受影响。后台子代理随 runtime 关闭取消。
+
+<a id="sdk-model-switching"></a>
+### 模型与推理强度切换
+
+SDK 复用[会话内切换](#model-switching)的目录、准备后提交事务和拒绝恢复，不另行解析配置。
+
+| 接口 | 语义 |
+|---|---|
+| `models()` | 打开后任何时候可调用，返回 `ModelInfo`（`provider`、`model`、`model_name`、`current`）。候选来自设置文件的 provider/model 目录；没有目录（含 `read_settings=False`）时只有内置 DeepSeek 与 OpenRouter 加启动模型 |
+| `reasoning_options(provider, model)` | `ReasoningOptions`：`options`（首项 `default`）、`selected`、`default_reasoning`、`accepts_native`、`disabled_reason`。`accepts_native` 为真时，合法的单个原生值也可传给 `set_model`，不作白名单 |
+| `await set_model(provider, model, reasoning="default")` | 同时覆盖换模型与只改强度，只在空闲时调用。返回 `ModelSwitchResult`：`changed`、`unchanged`，或 `rejected`（`code` 为 `reasoning_unavailable` / `images` / `context_budget` / `prepare_error`，当前模型与历史不变）。`warning="cleanup_failed"` 表示已切换但旧客户端清理失败 |
+
+回合中、切换进行中或 run 带可续跑工作（暂停、待执行工具）时抛 `AustereStateError`；唯一例外同会话层：
+远端在任何输出前拒绝推理参数后，可只改同一模型的强度再显式 resume。未知候选或非法强度抛
+`AustereConfigurationError`；启动模型无法放进目录时 Client 仍可运行，但 `models()` / `set_model` 抛该错误。
+切换期间其他操作抛 `AustereStateError`。
+
+`llm_options` 绑定启动模型：切回该模型（含只改强度）时先合并 `llm_options`，再应用强度补丁，所选强度优先；
+其他候选只用目录自己的配置，不带 `base_url`、`extra_body` 等覆盖。需要自定义候选的宿主用 `settings_file`
+指向自己的设置文件（`read_settings=True`）。子代理跟随新选择，选择只在当前进程有效。
 
 <a id="sdk-wake"></a>
 ### 外部通知与唤醒

@@ -155,7 +155,7 @@ async def test_start_cancellation_closes_partial_runtime(monkeypatch, tmp_path):
         async def close(self):
             closed.set()
 
-    monkeypatch.setattr("austere.api.client.build_headless_runtime", lambda _: StartingRuntime())
+    monkeypatch.setattr("austere.api.client.build_headless_runtime_with_selection", lambda _: (StartingRuntime(), None))
     client = austere.Client(config(tmp_path))
     task = asyncio.create_task(client.start())
     await entered.wait()
