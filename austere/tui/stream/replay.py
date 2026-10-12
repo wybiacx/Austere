@@ -53,7 +53,7 @@ def _print_event_replay(view: ReplayView) -> None:
             commit_pending_tool_blocks()
         if isinstance(entry, ReplayUserPrompt):
             get_display().hide()
-            print_replayed_user_prompt(entry.text)
+            print_replayed_user_prompt(entry.text, steer=entry.steer)
         elif isinstance(entry, ReplayApprovedPlan):
             get_display().hide()
             print_replayed_approved_plan(entry.text)

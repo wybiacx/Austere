@@ -166,6 +166,11 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
 - Enter 发送，Ctrl+J 换行回退，`Buffer(multiline=False)` 不变。Shift+Enter
   仅在主输入框编辑时换行；草稿、附件及队列不被提交或清空，任务标签、任务面板、
   模态继续拥有原有 Enter 语义。`keys.py` 统一管理快捷键 token。
+- 回合运行中 Enter 把输入排进预输入队列，唯一例外是 `/steer <text>`（参数可在任意空白之后，
+  含换行）：它直接交给 `AgentSession.accept_steer`，接收后在队列区以 steer 标记显示，直到
+  `user_steered` 事件到达；回合已关闭时以 `/steer <text>` 原样排队并提示，由 REPL 作为普通
+  消息发送；带附件时拒绝并保留草稿。
+  回合结束退回的 steer 以 `/steer ` 前缀放回当前草稿之前。语义见 [steer](agent_reference.md#steer)。
 - `controls/input_terminal.py` 在当前 Application 的备用屏幕进入/退出边界管理
   Kitty 协商；仅真实 VT TTY 输入/输出且非 `TERM=dumb` 时发起。先发 `CSI ? u`
   和 DA1 查询，以有序 DA1 响应作为查询批次边界；有能力响应（包括 flags=0）才

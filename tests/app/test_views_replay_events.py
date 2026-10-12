@@ -19,6 +19,39 @@ from tests.helpers.app_views import (
 from tests.helpers.llm_messages import llm_from_dict
 
 
+def test_replay_renders_steer_from_history_not_its_live_event(tmp_path):
+    runtime = _runtime(tmp_path)
+    first = runtime.history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    runtime.history.get(first).ts = 1.0
+    steer = runtime.history.append_message(
+        llm_from_dict({"role": "user", "content": "also profile"}),
+        metadata=HistoryMetadata(steer=True),
+    )
+    runtime.history.get(steer).ts = 3.0
+    run = Run(id="run_1", history=runtime.history)
+    run.events.append(
+        Event(run_id="run_1", step_id="s1", node_id="llm", kind=EventKind.TEXT_DELTA, payload={"text": "ok"}, ts=2.0)
+    )
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.USER_STEERED,
+            payload={"steer_id": "x", "text": "also profile"},
+            ts=3.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    prompts = [entry for entry in view.entries if type(entry).__name__ == "ReplayUserPrompt"]
+    assert [(entry.text, entry.steer) for entry in prompts] == [("run bench", False), ("also profile", True)]
+    assert not any(
+        type(entry).__name__ == "ReplayEvent" and entry.event.kind is EventKind.USER_STEERED for entry in view.entries
+    )
+
+
 def test_replay_view_prefers_run_events_over_step_events(tmp_path):
     runtime = _runtime(tmp_path)
     user_id = runtime.history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))

@@ -21,6 +21,7 @@ from austere.tui.blocks import block
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display_for_turn
 from austere.tui.layout import LABEL_SEP, section_rule
+from austere.tui.screens.replay import print_user_message
 from austere.tui.stream.call_blocks import (
     _flush_interrupted_call_block,
     _flush_interrupted_read_calls,
@@ -245,6 +246,17 @@ def _on_run_completed(_event: Event) -> None:
     get_display().hide()
 
 
+def _on_user_steered(event: Event) -> None:
+    # Live only: replay renders the steer from its history message instead
+    # (views._events_for_replay drops this event).
+    text = event.payload.get("text")
+    if not isinstance(text, str) or not text:
+        return
+    get_display().hide()
+    commit_pending_tool_blocks()
+    print_user_message(text, label=messages.text("stream.steer.label"))
+
+
 # 注意：EventKind.CONTENT 不在此映射中。v2 LLMNode 在流式输出 TEXT_DELTA 之后
 # 还会 emit CONTENT 携带完整文本作为汇总事件，TUI 已通过 TEXT_DELTA 渲染过，
 # 再次渲染会重复。
@@ -272,4 +284,5 @@ _HANDLERS = {
     EventKind.BACKGROUND_TASK_KILLED: _on_background_task_killed,
     EventKind.REMINDER_DUE: _on_reminder_notified,
     EventKind.REMINDER_INVALIDATED: _on_reminder_notified,
+    EventKind.USER_STEERED: _on_user_steered,
 }

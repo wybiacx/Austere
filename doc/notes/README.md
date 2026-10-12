@@ -28,7 +28,6 @@
 | [austere_host_requirements](proposed/2026-10-08-austere_host_requirements.md) | TS/Python 接入的候选架构、协议能力、交互流程与部署取舍；不绑定具体实现版本。 |
 | [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | Trader 工具能力、资产版本、长任务、权限和结果管理的业务提案。 |
 | [session_hosting_design](proposed/2026-10-10-session_hosting_design.md) | Trader 与 Agent Team 共用托管的推荐设计；保留 A/B 范围、候选接口、关键流程与成功标准，实施时适配代码现状。 |
-| [user_role_injection](proposed/2026-10-11-user_role_injection.md) | 统一 user 角色历史注入入口的提案：第一阶段集中写入规则、减少重复，第二阶段在其上实现进程内 steer（`/steer`，继续同一回合）；不含持久化或投递协议，尚未实施。 |
 | [message_gateway](rejected/2026-10-10-message_gateway.md) | 已否决（2026-10-11）。把统一注入入口的需求扩展成了投递生命周期协议；其中仍有效的投递约束由 user_role_injection 继承。 |
 | [message_gateway 执行方案与交接](rejected/2026-10-10-message_gateway_execution_plan.md) | 已否决（2026-10-11）。持久消息账本、queue／steer 与强制持久存储方案，曾在 feat/message-gateway 分支上实施，未合入 master；重做见 user_role_injection。 |
 | [stage0_remote_bash](archived/2026-06-24-stage0_remote_bash.md) | remote-bash 上的 Stage 0 离线验证，作为 future_direction 当时的证据，不作为当前测试报告。 |
@@ -36,5 +35,6 @@
 | [austere_resource_architecture](implemented/2026-06-20-austere_resource_architecture.md) | 资源模型设计推导；namespace 已扩展，当前能力与注册条件见[资源契约](../agent_reference.md#resources)。 |
 | [sandbox_default_mode_plan](implemented/2026-07-07-sandbox_default_mode_plan.md) | 默认沙箱的演进方案与当时待办；不把整份待办当当前清单。显式/隐式模式、SDK 默认和跨主机恢复见[沙箱契约](../agent_reference.md#sandbox)。 |
 | [subagent_design](implemented/2026-07-24-subagent_design.md) | 子 agent v1 设计与取舍；当前只读面、配置继承、后台与恢复见[探索契约](../agent_reference.md#explore)。 |
+| [user_role_injection](implemented/2026-10-11-user_role_injection.md) | 统一 user 角色历史注入入口与进程内 steer（`/steer`，继续同一回合）的设计与取舍，两个阶段均已实施；不含持久化或投递协议。当前注入规则见[上下文与压缩](../agent_reference.md#context-projection-and-compaction)，steer 见[steer 契约](../agent_reference.md#steer)。 |
 
 历史文件路径保留，避免破坏源码注释与旧引用；当前文档应自包含，不再反向要求读历史笔记才能理解现行契约。

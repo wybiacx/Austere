@@ -65,6 +65,9 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 - 每个 session 同一时间只允许一个回合；busy 包含 graph 结束后的事件与持久化收尾。
   替换 run 的拒绝条件和 stop 后的等待要求见 [AgentSession 边界](agent_reference.md#agent-session-protocol)。
 - `request_stop()` 是停止当前 turn 的平台无关入口。前端应把取消按钮、Esc handler 或 HTTP cancel action 映射到这个方法。
+- `accept_steer(text)` 是同步方法，在回合运行中把纯文本补充指示交给当前回合（返回 `accepted` / `closed` / `no_turn`，
+  后两者应作为新消息发送）；每个回合方法返回后调用 `take_returned_steers()` 取回未送达的文本并还给用户。
+  规则见 [steer](agent_reference.md#steer)；SDK 不提供。
 - `messages_view()`、`stats_view()`、`runs_view()`、`checkpoints_view()`、`replay_view()` 等 query 方法是安全的 UI 数据边界；它们返回 app 层 view model，而不是终端 renderable。
 - load 后先查询 `rollback_recovery()`；未完成时展示恢复信息，让用户选择 `retry_rollback()` 或
   `abandon_rollback()`。不要由前端自动选择。阶段、文件影响及受限操作见
@@ -172,6 +175,7 @@ run/step/node/call 信息冲突时，不再降级猜测。旧记录没有 invoca
 | 事件 | payload | 持久化 | 前端 |
 | --- | --- | --- | --- |
 | `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
+| `user_steered` | `steer_id`、`text` | durable | 支持 steer 时必需：steer 已写入 history，live 渲染为带 steer 标签的用户消息并移除对应待处理项；run scope。回放从 history 中带 `steer` 标记的消息渲染（`ReplayUserPrompt.steer`），`build_replay_view` 不输出本事件 |
 | `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
 | `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost, summary_truncated?, answer_persisted?}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md`。TUI 头行显示任务标签、调用数、耗时，所有状态另起 `⎿` 行，异常原因接在状态之后；`cost.failure_reason` 为可选字段，旧记录回退摘要首个非空行。摘要、URI 和计量仍保留在事件中；新增可选布尔字段说明摘要是否截断、答案是否成功保存，旧记录缺字段时完整性未知。Ctrl+O 通过事件的父运行 ID 读取答案，不能使用 `cost.run_id` |
 | `background_task_killed` | `tasks: [{kind, task_id, label, explanation, uri, exit_code}]` | durable | 必需：用户主动 kill 的气泡（`kind` 为 `shell` \| `subagent`）；scope 同上 |
@@ -237,7 +241,9 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 `repl.py` 当前拥有终端 slash-command parsing 和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
 
 确要实现 `ReplUI` 时注意：主输入通道是 `read_submission()`，返回 `PromptSubmission`（文本 + 绑定到该条输入的粘贴附件，见 `austere/app/attachments.py`）；没有附件通道的实现可直接用 `PromptSubmission(text=await self.read_prompt(...))` 委托。`read_prompt()` 仍是带 label 的一次性子输入（feedback / clarify）协议。
-附件失败后是否消费前端待发附件，应根据用户消息是否实际进入历史判断；批次提交范围见
+附件失败后是否消费前端待发附件，应根据用户消息是否实际进入历史判断：在提交前后比较
+`AgentSession.landed_user_input_count`，不要比较历史条数（开回合时会先补写上一回合未完成工具调用的
+取消记录，用户消息仍可能随后读取附件失败）；批次提交范围见
 [用户附件批次](agent_reference.md#attachment-ingestion)。
 
 初期 Web/GUI 工作应优先使用明确的前端动作，而不是解析终端命令：

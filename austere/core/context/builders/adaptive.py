@@ -56,10 +56,10 @@ def _project_items(items, *, model_source: str = "", discard_unknown_reasoning: 
                 current_source=model_source,
                 discard_unknown=discard_unknown_reasoning,
             )
-            # Reminders are user-role but never start a turn: treating one as
-            # a real user message would expire the current-turn exemption for
-            # images the LLM has not seen yet.
-            is_real_user = message.role == "user" and not item.metadata.runtime_reminder
+            # Reminders and steer messages are user-role but never start a
+            # turn: treating one as a real user message would expire the
+            # current-turn exemption for images the LLM has not seen yet.
+            is_real_user = message.role == "user" and not item.metadata.runtime_reminder and not item.metadata.steer
         elif item.kind == HistoryItemKind.TOOL_RESULT:
             message = tool_observation_to_llm_message(item.content)
             is_real_user = False

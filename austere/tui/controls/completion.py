@@ -22,6 +22,7 @@ _V2_COMMANDS = [
     "/approval",
     "@planner",
     "/plan",
+    "/steer",
     "/tools",
     "/skill",
     "/save",

@@ -15,6 +15,7 @@ class HistoryMetadataKey(StrEnum):
     SYNTHETIC = "synthetic"
     RUNTIME_REMINDER = "runtime_reminder"
     RUNTIME_REMINDER_NO_CARRY = "runtime_reminder_no_carry"
+    STEER = "steer"
     TOOL_CALL_ID = "tool_call_id"
     TOOL_NAME = "tool_name"
     ARGUMENTS = "arguments"
@@ -57,6 +58,10 @@ class HistoryMetadata:
     # projection (task snapshot, compaction notice): compaction must not
     # carry it past a summary — the engine regenerates a fresh one instead.
     runtime_reminder_no_carry: bool = False
+    # A real user message added to the still-running turn (/steer): it does
+    # not start a new turn, so turn-boundary scans (reminder carry, image
+    # exemption) must not treat it as one. Absent on older history.
+    steer: bool = False
     tool_call_id: str = ""
     tool_name: str = ""
     arguments: dict[str, Any] | None = None
@@ -94,6 +99,7 @@ class HistoryMetadata:
             synthetic=_bool(source.get(HistoryMetadataKey.SYNTHETIC.value)),
             runtime_reminder=_bool(source.get(HistoryMetadataKey.RUNTIME_REMINDER.value)),
             runtime_reminder_no_carry=_bool(source.get(HistoryMetadataKey.RUNTIME_REMINDER_NO_CARRY.value)),
+            steer=_bool(source.get(HistoryMetadataKey.STEER.value)),
             tool_call_id=_string(source.get(HistoryMetadataKey.TOOL_CALL_ID.value)),
             tool_name=_string(source.get(HistoryMetadataKey.TOOL_NAME.value)),
             arguments=_dict_or_none(source.get(HistoryMetadataKey.ARGUMENTS.value)),
@@ -148,6 +154,7 @@ class HistoryMetadata:
         self._put_bool(metadata, HistoryMetadataKey.SYNTHETIC, self.synthetic)
         self._put_bool(metadata, HistoryMetadataKey.RUNTIME_REMINDER, self.runtime_reminder)
         self._put_bool(metadata, HistoryMetadataKey.RUNTIME_REMINDER_NO_CARRY, self.runtime_reminder_no_carry)
+        self._put_bool(metadata, HistoryMetadataKey.STEER, self.steer)
         self._put_string(metadata, HistoryMetadataKey.TOOL_CALL_ID, self.tool_call_id)
         self._put_string(metadata, HistoryMetadataKey.TOOL_NAME, self.tool_name)
         if self.arguments is not None:

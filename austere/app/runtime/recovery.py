@@ -3,7 +3,7 @@
 入口只有两个：:func:`build_tool_journal`（装配期）与
 :func:`reconcile_tool_journal_after_load`（``load_run`` 的固定步骤之一，
 顺序契约见 core.py 的编排注释）。其余均为模块私有 helper。写入
-``rt._recovery_notice`` 信箱由 reminders 簇消费；B′ 合成观察 helper
+``rt._recovery_notice`` 信箱由 reminders 簇的通知来源消费；B′ 合成观察 helper
 （``rt._pending_tool_node_id`` / ``rt._pending_tool_metadata``）留在
 runtime 实例上，经属性查找调用。
 """
@@ -13,13 +13,9 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from austere.app.runtime.reminders import plan_approval_reminder_content, task_reminders
+from austere.app.runtime.reminders import inject_runtime_reminders, plan_approval_reminder_content, task_reminders
 from austere.app.runtime.shared import _approved_file_from_result
-from austere.core.context import (
-    RuntimeReminder,
-    append_split_reminders,
-    runtime_reminder_message,
-)
+from austere.core.context import PendingReminders, RuntimeReminder, inject_reminders
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.orchestration.engine import store_observation_artifacts
@@ -101,23 +97,16 @@ def reconcile_tool_journal_after_load(rt: AgentRuntimeV2) -> None:
     ]
     if notice_unknown or restored_records:
         notice = _recovery_notice_content(notice_unknown, restored_records)
-        if rt.run.state.pending_tool_calls:
-            # Remaining same-batch calls execute on a direct resume and
-            # their observations must chain to the assistant tool_calls
-            # message — a user-role reminder cannot legally sit in
-            # between. Stash it instead: the engine's tool-reminder
-            # channel appends it after that batch lands
-            # (recovery_tool_reminders), or begin_turn drains it if the
-            # user redirects with a new message first.
+        # Batch closed: inject now so a direct resume (which never passes
+        # through begin_turn) still puts the warning in front of the next
+        # LLM call. Batch open: remaining same-batch calls execute on a
+        # direct resume and their observations must chain to the assistant
+        # tool_calls message, so the entry point defers. Stash the notice
+        # instead; the recovery notice source delivers it after that batch
+        # lands, or at begin_turn if the user redirects first.
+        reminder = RuntimeReminder(name="crash_recovery", content=notice)
+        if not inject_runtime_reminders(rt, PendingReminders((reminder,))):
             rt._recovery_notice = notice
-        else:
-            # Batch closed: append now so a direct resume (which never
-            # passes through begin_turn) still puts the warning in front
-            # of the next LLM call.
-            rt.run.history.append_message(
-                runtime_reminder_message([RuntimeReminder(name="crash_recovery", content=notice)]),
-                metadata=HistoryMetadata(run_id=rt.run.id, runtime_reminder=True),
-            )
 
 
 def _append_journal_observation_if_missing(rt: AgentRuntimeV2, record: ToolInvocationRecord) -> bool:
@@ -258,13 +247,20 @@ def _apply_recovered_batch_controls(
                 # split — plan mode was deactivated just above, so the
                 # task provider generates normally and its dedup makes
                 # the snapshot a no-op when one is still visible.
-                append_split_reminders(
+                # batch_open=False is explicit: every remaining call was just
+                # closed with a synthesized result above, but the caller
+                # prunes pending_tool_calls only after this replay returns.
+                inject_reminders(
                     rt.run.history,
-                    [
-                        *plan_approval_reminder_content(_approved_file_from_result(record.result)),
-                        *task_reminders(rt),
-                    ],
-                    HistoryMetadata(run_id=rt.run.id, node_id=record.node_id),
+                    PendingReminders(
+                        (
+                            *plan_approval_reminder_content(_approved_file_from_result(record.result)),
+                            *task_reminders(rt),
+                        )
+                    ),
+                    run_id=rt.run.id,
+                    batch_open=False,
+                    extra=HistoryMetadata(node_id=record.node_id),
                 )
             if record.continue_graph is False:
                 stop_graph = True

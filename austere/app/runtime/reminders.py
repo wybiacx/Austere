@@ -15,18 +15,21 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from austere.app.runtime.rollback import lost_subagent_notice_text
-from austere.app.runtime.scheduled_reminders import scheduled_reminders, scheduled_tool_reminders
+from austere.app.runtime.scheduled_reminders import has_pending_scheduled_reminders, scheduled_notices
 from austere.app.runtime.shared import _approved_file_from_result
 from austere.app.runtime.task_control import UserKillNotice
 from austere.core.context import (
+    NoticeSource,
+    PendingReminders,
     ReminderDisplayEvent,
     RuntimeReminder,
-    append_split_reminders,
+    collect_notices,
     collect_runtime_reminders,
+    collect_tool_reminders,
     defuse_reminder_tags,
+    inject_reminders,
     sanitize_reminder_value,
 )
-from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.context.runtime_reminders import RUNTIME_REMINDER_CLOSE, RUNTIME_REMINDER_OPEN
 from austere.core.llm.messages import llm_message_text
@@ -60,36 +63,68 @@ _SUBAGENT_INLINE_MAX_CHARS = 2048
 _SUBAGENT_SUMMARY_LINES = 15
 
 
+def notice_sources_slot(observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+    """Placeholder in the tool provider list: the registered notice sources
+    are peeked here, once per batch (at its first observation), so their
+    position relative to the observation providers stays fixed."""
+    return ()
+
+
 def register_builtin_providers(rt: AgentRuntimeV2) -> None:
-    """内建 provider 的唯一注册点；同一 carry 分组内保持注册顺序。"""
+    """内建 provider 与通知来源的唯一注册点；同一 carry 分组内保持注册顺序。"""
+    # One-shot notice sources, peeked by every channel (begin_turn, idle
+    # wake, closed tool batch) and marked only after the notice is in
+    # history. Order: recovery and interruptions first; background
+    # completions go before the standing task snapshot — "why the world
+    # changed" reads before "what remains to do". Sources with has_pending
+    # can open an idle wake turn.
+    rt.register_notice_source(NoticeSource("crash_recovery", partial(recovery_notices, rt)))
+    rt.register_notice_source(NoticeSource("subagent_lost", partial(lost_subagent_notices, rt)))
+    # Set only by the begin_turn/wake cancel step, which drains it at once.
+    rt.register_notice_source(NoticeSource("turn_interrupted", partial(interrupt_notices, rt), tool_channel=False))
+    rt.register_notice_source(
+        NoticeSource(
+            "background_task_completed",
+            partial(background_completion_notices, rt),
+            has_pending=lambda: bool(shell_background.pending_exit_notifications(rt.run.id)),
+        )
+    )
+    rt.register_notice_source(
+        NoticeSource(
+            "subagent_task_completed",
+            partial(subagent_completion_notices, rt),
+            has_pending=partial(_subagent_completions_pending, rt),
+        )
+    )
+    # A stashed user-kill notice wakes unconditionally: the kill suppressed
+    # a completion notification the agent may be idle-waiting on.
+    rt.register_notice_source(
+        NoticeSource(
+            "background_task_user_killed",
+            partial(user_kill_notices, rt),
+            has_pending=lambda: bool(rt._user_kill_notices),
+        )
+    )
+    rt.register_notice_source(
+        NoticeSource(
+            "scheduled_reminders",
+            partial(scheduled_notices, rt),
+            has_pending=partial(has_pending_scheduled_reminders, rt),
+        )
+    )
     # Built-in plan-approval reminder: fires right after an approved
     # exit_plan_mode lands in history, then nothing further is tracked.
     rt.register_tool_reminder_provider(partial(plan_approval_reminders, rt))
-    # Recovery-notice drain for direct resumes (open-batch case).
-    rt.register_tool_reminder_provider(partial(recovery_tool_reminders, rt))
-    rt.register_tool_reminder_provider(partial(lost_subagent_tool_reminders, rt))
-    # Mid-turn background completion: the exit surfaces right after the
-    # tool batch that was running when the task finished.
-    rt.register_tool_reminder_provider(partial(background_completion_tool_reminders, rt))
-    rt.register_tool_reminder_provider(partial(subagent_completion_tool_reminders, rt))
-    rt.register_tool_reminder_provider(partial(user_kill_tool_reminders, rt))
-    rt.register_tool_reminder_provider(partial(scheduled_tool_reminders, rt))
+    # Mid-turn notices (recovery for direct resumes, background completions,
+    # kills, due reminders) surface right after the batch that was running.
+    rt.register_tool_reminder_provider(notice_sources_slot)
     # Task snapshot refresh behind an approved plan exit (no-op via dedup
     # unless a compaction dropped the previous snapshot).
     rt.register_tool_reminder_provider(partial(plan_exit_task_reminders, rt))
     rt.register_tool_reminder_provider(partial(plan_state_tool_reminders, rt))
-    # begin_turn first collects carried notices: recovery, interruptions,
-    # and background completions. Regenerable plan state and task snapshots
-    # follow; append_split_reminders preserves order within each carry group.
-    rt.register_runtime_reminder_provider(partial(recovery_reminders, rt))
-    rt.register_runtime_reminder_provider(partial(lost_subagent_reminders, rt))
-    rt.register_runtime_reminder_provider(partial(interrupt_reminders, rt))
-    # Background-completion notice goes before the standing task snapshot:
-    # "why the world changed" reads before "what remains to do".
-    rt.register_runtime_reminder_provider(partial(background_completion_reminders, rt))
-    rt.register_runtime_reminder_provider(partial(subagent_completion_reminders, rt))
-    rt.register_runtime_reminder_provider(partial(user_kill_reminders, rt))
-    rt.register_runtime_reminder_provider(partial(scheduled_reminders, rt))
+    # begin_turn collects the notice sources first; regenerable plan state
+    # and task snapshots follow, and append_split_reminders preserves order
+    # within each carry group.
     rt.register_runtime_reminder_provider(partial(plan_state_reminders, rt))
     rt.register_runtime_reminder_provider(partial(task_reminders, rt))
     # The task snapshot is a regenerable projection (carry=False):
@@ -148,14 +183,10 @@ def plan_state_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) 
 def ensure_plan_state_reminder(rt: AgentRuntimeV2) -> None:
     """Repair a closed batch at an execution boundary, including direct resume.
 
-    An open batch must finish before a user-role reminder can land. Its final
-    observation calls the same state provider, so no deferred mailbox is needed.
+    An open batch defers in the entry point. Its final observation calls the
+    same state provider, so no deferred mailbox is needed.
     """
-    if rt.run.state.pending_tool_calls:
-        return
-    reminders = plan_state_reminders(rt)
-    if reminders:
-        append_split_reminders(rt.history, reminders, HistoryMetadata(run_id=rt.run.id))
+    inject_runtime_reminders(rt, PendingReminders(plan_state_reminders(rt)))
 
 
 def plan_approval_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
@@ -197,44 +228,46 @@ def plan_exit_task_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -
     return task_reminders(rt)
 
 
-def recovery_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    """One-shot drain of the crash-recovery notice.
+def _clear_mailbox(rt: AgentRuntimeV2, field_name: str) -> Callable[[], None]:
+    def clear() -> None:
+        setattr(rt, field_name, None)
+
+    return clear
+
+
+def recovery_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Peek the crash-recovery notice.
 
     The synthesized unknown-outcome observations only say the tool "may
     have executed"; the notice adds the actionable half — verify real
-    state before retrying. A load with a closed batch appends it to
-    history directly; the stash only holds the open-batch case, drained
-    by whichever comes first: the first post-resume tool batch
-    (recovery_tool_reminders) or the next begin_turn.
+    state before retrying. A load with a closed batch injects it directly;
+    the stash only holds the open-batch case, delivered by whichever comes
+    first: the first post-resume closed tool batch (the legal position the
+    load-time injection could not take) or the next begin_turn.
     """
     notice = rt._recovery_notice
-    rt._recovery_notice = None
     if not notice:
-        return ()
-    return (RuntimeReminder(name="crash_recovery", content=notice),)
+        return PendingReminders()
+    return PendingReminders(
+        (RuntimeReminder(name="crash_recovery", content=notice),),
+        (_clear_mailbox(rt, "_recovery_notice"),),
+    )
 
 
-def recovery_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-    """Tool-channel drain for a direct resume that never hits begin_turn.
-
-    Called per observation; the first call of the resumed batch drains
-    the stash and the engine appends the reminder once, after the whole
-    batch — the legal position the load-time append could not take.
-    """
-    return recovery_reminders(rt)
-
-
-def interrupt_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    """One-shot explanation of a user stop before the new turn's work.
+def interrupt_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Peek the one-shot explanation of a user stop before the new turn's work.
 
     Without it the model reads the synthesized denied observations as
     tool failures and tends to re-run them; a mid-text stop leaves no
     trace at all.
     """
     notice = rt._interrupt_notice
-    rt._interrupt_notice = None
     if notice is None:
-        return ()
+        return PendingReminders()
+    return PendingReminders(_interrupt_reminder(notice), (_clear_mailbox(rt, "_interrupt_notice"),))
+
+
+def _interrupt_reminder(notice: tuple[str, int]) -> tuple[RuntimeReminder, ...]:
     reason, canceled_count = notice
     parts = [
         f"The previous turn was stopped before it finished: {reason}. "
@@ -253,22 +286,24 @@ def interrupt_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
     return (RuntimeReminder(name="turn_interrupted", content=" ".join(parts)),)
 
 
-def background_completion_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    """One-shot notice for background tasks that exited unseen.
+def background_completion_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Peek background tasks that exited unseen.
 
-    Single drain source for the begin_turn and tool-batch channels
-    (begin_wake_turn peeks/marks around its checkpoint itself, via the
-    same builder), so a task's exit reaches the model exactly once
-    (bash_output reading an exited status marks the task notified too).
-    Marking before return is safe on these channels: the only step after
-    the drain is an in-memory history append.
+    Single source for every channel (begin_turn, idle wake, closed tool
+    batch), so a task's exit reaches the model exactly once (bash_output
+    reading an exited status marks the task notified too). The mark runs
+    only after the notice is in history, so a failed wake checkpoint
+    leaves the exit pending.
     """
     pending = shell_background.pending_exit_notifications(rt.run.id)
     if not pending:
-        return ()
-    reminders = build_background_completion_reminder(pending)
-    shell_background.mark_exit_notified([entry.task_id for entry in pending])
-    return reminders
+        return PendingReminders()
+    task_ids = [entry.task_id for entry in pending]
+    return PendingReminders(
+        build_background_completion_reminder(pending),
+        # Looked up at call time so the module function stays patchable.
+        (lambda: shell_background.mark_exit_notified(task_ids),),
+    )
 
 
 def build_background_completion_reminder(
@@ -316,36 +351,29 @@ def build_background_completion_reminder(
     )
 
 
-def background_completion_tool_reminders(
-    rt: AgentRuntimeV2, observation: ToolObservation
-) -> tuple[RuntimeReminder, ...]:
-    """Tool-channel drain: called per observation, the first call of a
-    batch drains and the rest see an empty pending set."""
-    return background_completion_reminders(rt)
+def _subagent_completions_pending(rt: AgentRuntimeV2) -> bool:
+    registry = rt.subagent_registry
+    return registry is not None and bool(registry.pending_completion_notifications(rt.run.id))
 
 
-def subagent_completion_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    """One-shot notice for background subagent tasks that completed unseen.
+def subagent_completion_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Peek background subagent tasks that completed unseen.
 
-    Same drain discipline as the bash provider above (peek → build → mark).
-    Both channels deliver during planning so completed background work can
+    Same discipline as the bash source above (peek → append → mark). Every
+    channel delivers during planning so completed background work can
     inform the plan.
     """
     registry = rt.subagent_registry
     if registry is None:
-        return ()
+        return PendingReminders()
     pending = registry.pending_completion_notifications(rt.run.id)
     if not pending:
-        return ()
-    reminders = build_subagent_completion_reminder(rt, pending)
-    registry.mark_notified([entry.task_id for entry in pending])
-    return reminders
-
-
-def subagent_completion_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-    """Tool-channel drain: first observation of a batch drains, the rest
-    see an empty pending set."""
-    return subagent_completion_reminders(rt)
+        return PendingReminders()
+    task_ids = [entry.task_id for entry in pending]
+    return PendingReminders(
+        build_subagent_completion_reminder(rt, pending),
+        (lambda: registry.mark_notified(task_ids),),
+    )
 
 
 def build_subagent_completion_reminder(
@@ -418,25 +446,24 @@ def build_subagent_completion_reminder(
     )
 
 
-def user_kill_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    """One-shot notice for background tasks the USER killed.
+def user_kill_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Peek the notices for background tasks the USER killed.
 
     The kill path already suppressed the normal completion notification
     (the task can never notify), so this mailbox is the model's only
     account of the exit. Deliver it during both planning and execution so
     a session waiting on the killed task can resolve that wait.
     """
-    notices = tuple(rt._user_kill_notices.values())
-    rt._user_kill_notices.clear()
-    if not notices:
-        return ()
-    return build_user_kill_reminder(notices)
+    mailbox = rt._user_kill_notices
+    if not mailbox:
+        return PendingReminders()
+    keys = tuple(mailbox)
 
+    def mark() -> None:
+        for key in keys:
+            mailbox.pop(key, None)
 
-def user_kill_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-    """Tool-channel drain: first observation of a batch drains, the rest
-    see an empty mailbox."""
-    return user_kill_reminders(rt)
+    return PendingReminders(build_user_kill_reminder(tuple(mailbox.values())), (mark,))
 
 
 def build_user_kill_reminder(notices: Sequence[UserKillNotice]) -> tuple[RuntimeReminder, ...]:
@@ -515,24 +542,21 @@ def build_user_kill_reminder(notices: Sequence[UserKillNotice]) -> tuple[Runtime
     )
 
 
-def lost_subagent_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    """One-shot drain of the resume-time lost-subagent notice.
+def lost_subagent_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Peek the resume-time lost-subagent notice.
 
     The spawn promise ("you will be notified") outlives the registry:
     after a restart no notification can ever arrive, and without this
-    notice the model idles on it indefinitely.
+    notice the model idles on it indefinitely. Peeked before any mark of
+    the same injection, so the user-kill mailbox it consults is intact.
+    A notice whose text resolves empty is still cleared.
     """
     notice = rt._lost_subagent_notice
-    rt._lost_subagent_notice = None
     if not notice:
-        return ()
+        return PendingReminders()
     text = lost_subagent_notice_text(rt, notice)
-    return (RuntimeReminder(name="subagent_lost", content=text),) if text else ()
-
-
-def lost_subagent_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-    """Tool-channel drain for a direct resume that never hits begin_turn."""
-    return lost_subagent_reminders(rt)
+    reminders = (RuntimeReminder(name="subagent_lost", content=text),) if text else ()
+    return PendingReminders(reminders, (_clear_mailbox(rt, "_lost_subagent_notice"),))
 
 
 def task_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
@@ -625,53 +649,82 @@ def latest_visible_task_snapshot_text(rt: AgentRuntimeV2) -> str | None:
     return latest_text
 
 
-def append_runtime_reminders(rt: AgentRuntimeV2, *, on_event: Callable[[Event], None] | None = None) -> None:
-    # Reminders are ordinary history messages appended right after the
-    # user message, so their position never moves across LLM calls
-    # (prompt-cache friendly). The metadata flag keeps them out of
-    # replay views and compaction transcripts; append_split_reminders
-    # separates turn-scoped directives from regenerable projections.
-    reminders = collect_runtime_reminders(rt.runtime_reminder_providers)
-    if reminders:
-        append_split_reminders(rt.history, reminders, HistoryMetadata(run_id=rt.run.id))
-        emit_reminder_display_events(rt, reminders, on_event)
-
-
-def emit_reminder_display_events(
+def inject_runtime_reminders(
     rt: AgentRuntimeV2,
-    reminders: Sequence[RuntimeReminder],
-    on_event: Callable[[Event], None] | None,
-) -> None:
-    """Emit the UI events carried by injected reminders (run scope).
+    pending: PendingReminders,
+    *,
+    on_event: Callable[[Event], None] | None = None,
+) -> bool:
+    """App-side wrapper of the user_injection entry point (run scope).
 
-    Timing contract: called strictly AFTER the reminders are appended to
-    history (and, for the background notice, after mark_exit_notified) —
-    the emission is a display side channel and must never be able to lose
-    the model-side notice. ``run.events.append`` stays outside the guard
-    (an in-memory append that must not fail silently keeps the event
-    replayable even when the UI callback breaks); only the callback is
-    fail-safe. ``ts`` is taken at emission, after the reminder messages,
-    so replay ordering by timestamp lands the event behind them.
+    Returns False when the current run's tool batch is still open: nothing
+    was written or marked, and the caller keeps its notice pending.
     """
-    for reminder in reminders:
-        display = reminder.display_event
-        if display is None:
-            continue
-        try:
-            event = Event(
-                run_id=rt.run.id,
-                step_id="",
-                node_id="",
-                kind=EventKind(display.kind),
-                payload=dict(display.payload),
-            )
-        except Exception:
-            logger.exception("reminder display event construction failed")
-            continue
-        rt.run.events.append(event)
-        if on_event is None:
-            continue
-        try:
-            on_event(event)
-        except Exception:
-            logger.exception("reminder display event delivery failed")
+    return inject_reminders(
+        rt.history,
+        pending,
+        run_id=rt.run.id,
+        batch_open=bool(rt.run.state.pending_tool_calls),
+        display=run_scope_display(rt, on_event),
+    )
+
+
+def inject_turn_reminders(
+    rt: AgentRuntimeV2,
+    *,
+    on_event: Callable[[Event], None] | None = None,
+    wake: bool = False,
+) -> None:
+    """The turn-opening pass shared by begin_turn and the idle wake.
+
+    Reminders are ordinary history messages appended right after the user
+    message (or as the wake's opening), so their position never moves
+    across LLM calls (prompt-cache friendly). Notice sources come first,
+    then the regenerable state projections. ``wake=True`` lets a failing
+    wake-capable source raise before anything is injected.
+    """
+    pending = collect_notices(rt.notice_sources, raise_wake_failures=wake) + PendingReminders(
+        collect_runtime_reminders(rt.runtime_reminder_providers)
+    )
+    inject_runtime_reminders(rt, pending, on_event=on_event)
+
+
+def collect_tool_batch_reminders(rt: AgentRuntimeV2, observations: Sequence[ToolObservation]) -> PendingReminders:
+    """Batch-closing collector: observation providers per observation, the
+    notice sources once, at the slot position of the first observation."""
+    pending = PendingReminders()
+    for index, observation in enumerate(observations):
+        for provider in rt.tool_reminder_providers:
+            if provider is notice_sources_slot:
+                if index == 0:
+                    pending += collect_notices(rt.notice_sources, tool_channel=True)
+                continue
+            pending += PendingReminders(collect_tool_reminders([provider], observation))
+    return pending
+
+
+def run_scope_display(
+    rt: AgentRuntimeV2,
+    on_event: Callable[[Event], None] | None,
+) -> Callable[[ReminderDisplayEvent], None]:
+    """Display adapter for the begin_turn/wake/boundary channels (run scope).
+
+    The entry point calls it strictly after the append and marks. The event
+    lands in ``run.events`` before the UI callback runs, so it stays
+    replayable even when the callback breaks; ``ts`` is taken here, after
+    the reminder messages, so replay ordering lands the event behind them.
+    """
+
+    def display(event: ReminderDisplayEvent) -> None:
+        built = Event(
+            run_id=rt.run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind(event.kind),
+            payload=dict(event.payload),
+        )
+        rt.run.events.append(built)
+        if on_event is not None:
+            on_event(built)
+
+    return display

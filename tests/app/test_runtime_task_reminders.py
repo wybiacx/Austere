@@ -161,7 +161,7 @@ def test_plan_exit_regenerates_task_snapshot(tmp_path):
 
     # No snapshot is visible yet: an approved exit supplies the current task
     # state alongside the execution nudge.
-    reminders = runtime.collect_tool_reminders(_observation(data={"approved_file": "plan-1.md"}))
+    reminders = runtime.collect_tool_reminders([_observation(data={"approved_file": "plan-1.md"})]).reminders
     names = [reminder.name for reminder in reminders]
     assert names == ["plan_approved", "task_list"]
     snapshot = reminders[-1]
@@ -170,7 +170,7 @@ def test_plan_exit_regenerates_task_snapshot(tmp_path):
 
     # With the previous snapshot still visible the dedup makes it a no-op.
     runtime.begin_turn("hello")
-    visible = runtime.collect_tool_reminders(_observation(data={"approved_file": "plan-1.md"}))
+    visible = runtime.collect_tool_reminders([_observation(data={"approved_file": "plan-1.md"})]).reminders
     assert [reminder.name for reminder in visible] == ["plan_approved"]
 
 

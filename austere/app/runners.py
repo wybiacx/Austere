@@ -210,6 +210,9 @@ async def _run_current_react(
         tool_reminder_provider=runtime.collect_tool_reminders,
         summary_reminder_provider=runtime.collect_summary_reminders,
         summary_context_provider=lambda: compact_context.build_window(run.history, node_id="compact", run_id=run.id),
+        input_boundary=lambda boundary_run, boundary: runtime.steer_inbox.boundary(
+            runtime, boundary_run, boundary, on_event=on_event
+        ),
     )
     await engine.run(
         graph,

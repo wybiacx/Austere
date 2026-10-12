@@ -20,7 +20,7 @@ from austere.core.tools.implementations.reminder.registry import pending_invalid
 from tests.helpers.llm_messages import llm_text
 from tests.helpers.reminders import ReminderClock
 from tests.helpers.runtime_background_reminders import _install_background_exits
-from tests.helpers.runtime_reminder_tools import _observation
+from tests.helpers.runtime_reminder_tools import _observation, inject_tool_batch
 from tests.helpers.runtime_reminders import _runtime
 
 
@@ -53,12 +53,16 @@ def test_due_notice_shared_drain_and_finite_counts(scheduled, channel):
     elif channel == "turn":
         rt.begin_turn("hello")
     else:
-        notices = rt.collect_tool_reminders(_observation("echo"))
+        # Collecting alone only peeks; the count moves once injected.
+        rt.collect_tool_reminders([_observation("echo")])
+        assert registry.list_active()[0]["notifications_delivered"] == 0
+        notices = inject_tool_batch(rt, [_observation("echo")])
         assert any(notice.name == "reminder_due" for notice in notices)
     assert registry.list_active()[0]["notifications_delivered"] == 1
     assert not has_pending_scheduled_reminders(rt)
     assert rt.begin_wake_turn() is None
-    assert not any(notice.name == "reminder_due" for notice in rt.collect_tool_reminders(_observation("echo")))
+    pending = rt.collect_tool_reminders([_observation("echo")])
+    assert not any(notice.name == "reminder_due" for notice in pending.reminders)
     clock.advance(5)
     rt.begin_turn("again")
     assert registry.list_active() == []
@@ -80,7 +84,7 @@ def test_due_and_delivery_times_describe_this_occurrence(scheduled, channel):
         rt.begin_turn("hello")
         payload = _events(rt)[0].payload
     else:
-        notices = rt.collect_tool_reminders(_observation("echo"))
+        notices = inject_tool_batch(rt, [_observation("echo")])
         notice = next(notice for notice in notices if notice.name == "reminder_due")
         payload = notice.display_event.payload
         assert json.dumps(payload["reminders"], ensure_ascii=False, indent=2) in notice.content
@@ -319,7 +323,7 @@ def test_direct_resume_open_batch_defers_invalidation(scheduled):
     ensure_reminder_invalidations(rt)
     assert len(rt.history) == before
     assert pending_invalidations(rt.run.state.data)
-    notices = rt.collect_tool_reminders(_observation("echo"))
+    notices = inject_tool_batch(rt, [_observation("echo")])
     assert any(notice.name == "reminder_invalidated" for notice in notices)
     assert not pending_invalidations(rt.run.state.data)
 

@@ -5,10 +5,8 @@ from collections.abc import Callable, Sequence
 from time import time
 from typing import TYPE_CHECKING, Any
 
-from austere.core.context import ReminderDisplayEvent, RuntimeReminder, append_split_reminders, defuse_reminder_tags
-from austere.core.context.history_metadata import HistoryMetadata
+from austere.core.context import PendingReminders, ReminderDisplayEvent, RuntimeReminder, defuse_reminder_tags
 from austere.core.runtime.event import Event, EventKind
-from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.implementations.reminder.registry import (
     format_reminder_time,
     mark_invalidations_notified,
@@ -76,47 +74,37 @@ def has_pending_scheduled_reminders(rt: AgentRuntimeV2) -> bool:
     )
 
 
-def peek_scheduled_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    due = rt.reminder_registry.peek_due() if rt.reminder_registry is not None else ()
-    # Injection paths call this synchronously immediately before appending;
-    # idle wakes reach it only after their checkpoint succeeds, never at timer fire.
-    delivered_at = time() if due else None
-    return _build_notice(due, invalidated=False, delivered_at=delivered_at) + _build_notice(
-        pending_invalidations(rt.run.state.data), invalidated=True
+def _invalidation_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    records = pending_invalidations(rt.run.state.data)
+    if not records:
+        return PendingReminders()
+    data = rt.run.state.data
+    ids = [record["id"] for record in records]
+    return PendingReminders(
+        _build_notice(records, invalidated=True),
+        (lambda: mark_invalidations_notified(data, ids),),
     )
 
 
-def mark_scheduled_reminders(rt: AgentRuntimeV2) -> None:
-    # All injection paths peek/append/mark synchronously on the event loop.
-    if rt.reminder_registry is not None:
-        rt.reminder_registry.mark_notified([record["id"] for record in rt.reminder_registry.peek_due()])
-    mark_invalidations_notified(
-        rt.run.state.data, [record["id"] for record in pending_invalidations(rt.run.state.data)]
-    )
-
-
-def scheduled_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:
-    reminders = peek_scheduled_reminders(rt)
-    if reminders:
-        mark_scheduled_reminders(rt)
-    return reminders
-
-
-def scheduled_tool_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
-    return scheduled_reminders(rt)
+def scheduled_notices(rt: AgentRuntimeV2) -> PendingReminders:
+    """Due reminders then invalidations; marks consume exactly what was peeked."""
+    registry = rt.reminder_registry
+    due = registry.peek_due() if registry is not None else ()
+    pending = PendingReminders()
+    if due:
+        # Peeked synchronously immediately before the append; idle wakes reach
+        # it only after their checkpoint succeeds, never at timer fire.
+        ids = [record["id"] for record in due]
+        pending = PendingReminders(
+            _build_notice(due, invalidated=False, delivered_at=time()),
+            (lambda: registry.mark_notified(ids),),
+        )
+    return pending + _invalidation_notices(rt)
 
 
 def ensure_reminder_invalidations(rt: AgentRuntimeV2, *, on_event: Callable[[Event], None] | None = None) -> None:
-    # Direct resume may skip begin_turn. An open batch must finish before a
-    # user-role notice can enter history; its tool provider drains instead.
-    if rt.run.state.pending_tool_calls:
-        return
-    records = pending_invalidations(rt.run.state.data)
-    reminders = _build_notice(records, invalidated=True)
-    if not reminders:
-        return
-    from austere.app.runtime.reminders import emit_reminder_display_events
+    # Direct resume may skip begin_turn. An open batch defers in the entry
+    # point; the tool channel delivers the same invalidations after it closes.
+    from austere.app.runtime.reminders import inject_runtime_reminders
 
-    append_split_reminders(rt.history, reminders, HistoryMetadata(run_id=rt.run.id))
-    mark_invalidations_notified(rt.run.state.data, [record["id"] for record in records])
-    emit_reminder_display_events(rt, reminders, on_event)
+    inject_runtime_reminders(rt, _invalidation_notices(rt), on_event=on_event)

@@ -334,6 +334,8 @@ class StatsView:
 @dataclass(frozen=True)
 class ReplayUserPrompt:
     text: str
+    # Added to a running turn via /steer (rendered with a steer label).
+    steer: bool = False
 
 
 @dataclass(frozen=True)
@@ -1075,11 +1077,12 @@ class _ToolRecordIndex:
 
 def _events_for_replay(run: Run) -> list[Event]:
     if run.events:
-        return list(run.events)
-    events: list[Event] = []
-    for step in run.state.steps:
-        events.extend(step.events)
-    return events
+        events = list(run.events)
+    else:
+        events = [event for step in run.state.steps for event in step.events]
+    # A steer renders from its history message (ReplayUserPrompt.steer); the
+    # live-display event would echo it a second time.
+    return [event for event in events if event.kind is not EventKind.USER_STEERED]
 
 
 def _missing_tool_record_events(run: Run, record: ToolInvocationRecord, events: Sequence[Event]) -> list[Event]:
@@ -1362,7 +1365,7 @@ def _replay_user_entry(message: LLMMessage, metadata: HistoryMetadata) -> Replay
     text = llm_message_text(message)
     if metadata.plan_approved:
         return ReplayApprovedPlan(text=_approved_plan_text(text, metadata))
-    return ReplayUserPrompt(text)
+    return ReplayUserPrompt(text, steer=metadata.steer)
 
 
 def _approved_plan_text(text: str, metadata: HistoryMetadata) -> str:

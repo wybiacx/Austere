@@ -13,6 +13,7 @@ from tests.helpers.runtime_background_reminders import (
     _notified_events,
     _task_exit,
 )
+from tests.helpers.runtime_reminder_tools import inject_tool_batch
 from tests.helpers.runtime_reminders import _runtime
 from tests.helpers.runtime_subagent_reminders import (
     _install_subagent_completions,
@@ -233,7 +234,7 @@ def test_begin_wake_turn_checkpoint_failure_keeps_subagent_pending(tmp_path, mon
 def test_tool_channel_drains_subagent_completion_once(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
-    _install_subagent_completions(runtime, ("aaaabbbbcccc", "recon", _sub_outcome()))
+    registry = _install_subagent_completions(runtime, ("aaaabbbbcccc", "recon", _sub_outcome()))
     observation = ToolObservation(
         tool_call_id="c1",
         tool_name="read_file",
@@ -241,8 +242,13 @@ def test_tool_channel_drains_subagent_completion_once(tmp_path, monkeypatch):
         result=ToolResult(status="ok", text="done"),
     )
 
-    first = runtime.collect_tool_reminders(observation)
-    second = runtime.collect_tool_reminders(observation)
+    # Collecting alone only peeks: nothing is consumed until injected.
+    runtime.collect_tool_reminders([observation])
+    assert registry.tasks["aaaabbbbcccc"].notified is False
+
+    first = inject_tool_batch(runtime, [observation])
+    second = inject_tool_batch(runtime, [observation])
 
     assert any(reminder.name == "subagent_task_completed" for reminder in first)
     assert not any(reminder.name == "subagent_task_completed" for reminder in second)
+    assert registry.tasks["aaaabbbbcccc"].notified is True

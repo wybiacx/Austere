@@ -169,10 +169,9 @@ def append_split_reminders(
 
     The no-carry flag is per-message metadata, so turn-scoped directives
     (``carry=True``) and regenerable projections (``carry=False``) must land
-    in separate messages — compaction carries only the former. This is the
-    single implementation for every injection point (begin_turn, the
-    engine's tool-batch hook, crash replay), so the split semantics cannot
-    silently diverge between them.
+    in separate messages — compaction carries only the former. Called only
+    by the user_injection entry point (``inject_reminders``), so the split
+    semantics cannot silently diverge between injection points.
     """
     carried = [reminder for reminder in reminders if reminder.carry]
     regenerable = [reminder for reminder in reminders if not reminder.carry]
@@ -200,7 +199,8 @@ def carried_reminder_messages(items: Iterable[HistoryItem]) -> tuple[LLMMessage,
     A real (non-reminder) user message closes the previous turn, and a
     summary marks that any earlier current reminders were already carried
     past it — both reset the collection, so repeated same-turn compactions
-    never accumulate duplicate copies. Messages flagged
+    never accumulate duplicate copies. A steer message is real user input
+    added to the same turn, so it does not reset. Messages flagged
     ``runtime_reminder_no_carry`` (regenerable state projections: the
     compaction notice, the task snapshot) are never carried — a stale copy is
     worse than none, and the engine regenerates fresh ones behind the
@@ -216,6 +216,6 @@ def carried_reminder_messages(items: Iterable[HistoryItem]) -> tuple[LLMMessage,
         if item.metadata.runtime_reminder:
             if not item.metadata.runtime_reminder_no_carry:
                 carried.append(item.content)
-        elif item.content.role == "user":
+        elif item.content.role == "user" and not item.metadata.steer:
             carried.clear()
     return tuple(carried)

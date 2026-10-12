@@ -48,6 +48,7 @@ _COMMAND_ROWS = (
     ("/compact", "compact"),
     ("/summary", "summary"),
     ("@planner <task>, /plan <task>", "plan"),
+    ("/steer <text>", "steer"),
     ("/tools", "tools"),
     ("/skill [list | reload | <name> [task]]", "skill"),
     ("/save", "save"),

@@ -185,17 +185,33 @@ def test_approval_queries_answer_from_the_policy_the_executor_consults(tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_history_length_tracks_whether_the_user_message_landed(tmp_path):
+async def test_landed_user_input_count_tracks_whether_the_user_message_landed(tmp_path):
     """Frontends bind pasted attachments to a message; this is how they know
     the message entered history and the attachments were consumed."""
     runtime = _runtime(tmp_path)
     session = AgentSession(runtime)
-    before = session.history_length
+    before = session.landed_user_input_count
 
     await session.submit_message("hello")
 
-    assert session.history_length > before
-    assert session.history_length == len(runtime.history)
+    assert session.landed_user_input_count == before + 1
+
+
+@pytest.mark.asyncio
+async def test_landed_user_input_count_ignores_items_appended_before_a_failed_ingest(tmp_path):
+    # Opening the turn closes the previous turn's unfinished tool calls first,
+    # so history grows even though the user message never lands.
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    runtime.run.state.pending_tool_calls = [ToolCall(id="c1", name="read_file", arguments="{}")]
+    history_before = len(runtime.history)
+    before = session.landed_user_input_count
+
+    with pytest.raises(Exception, match="attachment not found"):
+        await session.submit_message("look", attachments=[tmp_path / "gone.png"])
+
+    assert len(runtime.history) > history_before
+    assert session.landed_user_input_count == before
 
 
 def test_run_and_resume_queries_do_not_hand_out_runtime_internals(tmp_path):

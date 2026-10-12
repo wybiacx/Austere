@@ -27,7 +27,6 @@ from austere.app.runners import (
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2
 from austere.app.runtime.assembly import close_llm_client
 from austere.app.runtime.model_switch import ModelSwitchRejected, commit_model, prepare_model
-from austere.app.runtime.scheduled_reminders import has_pending_scheduled_reminders
 from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
@@ -114,6 +113,24 @@ class BackgroundKillResult(SessionCommandResult):
     notice_expected: bool = False
 
 
+SteerStatus = Literal["accepted", "closed", "no_turn"]
+
+
+@dataclass(frozen=True)
+class SteerAcceptance:
+    """Outcome of ``AgentSession.accept_steer``.
+
+    ``accepted``: queued for the running turn's next safe boundary (a
+    ``user_steered`` event with ``steer_id`` follows once it lands).
+    ``closed``: a turn is still settling but no longer accepts steer (it is
+    closing, or it is a manual compaction) — send the text as a new message.
+    ``no_turn``: nothing is running — send the text as a new message.
+    """
+
+    status: SteerStatus
+    steer_id: str = ""
+
+
 @dataclass(frozen=True)
 class SessionStatus:
     mode: str
@@ -159,6 +176,9 @@ class AgentSession:
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
         self._stop_reason = ""
+        # Steer text the last turn ended without injecting (stop, error,
+        # approval cancel, completion); the frontend takes it back.
+        self._returned_steers: list[str] = []
         # Generic wake doorbell: producers call notify_wake() (from the event
         # loop) to signal "re-check wake conditions". Background-task exits are
         # the first producer; future ones (e.g. subagents) reuse the same bell.
@@ -360,6 +380,25 @@ class AgentSession:
             )
         )
 
+    def accept_steer(self, text: str) -> SteerAcceptance:
+        """Add text-only instructions to the running turn (synchronous).
+
+        Never starts a turn and never blocks: the caller decides what to do
+        with ``closed`` / ``no_turn`` (the TUI sends the text as a new
+        message). Not exposed through the SDK.
+        """
+        if not self._turn_active():
+            return SteerAcceptance("no_turn")
+        ticket = self.runtime.steer_inbox.accept(text)
+        if ticket is None:
+            return SteerAcceptance("closed")
+        return SteerAcceptance("accepted", ticket.id)
+
+    def take_returned_steers(self) -> tuple[str, ...]:
+        """Steer text the last turn ended without injecting, oldest first."""
+        returned, self._returned_steers = tuple(self._returned_steers), []
+        return returned
+
     async def submit_plan(
         self,
         task: str,
@@ -442,23 +481,7 @@ class AgentSession:
             self.runtime.require_recovery_resolved()
         except RollbackPendingError:
             return False
-        # A stashed user-kill notice wakes unconditionally: the kill
-        # suppressed a completion notification the agent may be idle-waiting
-        # on, and the notice is not plan-gated.
-        user_kill_pending = bool(self.runtime._user_kill_notices)
-        subagent_pending = self._subagent_completions_pending()
-        return (
-            subagent_pending
-            or has_pending_scheduled_reminders(self.runtime)
-            or user_kill_pending
-            or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
-        )
-
-    def _subagent_completions_pending(self) -> bool:
-        registry = self.runtime.subagent_registry
-        if registry is None:
-            return False
-        return bool(registry.pending_completion_notifications(self.runtime.run.id))
+        return self.runtime.has_pending_wake()
 
     async def wait_for_background_wake(self) -> None:
         """Return when a wake-worthy background completion is pending.
@@ -847,14 +870,15 @@ class AgentSession:
         return self.runtime.run
 
     @property
-    def history_length(self) -> int:
-        """Item count of the conversation history.
+    def landed_user_input_count(self) -> int:
+        """How many submitted user messages have entered history so far.
 
-        Frontends compare it across a command to answer one question: did the
+        Frontends compare it across a submit to answer one question: did the
         user's message actually land? A turn that raised before the message
-        entered history must not consume the attachments bound to it.
+        entered history must not consume the attachments bound to it — even
+        if opening the turn already appended other items (canceled tool calls).
         """
-        return len(self.runtime.history)
+        return self.runtime.landed_user_inputs
 
     def can_resume(self) -> bool:
         """Whether the current run has a resumable paused graph state."""
@@ -982,6 +1006,10 @@ class AgentSession:
         # Own the whole event/checkpoint lifecycle, including the interval
         # after the graph task is done but before this waiter resumes.
         self._turn_running = True
+        if graph_name != MANUAL_COMPACT_GRAPH:
+            # Manual compaction has no model loop to continue: it never
+            # accepts steer, so a /steer meanwhile becomes the next message.
+            self.runtime.steer_inbox.open()
         try:
             # sink 生命周期归 session：reset → 图事件 → TURN_FINISHED → flush，
             # turn 汇总事件落在窗口内（见 RunEventSink 协议注释）。reset 与
@@ -1034,6 +1062,7 @@ class AgentSession:
                 try:
                     self.events.flush_run_events()
                 finally:
+                    self._returned_steers.extend(ticket.text for ticket in self.runtime.steer_inbox.drain())
                     self._active_task = None
                     self._turn_running = False
 

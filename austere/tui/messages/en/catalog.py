@@ -24,6 +24,10 @@ MESSAGES: dict[str, str] = {
     "console.terminal_title": "Austere",
     # ── adapter：选单标题与单行通知 ────────────────────────────────────
     "adapter.kill_failed": "kill failed: {error}",
+    "adapter.steer.attachments": "/steer takes text only; send attachments as a new message",
+    "adapter.steer.closed": "the turn already finished; /steer text will be sent as a new message",
+    "adapter.steer.returned": "unsent /steer text was put back in the input box",
+    "adapter.steer.usage": "usage: /steer <text>",
     "adapter.select.checkpoint.title": "select rollback point",
     "adapter.select.rollback.cancel": "cancel",
     "adapter.select.rollback.conversation.hint": "keep workspace files",
@@ -300,6 +304,7 @@ MESSAGES: dict[str, str] = {
     "screens.help.save": "save current run snapshot",
     "screens.help.skill": "list / reload skills, or load one",
     "screens.help.stats": "run / step / token stats",
+    "screens.help.steer": "add instructions to the running turn at its next safe point",
     "screens.help.summary": "print latest summary",
     "screens.help.tools": "list available tools",
     # ── screens / help 键位节 ──────────────────────────────────────────
@@ -375,6 +380,8 @@ MESSAGES: dict[str, str] = {
     "screens.wake.prefix.row": "task",
     "screens.wake.prefix.single": "Background task",
     # ── stream / llm 生命周期 ──────────────────────────────────────────
+    "stream.steer.label": "steer",
+    "stream.steer.pending": "steer",
     "stream.llm.interrupted.label": "interrupted",
     "stream.llm.interrupted.message": "model stream closed before completion",
     "stream.llm.retry.delay_soon": "soon",

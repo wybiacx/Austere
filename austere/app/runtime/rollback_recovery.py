@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from austere.app.runtime import rollback as rollback_helpers
 from austere.app.runtime.recovery import reconcile_tool_journal_after_load
-from austere.core.context import RuntimeReminder, runtime_reminder_message
+from austere.core.context import PendingReminders, RuntimeReminder, inject_reminders
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.persistence import (
     SUBAGENT_URI_PREFIX,
@@ -43,15 +43,22 @@ _ABANDON_NOTICES_KEY = "_rollback_abandon_notices"
 
 
 def flush_abandon_notices(run: Run, *, tool_batch_complete: bool = False) -> None:
-    """Append the durable audit only once the assistant/tool batch is closed."""
-    if run.state.pending_tool_calls and not tool_batch_complete:
-        return
+    """Append the durable audit only once the assistant/tool batch is closed.
+
+    The mailbox lives in run state (it must survive the snapshot), so this
+    works on a Run, not the runtime; one message per notice.
+    """
     notices = run.state.data.get(_ABANDON_NOTICES_KEY, ())
+    batch_open = bool(run.state.pending_tool_calls) and not tool_batch_complete
     for text in notices:
-        run.history.append_message(
-            runtime_reminder_message([RuntimeReminder("rollback_recovery", text)]),
-            metadata=HistoryMetadata(runtime_reminder=True, source="rollback_recovery", reason="abandoned"),
-        )
+        if not inject_reminders(
+            run.history,
+            PendingReminders((RuntimeReminder("rollback_recovery", text),)),
+            run_id=run.id,
+            batch_open=batch_open,
+            extra=HistoryMetadata(source="rollback_recovery", reason="abandoned"),
+        ):
+            return
     run.state.data.pop(_ABANDON_NOTICES_KEY, None)
 
 

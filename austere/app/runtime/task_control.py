@@ -3,8 +3,9 @@
 模型侧 kill(bash_kill/subagent_kill 工具)的前提是发起者已知情,所以只
 抑制完成通知;用户侧 kill 的前提相反——模型不知情,必须经 runtime-reminder
 被告知。"终止 → persist → stash"收在一个 runtime 调用里完成,任何前端
-(经 AgentSession.kill_background_task)都走同一条路径;通知信箱由
-reminders.user_kill_reminders 在 begin_turn 与 tool-batch 双通道 drain。
+(经 AgentSession.kill_background_task)都走同一条路径;通知信箱是登记的
+通知来源 reminders.user_kill_notices,在 begin_turn、wake 与 tool-batch
+通道写入 history 之后才被清除。
 """
 
 from __future__ import annotations

@@ -31,9 +31,10 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from typing import Protocol
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -105,6 +106,13 @@ class PanelNavState:
     kill_confirm_task_id: str | None
 
 
+class SteerAcceptanceLike(Protocol):
+    """Shape of ``AgentSession.accept_steer``'s result the box relies on."""
+
+    status: str
+    steer_id: str
+
+
 class _PauseSignal(BaseException):
     """Private shutdown signal that never escapes into the REPL."""
 
@@ -126,12 +134,19 @@ class ReplInputController:
         transcript: TranscriptStore | None = None,
         on_first_render: Callable[[], None] | None = None,
         read_tool_output: OutputReader | None = None,
+        steer: Callable[[str], SteerAcceptanceLike] | None = None,
     ) -> None:
         # Pending type-ahead submissions awaiting the next turn. A plain list
         # (not a Queue) so the box can display them and Esc can retract the
         # last one. Each entry carries its own attachments — with type-ahead a
         # paste must bind to the message being typed, not "the next turn".
         self._pending: list[PromptSubmission] = []
+        # `/steer <text>` typed during a running turn goes straight to the
+        # session (it must not wait in _pending for the turn to end). Accepted
+        # steer shows as (steer_id, text) rows until its user_steered event
+        # lands, or until the turn returns it to the draft.
+        self._steer = steer
+        self._steers: list[tuple[str, str]] = []
         self._item_event = asyncio.Event()
         self._interrupt_pending = False
         self.stop_event = asyncio.Event()
@@ -313,6 +328,7 @@ class ReplInputController:
         self._conversation_epoch += 1
         self._buffer_epoch += 1
         self._pending.clear()
+        self._steers.clear()
         if not self._interrupt_pending:
             self._item_event.clear()
         self._draft_attachments.clear()
@@ -545,11 +561,76 @@ class ReplInputController:
     def _accept(self, buff: Buffer) -> bool:
         # Ignore empty / whitespace-only input: Enter on a blank box is a no-op.
         if buff.text.strip():
+            steer_text = self._running_turn_steer_text(buff.text)
+            if steer_text is not None and self._draft_attachments_in(buff.text):
+                # Text only: keep the draft (and its pasted images) intact.
+                self._notify(messages.text("adapter.steer.attachments"), True)
+                return True
             self.chat_selection.cancel()
             self.viewport.end()
             self._buffer_epoch += 1  # this draft is done; in-flight pastes miss it
-            self._submit(self._build_submission(buff.text))
+            if steer_text is None:
+                self._submit(self._build_submission(buff.text))
+            elif steer_text:
+                self._submit_steer(steer_text)
+            else:
+                self._notify(messages.text("adapter.steer.usage"), True)
         return False  # clear the buffer after accepting
+
+    def _running_turn_steer_text(self, text: str) -> str | None:
+        """The /steer argument when it must bypass the queue, else None.
+
+        Only while a turn runs: an idle /steer is queued like any command and
+        the REPL sends it as a new message. Empty string = missing argument.
+        """
+        if self._steer is None or self._is_turn_active is None or not self._is_turn_active():
+            return None
+        # Any whitespace separates the argument, as in the REPL's dispatch:
+        # `/steer` then Shift+Enter is still a steer for this turn.
+        parts = text.strip().split(maxsplit=1)
+        if parts[0].lower() != "/steer":
+            return None
+        return parts[1].strip() if len(parts) > 1 else ""
+
+    def _draft_attachments_in(self, text: str) -> bool:
+        return any(token in text for token in self._draft_attachments)
+
+    def _submit_steer(self, text: str) -> None:
+        accepted = self._steer(text) if self._steer is not None else None
+        if accepted is not None and accepted.status == "accepted":
+            self._steers.append((accepted.steer_id, text))
+            self.invalidate()
+            return
+        # The turn closed (or ended) before the steer arrived: it becomes the
+        # next message instead of being dropped. Queue it still wrapped in
+        # /steer so the REPL sends the text as a plain message — bare text
+        # starting with "/" would be dispatched as a command (`/clear`!).
+        self._notify(messages.text("adapter.steer.closed"), False)
+        self._submit(PromptSubmission(text=f"/steer {text}"))
+
+    def steer_landed(self, steer_id: str) -> None:
+        """Drop the pending row once the steer reached the model's history."""
+        self._steers = [row for row in self._steers if row[0] != steer_id]
+        self.invalidate()
+
+    def restore_steers(self, texts: Sequence[str]) -> None:
+        """Put steer the turn never delivered back in front of the draft.
+
+        The block keeps its ``/steer `` prefix: as bare text, a steer starting
+        with "/" would be dispatched as a command on Enter (``/clear …`` would
+        clear the conversation). With the prefix, Enter sends it as a plain
+        message when idle, or as a steer if a turn is running again. The
+        current draft (and its pasted attachments) is kept after it, so
+        nothing the user typed meanwhile is lost.
+        """
+        self._steers.clear()
+        if texts:
+            current = self._buffer.text
+            restored = "/steer " + "\n".join(texts)
+            text = f"{restored}\n{current}" if current else restored
+            self._buffer.text = text
+            self._buffer.cursor_position = len(text)
+        self.invalidate()
 
     def _build_submission(self, text: str) -> PromptSubmission:
         """Bind draft attachments whose placeholder is still present in the text.
@@ -580,12 +661,14 @@ class ReplInputController:
 
     def _pending_fragments(self):
         fragments: list[tuple[str, str]] = []
-        for index, item in enumerate(self._pending):
+        rows = [(f"{messages.text('stream.steer.pending')} > ", text) for _steer_id, text in self._steers]
+        rows += [("> ", item.text) for item in self._pending]
+        for index, (marker, text) in enumerate(rows):
             if index:
                 fragments.append(("", "\n"))
             fragments.append(("", "  "))
-            fragments.append(("class:pending.marker", "> "))
-            fragments.append(("class:pending", item.text))
+            fragments.append(("class:pending.marker", marker))
+            fragments.append(("class:pending", text))
         return fragments
 
     def _line_prefix(self, line_number: int, wrap_count: int):
@@ -633,7 +716,7 @@ class ReplInputController:
                 dont_extend_height=True,
                 style="class:bottom-toolbar",
             ),
-            filter=Condition(lambda: bool(self._pending)) & roomy,
+            filter=Condition(lambda: bool(self._pending or self._steers)) & roomy,
         )
         rule = ConditionalContainer(Window(height=1, char=GLYPHS["section_rule"], style="class:rule"), roomy)
         # The expanded task panel is modal: one function at a time, so the

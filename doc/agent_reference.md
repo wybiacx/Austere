@@ -23,6 +23,7 @@
 
 1. [环境、配置与运行入口](#environment-details)
 2. [图、运行状态与回合](#current-graphs)
+   - [回合中补充指示（steer）](#steer)
 3. [Prompt、项目指令与 persona](#prompt-and-instructions)
 4. [上下文、压缩、图片与校准](#context-projection-and-compaction)
    - [摘要压缩](#summary-compaction)、[历史图片](#historical-images)、[推理计数](#reasoning-token-counting)、[用量校准](#usage-anchored-context-calibration)
@@ -86,6 +87,7 @@ GraphEngine 推进节点、记录 Step、提交结果与恢复位置；`core/age
   `current_node="human"`，不是图完成。新输入经 `begin_turn()` 设置 `human_input_ready` 后继续。
 - 无 stop、无工具且无可见正文的退化回复走有界重试（`_MAX_EMPTY_REPLY_RETRIES=2`），不在空白轮停住。
 - 同批审批取消产生 `approval_canceled`，tools 回 human；普通完成回 gate。
+- 进入 `gate` 和 human 暂停前是进程内 [steer](#steer) 的写入边界；有 steer 时 human 不暂停，直接回 gate。
 - plan mode 是状态标志，不是另一张图。快照仍保留 `graph_name="plannable_react"` 的兼容标识。
 - `RunState.pending_tool_calls` 是 LLM 到工具节点的契约。`NodeResult.message_metadata`
   把来源等元数据附到现有历史消息，不另建平行消息模型。
@@ -104,6 +106,37 @@ GraphEngine 推进节点、记录 Step、提交结果与恢复位置；`core/age
 节点仅经 `core/runtime/interrupts.py` 读状态，不认识 Esc 或终端实现。
 流式停止保留 partial 消息；工具停止保留已完成观察，并结算当前/剩余调用的取消状态。
 下一条普通输入先闭合未配对的 pending calls，再追加用户消息；显式 resume 则继续可执行节点。
+
+<a id="steer"></a>
+### 回合中补充指示（steer）
+
+steer 是回合运行中通过 TUI `/steer <text>` 补充的真实 user 消息，写入 history 但不开新回合：
+不调用 `begin_turn`、不建 turn_start checkpoint、不重置计划状态、不取消正在进行的工具调用。
+它只在进程内待处理（`app/runtime/steer.py` 的 `SteerInbox`），不持久化；SDK 不提供。
+
+- 接收：`AgentSession.accept_steer(text)` 同步返回 `accepted` / `closed` / `no_turn`。只有 react
+  回合接收；手动 `/compact` 回合返回 `closed`。TUI 在回合运行中按 Enter 时直接把 `/steer` 交给
+  session，不进预输入队列（命令与参数之间可以是任意空白，含换行）；`closed` / `no_turn` 时以
+  `/steer <text>` 原样排队并提示。空闲时与排队到达的 `/steer` 都由 REPL 作为普通消息发送，
+  并携带待发附件（输入框粘贴的与 `/attach` 排队的）；正文即使以 `/` 开头也不按命令分发。
+  回合内的 steer 只支持文本。
+- 写入边界由 `GraphEngine(input_boundary=...)` 提供，全部同步：
+  - `before_model`：推进到入口节点 `gate` 且没有未闭合工具调用时。steer 排在本批次提醒之后、
+    下一次模型调用之前，并照常经过压缩预算检查；批次以 stop 结束时不写入。
+  - `before_pause`：最终回答后 human 暂停、发出 `RUN_PAUSED` 之前。有待处理 steer 就写入并沿
+    `human → gate` 继续同一回合；没有则在同一次调用中关闭接收。上一步是 `approval_canceled`
+    时按 stop 处理：不写入、关闭接收。
+  - `closing`：图完成前关闭接收。
+- 多条 steer 按接收顺序各写一条 user 消息，元数据 `steer=True`；写入后发出 run scope 的
+  `user_steered` 事件。`carried_reminder_messages` 与历史图片豁免都不把 steer 当作回合边界。
+  写入时与 `begin_turn` 一样清除 `compact_completed`：紧跟在摘要后的 steer 是新的可压缩内容，
+  gate 不能把它判成“压缩无进展”。
+- 回合结束（stop、出错、审批取消、未经边界即完成）时未写入的 steer 由
+  `AgentSession.take_returned_steers()` 交回前端，TUI 以 `/steer ` 前缀放回输入框当前草稿之前：
+  回车后空闲时连同草稿里粘贴的附件作为一条普通消息发送、有回合运行时作为其 steer（草稿带附件时
+  拒绝并保留草稿），正文以 `/` 开头也不会被当作命令。
+  load/clear/rollback 只能在没有活动回合时执行，因此不会把 steer 带进新的运行实例。
+- 交互等待（审批、提问）期间对话框独占输入，已接收的 steer 保持待处理，批次闭合后写入。
 
 定位：`core/agents/react.py`、`core/orchestration/`、`app/session.py`。
 测试从 `tests/core/orchestration/` 和 `tests/app/test_agent_session.py` 进入。
@@ -815,7 +848,16 @@ UI 纯查看不能消费输出或完成通知，定时到期也不直接调用 L
 ### 通知生命周期
 
 三条注入路径：begin_turn、工具整批结束、idle wake；计划模式同样接收。
-wake 必须先成功写 checkpoint 再 mark；失败不能吞通知。doorbell 只降低延迟，正确性依赖 drain。
+所有 user 角色 history 写入都经 `core/context/user_injection.py`：`inject_user_message` 写用户输入，
+`inject_reminders` 负责暂缓、carry 拆分、元数据，并按“写入 → mark → 显示事件”顺序执行。
+工具批次未闭合时它返回 False，不写入也不 mark。唯一例外是引擎在摘要后重新写入压缩提示、carry 和再生投影；
+这是上下文保留，不 mark、不显示。
+一次性通知（崩溃恢复、丢失 subagent、中断、bash 完成、subagent 完成、用户 kill、定时提醒）登记在
+`AgentRuntimeV2.notice_sources`；带 `has_pending` 的来源可唤醒，`begin_wake_turn` 与
+`AgentSession.has_pending_background_wake` 只问登记表。wake 与 begin_turn 共用回合开启与同一次收集。
+wake 中可唤醒来源收集失败时直接抛出，不写入、不 mark，不开空回合；其他来源与其他通道仍跳过失败项。
+工具通道只在批次第一个 observation 的占位处收集一次。
+checkpoint 先于任何写入；失败不能吞通知。doorbell 只降低延迟，正确性依赖 drain。
 `--no-auto-wake` 关闭空闲唤醒，不关闭下一正常注入点的 bash/explore 通知；排队用户输入优先于 wake。
 
 <a id="background-output"></a>
