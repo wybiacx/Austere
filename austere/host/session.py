@@ -120,6 +120,12 @@ class HostSession:
             "turn.steer": self._turn_steer,
             "session.notify": self._notify,
             "interaction.respond": self._respond,
+            "task.list": self._task_list,
+            "task.kill": self._task_kill,
+            "plan.exit": self._plan_exit,
+            "model.list": self._model_list,
+            "model.reasoning_options": self._model_reasoning_options,
+            "model.set": self._model_set,
         }
         for method, handler in handlers.items():
             dispatcher.register(method, self._guarded(method, handler))
@@ -350,6 +356,30 @@ class HostSession:
         elif status != "error" and self._wake_suspended:
             self._wake_suspended = False
             self._wake_check.set()
+
+    # --- background tasks, plan and model -------------------------------------
+
+    async def _task_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"tasks": [mapping.background_task(task) for task in self.client.background_tasks()]}
+
+    async def _task_kill(self, params: dict[str, Any]) -> dict[str, Any]:
+        return mapping.kill_result(await self.client.kill_background_task(params["kind"], params["task_id"]))
+
+    async def _plan_exit(self, params: dict[str, Any]) -> dict[str, Any]:
+        exited = await self.client.exit_plan_mode()
+        if exited:
+            self._dirty = True
+        return {"exited": exited}
+
+    async def _model_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"models": [mapping.model_info(model) for model in self.client.models()]}
+
+    async def _model_reasoning_options(self, params: dict[str, Any]) -> dict[str, Any]:
+        return mapping.reasoning_options(self.client.reasoning_options(params["provider"], params["model"]))
+
+    async def _model_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        result = await self.client.set_model(params["provider"], params["model"], params.get("reasoning", "default"))
+        return mapping.model_switch(result)
 
     # --- steer, notify and wake ---------------------------------------------
 
