@@ -245,6 +245,9 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+开启 `ClientConfig(reminders=True)` 后，Agent 可以用提醒工具安排后续跟进，到期时同样经
+`wait_for_wake()` 唤醒；提醒只在进程内有效，一次性 `austere.ask()` 中不能开启。
+
 `notify()` 只在进程内排队，不会自行开回合；空闲时 `wait_for_wake()` 返回，由宿主决定何时调用
 `wake_stream()` / `wake()`。宿主应串行调度唤醒回合与用户消息：两者同时发起时，后到的一方会收到
 `AustereStateError`。规则见[外部通知与唤醒](agent_reference.md#sdk-wake)。

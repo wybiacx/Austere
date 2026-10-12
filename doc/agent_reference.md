@@ -544,7 +544,12 @@ close 先停止当前回合，再结束本 Client 回合中所用 run 拥有的�
   开启无用户消息的唤醒回合（`turn_started.trigger="wake"`），没有待处理通知时抛 `AustereStateError`。
   唤醒与宿主新消息的先后由宿主串行决定；新消息回合开始时同样会写入待处理通知。
 - 唤醒复用会话的全部可唤醒通知源。SDK 装配下实际产生的是宿主通知、bash 后台任务退出、宿主终止，以及
-  开启 `background_explore` 后的子代理完成；定时提醒在 SDK 中未开放，不会产生。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
+  开启 `background_explore` 后的子代理完成、开启 `reminders` 后的提醒到期；加载 run 或回滚作废的提醒也会
+  产生一次说明。
+- `ClientConfig.reminders`（默认 False）注册 `reminder_create` / `reminder_list` / `reminder_cancel`，
+  一次性 `austere.ask()` 中开启时抛 `AustereConfigurationError`。提醒由 Agent 经工具管理，宿主没有
+  列出或取消接口；到期后回合中在下一个注入点写入，空闲时让 `wait_for_wake()` 返回。计时器只在进程内有效，
+  其余语义见[会话提醒](#session-reminders)。回合结束、`load_run` / `new_run` 和回滚恢复处理后会重新检查等待者。`ClientStatus.wake_pending`
   在空闲且可唤醒时为真。唤醒通知不进入 `history()` 的可见消息。
 - bash 退出监听是进程级的，与“一会话一进程”一致；同进程多个 Client 时只有最后启动的 Client 收到
   bash 退出门铃，其余仍在下一个注入点送达。Client 关闭时只解除自己安装的监听，不影响之后启动的 Client，
@@ -1071,7 +1076,8 @@ reminder_create 注册通知，不是命令或新授权。默认一次，显式�
 下一间隔从上次投递进模型历史开始，忙时每条最多一个 pending，不补发积压次数。
 list 纯查看，cancel 取消 timer 及未投递通知；正整数间隔/次数、非空消息最多 2000 字符、最多 50 条活动提醒。
 
-- 工具仅 CLI TTY 且 auto-wake 开启时列出；piped/headless/SDK/explorer 不提供，也无公共 SDK 开关。
+- 工具在 CLI TTY 且 auto-wake 开启时列出；piped/headless 默认不提供，explorer 禁止。公共 SDK 经
+  `ClientConfig.reminders` 开启，“到期唤醒空闲 Agent”要靠宿主的 `wait_for_wake()` 循环（见[SDK 唤醒](#sdk-wake)）。
   三个工具 SAFE，但不豁免 tool_selection。后续操作仍走普通策略/审批。
 - event-loop timer 用单调时钟；工具 created_at/next_due_at 为本地偏移 ISO 8601 秒精度，
   考虑目标时刻 DST；无 next 为 null，时间溢出在注册前拒绝。

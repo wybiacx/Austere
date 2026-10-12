@@ -105,6 +105,10 @@ class HeadlessRuntimeConfig:
     # multi-turn embedders may opt in with that delivery caveat in mind;
     # with it off every explore call runs synchronously.
     subagent_background: bool = False
+    # Register reminder_create/list/cancel. Default OFF for the same reason as
+    # subagent_background: a due reminder only matters when the embedder
+    # drives idle wake (the SDK's wait_for_wake loop); explorers reject it.
+    reminder_tools: bool = False
     # Strict git scope: escalate git calls whose discovered repository root
     # lies outside the workspace. Subagent runtimes set True so a workspace
     # nested in a larger repository cannot expose sibling content.
@@ -409,6 +413,7 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
         prompt_profile=prompt_profile,
         subagent_executor=subagent_executor,
         subagent_background=config.subagent_background,
+        reminder_tools=config.reminder_tools,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
         git_confine_to_workspace=config.git_confine_to_workspace,
         tool_vision=config.tool_vision,

@@ -57,10 +57,11 @@ async def ask(
     on_approval: ApprovalCallback | None = None,
     on_question: QuestionCallback | None = None,
 ) -> TurnResult:
-    if config is not None and config.background_explore:
-        # Closing at the end of ask() would cancel the background work before
-        # its result could ever reach the caller.
-        raise AustereConfigurationError("background_explore needs a long-lived Client; ask() closes on return")
+    # Closing at the end of ask() would cancel background work and timers
+    # before their results could ever reach the caller.
+    for name in ("background_explore", "reminders"):
+        if config is not None and getattr(config, name):
+            raise AustereConfigurationError(f"{name} needs a long-lived Client; ask() closes on return")
     async with Client(config, on_approval=on_approval, on_question=on_question) as client:
         return await client.ask(prompt, attachments=attachments, timeout=timeout)
 

@@ -9,7 +9,7 @@ from austere.app.factory import ApprovalSetting, HeadlessRuntimeConfig, RunStore
 from austere.core.tools.providers import ToolSelection
 
 # ClientConfig fields that are not HeadlessRuntimeConfig fields of the same name.
-_SDK_ONLY_FIELDS = frozenset({"on_denied", "auto_plan", "background_explore"})
+_SDK_ONLY_FIELDS = frozenset({"on_denied", "auto_plan", "background_explore", "reminders"})
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,9 @@ class ClientConfig:
     # subagent_kill). Completions arrive as notifications the host wakes on;
     # rejected by the one-shot austere.ask(), which would cancel them.
     background_explore: bool = False
+    # Give the agent reminder_create/list/cancel. Due reminders reach it via
+    # wait_for_wake(); in-process only. Rejected by the one-shot ask().
+    reminders: bool = False
 
     def to_runtime_config(self) -> HeadlessRuntimeConfig:
         if self.on_denied not in {"stop", "continue"}:
@@ -59,4 +62,5 @@ class ClientConfig:
             **{f.name: getattr(self, f.name) for f in fields(self) if f.name not in _SDK_ONLY_FIELDS},
             plan_mode_tool=self.auto_plan,
             subagent_background=self.background_explore,
+            reminder_tools=self.reminders,
         )
