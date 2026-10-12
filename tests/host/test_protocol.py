@@ -11,7 +11,7 @@ import pytest
 
 import austere
 from austere.host import mapping, protocol
-from austere.host.dispatch import Dispatcher, RpcError
+from austere.host.dispatch import Dispatcher, Reply, RpcError
 
 
 def _keys(td: type) -> set[str]:
@@ -374,6 +374,23 @@ async def test_results_and_handler_errors_are_correlated_by_id():
     assert _reason(by_id["d"]) == "execution_error"
     assert by_id["d"]["error"]["data"]["code"] == "background_kill_failed"
     assert _reason(by_id["e"]) == "internal_error"
+
+
+@pytest.mark.asyncio
+async def test_reply_callback_runs_after_the_response_is_queued():
+    outbox = _Outbox()
+    seen: list[int] = []
+
+    async def start(params):
+        return Reply({"turn_id": "t", "run_id": "r", "trigger": "message"}, lambda: seen.append(len(outbox.messages)))
+
+    dispatcher = Dispatcher(outbox)
+    dispatcher.register("turn.start", start)
+    dispatcher.submit(_request("turn.start", {"session_id": "s", "text": "hi"}))
+    await dispatcher.settle(1)
+
+    assert outbox.messages[0]["result"]["turn_id"] == "t"
+    assert seen == [1]
 
 
 def test_register_rejects_methods_outside_the_protocol():

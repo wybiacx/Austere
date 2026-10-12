@@ -3,28 +3,34 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 from austere.api import (
     ApprovalDecision,
     ApprovalRequest,
+    AttachmentSpec,
     AustereAPIError,
+    AustereExecutionError,
     Client,
     ClientConfig,
+    HostContext,
     QuestionRequest,
     QuestionResponse,
     RiskLevel,
+    SessionInfo,
     ToolSelection,
+    TurnEvent,
+    TurnStarted,
+    TurnStream,
 )
 from austere.host import mapping, protocol
-from austere.host.dispatch import Dispatcher, Outbound, RpcError, event_message
+from austere.host.dispatch import Dispatcher, Handler, Outbound, Reply, RpcError, event_message
 
 logger = logging.getLogger(__name__)
-
-Handler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 def client_config(config: dict[str, Any]) -> ClientConfig:
@@ -54,6 +60,21 @@ def client_config(config: dict[str, Any]) -> ClientConfig:
     return ClientConfig(**values, read_settings=settings_file is not None, settings_file=settings_file)
 
 
+def _attachment(item: dict[str, Any], index: int) -> AttachmentSpec:
+    """Paths go to the SDK as-is (it reads and checks them inside the turn); inline data is decoded here."""
+    if "path" in item:
+        return AttachmentSpec(path=item["path"], kind=item.get("kind"), mime_type=item.get("mime_type"))
+    where = f"params.attachments[{index}]"
+    mime_type = item["mime_type"]
+    if not mime_type.startswith("image/"):
+        raise RpcError("invalid_params", f"{where}.mime_type: inline attachments must be images")
+    try:
+        data = base64.b64decode(item["data_base64"], validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise RpcError("invalid_params", f"{where}.data_base64: not valid base64") from exc
+    return AttachmentSpec(data=data, mime_type=mime_type, name=item.get("name"), kind="image")
+
+
 class HostSession:
     """Protocol-level session state around a single ``Client``.
 
@@ -69,6 +90,7 @@ class HostSession:
         self._slot: str | None = None
         self._slot_free = asyncio.Event()
         self._slot_free.set()
+        self._turn_task: asyncio.Task[None] | None = None
         self._closing = False
         self._dirty = False
         self._auto_wake = True
@@ -84,6 +106,13 @@ class HostSession:
             "session.open": self._open,
             "session.close": self._close,
             "session.get_state": self._get_state,
+            "session.history": self._history,
+            "session.load_run": self._load_run,
+            "session.new_run": self._new_run,
+            "session.save_run": self._save_run,
+            "turn.start": self._turn_start,
+            "turn.resume": self._turn_resume,
+            "turn.stop": self._turn_stop,
         }
         for method, handler in handlers.items():
             dispatcher.register(method, self._guarded(method, handler))
@@ -185,6 +214,114 @@ class HostSession:
 
     async def _close(self, params: dict[str, Any]) -> dict[str, Any]:
         return await self.shutdown()
+
+    async def _history(self, params: dict[str, Any]) -> dict[str, Any]:
+        return mapping.history(self.client.history())
+
+    def _run_result(self, info: SessionInfo) -> dict[str, Any]:
+        recovery = mapping.recovery_info(self.client.rollback_recovery())
+        return {"session": mapping.session_info(info), "recovery": recovery}
+
+    async def _load_run(self, params: dict[str, Any]) -> dict[str, Any]:
+        info = await self.client.load_run(params["run_id"])
+        self._dirty = False
+        return self._run_result(info)
+
+    async def _new_run(self, params: dict[str, Any]) -> dict[str, Any]:
+        info = await self.client.new_run(discard_unsaved=params.get("discard_unsaved", False))
+        self._dirty = False
+        return self._run_result(info)
+
+    async def _save_run(self, params: dict[str, Any]) -> dict[str, Any]:
+        info = await self.client.save_run()
+        self._dirty = False
+        return self._run_result(info)
+
+    # --- turns --------------------------------------------------------------
+
+    async def _turn_start(self, params: dict[str, Any]) -> Reply:
+        items = params.get("context", [])
+        context = [HostContext(item["label"], item["content"], item.get("ref", "")) for item in items]
+        attachments = [_attachment(item, index) for index, item in enumerate(params.get("attachments", []))]
+        stream = self.client.stream(
+            params["text"],
+            plan=params.get("plan", False),
+            context=context,
+            attachments=attachments,
+            timeout=params.get("timeout"),
+        )
+        return await self._begin_turn(stream)
+
+    async def _turn_resume(self, params: dict[str, Any]) -> Reply:
+        return await self._begin_turn(self.client.resume_stream(timeout=params.get("timeout")))
+
+    async def _turn_stop(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"requested": self.client.request_stop("Host requested stop")}
+
+    async def _begin_turn(self, stream: TurnStream, *, reply: bool = True) -> Reply:
+        """Enter the stream and hand the slot to the pump; the caller already holds the slot.
+
+        The pump is the stream's only consumer (the SDK binds it to one task).
+        It passes turn_started back for the accepted reply and emits nothing
+        until that reply is queued.
+        """
+        if self.client.status().state == "recovery_required":
+            raise RpcError(
+                "recovery_required", "resolve the pending rollback (recovery.retry or recovery.abandon) first"
+            )
+        await stream.__aenter__()
+        self._slot = "turn"
+        self._dirty = True
+        loop = asyncio.get_running_loop()
+        first: asyncio.Future[TurnStarted] = loop.create_future()
+        gate = asyncio.Event()
+        if not reply:
+            gate.set()
+        self._turn_task = loop.create_task(self._pump(stream, first, gate))
+        try:
+            started = await asyncio.shield(first)
+        except BaseException:
+            gate.set()
+            raise
+        return Reply({"turn_id": started.turn_id, "run_id": started.run_id, "trigger": started.trigger}, gate.set)
+
+    async def _pump(self, stream: TurnStream, first: asyncio.Future[TurnStarted], gate: asyncio.Event) -> None:
+        """Drain the SDK stream continuously; emitting never waits on the frontend."""
+        turn_id: str | None = None
+        try:
+            try:
+                async for event in stream:
+                    if not first.done():
+                        # turn_started is always the first stream event.
+                        assert isinstance(event, TurnStarted)
+                        turn_id = event.turn_id
+                        first.set_result(event)
+                        await gate.wait()
+                    self._emit_turn_event(event)
+            except AustereExecutionError:
+                pass  # turn.finished already carried the error result
+            except Exception as exc:
+                logger.exception("turn %s event pump failed", turn_id)
+                self.emit_error("internal_error", f"event pump failed: {type(exc).__name__}: {exc}", turn_id=turn_id)
+                if not first.done():
+                    first.set_exception(exc)
+            finally:
+                try:
+                    await stream.__aexit__(None, None, None)
+                except AustereExecutionError:
+                    pass
+                except Exception:
+                    logger.exception("closing turn %s failed", turn_id)
+        finally:
+            if not first.done():
+                first.set_exception(RuntimeError("the turn stream ended before turn_started"))
+            self._turn_task = None
+            self._release()
+
+    def _emit_turn_event(self, event: TurnEvent) -> None:
+        assert self.session_id is not None
+        for method, params in mapping.turn_event(self.session_id, event):
+            self.emit(method, params)
 
     # --- interactions -------------------------------------------------------
 

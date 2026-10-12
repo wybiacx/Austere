@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from austere.api import (
@@ -20,8 +21,21 @@ from austere.host import protocol
 
 logger = logging.getLogger(__name__)
 
-Handler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 _ENVELOPE_KEYS = frozenset({"jsonrpc", "id", "method", "params"})
+
+
+@dataclass(frozen=True)
+class Reply:
+    """A result plus a callback run right after the response is queued.
+
+    Lets turn.start guarantee its response precedes the turn's events.
+    """
+
+    result: dict[str, Any]
+    then: Callable[[], None]
+
+
+Handler = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | Reply]]
 
 
 class Outbound(Protocol):
@@ -159,7 +173,11 @@ class Dispatcher:
             logger.exception("host method %s failed", method)
             self.reject(request_id, "internal_error", f"{method} failed: {type(exc).__name__}: {exc}")
         else:
-            self._outbound.send(result_message(request_id, result))
+            if isinstance(result, Reply):
+                self._outbound.send(result_message(request_id, result.result))
+                result.then()
+            else:
+                self._outbound.send(result_message(request_id, result))
 
     async def settle(self, timeout: float) -> None:
         """Let in-flight requests answer (e.g. the session.close reply), then cancel stragglers."""
