@@ -11,6 +11,7 @@
 ```text
 tests/
 ├── api/          # 公共 SDK（austere.ask / austere.Client）；自带 conftest.py
+├── host/         # Austere Host 协议；stdio 契约测试启动真实子进程，只替换模型
 ├── app/          # CLI、REPL、runtime 装配、session、views、settings
 ├── core/
 │   ├── artifacts/  context/  instructions/  llm/  orchestration/

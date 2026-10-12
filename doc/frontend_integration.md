@@ -6,6 +6,7 @@
 - [接入结构](#推荐接入结构)与 [AgentSession](#agentsession-使用约束)。
 - [事件桥](#event-bridge)、[事件目录](#事件目录)与[交互桥](#interaction-bridge)。
 - [命令查询](#slash-commands)与[边界测试](#应保留的边界测试)。
+- 非 Python 宿主（如 TS 桌面应用）不直接嵌入 SDK，而是启动 Austere Host 进程，按 [Host 协议](host_protocol.md)经 stdio 驱动会话。
 - 终端专属细则在 [TUI 契约](tui_contract.md)，运行时状态机在[开发参考](agent_reference.md)。
 
 ## 总体原则
