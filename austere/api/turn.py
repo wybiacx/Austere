@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from austere.api.errors import AustereExecutionError
 from austere.api.results import ResultCursor, result_from_run
-from austere.api.types import FinishReason, SDKError, TurnResult, TurnStatus
+from austere.api.types import FinishReason, SDKError, TurnResult, TurnStatus, TurnTrigger
 from austere.app.session import AgentSession
 from austere.core.orchestration.engine import StepLimitExceeded
 
@@ -41,9 +41,11 @@ class TurnExecution:
         timeout: float | None,
         on_done: Callable[[], None],
         decision_reason: Callable[[], FinishReason | None],
+        trigger: TurnTrigger = "message",
     ) -> None:
         self.session = session
         self.factory = factory
+        self.trigger = trigger
         self.timeout = timeout
         self.on_done = on_done
         self.decision_reason = decision_reason

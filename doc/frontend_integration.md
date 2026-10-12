@@ -20,7 +20,8 @@
 ## 推荐接入结构
 
 常规外部应用优先使用公共 `austere.Client(ClientConfig(...))`：`stream()` / `resume_stream()`
-提供类型化异步事件流，`on_approval` / `on_question` 接入人工交互，`request_stop()` 负责停止。
+提供类型化异步事件流，`on_approval` / `on_question` 接入人工交互，`request_stop()` 负责停止，
+`status()` 同步查询会话状态（见[状态查询](agent_reference.md#sdk-status)），不要从事件或日志文本推断。
 SDK 已通过 `AgentSession` 管理回合和资源生命周期；用法见 [SDK 使用示例](sdk_examples.md)，
 接口契约见 [SDK API](agent_reference.md#sdk-api)。每个 Client 一个活动会话，宿主自行管理用户隔离和 HTTP 生命周期。
 

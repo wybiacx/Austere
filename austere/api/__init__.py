@@ -35,6 +35,8 @@ from austere.api.interactions import (
 )
 from austere.api.stream import TurnStream
 from austere.api.types import (
+    ClientState,
+    ClientStatus,
     FinishReason,
     HistorySnapshot,
     RecoveryWarning,
@@ -49,6 +51,7 @@ from austere.api.types import (
     SessionInfo,
     TurnResult,
     TurnStatus,
+    TurnTrigger,
 )
 from austere.app.attachments import AttachmentInput, AttachmentSpec
 from austere.core.tools.providers import FilteredToolProvider, RiskLevel, ToolSelection
@@ -86,6 +89,8 @@ __all__ = [
     "AustereStateError",
     "Client",
     "ClientConfig",
+    "ClientState",
+    "ClientStatus",
     "FilteredToolProvider",
     "FinishReason",
     "HistorySnapshot",
@@ -103,5 +108,6 @@ __all__ = [
     "ToolSelection",
     "TurnResult",
     "TurnStatus",
+    "TurnTrigger",
     "ask",
 ]

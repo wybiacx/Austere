@@ -30,6 +30,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
+   - [状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -393,10 +394,29 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
 
 - ask/stream 支持 attachments、timeout；resume/resume_stream 不追加用户消息。
   一个 Client 绑定一个 asyncio loop、一次一个操作；并发会话用不同 Client。
+- ask/stream 的 `plan=True` 发起计划回合（见[计划审阅](#sdk-plan-review)）。
 - start/close 可显式使用，close 幂等，先停止当前执行再释放资源。忙碌、未启动、关闭后重启或不可恢复
   抛 `AustereStateError`；启动失败/取消清理完后可重试 start，显式 close 后不可重启。
 - 内部单个生命周期 task 配对 runtime.start/close，让 MCP AnyIO cancel scope 在创建 task 内逆序退出。
   取消 close 等待者不打断收尾，真实清理错误仍传播。
+
+<a id="sdk-status"></a>
+### 状态查询
+
+`status()` 同步返回 `ClientStatus`，任何时候都可调用，包括回合运行中和 close 之后，不受单操作约束。
+
+| state | 含义 |
+|---|---|
+| not_started / starting | 尚未 start / start 进行中 |
+| idle | 已打开且空闲，可以发起新回合 |
+| running | 有回合在执行；`turn_id`、`turn_trigger`（message/plan/resume/wake）有值 |
+| awaiting_interaction | 回合正在等待 `on_approval` / `on_question`；`interaction` 和 `interaction_tool_call_id` 有值 |
+| recovery_required | 空闲但有未完成回滚，需先处理[回滚恢复](#sdk-rollback-recovery) |
+| closed | 已请求或完成 close |
+
+结束原因与能否继续不并入 state：`last_status` / `last_finish_reason` 是本 Client 最近一次执行的结果，
+`can_resume` 同 `TurnResult.can_resume`，`plan_mode` 表示 run 处于计划模式。`SessionInfo` 仍只描述保存或
+加载后的 run 状态，不是实时状态。
 
 ### 本轮结果与累计历史
 
@@ -477,6 +497,7 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 类型从 austere 导出，公共事件与原始 runtime Event 是不同契约。
 
 - run_id/turn_id/sequence/ts 为公共字段；每次 SDK 执行有新 turn_id，sequence 不是持久回放游标。
+  `turn_started.trigger` 标明触发来源，取值同 `ClientStatus.turn_trigger`。
 - text_reset 撤销同一 message 的失败尝试；message_completed 是替换值，不再追加一份。
 - tool_started 只代表进入处理，按 tool_call_id + step_id 关联。
 - 不透传系统提示、内部摘要、私有推理或任意 provider metadata。

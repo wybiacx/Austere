@@ -13,6 +13,8 @@ from austere.api import (
     AustereStateError,
     Client,
     ClientConfig,
+    ClientState,
+    ClientStatus,
     FilteredToolProvider,
     FinishReason,
     HistorySnapshot,
@@ -48,6 +50,7 @@ from austere.api import (
     TurnStarted,
     TurnStatus,
     TurnStream,
+    TurnTrigger,
     ask,
 )
 
@@ -84,6 +87,8 @@ __all__ = [
     "AustereStateError",
     "Client",
     "ClientConfig",
+    "ClientState",
+    "ClientStatus",
     "FilteredToolProvider",
     "FinishReason",
     "HistorySnapshot",
@@ -101,5 +106,6 @@ __all__ = [
     "ToolSelection",
     "TurnResult",
     "TurnStatus",
+    "TurnTrigger",
     "ask",
 ]

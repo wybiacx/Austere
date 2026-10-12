@@ -127,3 +127,31 @@ class SessionInfo:
     state: Literal["waiting", "resumable", "done", "incomplete"]
     can_resume: bool
     warnings: tuple[RecoveryWarning, ...] = ()
+
+
+TurnTrigger = Literal["message", "plan", "resume", "wake"]
+ClientState = Literal[
+    "not_started",
+    "starting",
+    "idle",
+    "running",
+    "awaiting_interaction",
+    "recovery_required",
+    "closed",
+]
+
+
+@dataclass(frozen=True)
+class ClientStatus:
+    """Live Client state; the last turn's outcome and resumability are separate fields."""
+
+    state: ClientState
+    run_id: str | None = None
+    turn_id: str | None = None
+    turn_trigger: TurnTrigger | None = None
+    interaction: Literal["approval", "question"] | None = None
+    interaction_tool_call_id: str = ""
+    plan_mode: bool = False
+    can_resume: bool = False
+    last_status: TurnStatus | None = None
+    last_finish_reason: FinishReason | None = None

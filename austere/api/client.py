@@ -18,7 +18,14 @@ from austere.api.interactions import ApprovalCallback, CallbackInteractions, Que
 from austere.api.results import history_from_run
 from austere.api.stream import TurnStream
 from austere.api.turn import TurnExecution, await_cleanup
-from austere.api.types import HistorySnapshot, RecoveryWarning, RollbackRecoveryInfo, SessionInfo, TurnResult
+from austere.api.types import (
+    ClientStatus,
+    HistorySnapshot,
+    RecoveryWarning,
+    RollbackRecoveryInfo,
+    SessionInfo,
+    TurnResult,
+)
 from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
 from austere.app.factory import build_headless_runtime
@@ -26,6 +33,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.core.persistence.rollback_operation import RollbackPendingError
 from austere.core.runtime.human import is_waiting_for_human
+from austere.core.runtime.plan import is_plan_active
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +66,7 @@ class Client:
         self._runtime: AgentRuntimeV2 | None = None
         self._session: AgentSession | None = None
         self._active: TurnExecution | None = None
+        self._last_result: TurnResult | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._busy = False
         self._closed = False
@@ -248,6 +257,7 @@ class Client:
             timeout=timeout,
             on_done=self._turn_done,
             decision_reason=lambda: self._interactions.stop_reason,
+            trigger="resume" if prompt is None else "plan" if plan else "message",
         )
         self._active = execution
         self._dirty = True
@@ -255,6 +265,8 @@ class Client:
         return execution
 
     def _turn_done(self) -> None:
+        if self._active is not None and self._active.result is not None:
+            self._last_result = self._active.result
         self._active = None
         if self._session is not None:
             self._session.events = NULL_RUN_EVENT_SINK
@@ -295,6 +307,44 @@ class Client:
 
     def history(self) -> HistorySnapshot:
         return history_from_run(self._require_runtime(idle=True).run)
+
+    def status(self) -> ClientStatus:
+        """Synchronous live state; usable at any time, including during a turn."""
+        self._check_loop()
+        last = self._last_result
+        last_fields = {
+            "last_status": last.status if last else None,
+            "last_finish_reason": last.finish_reason if last else None,
+        }
+        runtime = self._runtime
+        if self._closed:
+            return ClientStatus("closed", **last_fields)
+        if runtime is None:
+            return ClientStatus("starting" if self._busy else "not_started", **last_fields)
+        common = {
+            "run_id": runtime.run.id,
+            "plan_mode": is_plan_active(runtime.run.state),
+            "can_resume": runtime.can_resume(),
+            **last_fields,
+        }
+        active = self._active
+        if active is not None:
+            pending = self._interactions.pending
+            return ClientStatus(
+                "awaiting_interaction" if pending else "running",
+                turn_id=active.id,
+                turn_trigger=active.trigger,
+                interaction=pending[0] if pending else None,
+                interaction_tool_call_id=pending[1] if pending else "",
+                **common,
+            )
+        if self._busy:
+            return ClientStatus("starting", **common)
+        try:
+            runtime.require_recovery_resolved()
+        except RollbackPendingError:
+            return ClientStatus("recovery_required", **common)
+        return ClientStatus("idle", **common)
 
     def _info(self, warnings: tuple[RecoveryWarning, ...] = ()) -> SessionInfo:
         runtime = self._require_runtime()

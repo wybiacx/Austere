@@ -78,7 +78,7 @@ class TurnStream:
         )
         assert self._execution.task is not None
         self._execution.task.add_done_callback(lambda task: self._changed.set())
-        self._emit(TurnStarted)
+        self._emit(TurnStarted, trigger=self._execution.trigger)
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:

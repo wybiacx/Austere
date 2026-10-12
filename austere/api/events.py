@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from austere.api.types import SDKMessage, SDKToolCall, TurnResult
+from austere.api.types import SDKMessage, SDKToolCall, TurnResult, TurnTrigger
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -16,6 +16,7 @@ class SDKEvent:
 
 @dataclass(frozen=True, kw_only=True)
 class TurnStarted(SDKEvent):
+    trigger: TurnTrigger = "message"
     type: Literal["turn_started"] = field(default="turn_started", init=False)
 
 
