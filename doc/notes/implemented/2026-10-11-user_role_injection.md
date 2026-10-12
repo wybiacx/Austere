@@ -1,8 +1,8 @@
 # 统一 user 角色历史注入入口提案
 
-> 创建：2026-10-11。最后修改：2026-10-11（记录待决定问题的结论）。
-> 状态：提案。分两个阶段，均在 `feat/user-role-injection` 分支实施，尚未合并：第一阶段建立统一入口；第二阶段在入口之上实现进程内 [steer](#steer)。[待决定](#open-questions)中的问题已于 2026-10-11 确认，第二阶段的补充决策见[第二阶段实施决策](#steer-decisions)。现行契约以[steer](../../agent_reference.md#steer)为准。
-> 当前行为以[上下文与压缩](../../agent_reference.md#context-projection-and-compaction)和[后台工作](../../agent_reference.md#background-work)为准；实施前重新核对代码与测试。
+> 创建：2026-10-11。最后修改：2026-10-12（状态改为已实施）。
+> 状态：已实施。两个阶段均在 `feat/user-role-injection` 分支完成：第一阶段建立统一入口；第二阶段在入口之上实现进程内 [steer](#steer)。[待决定](#open-questions)中的问题已于 2026-10-11 确认，第二阶段的补充决策见[第二阶段实施决策](#steer-decisions)。正文保留实施时的提案与理由，不随代码更新。
+> 当前行为以[上下文与压缩](../../agent_reference.md#context-projection-and-compaction)、[后台工作](../../agent_reference.md#background-work)和 [steer](../../agent_reference.md#steer) 为准。实施后已知的差异：空闲或回合已关闭时的 `/steer` 作为普通消息发送，并携带待发附件；第二阶段第 10 条“不支持附件”只适用于回合内的 steer。
 
 <a id="background"></a>
 ## 背景
