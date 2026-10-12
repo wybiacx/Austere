@@ -837,6 +837,7 @@ SDK/headless 的 `retry_delays` 也可覆盖文件。子代理不会继承主代
 | `provider`、`model`、`compact_threshold` 等 | 显式值优先于文件；未指定时按文件及内置规则解析。 |
 | `system_prompt="..."` | 直接提供角色正文，优先于文件角色选择；适用同样的替换范围与安全警告。 |
 | `sandbox_writable` | `None` 跟随文件；显式序列整体覆盖。 |
+| `home`、`memory_root`、`skills_dirs` | 只改变 runs、memory 和全局 skills 的位置，不改变配置文件位置；见[资源路径](../agent_reference.md#sdk-resource-paths)。 |
 
 默认读取 `setting.json`，但不要假定所有 SDK 嵌入方式都会像 CLI 一样自动加载工作目录的 `.env`。
 按名称选择角色时，使用配置文件中的 `prompts.active`。

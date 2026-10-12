@@ -110,8 +110,16 @@ class HeadlessRuntimeConfig:
     # model capability vision=True at call time. Subagent runtimes set False.
     tool_vision: bool = True
     run_store: RunStoreSetting = "sqlite"
+    # Root replacing ~/.austere for the runs store, memory, and global skills.
+    # Each of run_store_path / memory_root / skills_dirs overrides its own
+    # namespace; the settings file stays under read_settings/settings_file.
+    home: str | Path | None = None
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
+    memory_root: str | Path | None = None
+    # Global skill tier (replaces <home>/skills); a later directory overrides
+    # an earlier same-named skill, and project skills still override both.
+    skills_dirs: Sequence[str | Path] | None = None
     # Skill tool + Available Skills manifest, gated together (see
     # AgentRuntimeV2.skills_enabled). Subagent runtimes set False.
     skills_enabled: bool = True
@@ -326,9 +334,15 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
             prompt_profile = resolved_profile
     policy = build_default_tool_policy()
     policy.approval_mode = _approval_mode(config.approval)
-    run_store_path = (
-        Path(config.run_store_path).expanduser() if config.run_store_path is not None else Path.home() / ".austere"
-    )
+    home = Path(config.home).expanduser() if config.home is not None else Path.home() / ".austere"
+    run_store_path = Path(config.run_store_path).expanduser() if config.run_store_path is not None else home
+    memory_root = Path(config.memory_root).expanduser() if config.memory_root is not None else home / "memory"
+    if isinstance(config.skills_dirs, str | Path):
+        raise ValueError("skills_dirs must be a sequence of directories, not a single path")
+    if config.skills_dirs is not None:
+        skill_roots = [Path(path).expanduser() for path in config.skills_dirs]
+    else:
+        skill_roots = [home / "skills"]
 
     # Deferred: resolved inside the reviewer's lazy factory so a missing
     # reviewer API key never blocks headless builds — it degrades to "safety
@@ -353,6 +367,7 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
             parent_provider=provider,
             parent_model=model,
             workspaces=[str(path) for path in workspaces],
+            skill_roots=skill_roots,
         )
         if config.subagent_tool
         else None
@@ -379,6 +394,8 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
         autosave=config.autosave,
         run_store_path=run_store_path,
         memory_enabled=config.memory_enabled,
+        memory_root=memory_root,
+        global_skill_roots=skill_roots,
         skills_enabled=config.skills_enabled,
         run_store=_build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,

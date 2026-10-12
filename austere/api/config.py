@@ -28,8 +28,11 @@ class ClientConfig:
     mcp_config: str | Path | None = None
     tool_selection: ToolSelection | None = None
     run_store: RunStoreSetting = "sqlite"
+    home: str | Path | None = None
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
+    memory_root: str | Path | None = None
+    skills_dirs: Sequence[str | Path] | None = None
     autosave: bool = True
     env_file: str | Path | None = None
     llm_options: dict[str, Any] | None = None

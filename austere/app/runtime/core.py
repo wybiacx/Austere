@@ -190,6 +190,9 @@ class AgentRuntimeV2:
     run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
     memory_enabled: bool = True
     memory_root: str | Path | None = None
+    # Global skill tier, scanned in order (a later root overrides an earlier
+    # same-named skill). None = ~/.austere/skills.
+    global_skill_roots: Sequence[str | Path] | None = None
     # Skills surface: gates the skill tool registration AND the Available
     # Skills manifest layer together (same-birth-same-death — a manifest
     # without the tool, or the tool without the manifest, would each be a
@@ -323,7 +326,7 @@ class AgentRuntimeV2:
             instructions_mod.bootstrap_memory_store(self)
         self.skill_registry = SkillRegistry(
             builtin_root=builtin_skills_root(),
-            global_root=self._skills_root_path(),
+            global_roots=self._skills_root_paths(),
             project_roots=[path / ".austere" / "skills" for path in self._workspace_roots],
         )
         if self.instructions is None:
@@ -830,8 +833,8 @@ class AgentRuntimeV2:
     def _resolve_runtime_instructions(self) -> InstructionBundle:
         return instructions_mod.resolve_runtime_instructions(self)
 
-    def _skills_root_path(self) -> Path:
-        return instructions_mod.skills_root_path()
+    def _skills_root_paths(self) -> tuple[Path, ...]:
+        return instructions_mod.skills_root_paths(self)
 
     def _current_workspace_id(self) -> str:
         return instructions_mod.current_workspace_id(self)

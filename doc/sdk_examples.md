@@ -220,3 +220,32 @@ if __name__ == "__main__":
 工具筛选限制模型能看到的工具，不会放宽执行时的策略检查。默认遇到需要审批的调用仍会拒绝并停止；
 如需拒绝后继续，可显式设置 `ClientConfig.on_denied="continue"`，并提供有限的步数或执行时限。
 停止或超时不等于回滚已经发生的副作用。
+
+## 隔离运行目录
+
+```python
+import asyncio
+
+import austere
+
+
+async def main():
+    config = austere.ClientConfig(
+        workspace=".",
+        provider="deepseek",
+        read_settings=False,
+        home="~/.my-app/austere",
+        skills_dirs=["./app_skills", "~/.my-app/austere/skills"],
+    )
+    async with austere.Client(config) as client:
+        result = await client.ask("分析项目", timeout=120)
+        print(result.answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+runs 存储和 memory 默认放在 `home` 下，也可以用 `run_store_path`、`memory_root` 单独指定。
+`skills_dirs` 替换全局 skills 层，后列的目录覆盖前列的同名 skill。设置文件不跟随 `home`；
+本例关闭了设置读取，凭据需来自环境变量。规则见[资源路径](agent_reference.md#sdk-resource-paths)。

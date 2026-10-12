@@ -479,6 +479,14 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 `read_settings=False` 隔离用户配置。SDK 默认 manual + host；自动进入计划的开关默认关闭，
 不应把这个默认描述为“所有计划文件工具都不注册”，其注册条件见[计划模式](#plan-mode)。
 
+<a id="sdk-resource-paths"></a>
+资源路径：`home` 替代 `~/.austere`，runs 存储（`run_store_path`，含各 run 的 plans/subagents/web/
+tool_outputs）、memory（`memory_root`，默认 `<home>/memory`）和全局 skills（`skills_dirs`，默认
+`(<home>/skills,)`）都默认跟随它，并可逐项覆盖。`skills_dirs` 替换整个全局层，按顺序扫描、后者覆盖
+同名，项目 skills 仍覆盖全局层；这些目录都以只读真实根暴露，子代理继承同一组目录。设置文件不跟随
+`home`，仍由 `read_settings` / `settings_file` 决定。指定 `home` 且 `read_settings=False` 时，SDK
+运行不读写 `~/.austere`；工作区内的 `.austere/`（项目 skills、bash 前缀）不受影响。
+
 <a id="agent-session-protocol"></a>
 ### AgentSession 边界
 
@@ -1035,8 +1043,8 @@ Skill 是按需手册，不是新的权限层。只把 name/description 放入 m
 <a id="discovery-and-registry"></a>
 #### 发现与 registry
 
-优先级 project > global > built-in：`<workspace>/.austere/skills/`、`~/.austere/skills/`、
-`core/skills/builtin/`。目录名决定 skill 名，frontmatter 的不匹配 name 忽略；无 description 跳过。
+优先级 project > global > built-in：`<workspace>/.austere/skills/`、`~/.austere/skills/`（SDK 可用
+`skills_dirs` 换成多个目录，见[资源路径](#sdk-resource-paths)）、`core/skills/builtin/`。目录名决定 skill 名，frontmatter 的不匹配 name 忽略；无 description 跳过。
 目录/描述按会话缓存，reload 重扫；正文每次 live 读，新增/移除/改 frontmatter 需 reload。
 
 <a id="the-skill-tool"></a>
@@ -1127,7 +1135,7 @@ XDG 配置隔离与成功/超时清理回归（需可用 OS sandbox），不等�
 ### 持久记忆
 
 默认开启，CLI --no-memory 或 ClientConfig(memory_enabled=False) 同时关闭资源和指令注入。
-默认根 `~/.austere/memory/`，启动创建缺失 index：root、global、projects/<workspace_id>。
+默认根 `~/.austere/memory/`（SDK 跟随 `home` 或 `memory_root`），启动创建缺失 index：root、global、projects/<workspace_id>。
 workspace_id 为项目 identity path 的 sha256 前 16 字符；identity 使用第一工作区最近 .git 祖先，
 无仓库才取工作区本身，所以同 checkout 子目录共享项目 memory。
 
