@@ -52,6 +52,7 @@ package = true
 
 [project.scripts]
 austere = "austere.app.cli:main"
+austere-host = "austere.host.server:main"
 
 [tool.cibuildwheel]
 build = "cp312-*"

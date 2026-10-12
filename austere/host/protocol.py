@@ -383,8 +383,10 @@ class SessionOpenParams(TypedDict):
 
 
 class SessionOpenResult(TypedDict):
+    """``session`` describes the loaded run; null when the session opened a fresh run."""
+
     state: SessionState
-    session: SessionInfo
+    session: SessionInfo | None
     recovery: RecoveryInfo | None
 
 

@@ -17,6 +17,7 @@ COMPILED_PATTERNS = (
     "austere/api/**/*.py",
     "austere/app/**/*.py",
     "austere/tui/**/*.py",
+    "austere/host/**/*.py",
     "austere/logging.py",
 )
 
@@ -28,7 +29,10 @@ COMPILED_PATTERNS = (
 #
 # 所有子包 `__init__.py` 通过 `should_compile()` 中的 `path.name == "__init__.py"`
 # 规则全局排除，不在此按路径枚举。
-COMPILE_EXCLUDED_FILES: set[str] = set()
+#
+# `austere/host/__main__.py`：`python -m austere.host` 经 runpy 取模块的 code
+# object，扩展模块没有 code object，编译后无法以 -m 启动。
+COMPILE_EXCLUDED_FILES: set[str] = {"austere/host/__main__.py"}
 
 Options.docstrings = False
 

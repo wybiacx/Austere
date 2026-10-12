@@ -161,8 +161,12 @@ class Dispatcher:
         else:
             self._outbound.send(result_message(request_id, result))
 
-    async def cancel_pending(self) -> None:
-        tasks = [task for task in self._tasks if task is not asyncio.current_task()]
-        for task in tasks:
+    async def settle(self, timeout: float) -> None:
+        """Let in-flight requests answer (e.g. the session.close reply), then cancel stragglers."""
+        tasks = {task for task in self._tasks if task is not asyncio.current_task()}
+        if not tasks:
+            return
+        _, pending = await asyncio.wait(tasks, timeout=timeout)
+        for task in pending:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*pending, return_exceptions=True)
