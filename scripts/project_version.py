@@ -55,13 +55,13 @@ def beijing_version(version: str, *, now: datetime | None = None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Maintain major.minor.YYMMDD versions using the Beijing date.")
+    parser = argparse.ArgumentParser(description="Maintain major.minor.YYMMDD versions.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
         "update", help="Keep major/minor and update pyproject.toml and uv.lock without syncing the venv."
     )
     check = commands.add_parser("check", help="Validate the stored version without changing files.")
-    check.add_argument("--today", action="store_true", help="Also require today's Beijing date before committing.")
+    check.add_argument("--today", action="store_true", help="Also require today's date before committing.")
     args = parser.parse_args(argv)
 
     try:
@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(
                     f"project version {current} must be {expected}; run python scripts/project_version.py update"
                 )
-            print(f"project version {current} is valid" + (" for today in Beijing" if args.today else ""))
+            print(f"project version {current} is valid")
             return 0
 
         updated = beijing_version(current)
