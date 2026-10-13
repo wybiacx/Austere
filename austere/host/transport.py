@@ -90,13 +90,26 @@ def _text_bytes(text: str) -> int:
     return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
 
 
+def _fitting_suffix(text: str, limit: int) -> int:
+    """How many trailing characters of ``text`` fit in ``limit`` encoded bytes.
+
+    A character costs one to six bytes (UTF-8, JSON escapes), so the count is
+    searched for rather than derived from the byte excess.
+    """
+    low, high = 0, min(len(text), limit)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _text_bytes(text[len(text) - middle :]) <= limit:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
 def _tail(text: str, limit: int) -> str:
     """The end of ``text`` within ``limit`` encoded bytes, from a line start when one exists."""
-    kept = text[-limit:]
-    # Every dropped character takes at least one byte with it.
-    while (excess := _text_bytes(kept) - limit) > 0:
-        kept = kept[excess:]
-    start = len(text) - len(kept)
+    start = len(text) - _fitting_suffix(text, limit)
+    kept = text[start:]
     newline = kept.find("\n")
     if start > 0 and text[start - 1] != "\n" and 0 <= newline < len(kept) - 1:
         kept = kept[newline + 1 :]

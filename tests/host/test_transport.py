@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from austere.host import transport as transport_module
 from austere.host.dispatch import event_message
 from austere.host.transport import StdioTransport
 
@@ -159,8 +160,26 @@ def _read_until_closed(fd: int) -> bytes:
     return b"".join(chunks)
 
 
-def _line(index: int) -> str:
-    return f"{index:04d}" + "x" * 95 + "\n"
+def _line(index: int, char: str = "x") -> str:
+    return f"{index:04d}" + char * 95 + "\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "kept"),
+    [
+        ("x" * 1000, 100, "x" * 100),
+        # Multi-byte characters and JSON escapes cost more than one byte each.
+        ("中" * 1000, 100, "中" * 33),
+        ("a中" * 1000, 100, "a中" * 25),
+        ("\x01" * 100, 60, "\x01" * 10),
+        ("中" * 100_000, 64 * 1024, "中" * (64 * 1024 // 3)),
+        # The tail starts at a line when one begins inside it.
+        ("中" * 50 + "\n" + "中" * 20, 100, "中" * 20),
+    ],
+    ids=["ascii", "cjk", "mixed", "escapes", "cjk-default-tail", "line-aligned"],
+)
+def test_tail_fills_the_byte_budget(text, limit, kept):
+    assert transport_module._tail(text, limit) == kept
 
 
 def test_output_limits_must_be_ordered():
@@ -171,19 +190,20 @@ def test_output_limits_must_be_ordered():
 
 
 @pytest.mark.asyncio
-async def test_trimming_keeps_line_aligned_tails_and_accounts_for_every_character():
+@pytest.mark.parametrize("char", ["x", "中"], ids=["ascii", "cjk"])
+async def test_trimming_keeps_line_aligned_tails_and_accounts_for_every_character(char):
     read_fd, write_fd = os.pipe()
     transport = StdioTransport(write_fd, soft_limit=4000, hard_limit=1_000_000, tail_bytes=300)
     produced = 0
     for index in range(40):
-        transport.send(_tool_output(_line(index), index))
+        transport.send(_tool_output(_line(index, char), index))
         produced += 100
     assert transport.mode == "trimming"
     # The producer's own gap replaces the trimmed text; both are counted.
-    transport.send(_tool_output(_line(40), 40, omitted_chars=1000))
+    transport.send(_tool_output(_line(40, char), 40, omitted_chars=1000))
     produced += 100 + 1000
     for index in range(41, 60):
-        transport.send(_tool_output(_line(index), index))
+        transport.send(_tool_output(_line(index, char), index))
         produced += 100
     transport.send(_tool_output("stderr line\n", 60, stream="stderr"))
     expected = transport.pending_bytes
