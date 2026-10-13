@@ -555,6 +555,8 @@ class ToolOutputEvent(TurnEventBase):
     step_id: str
     stream: str
     text: str
+    # Characters of this stream dropped before `text`; 0 when nothing was.
+    omitted_chars: int
 
 
 class ToolCompletedEvent(TurnEventBase):

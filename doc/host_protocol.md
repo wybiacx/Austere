@@ -140,7 +140,7 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 | `turn.started` | `turn_started` | `trigger` 为 `message` / `plan` / `resume` / `wake` |
 | `text.delta` / `text.reset` | `text_delta` / `text_reset` | reset 撤销同一 message 的失败尝试 |
 | `message.completed` | `message_completed` | 替换值，不再追加 |
-| `tool.started` / `tool.output` / `tool.completed` | 对应工具事件 | 按 `tool_call_id` + `step_id` 关联 |
+| `tool.started` / `tool.output` / `tool.completed` | 对应工具事件 | 按 `tool_call_id` + `step_id` 关联；`tool.output.omitted_chars` 是该流在 `text` 之前被丢弃的字符数，规则见[事件契约与配置](agent_reference.md#事件契约与配置) |
 | `turn.retrying` | `retrying` | |
 | `steer.delivered` | `user_steered` | steer 已写入 history |
 | `task.started` / `task.finished` | 后台任务事件 | 只在活动回合中出现，任务状态以 `task.list` 为准 |

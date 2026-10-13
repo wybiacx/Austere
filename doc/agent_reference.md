@@ -618,7 +618,11 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 - text_reset 撤销同一 message 的失败尝试；message_completed 是替换值，不再追加一份。
 - tool_started 只代表进入处理，按 tool_call_id + step_id 关联。
 - 不透传系统提示、内部摘要、私有推理或任意 provider metadata。
-- 缓冲上限 1024 条或 8 MiB，任一超限停止并报错，不静默丢事件；最终结果走独立完成通道。
+- 缓冲上限 1024 条或 8 MiB。tool_output_delta 是进度视图，单条最多 256K 字符（产生端只保留末尾，
+  尽量从行首开始）；缓冲已满时，新的工具输出增量并入队列中同一 tool_call_id + step_id + stream
+  的最近一条，只保留末尾，被丢弃的字符数累加到 `omitted_chars`，合并后的事件沿用原 sequence 和位置，
+  因此该流后到的文本会排在其间其他事件之前。没有可合并的同流增量，或其他任何事件超限时，停止并报错
+  （`event_buffer_overflow`），不静默丢事件。最终结果走独立完成通道，`tool_completed.result_text` 不受影响。
   SDK 终态只有一条，收尾依赖 sink flush 与任务完成，不以 RUN_COMPLETED 判断普通回答成功。
 - 工具参数/输出仍可能含业务敏感内容，SDK 不是宿主的授权或脱敏代理。
 

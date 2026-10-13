@@ -450,6 +450,7 @@ export interface ToolOutputEvent {
   step_id: string;
   stream: string;
   text: string;
+  omitted_chars: number;
 }
 
 export interface ToolCompletedEvent {

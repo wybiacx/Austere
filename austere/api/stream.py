@@ -6,7 +6,7 @@ import time
 from collections import deque
 from collections.abc import Sequence
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
 
 from austere.api.background import BackgroundEventProjector
@@ -31,6 +31,7 @@ from austere.api.turn import await_cleanup
 from austere.api.types import HostContext, TurnResult
 from austere.app.attachments import AttachmentInput
 from austere.core.runtime.event import Event, EventKind
+from austere.core.tools.flow.execution_context import bound_live_output
 
 if TYPE_CHECKING:
     from austere.api.client import Client
@@ -38,6 +39,10 @@ if TYPE_CHECKING:
 
 MAX_BUFFER_EVENTS = 1024
 MAX_BUFFER_BYTES = 8 * 1024 * 1024
+
+
+def _event_size(event: TurnEvent) -> int:
+    return len(json.dumps(asdict(event), ensure_ascii=False).encode("utf-8"))
 
 
 class TurnStream:
@@ -164,8 +169,11 @@ class TurnStream:
         if self._overflow:
             return
         event = event_type(**{**self._base(), "sequence": self._sequence + 1}, **payload)
-        size = len(json.dumps(asdict(event), ensure_ascii=False).encode("utf-8"))
+        size = _event_size(event)
         if len(self._queue) >= MAX_BUFFER_EVENTS or self._bytes + size > MAX_BUFFER_BYTES:
+            if isinstance(event, ToolOutputDelta) and self._merge_output(event):
+                self._changed.set()
+                return
             self._overflow = True
             self._require_execution().request_stop("SDK event buffer overflow", finish_reason="event_buffer_overflow")
             return
@@ -173,6 +181,38 @@ class TurnStream:
         self._queue.append((event, size))
         self._bytes += size
         self._changed.set()
+
+    def _merge_output(self, event: ToolOutputDelta) -> bool:
+        """Fold a live output delta into the stream's latest queued delta.
+
+        Tool output is a progress view, so a slow consumer loses its middle
+        rather than the turn. The merged delta keeps the earlier sequence and
+        position: this stream's newer text then precedes events queued in
+        between. Returns False when nothing of the same stream is queued.
+        """
+        key = (event.tool_call_id, event.step_id, event.stream)
+        for index in range(len(self._queue) - 1, -1, -1):
+            queued, queued_size = self._queue[index]
+            if isinstance(queued, ToolOutputDelta) and (queued.tool_call_id, queued.step_id, queued.stream) == key:
+                break
+        else:
+            return False
+        text, dropped, _ = bound_live_output(queued.text + event.text)
+        merged = replace(queued, text=text, omitted_chars=queued.omitted_chars + event.omitted_chars + dropped)
+        merged_size = _event_size(merged)
+        budget = MAX_BUFFER_BYTES - (self._bytes - queued_size)
+        if merged_size > budget:
+            # Every kept character costs at least one encoded byte; the slack
+            # covers omitted_chars growing by a few digits.
+            keep = len(text) - (merged_size - budget) - 32
+            if keep <= 0:
+                return False
+            text, trimmed, _ = bound_live_output(text, keep)
+            merged = replace(merged, text=text, omitted_chars=merged.omitted_chars + trimmed)
+            merged_size = _event_size(merged)
+        self._queue[index] = (merged, merged_size)
+        self._bytes += merged_size - queued_size
+        return True
 
     def reset_run_events(self) -> None:
         self._attempts.clear()
@@ -230,6 +270,7 @@ class TurnStream:
                 step_id=event.step_id,
                 stream=p.get("stream", "combined"),
                 text=p["text"],
+                omitted_chars=int(p.get("omitted_chars", 0)),
             )
         elif event.kind == EventKind.USER_STEERED:
             self._emit(UserSteered, steer_id=str(p.get("steer_id", "")), text=str(p.get("text", "")))

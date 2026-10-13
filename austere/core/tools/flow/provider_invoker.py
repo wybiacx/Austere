@@ -87,17 +87,19 @@ class ToolProviderInvoker:
             with output_lock:
                 output_sequence += 1
                 sequence = output_sequence
-            event = ToolAuditEvent(
-                ToolAuditKind.TOOL_OUTPUT_DELTA,
-                {
-                    "name": invocation.tool_name,
-                    "tool_call_id": invocation.tool_call_id,
-                    "invocation_id": invocation_id,
-                    "stream": stream,
-                    "text": text,
-                    "sequence": sequence,
-                },
-            )
+            delta: dict[str, Any] = {
+                "name": invocation.tool_name,
+                "tool_call_id": invocation.tool_call_id,
+                "invocation_id": invocation_id,
+                "stream": stream,
+                "text": text,
+                "sequence": sequence,
+            }
+            for field in ("omitted_chars", "omitted_lines"):
+                value = payload.get(field)
+                if isinstance(value, int) and value > 0:
+                    delta[field] = value
+            event = ToolAuditEvent(ToolAuditKind.TOOL_OUTPUT_DELTA, delta)
             if threading.get_ident() == loop_thread_id:
                 record_stream_delta(event)
                 return

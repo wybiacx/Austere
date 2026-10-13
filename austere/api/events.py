@@ -57,6 +57,9 @@ class ToolOutputDelta(SDKEvent):
     step_id: str
     stream: str
     text: str
+    # Characters of this stream dropped before ``text``: the producer bounds
+    # each live delta, and a full TurnStream merges deltas keeping the tail.
+    omitted_chars: int = 0
     type: Literal["tool_output_delta"] = field(default="tool_output_delta", init=False)
 
 

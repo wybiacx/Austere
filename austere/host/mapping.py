@@ -133,7 +133,7 @@ def turn_event(session_id: str, event: TurnEvent) -> list[tuple[str, dict[str, A
         return [("tool.started", {**base, **payload, "arguments": jsonable(event.arguments)})]
     if isinstance(event, ToolOutputDelta):
         payload = {"tool_call_id": event.tool_call_id, "step_id": event.step_id, "stream": event.stream}
-        return [("tool.output", {**base, **payload, "text": event.text})]
+        return [("tool.output", {**base, **payload, "text": event.text, "omitted_chars": event.omitted_chars})]
     if isinstance(event, ToolCompleted):
         return [("tool.completed", {**base, "step_id": event.step_id, "tool_call": jsonable(event.tool_call)})]
     if isinstance(event, Retrying):
