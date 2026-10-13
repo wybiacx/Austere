@@ -66,6 +66,137 @@ concurrent = 4
 docker pull quay.io/pypa/manylinux_2_28_x86_64
 ```
 
+启用 verify 前，还需按下一节准备测试镜像和缓存。
+
+<a id="ci-test-image"></a>
+## 测试镜像与依赖缓存
+
+`verify:static` 和 `verify:test` 使用 `TEST_IMAGE`，默认值为
+`$CI_REGISTRY_IMAGE/ci-test:py312-v1`。镜像定义在 [ci/Dockerfile](../ci/Dockerfile)，
+包含 Python 3.12、uv 0.10.8、git、Debian trixie 提供的 Node.js/npm、tmux 和 screen。
+系统包只在构建镜像时安装。每个 job 仍从当前 checkout 执行 `uv sync --frozen`；
+测试 job 另行执行锁定依赖的 `npm ci`。镜像不包含项目源码、`.venv` 或 `node_modules`。
+
+### 首次构建
+
+**先准备镜像，再启用新的 CI 配置。** 以下命令在运行 job 容器的 Linux amd64 Docker
+主机执行；如果 Runner 使用远程 Docker daemon，应在该 daemon 上构建或预拉取镜像。
+无需先提交：把当前工作区的 `ci/Dockerfile` 复制到服务器同名路径即可。
+
+已启用 GitLab Container Registry 时，从项目的 Container Registry 页面复制地址。
+`AUSTERE_REGISTRY` 是主机名及可选端口；`AUSTERE_PROJECT_IMAGE` 是完整项目镜像路径。
+下面两个示例值必须替换成实际地址。以同一个 Docker 用户完成登录、构建和推送：
+
+```bash
+AUSTERE_REGISTRY='registry.example.com'
+AUSTERE_PROJECT_IMAGE='registry.example.com/wybiacx/austere'
+AUSTERE_TEST_IMAGE="$AUSTERE_PROJECT_IMAGE/ci-test:py312-v1"
+docker login "$AUSTERE_REGISTRY"
+docker build --pull --platform linux/amd64 -t "$AUSTERE_TEST_IMAGE" - < ci/Dockerfile
+docker run --rm "$AUSTERE_TEST_IMAGE" sh -ec 'python --version; uv --version; git --version; node --version; npm --version; tmux -V; screen --version'
+docker push "$AUSTERE_TEST_IMAGE"
+```
+
+在 `docker login` 的交互提示中输入有 `read_registry` / `write_registry` 权限的凭据，
+不要把凭据写入仓库或命令参数。`docker build` 从标准输入读取 Dockerfile，不传送项目
+目录作为构建上下文。同项目 CI 使用 GitLab 提供的 Registry 凭据拉取默认路径的镜像。
+若有多台 Runner，在各 Docker 主机预拉取该版本，或让它们在首次 job 中拉取。
+
+**未启用 Registry、且只用一台专用 Runner 时**，可以直接构建本地镜像：
+
+```bash
+docker build --pull --platform linux/amd64 -t austere-ci-test:py312-v1 - < ci/Dockerfile
+docker run --rm austere-ci-test:py312-v1 sh -ec 'python --version; uv --version; git --version; node --version; npm --version; tmux -V; screen --version'
+```
+
+随后在项目 Settings → CI/CD → Variables 中设置 `TEST_IMAGE=austere-ci-test:py312-v1`。
+这个非敏感变量应适用于所有运行 verify 的分支与环境，不设为 Protected-only。
+本地镜像不需要登录和推送；若将来增加 Runner，每台都必须有该镜像，或改用 Registry。
+
+### Runner 配置
+
+以下配置适用于只运行可信项目的专用 Runner。多租户 Runner 不应启用
+`if-not-present`；应保留 `always` 并单独评估镜像仓库访问性能。
+
+以下命令在**远程 Runner 服务器**执行。使用正在运行的 Runner 实际读取的配置文件；
+如果启动时指定了 `--config`，以该路径为准。
+
+**用户级安装**通常使用 `~/.gitlab-runner/config.toml`。用拥有该配置的账号登录服务器，
+创建缓存目录，备份并编辑配置：
+
+```bash
+mkdir -p "$HOME/.gitlab-runner/cache"
+realpath "$HOME/.gitlab-runner/cache"
+cp -a "$HOME/.gitlab-runner/config.toml" "$HOME/.gitlab-runner/config.toml.backup.$(date +%Y%m%d%H%M%S)"
+nano "$HOME/.gitlab-runner/config.toml"
+```
+
+记录 `realpath` 输出的绝对路径，用于下面的 `volumes` 配置。
+
+**系统级安装**通常使用 `/etc/gitlab-runner/config.toml`，对应命令为：
+
+```bash
+sudo install -d -m 0755 /srv/gitlab-runner/cache
+sudo cp -a /etc/gitlab-runner/config.toml "/etc/gitlab-runner/config.toml.backup.$(date +%Y%m%d%H%M%S)"
+sudoedit /etc/gitlab-runner/config.toml
+```
+
+在目标 Runner **已有的** `[runners.docker]` 段中合并：
+
+```toml
+pull_policy = "always"
+allowed_pull_policies = ["always", "if-not-present"]
+disable_cache = false
+volumes = ["/srv/gitlab-runner/cache:/cache"]
+```
+
+上述 `volumes` 路径对应系统级示例。用户级安装将 `:/cache` 前面的路径替换为刚才
+`realpath` 的输出，例如 `/home/wybiacx/.gitlab-runner/cache:/cache`。
+配置文件中必须填写实际绝对路径，不能写 `~` 或 `$HOME`。
+
+保留其他配置和 volume 挂载，仅将已有的 `"/cache"` 项替换成固定宿主目录挂载。
+这样本机不同并发槽位可以使用同一处缓存。默认拉取策略仍为 `always`；两个 verify job
+通过 `image.pull_policy` 单独选择 `if-not-present`。若管理员已配置拉取策略白名单，
+必须允许它，否则 job 会在启动前失败。Runner 本身运行在容器中时，配置文件要改其
+持久挂载的版本；缓存路径属于运行 job 容器的 Docker 主机。
+
+保存后无需重启或重新注册。GitLab Runner 约每 3 秒检查配置变化，这里修改的
+`[runners.docker]` 选项支持自动重载；后续启动的 job 使用新配置，正在运行的 job 不变。
+前提是修改了该进程实际读取的文件。详见
+[GitLab 配置重载说明](https://docs.gitlab.com/runner/configuration/advanced-configuration/)。
+
+多台 Docker 主机不能靠上述本地目录共享缓存，
+需要另配分布式缓存，例如 S3。配置方法见
+[GitLab 缓存排错](https://docs.gitlab.com/ci/caching/#concurrent-runners-missing-local-cache)和
+[镜像拉取策略](https://docs.gitlab.com/runner/executors/docker/#configure-how-runners-pull-images)。
+
+### 缓存与升级规则
+
+- uv 缓存 key 为 `verify-uv-linux-amd64-py312-v1`，只保存 `.cache/uv`。
+  项目日期版本修改 `uv.lock` 时仍可复用下载内容；实际依赖继续由锁文件决定。
+  此 key 面向当前 Linux amd64 / Python 3.12 验证环境；切换平台、Python 或缓存格式时换代。
+- npm 单独缓存 `.cache/npm`，key 跟随 `tests/host/typescript/package-lock.json`。
+  `npm ci --prefer-offline` 优先使用缓存，缺少的内容仍会下载；不缓存 `node_modules`。
+- 两种缓存均为默认的 `pull-push` 策略，设置 `when: always`，普通测试失败也保存缓存。
+  强制终止、超时或 Runner 故障仍可能阻止保存。并行 job 不会等待另一个 job 写入缓存，
+  首轮重复下载正常；GitLab 的 protected / non-protected 缓存隔离继续保留。
+- 不缓存 `.venv`，每次重新同步环境。缓存只是加速手段，不应决定测试是否正确。
+  不在 job 末尾执行 `uv cache prune --ci`，以保留下载的预编译 wheel；缓存空间不足时，
+  在维护窗口清理并允许下一轮重新下载。
+- 更新 Dockerfile、工具或基础镜像后，构建并发布**新标签**（例如 `py312-v2`），
+  然后同步更新 `TEST_IMAGE`；不要覆盖已使用的标签。`if-not-present` 不会自动刷新
+  同名镜像。基础镜像标签和 apt 仓库会变化，重建不保证字节一致；需要严格固定时使用镜像 digest。
+- 此优化只替换 verify 环境。`build:wheel` 继续使用 manylinux 及独立构建缓存，
+  保留原有解释器、auditwheel 和安装后验证要求。
+
+### 验收
+
+新配置提交并推送后，连续运行同一提交两次。第二次应使用本地测试镜像，显示缓存
+恢复成功，不再执行 `apt-get` 或安装 uv，大部分 Python/npm 依赖无需重新下载。
+首次运行、依赖变动或缓存被清理时仍会下载。比较 job 各阶段耗时，并确认 pytest
+结果和能力相关 skip；缓存命中不能代替测试通过。当前 Debian Node.js 若低于 22.6，
+直接运行 TypeScript 的用例仍按既有规则跳过，严格类型检查仍必须通过。
+
 ## 日常使用
 
 **开 MR**：无需任何操作，verify 自动跑。改了打包相关文件时，在 pipeline 页面手动点一次 `build:wheel`；它产出的 wheel 作为 artifact 保留一周，可直接下载安装验证。
@@ -80,7 +211,7 @@ tag pipeline 会先校验版本号，再编译、上传、建 Release。版本�
 
 CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关测试自带 repo-local 的 `user.email` / `user.name`（见 `tests/helpers/git_tools.py`），镜像里有 `git` 二进制即可。
 
-`verify:test` 安装 Node.js、npm、tmux 和 screen，并安装锁定的 Host TypeScript 测试依赖，
+`verify:test` 使用[预装工具的测试镜像](#ci-test-image)，并安装锁定的 Host TypeScript 测试依赖，
 覆盖 TS 严格类型检查、HTML 阅读器 JavaScript 交互与真实复用器 OSC 52 回归。
 本地测试依赖准备见 [Host TS 验证说明](host_protocol.md#host-typescript)；缺少 TS 编译器时测试明确失败。
 其他按能力跳过的测试不能当作平台验收。研究脚本仍只依赖 Python 标准库。
@@ -179,7 +310,16 @@ AUSTERE_BUILD_CYTHON=0 uv build --wheel --out-dir dist/pure
 
 ## 排错
 
-**manylinux 镜像拉不动/很慢**：在 runner 主机预热 `docker pull`，或给 docker 配 registry mirror。拉过一次之后走本地缓存。
+**manylinux 镜像拉不动/很慢**：在 runner 主机预热 `docker pull`，或给 docker 配 registry mirror。
+已有镜像层可以复用，但 `always` 仍会访问仓库；不要把预热理解为完全离线运行。
+
+**verify 镜像不存在或拉取策略被拒绝**：先按[测试镜像说明](#ci-test-image)构建镜像，
+核对 `TEST_IMAGE` 与 Runner 的 `allowed_pull_policies`；未启用 Registry 时需设置本地镜像覆盖。
+
+**每次都重新下载依赖**：检查上一轮末尾是否成功保存 cache、当前 key 是否一致、
+`/cache` 是否持久挂载，以及 job 是否换到其他主机或缓存隔离范围。
+`No URL provided` 只表示未配置远端缓存；单机仍可使用本地缓存。
+源码清理阶段的 `Removing .cache/` 发生在恢复 cache 之前，不代表归档缓存被删除。
 
 **pip 安装依赖慢**：`.gitlab-ci.yml` 顶部 `variables` 里预留了注释掉的 `PIP_INDEX_URL` / `UV_DEFAULT_INDEX`，取消注释换成国内源即可。
 

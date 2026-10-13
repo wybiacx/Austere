@@ -2,7 +2,7 @@
 #
 # verify -> build -> release
 #
-#   verify   ruff + 全量 pytest + uv.lock 一致性（秒级，快速反馈）
+#   verify   ruff + 全量 pytest + uv.lock 一致性
 #   build    仅 tag 自动触发（MR 上是手动 job）：Cython 平台 wheel + 产物校验 + 干净环境安装冒烟
 #   release  仅 tag 触发：wheel 上传到 generic package registry 并挂到 GitLab Release
 #
@@ -23,9 +23,13 @@ stages:
 variables:
   UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
   # docker executor 下 uv 的硬链接会跨文件系统失败，copy 更稳。
   UV_LINK_MODE: copy
   PYTHON_IMAGE: "python:3.12"
+  # 首次启用前先构建并推送 ci/Dockerfile；操作步骤见 doc/gitlab_ci.md#ci-test-image。
+  # 无 Registry 的单机 Runner 可通过项目 CI/CD 变量覆盖为本地镜像名。
+  TEST_IMAGE: "$CI_REGISTRY_IMAGE/ci-test:py312-v1"
   # manylinux_2_28 = glibc 2.28 基线，向下兼容 Ubuntu 22.04（glibc 2.35）。
   MANYLINUX_IMAGE: "quay.io/pypa/manylinux_2_28_x86_64"
   MANYLINUX_PYTHON: "/opt/python/cp312-cp312/bin/python"
@@ -41,19 +45,19 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 .uv-env:
-  image: $PYTHON_IMAGE
+  image:
+    name: $TEST_IMAGE
+    pull_policy: if-not-present
   interruptible: true
   before_script:
-    - pip install --quiet uv
     - uv sync --frozen
   cache:
-    key:
-      files:
-        - uv.lock
-      prefix: verify
-    paths:
-      - .cache/uv
-      - .cache/pip
+    - &verify_uv_cache
+      # 缓存下载内容，不缓存 .venv；项目日期版本变化不应清空依赖缓存。
+      key: verify-uv-linux-amd64-py312-v1
+      paths:
+        - .cache/uv
+      when: always
 
 verify:static:
   extends: .uv-env
@@ -69,12 +73,19 @@ verify:static:
 verify:test:
   extends: .uv-env
   stage: verify
+  # cache 数组不会与父模板合并，必须显式保留 uv 缓存。
+  cache:
+    - *verify_uv_cache
+    - key:
+        files:
+          - tests/host/typescript/package-lock.json
+        prefix: verify-npm-linux-amd64-v1
+      paths:
+        - .cache/npm
+      when: always
   script:
-    # Exercise the HTML reader and real OSC52 multiplexers, not dependency skips.
-    - apt-get update -qq
-    - apt-get install -y --no-install-recommends nodejs npm tmux screen
     # Node stripping does not type-check the Host example; pytest also runs this pinned tsc.
-    - npm ci --prefix tests/host/typescript --ignore-scripts --no-audit --no-fund
+    - npm ci --prefix tests/host/typescript --prefer-offline --ignore-scripts --no-audit --no-fund
     # 不需要任何 API key：没有测试依赖真实 provider，git 测试自带 repo-local user 配置。
     - uv run pytest -q
 
