@@ -61,13 +61,63 @@ def _delta_key(message: dict[str, Any]) -> tuple | None:
     return (method, *(params[name] for name in fields))
 
 
-class _Entry:
-    __slots__ = ("message", "size", "key")
+def _text_bytes(text: str) -> int:
+    """Encoded size of ``text`` inside a JSON string, quotes excluded.
+
+    JSON escapes character by character, so the sizes of pieces add up to the
+    size of their concatenation.
+    """
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+
+
+class _Encoded:
+    """A message encoded once, at enqueue."""
+
+    __slots__ = ("data", "size")
+    key = None
 
     def __init__(self, message: dict[str, Any]) -> None:
-        self.message = message
-        self.size = len(encode(message))
-        self.key = _delta_key(message)
+        self.data = encode(message)
+        self.size = len(self.data)
+
+    def render(self) -> bytes:
+        return self.data
+
+
+class _Delta:
+    """A queued delta still open for merging: its envelope plus text pieces.
+
+    The text is joined only when written, so merging is linear in the text it
+    adds. ``size`` is exact: the envelope encoded with an empty text, plus the
+    encoded size of every piece.
+    """
+
+    __slots__ = ("key", "envelope", "chunks", "text_bytes", "size")
+
+    def __init__(self, message: dict[str, Any], key: tuple) -> None:
+        params = message["params"]
+        self.key = key
+        self.envelope = {**message, "params": {**params, "text": ""}}
+        self.chunks = [params["text"]]
+        self.text_bytes = _text_bytes(params["text"])
+        self._resize()
+
+    def _resize(self) -> None:
+        self.size = len(encode(self.envelope)) + self.text_bytes
+
+    def merge(self, params: dict[str, Any]) -> int:
+        """Append a following delta's text; returns the growth in bytes."""
+        before = self.size
+        self.chunks.append(params["text"])
+        self.text_bytes += _text_bytes(params["text"])
+        envelope = self.envelope["params"]
+        envelope["sequence"], envelope["ts"] = params["sequence"], params["ts"]
+        self._resize()
+        return self.size - before
+
+    def render(self) -> bytes:
+        params = self.envelope["params"]
+        return encode({**self.envelope, "params": {**params, "text": "".join(self.chunks)}})
 
 
 class StdioTransport:
@@ -92,7 +142,7 @@ class StdioTransport:
         self._high_water = high_water
         self._low_water = low_water
         self._max_message_bytes = max_message_bytes
-        self._queue: deque[_Entry] = deque()
+        self._queue: deque[_Encoded | _Delta] = deque()
         self._pending_bytes = 0
         self._pressured = False
         self._wakeup = asyncio.Event()
@@ -114,18 +164,15 @@ class StdioTransport:
     def send(self, message: dict[str, Any]) -> None:
         if self._lost:
             return
-        entry = _Entry(message)
+        key = _delta_key(message)
         last = self._queue[-1] if self._queue else None
-        if entry.key is not None and last is not None and last.key == entry.key:
-            params, new = last.message["params"], entry.message["params"]
-            params["text"] += new["text"]
-            params["sequence"], params["ts"] = new["sequence"], new["ts"]
-            # Estimate from the appended text alone; re-encoding a large merged
-            # entry on every delta would be quadratic under backlog.
-            grown = len(json.dumps(new["text"], ensure_ascii=False).encode("utf-8")) - 2
-            last.size += grown
-            self._pending_bytes += grown
+        params = message.get("params") or {}
+        # A delta with an earlier gap starts its own entry: merged, the gap
+        # would sit in the middle of the text, where omitted_chars cannot say.
+        if key is not None and isinstance(last, _Delta) and last.key == key and not params.get("omitted_chars"):
+            self._pending_bytes += last.merge(params)
         else:
+            entry = _Delta(message, key) if key is not None else _Encoded(message)
             self._queue.append(entry)
             self._pending_bytes += entry.size
         self._idle.clear()
@@ -141,10 +188,10 @@ class StdioTransport:
                 self._wakeup.clear()
                 await self._wakeup.wait()
                 continue
-            batch: list[_Entry] = []
+            batch: list[_Encoded | _Delta] = []
             while self._queue:
                 batch.append(self._queue.popleft())
-            data = b"".join(encode(entry.message) for entry in batch)
+            data = b"".join(entry.render() for entry in batch)
             try:
                 await asyncio.to_thread(self._write_all, data)
             except OSError as exc:

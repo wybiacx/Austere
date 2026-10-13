@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 
 import pytest
 
@@ -55,6 +56,106 @@ async def test_adjacent_deltas_merge_without_losing_text_or_order():
     ]
     assert messages[0]["params"]["sequence"] == 2
     assert transport.pending_bytes == 0
+
+
+def _tool_output(text: str, sequence: int, omitted_chars: int = 0) -> dict:
+    params = {"session_id": "s", "run_id": "r", "turn_id": "t", "sequence": sequence, "ts": 0.5}
+    payload = {"tool_call_id": "c", "step_id": "p", "stream": "stdout", "text": text, "omitted_chars": omitted_chars}
+    return event_message("tool.output", {**params, **payload})
+
+
+def _read_raw(fd: int) -> bytes:
+    os.set_blocking(fd, False)
+    data = b""
+    while True:
+        try:
+            chunk = os.read(fd, 1 << 20)
+        except BlockingIOError:
+            return data
+        if not chunk:
+            return data
+        data += chunk
+
+
+@pytest.mark.asyncio
+async def test_pending_bytes_are_exactly_the_bytes_written():
+    read_fd, write_fd = os.pipe()
+    transport = StdioTransport(write_fd)
+    # Escapes, multi-byte characters and growing sequence digits all change
+    # the encoded size; the count must follow each of them.
+    transport.send(_delta('say "hi"\n', 9))
+    transport.send(_delta("中文\t\x01 é", 10))
+    transport.send(_delta("🙂\\", 100000))
+    transport.send(event_message("tool.started", {"name": "bash", "note": '引号"'}))
+    transport.send(_tool_output("a\r\n", 1))
+    transport.send(_tool_output("b", 2))
+    expected = transport.pending_bytes
+    writer = asyncio.create_task(transport.run_writer())
+    await transport.flush()
+    writer.cancel()
+
+    data = _read_raw(read_fd)
+    os.close(read_fd)
+    os.close(write_fd)
+    assert len(data) == expected
+    assert transport.pending_bytes == 0
+    messages = [json.loads(line) for line in data.splitlines()]
+    assert messages[0]["params"]["text"] == 'say "hi"\n中文\t\x01 é🙂\\'
+    assert messages[0]["params"]["sequence"] == 100000
+    assert messages[2]["params"]["text"] == "a\r\nb"
+
+
+@pytest.mark.asyncio
+async def test_a_delta_with_an_earlier_gap_is_not_merged_into_its_predecessor():
+    read_fd, write_fd = os.pipe()
+    transport = StdioTransport(write_fd)
+    transport.send(_tool_output("head\n", 1))
+    transport.send(_tool_output("tail\n", 2, omitted_chars=500))
+    transport.send(_tool_output("more\n", 3))
+    writer = asyncio.create_task(transport.run_writer())
+    await transport.flush()
+    writer.cancel()
+
+    messages = _read_all(read_fd)
+    os.close(read_fd)
+    os.close(write_fd)
+    assert [(m["params"]["text"], m["params"]["omitted_chars"]) for m in messages] == [
+        ("head\n", 0),
+        ("tail\nmore\n", 500),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_merging_a_long_run_of_deltas_is_linear():
+    read_fd, write_fd = os.pipe()
+    transport = StdioTransport(write_fd)
+    piece = "x" * 1023 + "\n"
+    started = time.monotonic()
+    for sequence in range(20_000):
+        transport.send(_delta(piece, sequence))
+    elapsed = time.monotonic() - started
+    expected = transport.pending_bytes
+
+    reader = asyncio.create_task(asyncio.to_thread(_read_until_closed, read_fd))
+    writer = asyncio.create_task(transport.run_writer())
+    await transport.flush()
+    writer.cancel()
+    os.close(write_fd)
+    data = await reader
+    os.close(read_fd)
+
+    # Re-copying the merged text on every delta would move ~200 GB here.
+    assert elapsed < 10
+    assert len(data) == expected
+    [message] = [json.loads(line) for line in data.splitlines()]
+    assert message["params"]["text"] == piece * 20_000
+
+
+def _read_until_closed(fd: int) -> bytes:
+    chunks = []
+    while chunk := os.read(fd, 1 << 20):
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @pytest.mark.asyncio
