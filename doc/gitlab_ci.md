@@ -118,25 +118,13 @@ docker run --rm austere-ci-test:py312-v1 sh -ec 'python --version; uv --version;
 以下配置适用于只运行可信项目的专用 Runner。多租户 Runner 不应启用
 `if-not-present`；应保留 `always` 并单独评估镜像仓库访问性能。
 
-以下命令在**远程 Runner 服务器**执行。使用正在运行的 Runner 实际读取的配置文件；
-如果启动时指定了 `--config`，以该路径为准。
+以下命令在**远程 Runner 服务器**执行。本文按以 root 运行的系统级 Runner 配置，
+使用 `/etc/gitlab-runner/config.toml`。如果启动时指定了 `--config`，以该路径为准；
+必须修改正在运行的 Runner 实际读取的文件。
 
-**用户级安装**通常使用 `~/.gitlab-runner/config.toml`。用拥有该配置的账号登录服务器，
-创建缓存目录，备份并编辑配置：
-
-```bash
-mkdir -p "$HOME/.gitlab-runner/cache"
-realpath "$HOME/.gitlab-runner/cache"
-cp -a "$HOME/.gitlab-runner/config.toml" "$HOME/.gitlab-runner/config.toml.backup.$(date +%Y%m%d%H%M%S)"
-nano "$HOME/.gitlab-runner/config.toml"
-```
-
-记录 `realpath` 输出的绝对路径，用于下面的 `volumes` 配置。
-
-**系统级安装**通常使用 `/etc/gitlab-runner/config.toml`，对应命令为：
+备份并编辑配置：
 
 ```bash
-sudo install -d -m 0755 /srv/gitlab-runner/cache
 sudo cp -a /etc/gitlab-runner/config.toml "/etc/gitlab-runner/config.toml.backup.$(date +%Y%m%d%H%M%S)"
 sudoedit /etc/gitlab-runner/config.toml
 ```
@@ -147,15 +135,17 @@ sudoedit /etc/gitlab-runner/config.toml
 pull_policy = "always"
 allowed_pull_policies = ["always", "if-not-present"]
 disable_cache = false
-volumes = ["/srv/gitlab-runner/cache:/cache"]
+volumes = ["/cache"]
 ```
 
-上述 `volumes` 路径对应系统级示例。用户级安装将 `:/cache` 前面的路径替换为刚才
-`realpath` 的输出，例如 `/home/wybiacx/.gitlab-runner/cache:/cache`。
-配置文件中必须填写实际绝对路径，不能写 `~` 或 `$HOME`。
+默认保留 `volumes = ["/cache"]`，其他已有挂载也应保留。这里的 `/cache` 是容器内路径，
+不表示服务器的 `/cache` 目录。Runner 自动管理持久存储；未配置
+`runners.docker.cache_dir` 时，默认使用 Docker volume，缓存可以跨 job 保留，
+无需手动创建宿主缓存目录。自动管理的存储按项目、并发槽位和保护状态等条件隔离，
+任务换到另一个槽位时可能需要重新建立缓存。详见
+[GitLab 持久存储说明](https://docs.gitlab.com/runner/executors/docker/#persistent-storage)。
 
-保留其他配置和 volume 挂载，仅将已有的 `"/cache"` 项替换成固定宿主目录挂载。
-这样本机不同并发槽位可以使用同一处缓存。默认拉取策略仍为 `always`；两个 verify job
+默认拉取策略仍为 `always`；两个 verify job
 通过 `image.pull_policy` 单独选择 `if-not-present`。若管理员已配置拉取策略白名单，
 必须允许它，否则 job 会在启动前失败。Runner 本身运行在容器中时，配置文件要改其
 持久挂载的版本；缓存路径属于运行 job 容器的 Docker 主机。
@@ -165,10 +155,33 @@ volumes = ["/srv/gitlab-runner/cache:/cache"]
 前提是修改了该进程实际读取的文件。详见
 [GitLab 配置重载说明](https://docs.gitlab.com/runner/configuration/advanced-configuration/)。
 
-多台 Docker 主机不能靠上述本地目录共享缓存，
-需要另配分布式缓存，例如 S3。配置方法见
-[GitLab 缓存排错](https://docs.gitlab.com/ci/caching/#concurrent-runners-missing-local-cache)和
-[镜像拉取策略](https://docs.gitlab.com/runner/executors/docker/#configure-how-runners-pull-images)。
+拉取策略配置见
+[GitLab 镜像拉取策略](https://docs.gitlab.com/runner/executors/docker/#configure-how-runners-pull-images)。
+
+#### 可选：固定目录挂载
+
+如果同一台 Docker 主机上的任务经常因并发槽位切换而无法复用缓存，可以改用固定目录。
+这是改善并发缓存复用的可选优化，不是启用缓存的前提。默认 `/cache` 已能满足需要时，
+无需调整。
+
+在运行 job 容器的远程 Docker 主机创建目录，并编辑 Runner 的有效配置：
+
+```bash
+sudo install -d -m 0755 /srv/gitlab-runner/cache
+sudoedit /etc/gitlab-runner/config.toml
+```
+
+仅将目标 `[runners.docker]` 中的 `"/cache"` 项替换为以下挂载，保留其他已有挂载：
+
+```toml
+volumes = ["/srv/gitlab-runner/cache:/cache"]
+```
+
+这样同一台主机上的并发槽位可以访问同一处缓存，但仍需匹配项目、缓存 key 和保护范围。
+使用其他目录时，`:/cache` 前面必须填写实际的宿主绝对路径。原 Docker volume 中的
+缓存不会自动迁移到新目录，切换后首次运行可能重新下载依赖。
+多台 Docker 主机不能靠这个本地目录共享缓存，需要另配分布式缓存，例如 S3。详见
+[GitLab 并发缓存排错](https://docs.gitlab.com/ci/caching/#concurrent-runners-missing-local-cache)。
 
 ### 缓存与升级规则
 
@@ -191,8 +204,10 @@ volumes = ["/srv/gitlab-runner/cache:/cache"]
 
 ### 验收
 
-新配置提交并推送后，连续运行同一提交两次。第二次应使用本地测试镜像，显示缓存
-恢复成功，不再执行 `apt-get` 或安装 uv，大部分 Python/npm 依赖无需重新下载。
+新配置提交并推送后，连续运行同一提交，检查本地测试镜像复用和缓存恢复日志。
+在上一轮成功保存缓存、且主机、缓存存储范围及 key 一致时，后续运行应恢复缓存，
+大部分 Python/npm 依赖无需重新下载。默认 `/cache` 按并发槽位隔离，不能仅凭第二次
+运行未命中缓存就判断配置失效。verify job 不再执行 `apt-get` 或安装 uv。
 首次运行、依赖变动或缓存被清理时仍会下载。比较 job 各阶段耗时，并确认 pytest
 结果和能力相关 skip；缓存命中不能代替测试通过。当前 Debian Node.js 若低于 22.6，
 直接运行 TypeScript 的用例仍按既有规则跳过，严格类型检查仍必须通过。
