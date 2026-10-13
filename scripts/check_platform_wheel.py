@@ -22,15 +22,17 @@ COMPILED_PREFIXES = (
     "austere/api/",
     "austere/app/",
     "austere/tui/",
+    "austere/host/",
 )
 COMPILED_EXACT = {
     "austere/logging.py",
 }
 # wheel 中预期保留为 .py 的特定入口文件（精确路径，非 __init__.py 通配）。
 # 所有 __init__.py 通过 _is_init_py() 豁免 leaked-source 检查，不需在此枚举。
-KEPT_ENTRY_FILES: set[str] = set()
+KEPT_ENTRY_FILES: set[str] = {"austere/host/__main__.py"}
 # 内置 skill 与角色以 package-data 形式发布；防止资源静默丢失。
 REQUIRED_DATA_FILES = (
+    "austere/host/protocol.ts",
     "austere/core/skills/builtin/minimax-tts/SKILL.md",
     "austere/core/skills/builtin/minimax-tts/scripts/synthesize.py",
     "austere/core/skills/builtin/minimax-tts/references/voices.md",

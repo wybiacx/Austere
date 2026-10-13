@@ -1,4 +1,4 @@
-"""Generated TypeScript types stay in sync, load in Node, and the TS example drives a real host."""
+"""TypeScript types stay in sync, pass strict checking, and drive a real host."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import typing
 
 import pytest
 
@@ -16,6 +17,7 @@ from scripts import generate_host_protocol_ts as generator
 from tests.helpers.host_process import REPO_ROOT
 
 EXAMPLE = REPO_ROOT / "doc" / "host_example.ts"
+TYPESCRIPT_PROJECT = REPO_ROOT / "tests" / "host" / "typescript"
 
 
 def test_committed_protocol_ts_matches_the_generator():
@@ -31,6 +33,31 @@ def test_protocol_ts_names_every_method_event_and_error():
         assert f'"{event}": ' in content
     for reason, code in protocol.ERROR_CODES.items():
         assert f"  {reason}: {code}," in content
+
+
+def test_typescript_preserves_deferred_field_qualifiers():
+    class Params(typing.TypedDict, total=False):
+        text: typing.Required[str]
+        note: typing.NotRequired[str]
+
+    rendered = generator._Renderer().interface(Params)
+    assert "  text: string;" in rendered
+    assert "  note?: string;" in rendered
+
+
+def test_protocol_and_example_pass_strict_typescript_check():
+    node = shutil.which("node")
+    assert node is not None, "Install Node.js to check the Host TypeScript example."
+    tsc = TYPESCRIPT_PROJECT / "node_modules" / "typescript" / "bin" / "tsc"
+    assert tsc.is_file(), "Install the pinned compiler with: npm ci --prefix tests/host/typescript"
+    result = subprocess.run(
+        [node, str(tsc), "--project", str(TYPESCRIPT_PROJECT / "tsconfig.json")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def _node() -> tuple[str, list[str]]:

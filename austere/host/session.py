@@ -136,7 +136,7 @@ class HostSession:
     def _guarded(self, method: str, handler: Handler) -> Handler:
         idle_only = not protocol.METHODS[method].during_turn and method != "session.open"
 
-        async def run(params: dict[str, Any]) -> dict[str, Any]:
+        async def run(params: dict[str, Any]) -> dict[str, Any] | Reply:
             if method == "session.open":
                 if self._closing:
                     raise RpcError("session_closing", "the host is shutting down")

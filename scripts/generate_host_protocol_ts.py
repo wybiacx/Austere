@@ -80,8 +80,9 @@ class _Renderer:
         if doc:
             lines.append(f"/** {' '.join(doc.split())} */")
         lines.append(f"export interface {td.__name__} {{")
-        for key, hint in typing.get_type_hints(td).items():
-            optional = "?" if key in td.__optional_keys__ else ""
+        hints, required = protocol._typed_dict_fields(td)
+        for key, hint in hints.items():
+            optional = "?" if key not in required else ""
             lines.append(f"  {key}{optional}: {self.render(hint)};")
         lines.append("}")
         return "\n".join(lines)

@@ -31,6 +31,26 @@ def test_validate_accepts_required_and_optional_fields():
     assert protocol.validate({**params, "run_id": "r1", "auto_wake": False}, protocol.SessionOpenParams) == []
 
 
+def test_validate_resolves_deferred_required_and_optional_fields():
+    # Future annotations reproduce Cython's deferred TypedDict field metadata.
+    class Base(typing.TypedDict):
+        session_id: str
+        note: typing.NotRequired[str]
+
+    class Params(Base, total=False):
+        text: typing.Required[str]
+        timeout: float
+
+    assert protocol.validate({"session_id": "s", "text": "hello"}, Params) == []
+    assert protocol.validate({}, Params) == ["params.session_id: required", "params.text: required"]
+    assert protocol.validate({"session_id": "s", "text": "hello", "note": 3}, Params) == [
+        "params.note: expected string"
+    ]
+    assert protocol.validate({"session_id": "s", "text": "hello", "timeout": "soon"}, Params) == [
+        "params.timeout: expected finite number"
+    ]
+
+
 def test_validate_rejects_unknown_missing_and_mistyped_fields():
     problems = protocol.validate({"session_id": 1, "extra": True}, protocol.SessionOpenParams)
     assert "params.extra: unknown field" in problems

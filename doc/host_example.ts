@@ -20,15 +20,16 @@ import type {
 } from "../austere/host/protocol.ts";
 
 type Params<M extends HostMethod> = Omit<HostMethods[M]["params"], "session_id">;
+type HostProcess = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout">;
 
 class HostClient {
   private nextId = 1;
   private readonly waiting = new Map<number, { resolve: (result: any) => void; reject: (error: Error) => void }>();
   private readonly listeners = new Map<string, Array<(params: any) => void>>();
-  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly child: HostProcess;
   readonly sessionId: string;
 
-  constructor(child: ChildProcessWithoutNullStreams, sessionId: string) {
+  constructor(child: HostProcess, sessionId: string) {
     this.child = child;
     this.sessionId = sessionId;
     // stdout carries one JSON-RPC message per line and nothing else.

@@ -5,7 +5,8 @@ so one definition drives parameter validation, contract tests and the
 generated TypeScript types (``scripts/generate_host_protocol_ts.py``).
 
 Deliberately no ``from __future__ import annotations``: TypedDict only sees
-``NotRequired`` when annotations are evaluated at class creation.
+``NotRequired`` when annotations are evaluated at class creation. Cython
+still defers these annotations, so validation resolves field qualifiers.
 """
 
 import types
@@ -730,6 +731,22 @@ def _is_typeddict(tp: Any) -> bool:
     return isinstance(tp, type) and issubclass(tp, dict) and hasattr(tp, "__required_keys__")
 
 
+def _typed_dict_fields(tp: Any) -> tuple[dict[str, Any], frozenset[str]]:
+    """Resolve field types and required keys even when annotations are deferred."""
+    hints = typing.get_type_hints(tp, include_extras=True)
+    required = set(tp.__required_keys__)
+    for key, hint in hints.items():
+        origin = typing.get_origin(hint)
+        if origin is NotRequired:
+            required.discard(key)
+        elif origin is typing.Required:
+            required.add(key)
+        else:
+            continue
+        hints[key] = typing.get_args(hint)[0]
+    return hints, frozenset(required)
+
+
 def validate(value: Any, tp: Any, path: str = "params") -> list[str]:
     """Return human-readable problems with ``value`` against ``tp`` (empty if valid).
 
@@ -774,9 +791,9 @@ def validate(value: Any, tp: Any, path: str = "params") -> list[str]:
     if _is_typeddict(tp):
         if not isinstance(value, dict):
             return [f"{path}: expected object"]
-        hints = typing.get_type_hints(tp)
+        hints, required = _typed_dict_fields(tp)
         problems = [f"{path}.{key}: unknown field" for key in value if key not in hints]
-        problems += [f"{path}.{key}: required" for key in sorted(tp.__required_keys__) if key not in value]
+        problems += [f"{path}.{key}: required" for key in sorted(required) if key not in value]
         for key, element in value.items():
             if key in hints:
                 problems += validate(element, hints[key], f"{path}.{key}")

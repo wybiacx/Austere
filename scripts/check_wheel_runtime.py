@@ -5,12 +5,13 @@ import asyncio
 import importlib
 import io
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import distribution
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from types import ModuleType
 from unittest.mock import patch
 
@@ -31,6 +32,7 @@ def main() -> int:
         _check_prompt_presets(importlib.import_module("austere.app.config"))
         asyncio.run(_check_llm_clients())
         asyncio.run(_check_mcp_client())
+        asyncio.run(_check_host())
         asyncio.run(_check_research())
         asyncio.run(_check_chrome_screenshot())
     except Exception as exc:
@@ -38,7 +40,8 @@ def main() -> int:
         return 1
     print(
         "wheel runtime checks passed (model selection, tool output, transcript, recovery, "
-        "history metadata, prompt presets, LLM clients and streams, MCP stdio, research graphs, Chrome skill)"
+        "history metadata, prompt presets, LLM clients and streams, MCP stdio, Host turns, "
+        "research graphs, Chrome skill)"
     )
     return 0
 
@@ -49,6 +52,15 @@ def _check_installation(*, pure_python: bool) -> None:
     _require(
         installed.read_text("WHEEL") is not None and not direct_url.get("dir_info", {}).get("editable"),
         "runtime check requires a non-editable installed wheel",
+    )
+    _require(
+        any(
+            entry.group == "console_scripts"
+            and entry.name == "austere-host"
+            and entry.value == "austere.host.server:main"
+            for entry in installed.entry_points
+        ),
+        "installed wheel lost the austere-host console entry point",
     )
     package_root = Path(installed.locate_file("austere")).resolve()
     for name in (
@@ -66,6 +78,13 @@ def _check_installation(*, pure_python: bool) -> None:
         "austere.core.llm.openai_responses",
         "austere.core.llm.retry",
         "austere.core.tools.providers.mcp",
+        "austere.host.server",
+        "austere.host.session",
+        "austere.host.dispatch",
+        "austere.host.transport",
+        "austere.host.protocol",
+        "austere.host.mapping",
+        "austere.host.interactions",
     ):
         module = importlib.import_module(name) if pure_python else _compiled_module(name)
         origin = Path(module.__file__ or "").resolve()
@@ -395,6 +414,224 @@ async def _check_mcp_client() -> None:
         failed = await provider.invoke("echo", {"value": "fail"})
         _require(failed.status == "error", "MCP error result was treated as success")
     _require(not provider.connected, "MCP provider did not close")
+
+
+async def _check_host() -> None:
+    """Exercise the installed stdio entry point and real SDK against local HTTP."""
+    from austere.host import protocol
+
+    requests = []
+    connections: set[asyncio.Task] = set()
+    server_errors: list[Exception] = []
+
+    async def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        connections.add(task)
+        try:
+            async with asyncio.timeout(30):
+                header = (await reader.readuntil(b"\r\n\r\n")).decode("ascii")
+                lines = header.split("\r\n")
+                _require(lines[0] == "POST /v1/chat/completions HTTP/1.1", "unexpected Host model endpoint")
+                headers = dict(line.lower().split(":", 1) for line in lines[1:] if ":" in line)
+                body = json.loads(await reader.readexactly(int(headers["content-length"])))
+                _require(body.get("stream") is True, "Host model request did not stream")
+                requests.append(body)
+                if len(requests) == 2:
+                    delta = {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "wheel-read",
+                                "type": "function",
+                                "function": {
+                                    "name": "read_file",
+                                    "arguments": json.dumps({"file_path": "fixture.txt"}),
+                                },
+                            }
+                        ],
+                    }
+                    finish_reason = "tool_calls"
+                else:
+                    delta = {"content": "first answer" if len(requests) == 1 else "resumed answer"}
+                    finish_reason = "stop"
+                chunk = {
+                    "id": "wheel-host",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "wheel-model",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+                }
+                final = {
+                    **chunk,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }
+                data = b"".join(b"data: " + json.dumps(event).encode("utf-8") + b"\n\n" for event in (chunk, final))
+                data += b"data: [DONE]\n\n"
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n"
+                    + f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
+                    + data
+                )
+                await writer.drain()
+        except Exception as exc:
+            server_errors.append(exc)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            connections.discard(task)
+
+    server = await asyncio.start_server(respond, "127.0.0.1", 0)
+    try:
+        with TemporaryDirectory(prefix="austere-host-wheel-") as directory, TemporaryFile() as stderr:
+            workspace = Path(directory)
+            (workspace / "fixture.txt").write_text("wheel fixture", encoding="utf-8")
+            settings = workspace / "setting.json"
+            settings.write_text(
+                json.dumps(
+                    {
+                        "providers": {
+                            "wheel": {
+                                "type": "chat_completions",
+                                "base_url": f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1",
+                                "api_key": "unused-local-fixture",
+                                "models": {"wheel": {"model_name": "wheel-model"}},
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                "-m",
+                "austere.host",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr,
+                cwd=workspace,
+                env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
+            )
+            assert process.stdin is not None and process.stdout is not None
+            request_id = 0
+
+            async def receive() -> dict:
+                raw = await process.stdout.readline()
+                if not raw:
+                    size = stderr.seek(0, 2)
+                    stderr.seek(max(0, size - 8000))
+                    raise AssertionError(
+                        "Host exited before answering; stderr:\n" + stderr.read().decode("utf-8", errors="replace")
+                    )
+                message = json.loads(raw)
+                _require(message.get("jsonrpc") == "2.0", "Host stdout contained non-protocol output")
+                if "method" in message:
+                    schema = protocol.EVENTS.get(message["method"])
+                    _require(schema is not None, "Host emitted an unknown event")
+                    _require(not protocol.validate(message["params"], schema), "invalid Host event shape")
+                    _require(message["method"] != "session.error", "Host emitted a session error")
+                return message
+
+            async def call(method: str, **params) -> dict:
+                nonlocal request_id
+                request_id += 1
+                request = {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": method,
+                    "params": {"session_id": "wheel-session", **params},
+                }
+                process.stdin.write(json.dumps(request).encode("utf-8") + b"\n")
+                await process.stdin.drain()
+                response = await receive()
+                # In particular, turn.start/resume must answer before releasing their event pump.
+                _require(response.get("id") == request_id, f"{method} emitted an event before its response")
+                _require("error" not in response, f"{method} failed: {response.get('error')}")
+                return response["result"]
+
+            async def turn(method: str, **params) -> dict:
+                accepted = await call(method, **params)
+                trigger = "resume" if method == "turn.resume" else "message"
+                _require(accepted["trigger"] == trigger, "Host returned the wrong turn trigger")
+                methods = []
+                while True:
+                    event = await receive()
+                    data = event["params"]
+                    _require(data["session_id"] == "wheel-session", "Host event lost session identity")
+                    _require(data.get("turn_id") == accepted["turn_id"], "Host event lost turn identity")
+                    methods.append(event["method"])
+                    if len(methods) == 1:
+                        _require(methods[0] == "turn.started", "Host did not start the turn before streaming")
+                        _require(data["trigger"] == trigger, "Host event lost turn trigger")
+                    if event["method"] == "tool.completed":
+                        _require("wheel fixture" in data["tool_call"]["result_text"], "Host read tool failed")
+                    if event["method"] == "turn.finished":
+                        result = data["result"]
+                        if result["status"] == "completed":
+                            _require(
+                                "text.delta" in methods and "message.completed" in methods, "Host lost text events"
+                            )
+                        return result
+
+            try:
+                async with asyncio.timeout(90):
+                    _require((await receive()).get("method") == "host.ready", "Host did not announce readiness")
+                    await call(
+                        "session.open",
+                        auto_wake=False,
+                        config={
+                            "home": str(workspace / "home"),
+                            "workspace": str(workspace),
+                            "settings_file": str(settings),
+                            "provider": "wheel",
+                            "model": "wheel",
+                            "approval": "auto",
+                            "max_steps": 4,
+                            "memory_enabled": False,
+                            "tool_selection": {"allow_names": ["read_file"]},
+                            "retry_delays": [0.01],
+                        },
+                    )
+                    first = await turn("turn.start", text="Say hello")
+                    _require(
+                        (first["status"], first["answer"]) == ("completed", "first answer"),
+                        f"Host turn did not finish: {first['status']} / {first['finish_reason']} / {first['error']}",
+                    )
+                    await call("session.new_run")
+                    result = await turn("turn.start", text="Read fixture.txt")
+                    _require(
+                        (result["status"], result["finish_reason"], result["can_resume"])
+                        == ("paused", "step_limit", True),
+                        "Host did not preserve a resumable turn",
+                    )
+                    for _ in range(5):
+                        result = await turn("turn.resume")
+                        if result["status"] != "paused":
+                            break
+                        _require(result["can_resume"], f"Host paused without a continuation: {result['finish_reason']}")
+                    _require(
+                        (result["status"], result["answer"]) == ("completed", "resumed answer"), "Host resume failed"
+                    )
+                    _require((await call("session.get_state"))["can_resume"] is False, "Host retained finished turn")
+                    closed = await call("session.close")
+                    _require(closed == {"saved": True, "save_error": None, "close_error": None}, "Host close failed")
+                    process.stdin.close()
+                    _require(await process.wait() == 0, "Host exited unsuccessfully")
+                    _require(not await process.stdout.read(), "Host emitted unexpected output after close")
+                    _require(len(requests) == 3 and not server_errors, "Host made unexpected model requests")
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                await asyncio.wait_for(process.wait(), 10)
+                process.stdin.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+        for task in tuple(connections):
+            task.cancel()
+        await asyncio.gather(*connections, return_exceptions=True)
 
 
 async def _check_research() -> None:
