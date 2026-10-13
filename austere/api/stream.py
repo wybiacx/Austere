@@ -45,6 +45,27 @@ def _event_size(event: TurnEvent) -> int:
     return len(json.dumps(asdict(event), ensure_ascii=False).encode("utf-8"))
 
 
+def _text_size(text: str) -> int:
+    """Encoded size of ``text`` as a JSON string value, quotes excluded."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+
+
+def _fitting_suffix(text: str, limit: int) -> int:
+    """How many trailing characters of ``text`` fit in ``limit`` encoded bytes.
+
+    A character costs one to six bytes (UTF-8, JSON escapes), so the count is
+    searched for rather than derived from the byte excess.
+    """
+    low, high = 0, min(len(text), limit)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _text_size(text[len(text) - middle :]) <= limit:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
 class TurnStream:
     def __init__(
         self,
@@ -188,7 +209,8 @@ class TurnStream:
         Tool output is a progress view, so a slow consumer loses its middle
         rather than the turn. The merged delta keeps the earlier sequence and
         position: this stream's newer text then precedes events queued in
-        between. Returns False when nothing of the same stream is queued.
+        between. Returns False when nothing of the same stream is queued, or
+        when the queue has no room even for an empty delta.
         """
         key = (event.tool_call_id, event.step_id, event.stream)
         for index in range(len(self._queue) - 1, -1, -1):
@@ -197,17 +219,22 @@ class TurnStream:
                 break
         else:
             return False
-        text, dropped, _ = bound_live_output(queued.text + event.text)
-        merged = replace(queued, text=text, omitted_chars=queued.omitted_chars + event.omitted_chars + dropped)
+        if event.omitted_chars:
+            # The new delta's own gap would sit mid-text; omitted_chars can only
+            # place a gap before the text, so the older text joins the gap.
+            text, omitted = event.text, queued.omitted_chars + len(queued.text) + event.omitted_chars
+        else:
+            text, omitted = queued.text + event.text, queued.omitted_chars
+        text, dropped, _ = bound_live_output(text)
+        merged = replace(queued, text=text, omitted_chars=omitted + dropped)
         merged_size = _event_size(merged)
         budget = MAX_BUFFER_BYTES - (self._bytes - queued_size)
         if merged_size > budget:
-            # Every kept character costs at least one encoded byte; the slack
-            # covers omitted_chars growing by a few digits.
-            keep = len(text) - (merged_size - budget) - 32
-            if keep <= 0:
+            # The frame as if all text were dropped bounds omitted_chars' digits.
+            frame = _event_size(replace(merged, text="", omitted_chars=merged.omitted_chars + len(text)))
+            if frame > budget:
                 return False
-            text, trimmed, _ = bound_live_output(text, keep)
+            text, trimmed, _ = bound_live_output(text, _fitting_suffix(text, budget - frame))
             merged = replace(merged, text=text, omitted_chars=merged.omitted_chars + trimmed)
             merged_size = _event_size(merged)
         self._queue[index] = (merged, merged_size)

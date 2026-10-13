@@ -14,6 +14,8 @@ from collections import defaultdict
 import pytest
 
 import austere
+from austere.api import stream as stream_module
+from austere.api.stream import TurnStream
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.tools.flow.execution_context import LIVE_OUTPUT_DELTA_MAX_CHARS
 
@@ -201,3 +203,65 @@ async def test_a_full_stream_merges_output_instead_of_ending_the_turn(monkeypatc
     assert _delivered(events) == {"stdout": total}
     sequences = [event.sequence for event in events]
     assert sequences == sorted(sequences) and len(set(sequences)) == len(sequences)
+
+
+# --- merging into a full queue, driven directly --------------------------------
+
+
+def _output(text: str, omitted_chars: int = 0, sequence: int = 1) -> austere.ToolOutputDelta:
+    return austere.ToolOutputDelta(
+        run_id="r",
+        turn_id="t",
+        sequence=sequence,
+        ts=0.0,
+        tool_call_id="c",
+        step_id="s",
+        stream="stdout",
+        text=text,
+        omitted_chars=omitted_chars,
+    )
+
+
+def _full_stream(queued: austere.ToolOutputDelta, free_bytes: int) -> TurnStream:
+    """A stream whose queue holds ``queued`` and has ``free_bytes`` left."""
+    turn = TurnStream(None, None)
+    size = stream_module._event_size(queued)
+    turn._queue.append((queued, size))
+    turn._bytes = stream_module.MAX_BUFFER_BYTES - free_bytes
+    return turn
+
+
+def test_merging_a_delta_with_its_own_gap_drops_the_older_text():
+    # A producer-trimmed delta can be short: "AFTER\n" follows a 300001-char gap.
+    turn = _full_stream(_output("BEFORE\n", omitted_chars=5), free_bytes=1 << 20)
+
+    assert turn._merge_output(_output("AFTER\n", omitted_chars=300001, sequence=2))
+
+    [(merged, size)] = turn._queue
+    # The gap precedes all kept text, so the older text joins it.
+    assert (merged.text, merged.omitted_chars) == ("AFTER\n", 5 + 7 + 300001)
+    assert merged.sequence == 1 and size == stream_module._event_size(merged)
+
+
+@pytest.mark.parametrize("char", ["x", "中", "\x01"], ids=["ascii", "cjk", "escapes"])
+def test_merging_into_a_byte_budget_keeps_the_tail_that_fits(char):
+    queued = _output("old\n")
+    turn = _full_stream(queued, free_bytes=200_000)
+    before = turn._bytes
+    incoming = _output(char * LIVE_OUTPUT_DELTA_MAX_CHARS, sequence=2)
+
+    assert turn._merge_output(incoming)
+
+    [(merged, size)] = turn._queue
+    assert size == stream_module._event_size(merged)
+    assert turn._bytes == before - stream_module._event_size(queued) + size <= stream_module.MAX_BUFFER_BYTES
+    assert len(merged.text) + merged.omitted_chars == len("old\n") + LIVE_OUTPUT_DELTA_MAX_CHARS
+    # Close to the whole budget is kept, whatever each character costs.
+    assert stream_module.MAX_BUFFER_BYTES - turn._bytes < 1000
+
+
+def test_merging_fails_only_when_not_even_an_empty_delta_fits():
+    turn = _full_stream(_output("old\n"), free_bytes=0)
+    turn._bytes += 100  # the queue already overshoots: nothing can be kept
+
+    assert not turn._merge_output(_output("中" * 10, sequence=2))
