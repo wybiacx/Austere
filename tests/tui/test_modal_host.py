@@ -930,6 +930,9 @@ async def test_effort_panel_wraps_and_scrolls_without_transcript_fallback(record
     from austere.tui import messages
 
     async with _approval_frontend(recording_console, monkeypatch) as (frontend, controller, pipe):
+        # Layout assertions must not race the approval fixture's live turn clock.
+        frontend._turn_executed = False
+        frontend._end_turn()
         before = tuple(controller.transcript.blocks)
         view = ReasoningOptionsView(
             model=ModelRow("provider", "alias", "very-long-model-" * 8),
