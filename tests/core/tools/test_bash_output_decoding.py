@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -119,6 +123,46 @@ def test_foreground_incremental_read_survives_a_split_character(tmp_path):
         chunk, offset = _read_new_output(stream_file, offset)
         assert chunk == "中\n"
         assert offset == 4
+
+
+def test_foreground_incremental_reads_do_not_move_the_writers_offset(tmp_path):
+    # The child writes through a descriptor that shares the runner's file
+    # offset. Seeking it for a read moved the child's write position back, so
+    # its next write overwrote earlier output; a busy interpreter widens the
+    # gap between the seek and the read until most runs lose data.
+    lines = 300
+    child = (
+        "import sys, time\n"
+        f"for _ in range({lines}):\n"
+        "    sys.stdout.write('x' * 499 + '\\n'); sys.stdout.flush(); time.sleep(0.002)\n"
+    )
+    stop = threading.Event()
+
+    def contend() -> None:
+        blob = {"text": "y" * 200_000}
+        while not stop.is_set():
+            json.dumps(blob)
+
+    contender = threading.Thread(target=contend, daemon=True)
+    contender.start()
+    path = tmp_path / "stdout.txt"
+    streamed = []
+    try:
+        with open(path, "w+", encoding="utf-8", errors="replace") as stream_file:
+            proc = subprocess.Popen([sys.executable, "-c", child], stdout=stream_file)
+            offset = 0
+            while proc.poll() is None:
+                chunk, offset = _read_new_output(stream_file, offset)
+                streamed.append(chunk)
+                time.sleep(0.001)
+            chunk, offset = _read_new_output(stream_file, offset, flush_partial=True)
+            streamed.append(chunk)
+    finally:
+        stop.set()
+        contender.join()
+
+    assert path.stat().st_size == lines * 500
+    assert "".join(streamed) == ("x" * 499 + "\n") * lines
 
 
 class _ExitAfterReadProc:
