@@ -1,8 +1,8 @@
 # Austere
 
-Austere 是终端里的 LLM agent，也是 runtime-first 的 agent 框架。
-同一套核心驱动 CLI 和 Python SDK，通过 `ClientConfig`、`Client` 支持流式输出、
-异步审批／问答、停止／超时和存档恢复。
+Austere 是 LLM agent 运行时，提供终端 CLI、Python SDK 和供其他语言应用接入的 stdio Host。
+三种入口使用同一套核心，支持流式输出、异步审批／问答、停止／超时和存档恢复。
+Host 通过 JSON-RPC 2.0 开放 SDK 会话，不启动终端界面。
 
 [English](README.md)
 
@@ -35,8 +35,18 @@ uv run --project /absolute/path/to/Austere austere
 
 启动后直接对话。`/help` 列出命令和快捷键，`/exit` 退出。
 
-> OS 沙箱限制写入，不隔离网络或所有读取；host 模式没有 OS 隔离。
+> OS 沙箱限制写入，不隔离网络或所有读取；工具执行设置 `tool_mode="host"` 关闭 OS 隔离。
+> 该设置与 stdio Host 进程是两个不同概念。
 > 审批模式也会影响保护：`auto` 省略普通人工审批，LLM 安全审查不是安全边界。
+
+## 嵌入 Austere
+
+Python 应用使用 `ClientConfig` 和 `Client`，见 [SDK 示例](doc/sdk_examples.md)。
+其他语言的应用可以将 `austere-host`（或 `python -m austere.host`）作为子进程启动，
+通过 stdin/stdout 通信。源码开发时，使用
+`uv run --project /absolute/path/to/Austere austere-host` 启动。
+配置与生命周期规则见 [Host 协议](doc/host_protocol.md)，
+完整会话接入见 [TypeScript 示例](doc/host_example.ts)。
 
 ## 文档
 
@@ -45,6 +55,7 @@ uv run --project /absolute/path/to/Austere austere
 | CLI 用户 | [当前用户指南](doc/user_guide.md)：安装、命令、模型、审批、恢复与后台工作 |
 | 配置 | [setting.json](doc/setting_json/README.md)、[MCP 配置](config/README.md) |
 | Python 嵌入 | [SDK 示例](doc/sdk_examples.md)、[SDK 契约](doc/agent_reference.md#sdk-api) |
+| 跨语言嵌入 | [Host 协议](doc/host_protocol.md)、[TypeScript 示例](doc/host_example.ts) |
 | 项目开发 | [架构](doc/v2_architecture.md)、[按任务查阅的运行时参考](doc/agent_reference.md)、[AGENTS.md](AGENTS.md) |
 | 前端 | [会话与事件接入](doc/frontend_integration.md)、[TUI 契约](doc/tui_contract.md) |
 | Prompt 与研究 | [Prompt 治理](doc/prompt_governance.md)、[研究图](doc/research_graph.md) |
@@ -57,9 +68,10 @@ uv run --project /absolute/path/to/Austere austere
 austere/
 ├─ core/   runtime · orchestration · context · llm · tools · persistence · prompts · resources · skills
 ├─ api/    公共 SDK：ClientConfig / ask / Client / 结果与事件
+├─ host/   公共 SDK 的 stdio JSON-RPC 适配器 · 生成的 TypeScript 类型
 ├─ app/    CLI · REPL · 装配 · AgentSession · ports 与 view models
 └─ tui/    终端适配器：Rich + prompt_toolkit，消费 typed events 与 views
 ```
 
-只有 `austere/app/cli.py` 构造终端适配器。其他前端和 SDK 嵌入复用 app/core 边界，
+只有 `austere/app/cli.py` 构造终端适配器。Python 应用和 stdio Host 使用公共 SDK，
 不依赖终端渲染实现。

@@ -9,8 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Beijing uses UTC+8; a fixed offset also works without a system timezone database.
-BEIJING = timezone(timedelta(hours=8), name="Beijing")
+# Use a fixed UTC+8 offset without requiring a system timezone database.
+VERSION_TIMEZONE = timezone(timedelta(hours=8))
 VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
@@ -42,12 +42,12 @@ def validate_version(version: str) -> None:
         raise ValueError(f"invalid date in project version {version!r}") from exc
 
 
-def beijing_version(version: str, *, now: datetime | None = None) -> str:
+def version_for_today(version: str, *, now: datetime | None = None) -> str:
     major, minor, _stamp = version_parts(version)
-    instant = now if now is not None else datetime.now(BEIJING)
+    instant = now if now is not None else datetime.now(VERSION_TIMEZONE)
     if instant.utcoffset() is None:
         raise ValueError("version generation requires a timezone-aware datetime")
-    today = instant.astimezone(BEIJING).date()
+    today = instant.astimezone(VERSION_TIMEZONE).date()
     # Six digits must remain a canonical Python numeric version component.
     if not 2010 <= today.year <= 2099:
         raise ValueError("YYMMDD versions support years 2010 through 2099")
@@ -68,14 +68,14 @@ def main(argv: list[str] | None = None) -> int:
         current = read_version(ROOT)
         if args.command == "check":
             validate_version(current)
-            if args.today and current != (expected := beijing_version(current)):
+            if args.today and current != (expected := version_for_today(current)):
                 raise ValueError(
                     f"project version {current} must be {expected}; run python scripts/project_version.py update"
                 )
             print(f"project version {current} is valid")
             return 0
 
-        updated = beijing_version(current)
+        updated = version_for_today(current)
         if tuple(map(int, version_parts(updated))) < tuple(map(int, version_parts(current))):
             raise ValueError(f"refusing to move project version backwards from {current} to {updated}")
         # uv owns TOML edits and lock synchronization; do not upgrade dependencies.

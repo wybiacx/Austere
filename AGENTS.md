@@ -35,15 +35,22 @@ Project knowledge and task-specific documentation entry points belong in
 - Before every commit, run `python scripts/project_version.py check --today`.
   If stale, run `python scripts/project_version.py update`, then include
   `pyproject.toml` and `uv.lock` in the commit. Keep the user-set major/minor;
-  follow the [version policy](doc/gitlab_ci.md#project-version) for Beijing dates.
+  follow the [version policy](doc/gitlab_ci.md#project-version) for date generation.
 - API-key checks report existence only, never values, lengths, or transformed values.
 
 ## Verification Policy
 
+- Prepare test dependencies using the [test layout](doc/test_suite_layout.md).
+  Host protocol or TypeScript example changes require generated-type freshness
+  and strict type checks; use the [Host verification commands](doc/host_protocol.md#host-typescript).
 - During iteration, run focused tests for the affected behavior. Before delivering
   core/app/TUI code changes or package-layout changes, run the full suite with
   `uv run pytest`. For import, packaging, or code-style changes, additionally run
   `uv run ruff check .`.
+- For packaging changes or Cython compatibility fixes, follow the
+  [installed-wheel verification workflow](doc/gitlab_ci.md). Exercise affected
+  entry points and behavior in the installed package; source tests and import-only
+  checks do not prove compiled runtime behavior.
 - Run the full suite in an environment that supports the required cache access,
   subprocesses, PTYs, and sandbox backends. If the execution sandbox blocks a
   required capability, rerun the affected checks outside it with the required

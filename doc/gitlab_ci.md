@@ -80,14 +80,16 @@ tag pipeline 会先校验版本号，再编译、上传、建 Release。版本�
 
 CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关测试自带 repo-local 的 `user.email` / `user.name`（见 `tests/helpers/git_tools.py`），镜像里有 `git` 二进制即可。
 
-`verify:test` 安装 Node.js、tmux 和 screen：分别覆盖 HTML 阅读器 JavaScript 交互与真实复用器 OSC 52 回归。
-本地缺相应依赖会产生明确跳过，不能把跳过当平台验收。Node.js 无 npm 依赖，只用于测试；研究脚本仍依赖 Python 标准库。
+`verify:test` 安装 Node.js、npm、tmux 和 screen，并安装锁定的 Host TypeScript 测试依赖，
+覆盖 TS 严格类型检查、HTML 阅读器 JavaScript 交互与真实复用器 OSC 52 回归。
+本地测试依赖准备见 [Host TS 验证说明](host_protocol.md#host-typescript)；缺少 TS 编译器时测试明确失败。
+其他按能力跳过的测试不能当作平台验收。研究脚本仍只依赖 Python 标准库。
 
 <a id="project-version"></a>
 ## 版本机制
 
 `pyproject.toml` 的 `[project].version` 是唯一版本来源，格式为 `aaa.bbb.YYMMDD`。
-前两段由维护者手工设定，日期段按**北京时间（UTC+8）**生成。例如，前两段为 `0.8`，
+前两段由维护者手工设定，日期段按 **UTC+8** 生成。例如，前两段为 `0.8`，
 2026 年 10 月 11 日生成 `0.8.261011`，2027 年 1 月 1 日生成 `0.8.270101`。
 各段使用无前导零的十进制整数；六位日期对应 2010–2099 年，并且必须是有效日历日期。
 CLI、Python 包元数据与 wheel 使用同一版本，Git tag 使用 `v<version>`。

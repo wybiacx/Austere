@@ -18,12 +18,12 @@ from scripts import check_version_tag, project_version
         (datetime(2028, 2, 28, 16, tzinfo=UTC), "0.8.280229"),
     ],
 )
-def test_version_uses_beijing_date_across_boundaries(instant, expected):
-    assert project_version.beijing_version("0.8.0", now=instant) == expected
+def test_version_uses_utc_plus_8_date_across_boundaries(instant, expected):
+    assert project_version.version_for_today("0.8.0", now=instant) == expected
 
 
 def test_version_preserves_user_selected_major_and_minor():
-    assert project_version.beijing_version("12.34.260101", now=datetime(2026, 10, 11, tzinfo=UTC)) == "12.34.261011"
+    assert project_version.version_for_today("12.34.260101", now=datetime(2026, 10, 11, tzinfo=UTC)) == "12.34.261011"
 
 
 @pytest.mark.parametrize("version", ["0.8.261011", "12.34.280229", "0.8.680229", "0.8.690228", "0.8.991231"])
@@ -62,7 +62,7 @@ def test_invalid_versions_are_rejected(version):
 )
 def test_generation_rejects_ambiguous_or_unsupported_dates(instant):
     with pytest.raises(ValueError):
-        project_version.beijing_version("0.8.0", now=instant)
+        project_version.version_for_today("0.8.0", now=instant)
 
 
 @pytest.fixture
@@ -71,11 +71,11 @@ def version_project(tmp_path, monkeypatch):
     pyproject.write_text('[project]\nname = "austere"\nversion = "0.8.261010"\n', encoding="utf-8")
     monkeypatch.setattr(project_version, "ROOT", tmp_path)
     monkeypatch.setattr(check_version_tag, "PYPROJECT", pyproject)
-    real_beijing_version = project_version.beijing_version
+    real_version_for_today = project_version.version_for_today
     monkeypatch.setattr(
         project_version,
-        "beijing_version",
-        lambda version: real_beijing_version(version, now=datetime(2026, 10, 11, tzinfo=UTC)),
+        "version_for_today",
+        lambda version: real_version_for_today(version, now=datetime(2026, 10, 11, tzinfo=UTC)),
     )
     return pyproject
 
