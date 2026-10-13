@@ -52,6 +52,7 @@ from austere.tui.stream.tool_output import (
     _append_tool_output,
     _consume_streamed_tool_output,
     _exit_code_from_text,
+    _note_tool_output_omission,
     _render_tool_output_window,
     _tool_output_key,
     _tool_output_styled_lines,
@@ -287,6 +288,10 @@ def _on_tool_output_delta(event: Event) -> None:
             window.head_suffix = renderer.live_head_suffix(held)
         state.tool_output_windows[key] = window
     window.name = name
+    omitted_chars = payload.get("omitted_chars")
+    if isinstance(omitted_chars, int) and omitted_chars > 0:
+        omitted_lines = payload.get("omitted_lines")
+        _note_tool_output_omission(window, omitted_lines if isinstance(omitted_lines, int) else 0)
     _append_tool_output(window, stream, text)
     tail = tuple(_tool_output_tail_lines(window))
     styled = _tool_output_styled_lines(window)

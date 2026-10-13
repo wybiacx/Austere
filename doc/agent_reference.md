@@ -14,6 +14,7 @@
 | 改回合、暂停或恢复 | [图与状态](#current-graphs)、[持久化](#persistence-details) | `core/runtime/`、`app/session.py` |
 | 改 persona、指令或压缩 | [Prompt](#prompt-and-instructions)、[上下文](#context-projection-and-compaction) | [Prompt 治理](prompt_governance.md) |
 | 嵌入 SDK 或新前端 | [SDK](#sdk-api)、[会话边界](#agent-session-protocol) | [SDK 示例](sdk_examples.md)、[前端接入](frontend_integration.md) |
+| 跨语言接入（Host 进程） | [Host 协议](host_protocol.md)、[SDK](#sdk-api) | [TS 示例](host_example.ts) |
 | 改计划、工具或审批 | [计划模式](#plan-mode)、[工具与隔离](#tools--mcp-details) | [MCP 配置](../config/README.md) |
 | 改后台任务、explore 或提醒 | [后台生命周期](#background-work) | [事件目录](frontend_integration.md#事件目录) |
 | 改资源、skills 或 memory | [资源](#resources) | [研究图](research_graph.md) |
@@ -411,6 +412,8 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
 外部应用优先使用 `austere.ask` / `austere.Client`，配置统一为 `ClientConfig`，结果为 `TurnResult`；
 不保留旧扁平关键字签名。可复制代码集中在 [SDK 示例](sdk_examples.md)，不要从历史版本指南取当前签名。
 公共 SDK 代码归 `austere/api/`，保持顶层 re-export 稳定，不向调用方泄露 CLI/TUI 概念。
+非 Python 宿主经 Austere Host 进程（`austere/host/`，只依赖本节的公共 SDK）以 stdio JSON-RPC 接入，
+协议契约只在 [Host 协议](host_protocol.md) 维护。
 
 ### 调用与生命周期
 
@@ -615,7 +618,13 @@ TurnStream 必须 async with，只有一个消费者。持续消费流，不先�
 - text_reset 撤销同一 message 的失败尝试；message_completed 是替换值，不再追加一份。
 - tool_started 只代表进入处理，按 tool_call_id + step_id 关联。
 - 不透传系统提示、内部摘要、私有推理或任意 provider metadata。
-- 缓冲上限 1024 条或 8 MiB，任一超限停止并报错，不静默丢事件；最终结果走独立完成通道。
+- 缓冲上限 1024 条或 8 MiB。tool_output_delta 是进度视图，单条最多 256K 字符（产生端只保留末尾，
+  尽量从行首开始）；缓冲已满时，新的工具输出增量并入队列中同一 tool_call_id + step_id + stream
+  的最近一条，只保留末尾（按编码字节放得下的部分），被丢弃的字符数累加到 `omitted_chars`；新增量自身带
+  `omitted_chars` 时，缺口只能标在文本之前，所以较早的文本一并计入省略。合并后的事件沿用原 sequence 和位置，
+  因此该流后到的文本会排在其间其他事件之前。没有可合并的同流增量、剩余空间连不带文本的增量都放不下，
+  或其他任何事件超限时，停止并报错
+  （`event_buffer_overflow`），不静默丢事件。最终结果走独立完成通道，`tool_completed.result_text` 不受影响。
   SDK 终态只有一条，收尾依赖 sink flush 与任务完成，不以 RUN_COMPLETED 判断普通回答成功。
 - 工具参数/输出仍可能含业务敏感内容，SDK 不是宿主的授权或脱敏代理。
 
@@ -1309,7 +1318,7 @@ memory 不覆盖用户当前请求、安全、secret、审批和工具策略。�
   全部成功才发布到 dist/out-dir。不会替换开发环境或 uv tool 安装；依赖安装可能联网。
   --skip-check 只跳内容校验，不跳已安装 wheel smoke。
 - 裸 `uv build --wheel` 不触发 Cython；手工编译需 AUSTERE_BUILD_CYTHON=1 并运行产物校验。
-- `__init__.py`、顶层入口及随包 skill 脚本按 setup.py 规则保持纯 Python；
+- `__init__.py`、顶层入口、`austere/host/__main__.py`（`python -m` 需要 code object）及随包 skill 脚本按 setup.py 规则保持纯 Python；
   不能把“所有实现都编译”写成忽略 package-data 豁免的绝对承诺。
 - Cython 当前限制 `>=3,<3.3`：3.3 的空 bytes 字符串表位宽问题影响构建。
   升级需重新验证，不凭过往的上游状态推断已修复；函数局部变量避免重复注解声明。

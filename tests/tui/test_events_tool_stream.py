@@ -185,6 +185,32 @@ def test_tool_output_delta_marks_stderr(recording_console):
     assert window.lines == ["warning"]
 
 
+@pytest.mark.parametrize("omitted_lines,counted", [(7, 7), (0, 1)])
+def test_tool_output_delta_counts_lines_the_producer_dropped(recording_console, omitted_lines, counted):
+    def delta(text, **extra):
+        on_event_v2(
+            _event(
+                EventKind.TOOL_OUTPUT_DELTA,
+                node_id="tools",
+                name="bash",
+                invocation_id="invocation_1",
+                stream="stdout",
+                text=text,
+                sequence=1,
+                **extra,
+            )
+        )
+
+    delta("head\npartial")
+    delta("tail 1\ntail 2\n", omitted_chars=500, omitted_lines=omitted_lines)
+
+    window = get_event_stream_state().tool_output_windows["invocation:invocation_1"]
+    # The unterminated line cannot continue across the gap, so it is closed.
+    assert window.lines == ["head", "partial", "tail 1", "tail 2"]
+    assert window.pending_text == ""
+    assert window.omitted == counted
+
+
 @pytest.mark.parametrize("name,label", [("bash", "Bash"), ("run_bash", "RunBash"), ("shell", "Shell")])
 @pytest.mark.parametrize("streamed", [False, True])
 @pytest.mark.parametrize("status,exit_code", [("ok", 0), ("error", 1)])

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
+import austere
 from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
@@ -114,3 +117,25 @@ def test_import_austere_does_not_import_tui():
     )
 
     assert eval(result.stdout.strip()) == []
+
+
+def test_host_depends_only_on_the_public_sdk():
+    """austere.host is an adapter over austere.api; it must not reach into app/core internals."""
+    host_dir = Path(austere.__file__).parent / "host"
+    allowed_prefixes = ("austere.api", "austere.host")
+    offenders: list[str] = []
+    for path in sorted(host_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                if name.split(".")[0] != "austere":
+                    continue
+                if name != "austere" and not name.startswith(allowed_prefixes):
+                    offenders.append(f"{path.name}: {name}")
+    assert offenders == []

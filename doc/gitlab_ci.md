@@ -8,7 +8,7 @@
 
 真正的动机是**打包回归本地测不出来**：测试跑的是源码树，而发布物是 Cython 平台 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill 和角色 Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
 
-发布验证分为两层：`scripts/check_platform_wheel.py` 检查产物结构，包括 wheel 不是 `py3-none-any`、编译扩展存在且源码没有泄露、内置 skill 和角色数据文件完整、METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名；`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用编译模块，覆盖模型选择、工具输出标题、详情视口与惰性分页、恢复参数解码、历史元数据归一化、角色加载及内置技能。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线和本地默认构建。
+发布验证分为两层：`scripts/check_platform_wheel.py` 检查产物结构，包括 wheel 不是 `py3-none-any`、编译扩展存在且源码没有泄露、内置 skill 和角色数据文件完整、Host 的 Python 启动入口与 `protocol.ts` 完整、METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名；`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用编译模块，覆盖模型选择、工具输出标题、详情视口与惰性分页、恢复参数解码、历史元数据归一化、角色加载及内置技能。Host 检查通过真实 stdio 子进程和本地模拟模型服务，验证会话打开、回合启动与结束、暂停后续跑、关闭与进程退出。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线和本地默认构建。
 
 编译与隔离安装比源码检查更昂贵，`build:wheel` **只在 tag 上自动跑**，MR 上手动触发。
 因此**修改 setup.py、package-data 或随包技能/角色的 MR 必须手动运行 build:wheel**，否则回归可能到发布时才暴露。

@@ -5,12 +5,14 @@
 
 执行规模见 [AGENTS 验证规范](../AGENTS.md#verification-policy)，发布产物验证见
 [CI 文档](gitlab_ci.md)。本页保留当前归属与隔离规则，迁移过程和当时基线查 git 历史。
+首次运行全量测试前，按 [Host TS 验证说明](host_protocol.md#host-typescript)安装固定版本的 TypeScript 检查依赖。
 
 ## 目录结构
 
 ```text
 tests/
 ├── api/          # 公共 SDK（austere.ask / austere.Client）；自带 conftest.py
+├── host/         # Austere Host 协议；stdio 契约测试启动真实子进程，只替换模型
 ├── app/          # CLI、REPL、runtime 装配、session、views、settings
 ├── core/
 │   ├── artifacts/  context/  instructions/  llm/  orchestration/

@@ -6,6 +6,7 @@
 - [接入结构](#推荐接入结构)与 [AgentSession](#agentsession-使用约束)。
 - [事件桥](#event-bridge)、[事件目录](#事件目录)与[交互桥](#interaction-bridge)。
 - [命令查询](#slash-commands)与[边界测试](#应保留的边界测试)。
+- 非 Python 宿主（如 TS 桌面应用）不直接嵌入 SDK，而是启动 Austere Host 进程，按 [Host 协议](host_protocol.md)经 stdio 驱动会话。
 - 终端专属细则在 [TUI 契约](tui_contract.md)，运行时状态机在[开发参考](agent_reference.md)。
 
 ## 总体原则
@@ -26,7 +27,8 @@ SDK 已通过 `AgentSession` 管理回合和资源生命周期；用法见 [SDK 
 接口契约见 [SDK API](agent_reference.md#sdk-api)。每个 Client 一个活动会话，宿主自行管理用户隔离和 HTTP 生命周期。
 
 SDK 不直接暴露下文的原始 Event：它投影白名单字段，处理文本重试重置，并在流上下文退出时
-停止和等待当前回合。缓冲上限 1024 条／8 MiB，超限明确报错；流不是无限缓存或授权／脱敏代理。
+停止和等待当前回合。缓冲上限 1024 条／8 MiB，超限明确报错，只有工具实时输出例外：合并并截断，
+用 `omitted_chars` 标出（见[事件契约与配置](agent_reference.md#事件契约与配置)）；流不是无限缓存或授权／脱敏代理。
 交互回调可 await 前端响应，但不能阻塞 asyncio loop。外部通知与空闲唤醒由宿主拉取
 （见[外部通知与唤醒](agent_reference.md#sdk-wake)）；跨进程审批和 HTTP 协议不属于当前公共 SDK 能力。
 
@@ -138,7 +140,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | `tool_call_started` | `name`、`arguments`、`display_arguments` | 进程内（回放可从 history/journal 合成） | 必需：工具块开头 |
 | `tool_call_completed` | `name`、`tool_call_id`、`invocation_id`、`status`、`text`、`duration_ms`（provider 执行耗时，含启动与收尾，不含审批等待；旧事件可缺省），可选 `output`、`filesystem_effect`、`termination`、`provider_metadata`、`display_diff`、`display_metadata` | 进程内（同上） | 必需：工具块结局；`display_*` 是 UI-only 通道 |
 | `tool_denied` | 同上（`status=="denied"`） | 进程内 | 必需 |
-| `tool_output_delta` | `name`、`invocation_id`、`stream`（stdout/stderr/combined）、`text`、`sequence` | live-only | 必需：长任务实时输出 |
+| `tool_output_delta` | `name`、`invocation_id`、`stream`（stdout/stderr/combined）、`text`、`sequence`；单条超过 256K 字符时只保留末尾（尽量从行首开始），并带 `omitted_chars`、`omitted_lines`（被丢弃部分的字符数和换行数） | live-only | 必需：长任务实时输出；有省略时应提示已省略的行数 |
 | `policy_decided` | `decision`、`reason`、`rule`、`auto_approved`、`approval_mode`、`pending_safety_review` | 进程内 | 建议：审批面板 |
 | `safety_reviewed` | `command`、`verdict`、`reason`、`categories`、`model`、`unavailable`、`truncated` | 进程内 | 建议：仅 `auto_edits` 模式产生 |
 | `approval_required` | `name`、`arguments`、`reason`、`rule` | 进程内 | 可忽略：审批走交互桥，TUI 不渲染它 |

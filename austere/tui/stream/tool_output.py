@@ -58,6 +58,20 @@ def _append_tool_output(window: _ToolOutputWindow, stream: str, text: str) -> No
             window.pending_styled = Text()
 
 
+def _note_tool_output_omission(window: _ToolOutputWindow, omitted_lines: int) -> None:
+    """Account for a delta whose head the producer dropped.
+
+    The unterminated line cannot be continued across the gap, so it is closed
+    as is; the dropped span counts at least one line even without a newline.
+    """
+    if window.pending_text:
+        ansi = get_renderer(window.name).ansi_output
+        _append_tool_output_line(window, window.pending_text, window.pending_styled if ansi else None)
+        window.pending_text = ""
+        window.pending_styled = Text()
+    window.omitted += max(1, omitted_lines)
+
+
 def _append_tool_output_line(window: _ToolOutputWindow, line: str, styled: Text | None = None) -> None:
     # The one place complete lines converge, so the one place to tally them.
     # The subagent's sync path has no channel to the frontend other than this

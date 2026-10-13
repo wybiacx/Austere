@@ -147,13 +147,17 @@ def decode_stream_chunk(data: bytes, *, flush_partial: bool) -> tuple[str, int]:
 def _read_stream_bytes(stream_file, offset: int) -> bytes:
     """Bytes written to `stream_file` since `offset`.
 
-    Reads through the raw buffer: offsets stay plain byte positions (a text
-    wrapper's tell() is an opaque cookie) and decoding stays ours to control.
+    Reads bytes: offsets stay plain byte positions (a text wrapper's tell() is
+    an opaque cookie) and decoding stays ours to control.
+
+    Reads through a handle of its own, never `stream_file` itself: the child
+    writes through a descriptor sharing that file offset, so seeking it would
+    move the child's write position back and its next write would overwrite
+    output. The background reader opens per read for the same reason.
     """
-    stream_file.flush()
-    raw = stream_file.buffer
-    raw.seek(offset)
-    return raw.read()
+    with open(stream_file.name, "rb") as reader:
+        reader.seek(offset)
+        return reader.read()
 
 
 def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:

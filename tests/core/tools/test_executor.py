@@ -12,6 +12,7 @@ from austere.core.tools.contracts.result import (
     ToolResult,
 )
 from austere.core.tools.flow.execution_context import (
+    bound_live_output,
     emit_tool_output_delta,
 )
 from austere.core.tools.flow.executor import ToolExecutor
@@ -58,6 +59,49 @@ async def test_executor_streams_tool_output_delta_with_invocation_identity():
     assert all(event.payload["name"] == "streaming_tool" for event in deltas)
     assert all(event.payload["tool_call_id"] == "call_1" for event in deltas)
     assert all(event.payload["invocation_id"] == "invocation_1" for event in deltas)
+    assert all("omitted_chars" not in event.payload for event in deltas)
+
+
+def test_bound_live_output_keeps_a_tail_starting_at_a_line():
+    assert bound_live_output("short\n", 10) == ("short\n", 0, 0)
+    text = "aaaa\nbbbb\ncccc\n"
+    # Cutting 5 characters lands right after a newline: nothing extra dropped.
+    assert bound_live_output(text, 10) == ("bbbb\ncccc\n", 5, 1)
+    # A cut inside "bbbb" moves forward to the next line start.
+    assert bound_live_output(text, 8) == ("cccc\n", 10, 2)
+    # One long line has no boundary to align to; keep the exact tail.
+    assert bound_live_output("x" * 20, 6) == ("x" * 6, 14, 0)
+    # A newline only at the very end would keep nothing; keep the exact tail.
+    assert bound_live_output("y" * 20 + "\n", 6) == ("y" * 5 + "\n", 15, 0)
+
+
+@pytest.mark.asyncio
+async def test_executor_bounds_one_oversized_output_delta(monkeypatch):
+    monkeypatch.setattr("austere.core.tools.flow.execution_context.LIVE_OUTPUT_DELTA_MAX_CHARS", 25)
+    produced = "".join(f"line {index:02d}\n" for index in range(10))
+
+    def streaming_tool() -> str:
+        emit_tool_output_delta("stdout", produced)
+        return "done"
+
+    provider = LocalToolProvider()
+    provider.register("streaming_tool", "Stream output.", {"type": "object", "properties": {}}, streaming_tool)
+    invocation = ToolInvocation(
+        tool_name="streaming_tool",
+        arguments={},
+        run_id="run_stream",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    events = []
+
+    await ToolExecutor(provider).execute(invocation, invocation_id="invocation_1", audit=events.append)
+
+    [delta] = [event.payload for event in events if event.kind == ToolAuditKind.TOOL_OUTPUT_DELTA]
+    assert delta["text"] == "line 07\nline 08\nline 09\n"
+    assert (delta["omitted_chars"], delta["omitted_lines"]) == (56, 7)
+    assert len(delta["text"]) + delta["omitted_chars"] == len(produced)
 
 
 @pytest.mark.asyncio

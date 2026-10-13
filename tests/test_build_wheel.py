@@ -177,7 +177,10 @@ def test_pure_runtime_check_rejects_editable_checkout():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("check", [check_wheel_runtime._check_llm_clients, check_wheel_runtime._check_mcp_client])
+@pytest.mark.parametrize(
+    "check",
+    [check_wheel_runtime._check_llm_clients, check_wheel_runtime._check_mcp_client, check_wheel_runtime._check_host],
+)
 async def test_dependency_runtime_checks_with_real_sdks(check):
     await check()
 

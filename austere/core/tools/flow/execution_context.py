@@ -100,13 +100,43 @@ def defer_tool_commit(commit: Callable[[], None]) -> bool:
     return True
 
 
+# One live delta carries at most this many characters. Producers read whatever
+# accumulated since their last poll (a fast writer, or a background task's
+# unread backlog), so a single chunk is otherwise unbounded; the live stream is
+# a progress view, and the model's result is collected separately.
+LIVE_OUTPUT_DELTA_MAX_CHARS = 256 * 1024
+
+
+def bound_live_output(text: str, limit: int | None = None) -> tuple[str, int, int]:
+    """Keep the tail of ``text`` within ``limit`` characters (default: the live cap).
+
+    Returns ``(kept, omitted_chars, omitted_lines)``. The kept tail starts at a
+    line boundary when one exists inside it, so the viewer never shows a line
+    with its head cut off; ``omitted_lines`` counts the newlines dropped.
+    """
+    if limit is None:
+        limit = LIVE_OUTPUT_DELTA_MAX_CHARS
+    if len(text) <= limit:
+        return text, 0, 0
+    cut = len(text) - limit
+    newline = text.find("\n", cut - 1)
+    if newline != -1 and newline + 1 < len(text):
+        cut = newline + 1
+    return text[cut:], cut, text.count("\n", 0, cut)
+
+
 def emit_tool_output_delta(stream: ToolOutputStream, text: str) -> None:
     if not text:
         return
     context = get_tool_execution_context()
     if context is None or context.stream_sink is None:
         return
+    text, omitted_chars, omitted_lines = bound_live_output(text)
+    payload: dict[str, Any] = {"stream": stream, "text": text}
+    if omitted_chars:
+        payload["omitted_chars"] = omitted_chars
+        payload["omitted_lines"] = omitted_lines
     try:
-        context.stream_sink({"stream": stream, "text": text})
+        context.stream_sink(payload)
     except Exception:
         _LOG.debug("tool output stream sink failed", exc_info=True)

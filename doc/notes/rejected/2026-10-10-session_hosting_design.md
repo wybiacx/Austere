@@ -10,7 +10,7 @@
 > - 嵌入首版采用一会话一进程，多会话由宿主应用管理，Python 侧不需要多会话管理层。
 > - 可靠性只做进程内，A/B 分阶段与持久队列、跨重启去重、对账不再保留。
 >
-> 当前方向见[应用嵌入 SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)和 [Austere Host 提案](../proposed/2026-10-08-austere_host_requirements.md)。
+> 当前方向见[应用嵌入 SDK 提案](../implemented/2026-10-08-embedded_sdk_requirements.md)和 [Austere Host 提案](../implemented/2026-10-08-austere_host_requirements.md)。
 
 ## 背景与要解决的问题
 
@@ -33,7 +33,7 @@ Agent Team 需要管理能够接收后续任务和消息的成员，而不只是
 | --- | --- |
 | [通用 SDK](../implemented/2026-10-08-embedded_sdk_requirements.md) | 单会话公共能力、输入输出、交互和资源生命周期 |
 | 本文 | 多会话归属、调度、观察与控制，以及最小托管和可靠性增强的分界 |
-| [Host](../proposed/2026-10-08-austere_host_requirements.md) | TS/Python 进程、传输协议和连接管理 |
+| [Host](../implemented/2026-10-08-austere_host_requirements.md) | TS/Python 进程、传输协议和连接管理 |
 | [量化项目工具包](../proposed/2026-10-08-quant_tools_requirements.md) | Trader 业务工具、资产版本、实验和外部作业 |
 
 <a id="responsibilities"></a>
