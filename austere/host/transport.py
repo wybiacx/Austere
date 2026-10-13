@@ -3,7 +3,8 @@
 The reader is a daemon thread doing raw ``os.read`` on fd 0 so that it works
 on every platform and never holds a buffered-stdin lock at interpreter exit.
 Writes happen off-loop; ``send`` never blocks, so the host keeps draining the
-SDK turn stream however slowly the frontend reads.
+SDK turn stream however slowly the frontend reads. A growing backlog degrades
+live progress instead (see ``StdioTransport``); the agent is never held back.
 """
 
 from __future__ import annotations
@@ -18,13 +19,32 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
-from austere.host.protocol import MAX_MESSAGE_BYTES
+from austere.host.protocol import MAX_MESSAGE_BYTES, OutputMode
 
 logger = logging.getLogger(__name__)
 
-HIGH_WATER_BYTES = 64 * 1024 * 1024
-LOW_WATER_BYTES = 8 * 1024 * 1024
+SOFT_LIMIT_BYTES = 16 * 1024 * 1024
+HARD_LIMIT_BYTES = 64 * 1024 * 1024
+TAIL_BYTES = 64 * 1024
 _READ_CHUNK = 64 * 1024
+# One write takes about this much off the queue, so the rest stays trimmable.
+_BATCH_BYTES = 1024 * 1024
+
+# Live progress a frontend can rebuild from a snapshot; dropped in resync mode.
+PROGRESS_EVENTS = frozenset(
+    {
+        "text.delta",
+        "text.reset",
+        "message.completed",
+        "tool.started",
+        "tool.output",
+        "tool.completed",
+        "task.started",
+        "task.finished",
+        "steer.delivered",
+        "turn.retrying",
+    }
+)
 
 
 def isolate_stdout() -> int:
@@ -70,13 +90,28 @@ def _text_bytes(text: str) -> int:
     return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
 
 
+def _tail(text: str, limit: int) -> str:
+    """The end of ``text`` within ``limit`` encoded bytes, from a line start when one exists."""
+    kept = text[-limit:]
+    # Every dropped character takes at least one byte with it.
+    while (excess := _text_bytes(kept) - limit) > 0:
+        kept = kept[excess:]
+    start = len(text) - len(kept)
+    newline = kept.find("\n")
+    if start > 0 and text[start - 1] != "\n" and 0 <= newline < len(kept) - 1:
+        kept = kept[newline + 1 :]
+    return kept
+
+
 class _Encoded:
     """A message encoded once, at enqueue."""
 
-    __slots__ = ("data", "size")
+    __slots__ = ("method", "turn_id", "data", "size")
     key = None
 
     def __init__(self, message: dict[str, Any]) -> None:
+        self.method = message.get("method")
+        self.turn_id = (message.get("params") or {}).get("turn_id")
         self.data = encode(message)
         self.size = len(self.data)
 
@@ -87,32 +122,67 @@ class _Encoded:
 class _Delta:
     """A queued delta still open for merging: its envelope plus text pieces.
 
-    The text is joined only when written, so merging is linear in the text it
-    adds. ``size`` is exact: the envelope encoded with an empty text, plus the
-    encoded size of every piece.
+    The text is joined only when written or trimmed, so merging is linear in
+    the text it adds. ``size`` is exact: the envelope encoded with an empty
+    text, plus the encoded size of every piece.
     """
 
-    __slots__ = ("key", "envelope", "chunks", "text_bytes", "size")
+    __slots__ = ("method", "turn_id", "key", "envelope", "chunks", "chars", "text_bytes", "size")
 
     def __init__(self, message: dict[str, Any], key: tuple) -> None:
         params = message["params"]
+        self.method = message["method"]
+        self.turn_id = params.get("turn_id")
         self.key = key
         self.envelope = {**message, "params": {**params, "text": ""}}
-        self.chunks = [params["text"]]
-        self.text_bytes = _text_bytes(params["text"])
+        self._reset(params["text"])
+
+    def _reset(self, text: str) -> None:
+        self.chunks = [text]
+        self.chars = len(text)
+        self.text_bytes = _text_bytes(text)
         self._resize()
 
     def _resize(self) -> None:
         self.size = len(encode(self.envelope)) + self.text_bytes
 
+    def _follow(self, params: dict[str, Any]) -> None:
+        envelope = self.envelope["params"]
+        envelope["sequence"], envelope["ts"] = params["sequence"], params["ts"]
+
     def merge(self, params: dict[str, Any]) -> int:
         """Append a following delta's text; returns the growth in bytes."""
         before = self.size
         self.chunks.append(params["text"])
+        self.chars += len(params["text"])
         self.text_bytes += _text_bytes(params["text"])
-        envelope = self.envelope["params"]
-        envelope["sequence"], envelope["ts"] = params["sequence"], params["ts"]
+        self._follow(params)
         self._resize()
+        return self.size - before
+
+    def restart(self, params: dict[str, Any]) -> int:
+        """Replace the text with a following delta that reports its own gap.
+
+        The queued text becomes part of that gap, which then precedes
+        everything kept, as ``omitted_chars`` requires.
+        """
+        before = self.size
+        envelope = self.envelope["params"]
+        envelope["omitted_chars"] = envelope.get("omitted_chars", 0) + self.chars + params.get("omitted_chars", 0)
+        self._follow(params)
+        self._reset(params["text"])
+        return self.size - before
+
+    def trim(self, limit: int) -> int:
+        """Keep the last ``limit`` bytes of text; returns the change in bytes."""
+        if self.text_bytes <= limit:
+            return 0
+        before = self.size
+        text = "".join(self.chunks)
+        kept = _tail(text, limit)
+        envelope = self.envelope["params"]
+        envelope["omitted_chars"] = envelope.get("omitted_chars", 0) + len(text) - len(kept)
+        self._reset(kept)
         return self.size - before
 
     def render(self) -> bytes:
@@ -121,11 +191,18 @@ class _Delta:
 
 
 class StdioTransport:
-    """Outbound queue with delta coalescing and backlog watermarks, plus a line reader.
+    """Outbound queue that degrades live progress under backlog, plus a line reader.
 
-    Nothing is dropped. Above ``high_water`` pending bytes the owner is told
-    (``on_backpressure``) so it can stop producing; ``on_drained`` fires once
-    the backlog falls under ``low_water``.
+    Pending bytes (queued plus being written) pick the mode:
+
+    - ``normal``: nothing is lost; adjacent deltas of one stream merge.
+    - ``trimming`` (above ``soft_limit``): every queued delta keeps only the
+      tail of its text, reported through ``omitted_chars``.
+    - ``resync`` (above ``hard_limit``): progress events are dropped, queued
+      and new alike; control events and responses still go out.
+
+    Both end once the backlog falls under half the soft limit; leaving resync
+    first reports what was dropped (``on_resync_required``).
     """
 
     def __init__(
@@ -133,24 +210,31 @@ class StdioTransport:
         out_fd: int,
         in_fd: int = 0,
         *,
-        high_water: int = HIGH_WATER_BYTES,
-        low_water: int = LOW_WATER_BYTES,
+        soft_limit: int = SOFT_LIMIT_BYTES,
+        hard_limit: int = HARD_LIMIT_BYTES,
+        tail_bytes: int = TAIL_BYTES,
         max_message_bytes: int = MAX_MESSAGE_BYTES,
     ) -> None:
+        if not 0 < tail_bytes < soft_limit < hard_limit:
+            raise ValueError("output limits must satisfy 0 < tail < soft limit < hard limit")
         self._out_fd = out_fd
         self._in_fd = in_fd
-        self._high_water = high_water
-        self._low_water = low_water
+        self._soft_limit = soft_limit
+        self._hard_limit = hard_limit
+        self._tail_bytes = tail_bytes
         self._max_message_bytes = max_message_bytes
         self._queue: deque[_Encoded | _Delta] = deque()
         self._pending_bytes = 0
-        self._pressured = False
+        self._mode: OutputMode = "normal"
+        self._peak_bytes = 0
+        self._dropped_events = 0
+        self._dropped_bytes = 0
+        self._dropped_turns: list[str] = []
         self._wakeup = asyncio.Event()
         self._idle = asyncio.Event()
         self._idle.set()
         self._lost = False
-        self.on_backpressure: Callable[[], None] = lambda: None
-        self.on_drained: Callable[[], None] = lambda: None
+        self.on_resync_required: Callable[[dict[str, Any]], None] = lambda stats: None
         self.on_lost: Callable[[], None] = lambda: None
 
     @property
@@ -161,36 +245,118 @@ class StdioTransport:
     def pending_bytes(self) -> int:
         return self._pending_bytes
 
+    @property
+    def mode(self) -> OutputMode:
+        return self._mode
+
     def send(self, message: dict[str, Any]) -> None:
         if self._lost:
             return
+        method = message.get("method")
+        params = message.get("params") or {}
+        if self._mode == "resync" and method in PROGRESS_EVENTS:
+            self._drop(params.get("turn_id"), len(encode(message)))
+            return
         key = _delta_key(message)
         last = self._queue[-1] if self._queue else None
-        params = message.get("params") or {}
-        # A delta with an earlier gap starts its own entry: merged, the gap
-        # would sit in the middle of the text, where omitted_chars cannot say.
-        if key is not None and isinstance(last, _Delta) and last.key == key and not params.get("omitted_chars"):
-            self._pending_bytes += last.merge(params)
-        else:
+        entry: _Encoded | _Delta | None = None
+        if key is not None and isinstance(last, _Delta) and last.key == key:
+            if not params.get("omitted_chars"):
+                self._pending_bytes += last.merge(params)
+                entry = last
+            elif self._mode == "trimming":
+                self._pending_bytes += last.restart(params)
+                entry = last
+            # Otherwise a delta with its own gap starts a new entry: merged
+            # losslessly, the gap would sit mid-text, where omitted_chars
+            # cannot place it.
+        if entry is None:
             entry = _Delta(message, key) if key is not None else _Encoded(message)
             self._queue.append(entry)
             self._pending_bytes += entry.size
+        if self._mode == "trimming" and isinstance(entry, _Delta) and entry.text_bytes > 2 * self._tail_bytes:
+            # Trimming only past twice the tail keeps repeated merges linear.
+            self._pending_bytes += entry.trim(self._tail_bytes)
         self._idle.clear()
         self._wakeup.set()
-        if not self._pressured and self._pending_bytes > self._high_water:
-            self._pressured = True
-            self.on_backpressure()
+        self._escalate()
+
+    def _escalate(self) -> None:
+        self._peak_bytes = max(self._peak_bytes, self._pending_bytes)
+        if self._mode == "normal" and self._pending_bytes > self._soft_limit:
+            self._mode = "trimming"
+            before = self._pending_bytes
+            for entry in self._queue:
+                if isinstance(entry, _Delta):
+                    self._pending_bytes += entry.trim(self._tail_bytes)
+            logger.warning(
+                "protocol output backlog of %d bytes passed the soft limit; trimming live output to %d bytes",
+                before,
+                self._pending_bytes,
+            )
+        if self._mode != "resync" and self._pending_bytes > self._hard_limit:
+            self._mode = "resync"
+            before = self._pending_bytes
+            kept: deque[_Encoded | _Delta] = deque()
+            for entry in self._queue:
+                if entry.method in PROGRESS_EVENTS:
+                    self._pending_bytes -= entry.size
+                    self._drop(entry.turn_id, entry.size)
+                else:
+                    kept.append(entry)
+            self._queue = kept
+            logger.warning(
+                "protocol output backlog of %d bytes passed the hard limit; dropping live progress until it drains "
+                "(dropped %d queued events, %d bytes)",
+                before,
+                self._dropped_events,
+                self._dropped_bytes,
+            )
+
+    def _drop(self, turn_id: str | None, size: int) -> None:
+        self._dropped_events += 1
+        self._dropped_bytes += size
+        if turn_id and turn_id not in self._dropped_turns:
+            self._dropped_turns.append(turn_id)
+
+    def _relieve(self) -> None:
+        if self._mode == "normal" or self._pending_bytes >= self._soft_limit // 2:
+            return
+        previous, self._mode = self._mode, "normal"
+        stats = {
+            "dropped_events": self._dropped_events,
+            "dropped_bytes": self._dropped_bytes,
+            "turn_ids": self._dropped_turns,
+        }
+        logger.info(
+            "protocol output backlog drained (%s -> normal); peak %d bytes, dropped %d events, %d bytes",
+            previous,
+            self._peak_bytes,
+            self._dropped_events,
+            self._dropped_bytes,
+        )
+        self._peak_bytes = 0
+        self._dropped_events = self._dropped_bytes = 0
+        self._dropped_turns = []
+        if previous == "resync":
+            self.on_resync_required(stats)
 
     async def run_writer(self) -> None:
         while not self._lost:
             if not self._queue:
+                self._relieve()
+                if self._queue:
+                    continue
                 self._idle.set()
                 self._wakeup.clear()
                 await self._wakeup.wait()
                 continue
             batch: list[_Encoded | _Delta] = []
-            while self._queue:
-                batch.append(self._queue.popleft())
+            batch_bytes = 0
+            while self._queue and (not batch or batch_bytes < _BATCH_BYTES):
+                entry = self._queue.popleft()
+                batch.append(entry)
+                batch_bytes += entry.size
             data = b"".join(entry.render() for entry in batch)
             try:
                 await asyncio.to_thread(self._write_all, data)
@@ -201,10 +367,8 @@ class StdioTransport:
                 self._idle.set()
                 self.on_lost()
                 return
-            self._pending_bytes -= sum(entry.size for entry in batch)
-            if self._pressured and self._pending_bytes < self._low_water:
-                self._pressured = False
-                self.on_drained()
+            self._pending_bytes -= batch_bytes
+            self._relieve()
 
     def _write_all(self, data: bytes) -> None:
         view = memoryview(data)

@@ -13,7 +13,9 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 <a id="host-transport"></a>
 ## 启动与传输
 
-- 启动：`austere-host` 或 `python -m austere.host`，可选 `--log-level DEBUG|INFO|WARNING|ERROR`（默认 WARNING）。
+- 启动：`austere-host` 或 `python -m austere.host`，可选 `--log-level DEBUG|INFO|WARNING|ERROR`（默认 WARNING），
+  以及输出积压的三个阈值 `--output-soft-limit-kib`（默认 16384）、`--output-hard-limit-kib`（默认 65536）、
+  `--output-tail-kib`（默认 64），含义见[背压与可靠性](#host-backpressure)；必须满足 0 < 尾部 < 软阈值 < 硬上限。
   一个进程只承载一个会话；多会话由宿主启动多个进程。
 - stdout 只承载协议数据：启动时 Host 复制一份 fd 1 专供协议使用，再把 fd 1 指向 stderr，因此库代码的 `print`
   和继承 fd 1 的子进程输出都会落到 stderr。日志也写 stderr。
@@ -80,7 +82,9 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
   结果为 `{state, session, recovery}`：`session` 是加载的 run 的 `SessionInfo`（未给 run_id 时为 null），
   `recovery` 是当前 run 最近的回滚记录。打开失败时 Host 清理 Client，保持未打开状态，可以重试。
 - `session.get_state` 任何时候都可调用，返回 `ClientStatus` 的全部字段，另加 `session_id`、
-  `interaction_id`、`auto_wake`、`auto_wake_suspended`。计划审阅时 `interaction` 为 `plan_review`。
+  `interaction_id`、`auto_wake`、`auto_wake_suspended`，以及 `output_backlog_bytes`（尚未写出的输出字节数）和
+  `output_mode`（`normal` / `trimming` / `resync`，见[背压与可靠性](#host-backpressure)）。计划审阅时 `interaction`
+  为 `plan_review`。
 - `session.close`：停止当前回合（待处理交互以 `canceled` 结束，`turn.finished` 照常发出），停止自动唤醒，等待进行中的
   命令，本进程有改动时显式保存，然后关闭 Client，返回 `{saved, save_error, close_error}` 后退出。`saved` 为真表示
   没有未保存的改动；保存或关闭失败时如实报告，退出码为 1。关闭开始后，除 `session.get_state` 和 `session.close`
@@ -138,9 +142,9 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 |---|---|---|
 | `host.ready` | Host | 启动后的第一条消息 |
 | `turn.started` | `turn_started` | `trigger` 为 `message` / `plan` / `resume` / `wake` |
-| `text.delta` / `text.reset` | `text_delta` / `text_reset` | reset 撤销同一 message 的失败尝试 |
+| `text.delta` / `text.reset` | `text_delta` / `text_reset` | reset 撤销同一 message 的失败尝试；`text.delta.omitted_chars` 是积压截断时该 message 在 `text` 之前被丢弃的字符数，平时为 0 |
 | `message.completed` | `message_completed` | 替换值，不再追加 |
-| `tool.started` / `tool.output` / `tool.completed` | 对应工具事件 | 按 `tool_call_id` + `step_id` 关联；`tool.output.omitted_chars` 是该流在 `text` 之前被丢弃的字符数，规则见[事件契约与配置](agent_reference.md#事件契约与配置) |
+| `tool.started` / `tool.output` / `tool.completed` | 对应工具事件 | 按 `tool_call_id` + `step_id` 关联；`tool.output.omitted_chars` 是该流在 `text` 之前被丢弃的字符数，包括 SDK 的截断（见[事件契约与配置](agent_reference.md#事件契约与配置)）和 Host 的积压截断 |
 | `turn.retrying` | `retrying` | |
 | `steer.delivered` | `user_steered` | steer 已写入 history |
 | `task.started` / `task.finished` | 后台任务事件 | 只在活动回合中出现，任务状态以 `task.list` 为准 |
@@ -148,14 +152,14 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 | `turn.finished` | `turn_finished` | `result` 为 `TurnResult`，不含 `returned_steers` |
 | `interaction.requested` / `interaction.resolved` | Host | 见[交互](#host-interactions) |
 | `session.error` | Host | 回合之外的错误，`reason` 见下文 |
+| `session.resync_required` | Host | `{dropped_events, dropped_bytes, turn_ids}`：积压期间丢弃过进度事件，见[背压与可靠性](#host-backpressure) |
 
 - 顺序：同一回合的事件按 SDK 顺序写出；`steer.returned` 先于 `turn.finished`。`interaction.requested` 与流事件
   之间不保证先后（交互回调与事件流是两个任务），前端用 `tool_call_id` + `step_id` 关联。
-- `sequence` 在每个回合内递增，不是持久回放游标。积压时相邻的 `text.delta`（同一 message 和 attempt）或
-  `tool.output`（同一工具调用和 stream）会合并成一条，文本不丢，合并后的事件带最后一条的 `sequence` 和 `ts`，
-  所以 `sequence` 可能不连续。
-- `session.error` 的 `reason`：`output_backpressure`（前端不读输出，当前回合已停止）、`auto_wake_suspended`
-  （唤醒回合失败，自动唤醒已暂停）、`internal_error`（事件泵故障）。
+- `sequence` 在每个回合内递增，不是持久回放游标。排队时相邻的 `text.delta`（同一 message 和 attempt）或
+  `tool.output`（同一工具调用和 stream）会合并成一条，合并后的事件带最后一条的 `sequence` 和 `ts`，所以 `sequence`
+  可能不连续。正常模式下合并不丢文本；自带 `omitted_chars` 的增量不并入前一条。
+- `session.error` 的 `reason`：`auto_wake_suspended`（唤醒回合失败，自动唤醒已暂停）、`internal_error`（事件泵故障）。
 
 <a id="host-interactions"></a>
 ## 交互
@@ -189,7 +193,7 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 - 自动唤醒（`auto_wake` 默认 true）：Host 在后台等待 SDK 的 `wait_for_wake()`，会话空闲时立即开启唤醒回合
   （`turn.started.trigger = "wake"`），事件与普通回合相同。唤醒回合与前端的 `turn.start` 撞车时，后到者得到 `busy`。
   唤醒回合以错误结束时，Host 暂停自动唤醒并发出 `session.error {reason: "auto_wake_suspended"}`，直到下一次
-  `session.notify` 或某个回合正常结束；输出积压期间也暂停自动唤醒。
+  `session.notify` 或某个回合正常结束。输出积压不影响自动唤醒。
 - `auto_wake: false` 时 Host 不主动开启唤醒回合，通知在下一回合开始时写入；`session.get_state` 的 `wake_pending`
   表示有待送达的通知。
 
@@ -206,8 +210,19 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 
 - Host 持续消费 SDK 的事件流：事件泵只把事件放入出站队列，从不等待 stdout，因此 SDK 1024 条 / 8 MiB 的流缓冲不会
   因为前端读得慢而溢出。
-- 出站队列由单独的写任务写出。待写数据超过 64 MiB 时，Host 停止当前回合、发出 `session.error {reason: "output_backpressure"}`、
-  暂停自动唤醒，直到积压降到 8 MiB 以下。任何消息都不丢弃，包括交互请求、响应和 `turn.finished`。
+- 出站队列由单独的写任务写出。积压只降低实时进度的保真度，不停止也不暂停 Agent；Agent 的推进不依赖前端是否在读。
+  宿主应持续读取 stdout，不要把读取 stdout 和推送到浏览器等慢速下游绑在一起。
+- 按待写字节数（含正在写出的部分）分三种模式，`session.get_state` 的 `output_mode` 和 `output_backlog_bytes` 反映当前状态：
+  - `normal`：不丢任何消息。
+  - `trimming`：超过软阈值（默认 16 MiB）时进入。队列中每条 `text.delta` / `tool.output` 只保留末尾一段文本
+    （默认 64 KiB；之后的追加超过两倍时再截断），尽量从行首开始，丢弃的字符数累加到 `omitted_chars`。
+  - `resync`：超过硬上限（默认 64 MiB）时进入。删除队列中的进度事件，之后新到的进度事件也直接丢弃，直到积压回落。
+    进度事件为 `text.delta`、`text.reset`、`message.completed`、`tool.*`、`task.*`、`steer.delivered`、`turn.retrying`。
+    `turn.started`、`turn.finished`（含完整结果）、`steer.returned`、`interaction.*`、`session.*` 和全部响应照常发出。
+- 积压回落到软阈值一半以下时回到 `normal`。从 `resync` 回来时先发出
+  `session.resync_required {session_id, dropped_events, dropped_bytes, turn_ids}`：前端应丢弃 `turn_ids` 中回合的
+  实时视图，改用 `turn.finished` 的结果或 `session.history` 重建；`task.*` 丢失时用 `task.list` 核对。
+- 模式切换写入 stderr 日志（进入时 WARNING，回落时 INFO），包含积压字节数、峰值和丢弃量。
 - 可靠性只在进程内：待处理交互、未送达的通知和宿主侧排队的输入随进程退出而丢失，重启后只能依赖已保存的 run。
 
 <a id="host-typescript"></a>

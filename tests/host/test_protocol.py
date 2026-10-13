@@ -93,7 +93,14 @@ def test_session_config_mirrors_client_config_except_read_settings():
             protocol.SessionState,
             austere.ClientStatus,
             set(),
-            {"session_id", "interaction_id", "auto_wake", "auto_wake_suspended"},
+            {
+                "session_id",
+                "interaction_id",
+                "auto_wake",
+                "auto_wake_suspended",
+                "output_backlog_bytes",
+                "output_mode",
+            },
         ),
     ],
 )
@@ -102,24 +109,25 @@ def test_protocol_shapes_track_sdk_dataclasses(schema, sdk_type, dropped, added)
 
 
 @pytest.mark.parametrize(
-    ("method", "sdk_event"),
+    ("method", "sdk_event", "added"),
     [
-        ("turn.started", austere.TurnStarted),
-        ("text.delta", austere.TextDelta),
-        ("text.reset", austere.TextReset),
-        ("message.completed", austere.MessageCompleted),
-        ("tool.started", austere.ToolStarted),
-        ("tool.output", austere.ToolOutputDelta),
-        ("tool.completed", austere.ToolCompleted),
-        ("turn.retrying", austere.Retrying),
-        ("steer.delivered", austere.UserSteered),
-        ("task.started", austere.BackgroundTaskStarted),
-        ("task.finished", austere.BackgroundTaskFinished),
-        ("turn.finished", austere.TurnFinished),
+        ("turn.started", austere.TurnStarted, set()),
+        # The host trims backlogged text deltas itself; the SDK never does.
+        ("text.delta", austere.TextDelta, {"omitted_chars"}),
+        ("text.reset", austere.TextReset, set()),
+        ("message.completed", austere.MessageCompleted, set()),
+        ("tool.started", austere.ToolStarted, set()),
+        ("tool.output", austere.ToolOutputDelta, set()),
+        ("tool.completed", austere.ToolCompleted, set()),
+        ("turn.retrying", austere.Retrying, set()),
+        ("steer.delivered", austere.UserSteered, set()),
+        ("task.started", austere.BackgroundTaskStarted, set()),
+        ("task.finished", austere.BackgroundTaskFinished, set()),
+        ("turn.finished", austere.TurnFinished, set()),
     ],
 )
-def test_turn_events_carry_every_sdk_field_plus_session_id(method, sdk_event):
-    assert _keys(protocol.EVENTS[method]) == (_dataclass_fields(sdk_event) - {"type"}) | {"session_id"}
+def test_turn_events_carry_every_sdk_field_plus_session_id(method, sdk_event, added):
+    assert _keys(protocol.EVENTS[method]) == (_dataclass_fields(sdk_event) - {"type"}) | {"session_id"} | added
 
 
 def test_every_sdk_event_type_is_mapped():
@@ -189,7 +197,7 @@ SAMPLE_EVENTS = [
         **_base(), message_id="m1", message=austere.SDKMessage("user", "q", context=(austere.HostContext("l", "c"),))
     ),
     austere.ToolStarted(**_base(), tool_call_id="c1", step_id="s1", name="bash", arguments={"a": [1, 2]}),
-    austere.ToolOutputDelta(**_base(), tool_call_id="c1", step_id="s1", stream="stdout", text="x"),
+    austere.ToolOutputDelta(**_base(), tool_call_id="c1", step_id="s1", stream="stdout", text="x", omitted_chars=7),
     austere.ToolCompleted(**_base(), step_id="s1", tool_call=austere.SDKToolCall("c1", "bash", {})),
     austere.Retrying(
         **_base(), message_id="m1", attempt=1, next_attempt=2, delay_seconds=0.5, phase="p", error_type="E"
@@ -210,6 +218,18 @@ def test_mapped_events_satisfy_their_schema(event):
         json.dumps(params)
 
 
+def test_output_deltas_always_report_omitted_chars():
+    [(_, text)] = mapping.turn_event("sess-1", austere.TextDelta(**_base(), message_id="m1", text="hi", attempt=1))
+    [(_, tool)] = mapping.turn_event(
+        "sess-1", austere.ToolOutputDelta(**_base(), tool_call_id="c1", step_id="s1", stream="stdout", text="x")
+    )
+    [(_, gapped)] = mapping.turn_event(
+        "sess-1",
+        austere.ToolOutputDelta(**_base(), tool_call_id="c1", step_id="s1", stream="stdout", text="x", omitted_chars=7),
+    )
+    assert (text["omitted_chars"], tool["omitted_chars"], gapped["omitted_chars"]) == (0, 0, 7)
+
+
 def test_turn_finished_emits_returned_steers_first_and_drops_them_from_the_result():
     event = austere.TurnFinished(**_base(), result=_result(returned_steers=("a", "b")))
     messages = mapping.turn_event("sess-1", event)
@@ -228,11 +248,19 @@ def test_session_state_relabels_plan_review_and_reports_host_fields():
     status = austere.ClientStatus(
         "awaiting_interaction", run_id="r", turn_id="t", turn_trigger="plan", interaction="approval"
     )
+    output = {"output_backlog_bytes": 4096, "output_mode": "trimming"}
     state = mapping.session_state(
-        "sess-1", status, interaction_kind="plan_review", interaction_id="i1", auto_wake=True, auto_wake_suspended=False
+        "sess-1",
+        status,
+        interaction_kind="plan_review",
+        interaction_id="i1",
+        auto_wake=True,
+        auto_wake_suspended=False,
+        **output,
     )
     assert protocol.validate(state, protocol.SessionState) == []
     assert (state["interaction"], state["interaction_id"]) == ("plan_review", "i1")
+    assert (state["output_backlog_bytes"], state["output_mode"]) == (4096, "trimming")
 
     idle = mapping.session_state(
         "sess-1",
@@ -241,6 +269,7 @@ def test_session_state_relabels_plan_review_and_reports_host_fields():
         interaction_id="stale",
         auto_wake=False,
         auto_wake_suspended=False,
+        **output,
     )
     assert (idle["interaction"], idle["interaction_id"]) == (None, None)
 

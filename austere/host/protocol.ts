@@ -17,6 +17,7 @@ export type RunStoreSetting = "sqlite" | "memory";
 export type RiskName = "safe" | "user_input" | "reads_fs" | "manages_process" | "writes_fs" | "runs_code" | "network" | "dangerous";
 export type InteractionKind = "approval" | "question" | "plan_review";
 export type ErrorReason = "parse_error" | "invalid_request" | "method_not_found" | "invalid_params" | "internal_error" | "busy" | "session_not_open" | "session_already_open" | "session_mismatch" | "session_closing" | "state_error" | "recovery_required" | "configuration_error" | "run_not_found" | "persistence_error" | "execution_error" | "interaction_not_found" | "interaction_resolved" | "unsupported_protocol_version" | "message_too_large";
+export type OutputMode = "normal" | "trimming" | "resync";
 
 export const ERROR_CODES: Record<ErrorReason, number> = {
   parse_error: -32700,
@@ -116,6 +117,8 @@ export interface SessionState {
   provider: string | null;
   model: string | null;
   reasoning: string | null;
+  output_backlog_bytes: number;
+  output_mode: OutputMode;
 }
 
 export interface SessionInfo {
@@ -406,6 +409,7 @@ export interface TextDeltaEvent {
   message_id: string;
   text: string;
   attempt: number;
+  omitted_chars: number;
 }
 
 export interface TextResetEvent {
@@ -645,6 +649,14 @@ export interface SessionErrorEvent {
   turn_id: string | null;
 }
 
+/** Live progress was dropped while output backed up; rebuild views from a snapshot. */
+export interface SessionResyncRequiredEvent {
+  session_id: string;
+  dropped_events: number;
+  dropped_bytes: number;
+  turn_ids: string[];
+}
+
 /** Request params and result for every method. */
 export interface HostMethods {
   "session.open": { params: SessionOpenParams; result: SessionOpenResult };
@@ -690,6 +702,7 @@ export interface HostEvents {
   "interaction.requested": InteractionRequestedEvent;
   "interaction.resolved": InteractionResolvedEvent;
   "session.error": SessionErrorEvent;
+  "session.resync_required": SessionResyncRequiredEvent;
 }
 
 /** Methods accepted while a turn runs; the rest answer busy until the session is idle. */

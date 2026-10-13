@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+
+import pytest
 
 from austere.host import protocol
-from tests.helpers.host_process import HostProcess
+from tests.helpers.host_process import REPO_ROOT, TIMEOUT, HostProcess
 
 
 def _reason(error: dict) -> str:
@@ -25,6 +29,7 @@ def test_ready_open_state_and_close(tmp_path):
         state = host.call("session.get_state")
         assert (state["session_id"], state["state"], state["auto_wake"]) == ("sess-1", "idle", True)
         assert state["provider"] == "deepseek"
+        assert state["output_mode"] == "normal" and state["output_backlog_bytes"] >= 0
 
         closed = host.call("session.close")
         assert closed == {"saved": True, "save_error": None, "close_error": None}
@@ -93,6 +98,27 @@ def test_framing_errors_are_reported_and_the_host_keeps_serving(tmp_path):
         assert host.open()["state"]["state"] == "idle"
         host.call("session.close")
         assert host.wait_exit() == 0
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        ("--output-tail-kib", "100", "--output-soft-limit-kib", "50"),
+        ("--output-soft-limit-kib", "2048", "--output-hard-limit-kib", "1024"),
+        ("--output-tail-kib", "0"),
+    ],
+)
+def test_misordered_output_limits_exit_with_code_2(limits):
+    completed = subprocess.run(
+        [sys.executable, "-m", "austere.host", *limits],
+        cwd=REPO_ROOT,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=TIMEOUT,
+    )
+    assert completed.returncode == 2
+    assert completed.stdout == b""
+    assert b"output limits must satisfy" in completed.stderr
 
 
 def test_stdin_eof_before_open_exits_cleanly(tmp_path):

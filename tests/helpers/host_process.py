@@ -56,6 +56,8 @@ class HostProcess:
         self._unread: list[dict] = []
         self._eof = False
         self._next_id = 0
+        self._reading = threading.Event()
+        self._reading.set()
         threading.Thread(target=self._read, daemon=True).start()
         self.ready = self.next_event("host.ready")
 
@@ -67,10 +69,21 @@ class HostProcess:
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
-        for line in self.proc.stdout:
+        while True:
+            self._reading.wait()
+            line = self.proc.stdout.readline()
+            if not line:
+                break
             self.raw_lines.append(line)
             self._inbox.put(line)
         self._inbox.put(None)
+
+    def pause_reading(self) -> None:
+        """Stop draining stdout, like a frontend that stopped reading; the pipe then fills."""
+        self._reading.clear()
+
+    def resume_reading(self) -> None:
+        self._reading.set()
 
     def _pull(self, timeout: float) -> dict | None:
         if self._eof:

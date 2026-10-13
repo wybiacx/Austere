@@ -26,8 +26,9 @@ from austere.api import (
     TurnStream,
 )
 from austere.host import mapping, protocol
-from austere.host.dispatch import Dispatcher, Handler, Outbound, Reply, RpcError, event_message
+from austere.host.dispatch import Dispatcher, Handler, Reply, RpcError, event_message
 from austere.host.interactions import InteractionBridge
+from austere.host.transport import StdioTransport
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class HostSession:
     command makes them answer ``busy`` rather than queue.
     """
 
-    def __init__(self, outbound: Outbound) -> None:
+    def __init__(self, outbound: StdioTransport) -> None:
         self._outbound = outbound
         self.session_id: str | None = None
         self._client: Client | None = None
@@ -94,8 +95,7 @@ class HostSession:
         self._dirty = False
         self._auto_wake = True
         self._wake_suspended = False
-        self._backpressured = False
-        # Set whenever something that may let a wake start changes (slot freed, suspension lifted, output drained).
+        # Set whenever something that may let a wake start changes (slot freed, suspension lifted).
         self._wake_check = asyncio.Event()
         self._wake_task: asyncio.Task[None] | None = None
         self._shutdown_task: asyncio.Task[dict[str, Any]] | None = None
@@ -230,6 +230,8 @@ class HostSession:
             interaction_id=interaction_id,
             auto_wake=self._auto_wake,
             auto_wake_suspended=self._wake_suspended,
+            output_backlog_bytes=self._outbound.pending_bytes,
+            output_mode=self._outbound.mode,
         )
 
     async def _close(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -410,7 +412,7 @@ class HostSession:
         return {}
 
     def _can_auto_wake(self) -> bool:
-        return not (self._closing or self._wake_suspended or self._backpressured or self._slot is not None)
+        return not (self._closing or self._wake_suspended or self._slot is not None)
 
     async def _wake_loop(self) -> None:
         """Pull wakes from the SDK and start wake turns; a frontend turn.start that loses the race gets busy."""
@@ -456,16 +458,8 @@ class HostSession:
             {"session_id": self.session_id or "", "reason": reason, "message": message, "turn_id": turn_id},
         )
 
-    def on_backpressure(self) -> None:
-        logger.warning("protocol output backlog exceeded; stopping the current turn")
-        self._backpressured = True
-        if self._client is not None and self._client.request_stop("Host output backpressure"):
-            self.emit_error("output_backpressure", "the frontend is not reading output; the current turn was stopped")
-
-    def on_drained(self) -> None:
-        logger.info("protocol output backlog drained")
-        self._backpressured = False
-        self._wake_check.set()
+    def on_resync_required(self, stats: dict[str, Any]) -> None:
+        self.emit("session.resync_required", {"session_id": self.session_id or "", **stats})
 
     def on_input_closed(self) -> None:
         logger.info("stdin closed; shutting down")

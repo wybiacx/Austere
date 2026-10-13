@@ -44,6 +44,8 @@ TaskFinishReason = Literal["exited", "completed", "killed"]
 TaskEndedBy = Literal["", "agent", "host"]
 InteractionOutcome = Literal["answered", "canceled"]
 InteractionEndReason = Literal["answered", "turn_ended", "session_closing"]
+# How the host is coping with unread output; see doc/host_protocol.md#host-backpressure.
+OutputMode = Literal["normal", "trimming", "resync"]
 
 ERROR_CODES: dict[str, int] = {
     "parse_error": -32700,
@@ -252,6 +254,8 @@ class SessionState(TypedDict):
     provider: str | None
     model: str | None
     reasoning: str | None
+    output_backlog_bytes: int
+    output_mode: OutputMode
 
 
 class BackgroundTaskInfo(TypedDict):
@@ -531,6 +535,8 @@ class TextDeltaEvent(TurnEventBase):
     message_id: str
     text: str
     attempt: int
+    # Characters of this message dropped before `text` under output backlog; 0 when nothing was.
+    omitted_chars: int
 
 
 class TextResetEvent(TurnEventBase):
@@ -633,6 +639,15 @@ class SessionErrorEvent(TypedDict):
     turn_id: str | None
 
 
+class SessionResyncRequiredEvent(TypedDict):
+    """Live progress was dropped while output backed up; rebuild views from a snapshot."""
+
+    session_id: str
+    dropped_events: int
+    dropped_bytes: int
+    turn_ids: list[str]
+
+
 @dataclass(frozen=True)
 class MethodSpec:
     params: type
@@ -684,6 +699,7 @@ EVENTS: dict[str, type] = {
     "interaction.requested": InteractionRequestedEvent,
     "interaction.resolved": InteractionResolvedEvent,
     "session.error": SessionErrorEvent,
+    "session.resync_required": SessionResyncRequiredEvent,
 }
 
 # Literal aliases the TypeScript generator names instead of inlining.
@@ -700,6 +716,7 @@ NAMED_ALIASES: dict[str, Any] = {
     "RiskName": RiskName,
     "InteractionKind": InteractionKind,
     "ErrorReason": ErrorReason,
+    "OutputMode": OutputMode,
 }
 
 INTERACTION_KINDS: tuple[str, ...] = typing.get_args(InteractionKind)

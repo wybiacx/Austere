@@ -93,6 +93,8 @@ def session_state(
     interaction_id: str | None,
     auto_wake: bool,
     auto_wake_suspended: bool,
+    output_backlog_bytes: int,
+    output_mode: str,
 ) -> dict[str, Any]:
     data = asdict(status)
     if data["interaction"] is not None and interaction_kind is not None:
@@ -104,6 +106,8 @@ def session_state(
         "interaction_id": interaction_id if data["interaction"] is not None else None,
         "auto_wake": auto_wake,
         "auto_wake_suspended": auto_wake_suspended,
+        "output_backlog_bytes": output_backlog_bytes,
+        "output_mode": output_mode,
     }
 
 
@@ -123,7 +127,8 @@ def turn_event(session_id: str, event: TurnEvent) -> list[tuple[str, dict[str, A
     if isinstance(event, TurnStarted):
         return [("turn.started", {**base, "trigger": event.trigger})]
     if isinstance(event, TextDelta):
-        return [("text.delta", {**base, "message_id": event.message_id, "text": event.text, "attempt": event.attempt})]
+        payload = {"message_id": event.message_id, "text": event.text, "attempt": event.attempt}
+        return [("text.delta", {**base, **payload, "omitted_chars": 0})]
     if isinstance(event, TextReset):
         return [("text.reset", {**base, "message_id": event.message_id, "attempt": event.attempt})]
     if isinstance(event, MessageCompleted):

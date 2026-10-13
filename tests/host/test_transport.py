@@ -58,9 +58,9 @@ async def test_adjacent_deltas_merge_without_losing_text_or_order():
     assert transport.pending_bytes == 0
 
 
-def _tool_output(text: str, sequence: int, omitted_chars: int = 0) -> dict:
+def _tool_output(text: str, sequence: int, omitted_chars: int = 0, stream: str = "stdout") -> dict:
     params = {"session_id": "s", "run_id": "r", "turn_id": "t", "sequence": sequence, "ts": 0.5}
-    payload = {"tool_call_id": "c", "step_id": "p", "stream": "stdout", "text": text, "omitted_chars": omitted_chars}
+    payload = {"tool_call_id": "c", "step_id": "p", "stream": stream, "text": text, "omitted_chars": omitted_chars}
     return event_message("tool.output", {**params, **payload})
 
 
@@ -128,7 +128,8 @@ async def test_a_delta_with_an_earlier_gap_is_not_merged_into_its_predecessor():
 @pytest.mark.asyncio
 async def test_merging_a_long_run_of_deltas_is_linear():
     read_fd, write_fd = os.pipe()
-    transport = StdioTransport(write_fd)
+    # Limits above the 20 MB built here keep this about lossless merging.
+    transport = StdioTransport(write_fd, soft_limit=64 << 20, hard_limit=128 << 20)
     piece = "x" * 1023 + "\n"
     started = time.monotonic()
     for sequence in range(20_000):
@@ -158,25 +159,129 @@ def _read_until_closed(fd: int) -> bytes:
     return b"".join(chunks)
 
 
-@pytest.mark.asyncio
-async def test_watermarks_signal_backpressure_once_and_drain():
-    read_fd, write_fd = os.pipe()
-    transport = StdioTransport(write_fd, high_water=1000, low_water=100)
-    signals: list[str] = []
-    transport.on_backpressure = lambda: signals.append("high")
-    transport.on_drained = lambda: signals.append("drained")
+def _line(index: int) -> str:
+    return f"{index:04d}" + "x" * 95 + "\n"
 
-    for index in range(20):
-        transport.send(event_message("tool.started", {"index": index, "pad": "x" * 100}))
-    assert signals == ["high"]
+
+def test_output_limits_must_be_ordered():
+    for limits in [(100, 100, 1000), (100, 50, 1000), (100, 1000, 1000), (0, 100, 1000)]:
+        tail, soft, hard = limits
+        with pytest.raises(ValueError):
+            StdioTransport(1, soft_limit=soft, hard_limit=hard, tail_bytes=tail)
+
+
+@pytest.mark.asyncio
+async def test_trimming_keeps_line_aligned_tails_and_accounts_for_every_character():
+    read_fd, write_fd = os.pipe()
+    transport = StdioTransport(write_fd, soft_limit=4000, hard_limit=1_000_000, tail_bytes=300)
+    produced = 0
+    for index in range(40):
+        transport.send(_tool_output(_line(index), index))
+        produced += 100
+    assert transport.mode == "trimming"
+    # The producer's own gap replaces the trimmed text; both are counted.
+    transport.send(_tool_output(_line(40), 40, omitted_chars=1000))
+    produced += 100 + 1000
+    for index in range(41, 60):
+        transport.send(_tool_output(_line(index), index))
+        produced += 100
+    transport.send(_tool_output("stderr line\n", 60, stream="stderr"))
+    expected = transport.pending_bytes
     writer = asyncio.create_task(transport.run_writer())
     await transport.flush()
     writer.cancel()
 
-    assert len(_read_all(read_fd)) == 20
-    assert signals == ["high", "drained"]
+    data = _read_raw(read_fd)
     os.close(read_fd)
     os.close(write_fd)
+    assert len(data) == expected
+    assert transport.mode == "normal"
+    messages = [json.loads(line)["params"] for line in data.splitlines()]
+    stdout = [m for m in messages if m["stream"] == "stdout"]
+    assert sum(len(m["text"]) + m["omitted_chars"] for m in stdout) == produced
+    assert any(m["omitted_chars"] for m in stdout)
+    # Merging trims only past twice the tail, so no entry exceeds that.
+    assert all(len(m["text"].encode()) <= 600 and m["text"][0].isdigit() for m in stdout)
+    assert [m["text"] for m in messages if m["stream"] == "stderr"] == ["stderr line\n"]
+
+
+@pytest.mark.asyncio
+async def test_modes_leave_only_below_half_the_soft_limit(monkeypatch):
+    # One entry per write, so the mode can be observed between writes.
+    monkeypatch.setattr("austere.host.transport._BATCH_BYTES", 1)
+    read_fd, write_fd = os.pipe()
+    transport = StdioTransport(write_fd, soft_limit=4000, hard_limit=1_000_000, tail_bytes=300)
+    seen: list[tuple[int, str]] = []
+    write_all = transport._write_all
+
+    def record(data: bytes) -> None:
+        seen.append((transport.pending_bytes, transport.mode))
+        write_all(data)
+
+    transport._write_all = record
+    for index in range(4):
+        transport.send(event_message("host.note", {"index": index, "pad": "x" * 1050}))
+    assert transport.mode == "trimming"
+    writer = asyncio.create_task(transport.run_writer())
+    await transport.flush()
+    writer.cancel()
+    os.close(read_fd)
+    os.close(write_fd)
+
+    # Under the soft limit but above half of it, trimming continues.
+    assert [mode for _, mode in seen] == ["trimming", "trimming", "trimming", "normal"]
+    assert 2000 < seen[2][0] < 4000
+
+
+@pytest.mark.asyncio
+async def test_resync_drops_only_progress_and_reports_what_it_dropped():
+    read_fd, write_fd = os.pipe()
+    transport = StdioTransport(write_fd, soft_limit=2000, hard_limit=6000, tail_bytes=200)
+    reports: list[dict] = []
+
+    def resync_required(stats: dict) -> None:
+        reports.append(stats)
+        transport.send(event_message("session.resync_required", {"session_id": "s", **stats}))
+
+    transport.on_resync_required = resync_required
+    base = {"session_id": "s", "run_id": "r", "turn_id": "t", "sequence": 1, "ts": 0.5}
+    transport.send({"jsonrpc": "2.0", "id": 1, "result": {"turn_id": "t"}})
+    transport.send(event_message("turn.started", {**base, "trigger": "message"}))
+    progress = 0
+    for index in range(80):
+        # Alternating streams never merge, so the backlog keeps growing.
+        transport.send(_tool_output(_line(index), index, stream="stdout" if index % 2 else "stderr"))
+        progress += 1
+    assert transport.mode == "resync"
+    transport.send(event_message("interaction.requested", {**base, "interaction_id": "i1"}))
+    transport.send(event_message("tool.completed", {**base, "step_id": "p"}))
+    transport.send(_delta("late", 81))
+    progress += 2
+    transport.send(event_message("steer.returned", {**base, "texts": ["x"]}))
+    transport.send(event_message("turn.finished", {**base, "result": {"answer": "done"}}))
+    writer = asyncio.create_task(transport.run_writer())
+    await transport.flush()
+    assert transport.mode == "normal"
+    transport.send(_delta("live again", 90))
+    await transport.flush()
+    writer.cancel()
+
+    messages = _read_all(read_fd)
+    os.close(read_fd)
+    os.close(write_fd)
+    assert [m.get("method", "response") for m in messages] == [
+        "response",
+        "turn.started",
+        "interaction.requested",
+        "steer.returned",
+        "turn.finished",
+        "session.resync_required",
+        "text.delta",
+    ]
+    [stats] = reports
+    assert (stats["dropped_events"], stats["turn_ids"]) == (progress, ["t"])
+    assert stats["dropped_bytes"] > 0
+    assert messages[-1]["params"]["text"] == "live again"
 
 
 @pytest.mark.asyncio
