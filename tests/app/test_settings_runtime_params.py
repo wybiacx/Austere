@@ -220,7 +220,7 @@ def test_invalid_explicit_compact_threshold_is_rejected(bad):
         resolve_runtime_settings("deepseek", compact_threshold=bad)
 
 
-@pytest.mark.parametrize("threshold", [None, 0.001, 0.9, 1])
+@pytest.mark.parametrize("threshold", [None, 0.9])
 def test_valid_explicit_compact_threshold(threshold):
     result = resolve_runtime_settings("deepseek", compact_threshold=threshold)
     assert result[1] == (DEFAULT_COMPACT_THRESHOLD if threshold is None else threshold)

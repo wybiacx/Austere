@@ -253,10 +253,10 @@ async def test_native_effort_is_shown_when_reopening_menu_and_default_restores(t
         await session.runtime.close()
 
 
+# The headroom boundary matrix belongs to core/context/test_compaction_trigger.py; these
+# cases cover the switch's own min(budget, window) clamp and missing-window branch.
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "budget, window", [(200000, 32000), (200000, 40000), (32000, 200000), (40000, 200000), (32000, None)]
-)
+@pytest.mark.parametrize("budget, window", [(200000, 32000), (32000, None)], ids=["window-clamps", "no-window"])
 async def test_switch_rejects_insufficient_effective_budget_without_changing_runtime(
     tmp_path, monkeypatch, budget, window
 ):
@@ -284,9 +284,7 @@ async def test_switch_rejects_insufficient_effective_budget_without_changing_run
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "budget, window, effective", [(40001, 200000, 40001), (200000, 40001, 40001), (0, 32000, 0), (-1, 32000, -1)]
-)
+@pytest.mark.parametrize("budget, window, effective", [(40001, 200000, 40001), (200000, 40001, 40001), (0, 32000, 0)])
 async def test_switch_accepts_budget_above_headroom_or_disabled_compaction(
     tmp_path, monkeypatch, budget, window, effective
 ):

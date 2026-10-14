@@ -32,10 +32,13 @@ def _runtime(tmp_path, budget):
     )
 
 
+# The headroom boundary matrix belongs to core/context/test_compaction_trigger.py; these
+# cases cover the runtime's own min(budget, window) clamp and its missing/zero-window branches.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "budget, window",
-    [(200000, 32000), (200000, 40000), (32000, 200000), (40000, 200000), (32000, None), (40000, 0)],
+    [(200000, 32000), (32000, None), (40000, 0)],
+    ids=["window-clamps", "no-window", "zero-window"],
 )
 async def test_start_rejects_effective_budget_before_tools_and_closes_client(tmp_path, monkeypatch, budget, window):
     model = BudgetModel(window)
@@ -63,7 +66,7 @@ async def test_start_rejects_effective_budget_before_tools_and_closes_client(tmp
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "budget, window, effective",
-    [(40001, 200000, 40001), (200000, 40001, 40001), (200000, None, 200000), (0, 32000, 0), (-1, 32000, -1)],
+    [(40001, 200000, 40001), (200000, 40001, 40001), (200000, None, 200000), (0, 32000, 0)],
 )
 async def test_start_accepts_valid_budget_or_disabled_compaction(tmp_path, monkeypatch, budget, window, effective):
     model = BudgetModel(window)

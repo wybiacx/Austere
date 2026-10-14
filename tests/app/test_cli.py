@@ -430,11 +430,11 @@ def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
     monkeypatch.setattr(cli_mod, "AgentRuntimeV2", _capture_runtime)
 
 
+# The complete invalid-value matrix belongs to core/context/test_compaction_trigger.py.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("value", ["0", "-1", "2", "nan", "inf", "-inf"])
-async def test_run_rejects_invalid_compact_threshold_before_runtime(monkeypatch, tmp_path, value):
+async def test_run_rejects_invalid_compact_threshold_before_runtime(monkeypatch, tmp_path):
     _patch_run_assembly(monkeypatch, tmp_path, {})
-    args = build_parser().parse_args(["--tool-mode", "host", f"--compact-threshold={value}"])
+    args = build_parser().parse_args(["--tool-mode", "host", "--compact-threshold=2"])
     with pytest.raises(ValueError, match="compact_threshold"):
         await _run(args, workspace=[str(tmp_path)], env_allow=None)
 
