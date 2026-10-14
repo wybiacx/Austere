@@ -17,27 +17,6 @@ from austere.core.llm.capabilities import ModelCapabilities
 from tests.helpers.settings_file import _write
 
 
-@pytest.fixture
-def clean_env(monkeypatch):
-    # Strip env vars that the resolver layers on top of file params, so file
-    # behavior can be asserted in isolation.
-    for name in (
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_THINKING_TYPE",
-        "DEEPSEEK_REASONING_EFFORT",
-        "OPENROUTER_API_KEY",
-        "OPENROUTER_BASE_URL",
-        "OPENROUTER_REASONING_EFFORT",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_EFFORT",
-        "ANTHROPIC_THINKING_TYPE",
-        "ANTHROPIC_MAX_TOKENS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-
 def _ds_settings(tmp_path, model_overrides=None, provider_defaults=None):
     model = {"model_name": "deepseek-v4-pro"}
     model.update(model_overrides or {})

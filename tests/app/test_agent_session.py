@@ -24,12 +24,7 @@ from austere.core.tools.flow.policy import ApprovalMode, PolicyDecision, PolicyR
 from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers.local import LocalToolProvider
-
-
-class _FinalOnlyLLM:
-    async def generate_stream(self, messages, tools=None):
-        yield StreamChunk(delta_type="text", text="ok")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+from tests.helpers.runtime import FinalOnlyLLM
 
 
 class _BlockingLLM:
@@ -99,7 +94,7 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(_FinalOnlyLLM())
+    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
     return runtime
 

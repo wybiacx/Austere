@@ -10,17 +10,7 @@ from austere.core.persistence import (
     SQLiteRunStore,
 )
 from austere.core.persistence.rollback_operation import RollbackOperation
-
-
-def _encoded_user_message(text: str) -> dict:
-    return {
-        "role": "user",
-        "content": [{"type": "text", "text": text}],
-        "reasoning": None,
-        "tool_calls": [],
-        "tool_result": None,
-        "metadata": {},
-    }
+from tests.helpers.sqlite_run_store import _encoded_user_message as _encoded_user_message  # re-export
 
 
 async def _started_runtime(tmp_path) -> AgentRuntimeV2:

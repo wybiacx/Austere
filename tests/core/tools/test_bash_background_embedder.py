@@ -13,14 +13,10 @@ from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import posix as bash_server
 from tests.helpers.bash_server import _background_task_id, _run_context_token, _start_background_task_as
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
-
-
-@pytest.fixture(autouse=True)
-def reset_bash_server_state(tmp_path):
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
-    yield
-    background.set_task_exit_listener(None)
+pytestmark = [
+    pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test"),
+    pytest.mark.usefixtures("reset_bash_server_state"),
+]
 
 
 def _registered(task_id: str) -> bool:

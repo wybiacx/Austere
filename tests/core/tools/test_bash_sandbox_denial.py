@@ -5,7 +5,6 @@ import sys
 import pytest
 
 from austere.core.tools.contracts.result import ToolResult as _ToolResult  # noqa: E402
-from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import posix as bash_server
 from austere.core.tools.implementations.shell.runner import (  # noqa: E402
     SANDBOX_DENIAL_DATA_KEY,
@@ -13,14 +12,7 @@ from austere.core.tools.implementations.shell.runner import (  # noqa: E402
     detect_sandbox_denial,
 )
 
-
-@pytest.fixture(autouse=True)
-def reset_bash_server_state(tmp_path):
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
-    yield
-    # The exit listener is a process-global slot; a leaked one would receive
-    # exits from later tests' tasks.
-    background.set_task_exit_listener(None)
+pytestmark = pytest.mark.usefixtures("reset_bash_server_state")
 
 
 class _PassthroughBackend:

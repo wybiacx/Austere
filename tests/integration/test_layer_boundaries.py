@@ -14,10 +14,11 @@ from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
-from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm import SingleModelRouter
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.helpers.runtime import FinalOnlyLLM
 
 
 @pytest.mark.parametrize(
@@ -52,12 +53,6 @@ def test_headless_app_modules_stay_tui_free(modules):
     assert leaked == [], f"{modules} transitively imported tui: {leaked}"
 
 
-class _FinalOnlyLLM:
-    async def generate_stream(self, messages, tools=None):
-        yield StreamChunk(delta_type="text", text="ok")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
-
-
 @pytest.mark.asyncio
 async def test_run_react_v2_runs_headless():
     """A turn must complete end-to-end with no UI attached."""
@@ -70,7 +65,7 @@ async def test_run_react_v2_runs_headless():
         },
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(_FinalOnlyLLM())
+    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
 
     run = await run_react_v2(

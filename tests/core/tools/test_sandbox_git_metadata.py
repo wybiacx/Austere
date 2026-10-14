@@ -21,12 +21,7 @@ from tests.helpers.shell_sandbox import (
     requires_sandbox,
 )
 
-
-@pytest.fixture(autouse=True)
-def reset_bash_server_state(tmp_path):
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
-    yield
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
+pytestmark = pytest.mark.usefixtures("reset_sandbox_bash_state")
 
 
 requires_git = pytest.mark.skipif(__import__("shutil").which("git") is None, reason="git not installed")

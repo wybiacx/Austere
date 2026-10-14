@@ -7,6 +7,7 @@ import pytest
 
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
+from tests.helpers.tui_approval import _TtyStdin
 from tests.helpers.tui_input_app import _bindings, _controller
 
 
@@ -123,11 +124,6 @@ async def test_double_escape_only_cancels_the_exit_confirmation():
     assert controller._exit_confirm_active is False
     assert controller.pending() == []
     assert not controller.stop_event.is_set()
-
-
-class _TtyStdin:
-    def isatty(self) -> bool:
-        return True
 
 
 @pytest.mark.asyncio

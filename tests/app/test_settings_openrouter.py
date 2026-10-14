@@ -12,27 +12,6 @@ from austere.app.settings_file import (
 from tests.helpers.settings_file import _write
 
 
-@pytest.fixture
-def clean_env(monkeypatch):
-    # Strip env vars that the resolver layers on top of file params, so file
-    # behavior can be asserted in isolation.
-    for name in (
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_THINKING_TYPE",
-        "DEEPSEEK_REASONING_EFFORT",
-        "OPENROUTER_API_KEY",
-        "OPENROUTER_BASE_URL",
-        "OPENROUTER_REASONING_EFFORT",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_EFFORT",
-        "ANTHROPIC_THINKING_TYPE",
-        "ANTHROPIC_MAX_TOKENS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-
 def test_openrouter_preset_can_omit_type_and_base_url(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
     settings = load_settings(
