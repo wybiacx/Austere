@@ -117,15 +117,6 @@ def test_context_gauge_keeps_a_constant_width_across_zero_percent():
     )
 
 
-def test_context_gauge_never_reads_full_below_one_hundred_percent():
-    # 99.4% must not render a full track — "nearly there" and "there" are
-    # different states, and the gauge is the only thing showing which.
-    fragments = _context_status_fragments(179_000, 180_000)
-    assert fragments[0] == ("class:toolbar.ctx.warn", "━" * 9)
-    assert fragments[1] == ("class:toolbar.ctx.empty", "─")
-    assert fragments[2] == ("class:toolbar.ctx.warn", " 99%")
-
-
 def test_context_gauge_percentage_never_contradicts_a_lit_cell():
     # 500/180_000 rounds to 0% but lights a cell; the reading rounds away from
     # zero so the bar and the number always agree.

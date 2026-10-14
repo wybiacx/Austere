@@ -24,7 +24,6 @@ def pytest_collection_modifyitems(config, items):
         # These tests create a ReplInputController, which needs a real console.
         _console_tests = {
             "test_controller_binds_expected_keys",
-            "test_escape_stops_when_no_pending",
             "test_escape_retracts_last_pending_before_stopping",
             "test_escape_retract_redraw_depends_on_terminal_output",
             "test_accept_handler_queues_and_clears",

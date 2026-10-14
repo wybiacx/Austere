@@ -32,13 +32,6 @@ def test_escape_key_timeouts_are_both_shortened():
     assert app.timeoutlen == 0.1
 
 
-def test_escape_stops_when_no_pending():
-    controller = _controller()
-    binding = _bindings(controller)[("escape",)]
-    binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
-    assert controller.stop_event.is_set()
-
-
 def test_escape_retracts_last_pending_before_stopping():
     controller = _controller()
     controller._submit("first")

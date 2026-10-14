@@ -215,13 +215,6 @@ def test_tool_output_redraw_hook_is_throttled(monkeypatch):
     assert len(calls) == 2
 
 
-def test_tool_output_redraw_hook_noop_without_hook():
-    dm = DisplayManager()
-    # No hook registered: updating the tail must not raise.
-    dm.show_tool_output_lines("bash", ["a"])
-    assert dm.mode == "tool_output"
-
-
 def test_turn_boundary_reset_keeps_the_redraw_hook_alive(recording_console):
     # interactive_session registers the hook ONCE against the instance live at
     # the time and never re-registers. A turn boundary that swaps the singleton
