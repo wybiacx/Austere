@@ -6,8 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from austere.core.llm.adapter_constants import DEFAULT_MAX_TOKENS
-from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm import DEFAULT_MAX_TOKENS, ModelCapabilities
 
 # These are controls, not arbitrary generation/connection overrides.
 _CONTROL_KEYS = {

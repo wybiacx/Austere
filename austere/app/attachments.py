@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import Literal
 
 from austere.core.artifacts import Artifact, ArtifactStore
-from austere.core.context.history_metadata import HostContext
-from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
-from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
+from austere.core.context import HostContext
+from austere.core.llm import MAX_IMAGE_ATTACHMENT_BYTES, ImageBlock, LLMMessage, TextBlock
 
 AttachmentKind = Literal["image", "file"]
 

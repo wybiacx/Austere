@@ -57,17 +57,22 @@ from austere.app.views import (
     build_task_panel_rows,
     build_tools_view,
 )
-from austere.core.context.history_metadata import HostContext
-from austere.core.llm.errors import request_rejection
-from austere.core.persistence import PersistenceError, RunCheckpoint
-from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
-from austere.core.runtime.event import Event, EventKind
-from austere.core.runtime.human import is_waiting_for_human
-from austere.core.runtime.interrupts import InterruptReason, clear_user_stop, request_user_stop
-from austere.core.runtime.rollback import RollbackPreview, RollbackResult
-from austere.core.runtime.run import Run
+from austere.core.context import HostContext
+from austere.core.llm import request_rejection
+from austere.core.persistence import PersistenceError, RollbackPendingError, RollbackRecoveryInfo, RunCheckpoint
+from austere.core.runtime import (
+    Event,
+    EventKind,
+    InterruptReason,
+    RollbackPreview,
+    RollbackResult,
+    Run,
+    clear_user_stop,
+    is_waiting_for_human,
+    request_user_stop,
+)
 from austere.core.skills import SkillDescriptor, load_skill_body, render_skill_body
-from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode, approval_mode_label
 from austere.core.tools.implementations.shell import background as shell_background
 
@@ -633,7 +638,7 @@ class AgentSession:
         return SessionCommandResult("noop", "not in plan mode.", self.runtime.run)
 
     def plan_mode_active(self) -> bool:
-        from austere.core.runtime.plan import is_plan_active
+        from austere.core.runtime import is_plan_active
 
         return is_plan_active(self.runtime.run.state)
 

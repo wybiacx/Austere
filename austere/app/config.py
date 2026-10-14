@@ -11,12 +11,15 @@ from typing import Any
 
 from austere.app.provider_presets import BUILTIN_PROVIDER_PRESETS
 from austere.app.settings_file import ProviderEntry, Settings, resolve_api_key
-from austere.core.context.compaction import validate_compact_threshold
-from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.prompts.catalog import ROLE_PROMPT
-from austere.core.prompts.model import PromptProfile
-from austere.core.prompts.presets import BUILTIN_PROMPT_PRESETS
-from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, custom_profile
+from austere.core.context import validate_compact_threshold
+from austere.core.llm import ModelCapabilities
+from austere.core.prompts import (
+    BUILTIN_PROMPT_PRESETS,
+    RESERVED_PROFILE_NAMES,
+    ROLE_PROMPT,
+    PromptProfile,
+    custom_profile,
+)
 
 __all__ = [
     "DEFAULT_COMPACT_THRESHOLD",

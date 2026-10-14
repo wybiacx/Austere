@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from austere.core.runtime.event import Event
+from austere.core.runtime import Event
 
 
 @runtime_checkable

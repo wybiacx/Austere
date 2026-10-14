@@ -65,9 +65,8 @@ from pathlib import Path
 
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
 from austere.app.reasoning import parse_reasoning_options
-from austere.core.context.compaction import validate_compact_threshold
-from austere.core.prompts.presets import BUILTIN_PROMPT_PRESETS
-from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES
+from austere.core.context import validate_compact_threshold
+from austere.core.prompts import BUILTIN_PROMPT_PRESETS, RESERVED_PROFILE_NAMES
 
 __all__ = [
     "DEFAULT_SETTINGS_PATH",

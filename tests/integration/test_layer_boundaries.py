@@ -251,3 +251,31 @@ def test_app_and_api_change_run_state_only_through_owning_helpers():
             ):
                 offenders.append(f"{relative}:{node.lineno} {ast.unparse(node.func)}")
     assert offenders == []
+
+
+# Assembly modules pick concrete tool implementations and providers; they may
+# import core leaf modules directly. Keep this list short.
+_CORE_LEAF_IMPORTERS = {
+    "app/cli.py",
+    "app/factory.py",
+    "app/runtime/core.py",
+    "app/runtime/models.py",
+    "app/runtime/tooling.py",
+}
+
+
+def _is_core_package(module: str) -> bool:
+    return (_PACKAGE_ROOT.parent.joinpath(*module.split(".")) / "__init__.py").is_file()
+
+
+def test_app_imports_core_only_through_package_entries():
+    # A core package's __init__ (and its __all__) is the surface the upper
+    # layer may depend on; leaf modules stay free to move inside core.
+    offenders = [
+        f"{relative}:{lineno} {module}"
+        for path in sorted((_PACKAGE_ROOT / "app").rglob("*.py"))
+        if (relative := path.relative_to(_PACKAGE_ROOT).as_posix()) not in _CORE_LEAF_IMPORTERS
+        for lineno, module in _imported_modules(path)
+        if module.startswith("austere.core.") and not _is_core_package(module)
+    ]
+    assert offenders == []

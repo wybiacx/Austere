@@ -18,13 +18,13 @@ from typing import TYPE_CHECKING, Literal
 from austere.app.runtime.notices import TurnNotices, UserKillNotice
 from austere.app.runtime.reminders import history_spawned_subagent_ids
 from austere.app.runtime.state import RunSlot, RuntimeResources
-from austere.core.context.history_store import HistoryItemKind
+from austere.core.context import HistoryItemKind
 from austere.core.persistence import subagent_uri
-from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts import ToolObservation
 from austere.core.tools.implementations.shell import background as shell_background
 
 if TYPE_CHECKING:
-    from austere.core.runtime.run import Run
+    from austere.core.runtime import Run
 
 logger = logging.getLogger(__name__)
 

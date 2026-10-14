@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from austere.core.tools.contracts.approval import ToolApprovalResult
-from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts import ToolApprovalResult, ToolInvocation
 from austere.core.tools.implementations.user_question import AskUserQuestionResult
 
 

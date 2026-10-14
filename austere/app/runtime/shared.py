@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
-from austere.core.context.history_metadata import HistoryMetadata
-from austere.core.runtime.run import Run
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.context import HistoryMetadata
+from austere.core.runtime import Run
+from austere.core.tools.contracts import ToolResult
 
 # Node ids of the removed plan-review subgraph. Legacy snapshots paused inside
 # it have no node to resume in the collapsed graph; loading them degrades to

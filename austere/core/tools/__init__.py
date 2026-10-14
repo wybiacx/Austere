@@ -1,3 +1,9 @@
+"""Tool contracts: calls, invocations, results, observations, journal and execution.
+
+Concrete tools live in austere.core.tools.implementations.<tool>, each package its own
+entry; assembly code imports them from there.
+"""
+
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
@@ -29,12 +35,8 @@ from austere.core.tools.flow.journal import (
     ToolInvocationStatus,
 )
 from austere.core.tools.flow.outcome import ToolAuditEvent, ToolExecutionOutcome
-from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
-from austere.core.tools.implementations.user_question import AskUserQuestionResult
 
 __all__ = [
-    "AskUserQuestionResult",
-    "ALL_BUILTIN_TOOL_NAMES",
     "ToolAuditEvent",
     "ToolApprovalResult",
     "ToolCall",
@@ -62,5 +64,4 @@ __all__ = [
     "ToolTerminationKind",
     "InMemoryToolInvocationJournal",
     "NullToolInvocationJournal",
-    "build_local_provider",
 ]

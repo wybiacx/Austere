@@ -11,20 +11,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from austere.core.context.history_store import HistoryStore
+from austere.core.context import HistoryStore
 from austere.core.persistence import (
     PlanFileStore,
     RunStore,
     SubagentOutputStore,
     ToolOutputStore,
+    WebPageStore,
 )
-from austere.core.persistence.web_pages import WebPageStore
 from austere.core.resources import AustereResourceResolver
-from austere.core.runtime.run import Run
+from austere.core.runtime import Run
 from austere.core.skills import SkillRegistry
-from austere.core.tools.flow.journal import ToolInvocationJournal
+from austere.core.tools.flow import ToolInvocationJournal
 from austere.core.tools.implementations.reminder import ReminderRegistry
-from austere.core.tools.implementations.shell.bash_prefix_approval import BashApprovalPrefixStore
+from austere.core.tools.implementations.shell import BashApprovalPrefixStore
 from austere.core.tools.implementations.subagent import SubagentTaskRegistry
 
 

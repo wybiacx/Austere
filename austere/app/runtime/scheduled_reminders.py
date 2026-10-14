@@ -8,9 +8,9 @@ from time import time
 from typing import Any
 
 from austere.core.context import PendingReminders, ReminderDisplayEvent, RuntimeReminder, defuse_reminder_tags
-from austere.core.runtime.event import EventKind
-from austere.core.tools.implementations.reminder import ReminderRegistry
-from austere.core.tools.implementations.reminder.registry import (
+from austere.core.runtime import EventKind
+from austere.core.tools.implementations.reminder import (
+    ReminderRegistry,
     format_reminder_time,
     mark_invalidations_notified,
     pending_invalidations,
