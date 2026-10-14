@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.app.views import build_replay_view
+from austere.app.replay import build_replay_view
 from austere.core.persistence import (
     GraphMetadata,
     RunCheckpoint,

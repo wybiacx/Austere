@@ -16,6 +16,7 @@ from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteraction
 from austere.app.model_selection import ModelChoice, ModelSelection
 from austere.app.output_details import ToolOutputPage, ToolOutputReference, read_output_page
 from austere.app.reasoning import only_reasoning_changes
+from austere.app.replay import ReplayView, build_replay_view
 from austere.app.runners import (
     resume_manual_compact_v2,
     resume_react_v2,
@@ -30,11 +31,9 @@ from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
     MessagesView,
-    ModelRow,
     ModelsView,
     ModelSwitchView,
     ReasoningOptionsView,
-    ReplayView,
     ResumeHintView,
     RollbackDraft,
     RunsView,
@@ -45,7 +44,9 @@ from austere.app.views import (
     build_checkpoints_view,
     build_context_status_view,
     build_messages_view,
-    build_replay_view,
+    build_model_preview_view,
+    build_models_view,
+    build_reasoning_options_view,
     build_resumable_runs_view,
     build_resume_candidates_view,
     build_resume_hint,
@@ -250,56 +251,17 @@ class AgentSession:
         issue = self._model_switch_issue(effort=effort)
         if issue:
             return ModelsView(reasoning=self.reasoning, issue=issue)
-        selection = self.model_selection
-        return ModelsView(
-            models=tuple(
-                ModelRow(c.provider, c.model, c.model_name, c == selection.current) for c in selection.candidates()
-            ),
-            reasoning=self.reasoning,
-        )
+        return build_models_view(self.model_selection, reasoning=self.reasoning)
 
     def reasoning_options_view(self, provider: str, model: str) -> ReasoningOptionsView:
-        selection = self.model_selection
-        if selection is None:
+        if self.model_selection is None:
             return ReasoningOptionsView(issue="unavailable")
-        choice = next((c for c in selection.candidates() if (c.provider, c.model) == (provider, model)), None)
-        if choice is None:
-            return ReasoningOptionsView(issue="config_error")
-        try:
-            controls = selection.controls(choice)
-            default = selection.resolve(choice)
-        except Exception as exc:
-            return ReasoningOptionsView(issue="config_error", error_type=type(exc).__name__)
-        options = ("default", *controls.options)
-        selected = selection.option if choice == selection.current else "default"
-        source = controls.source
-        if selected not in options and controls.accepts_native:
-            options = (*options, selected)
-            source = "protocol"
-        return ReasoningOptionsView(
-            model=ModelRow(choice.provider, choice.model, choice.model_name, choice == selection.current),
-            options=options,
-            selected=selected,
-            default_reasoning=default.reasoning,
-            accepts_native=controls.accepts_native,
-            source=source,
-            disabled_reason=controls.disabled_reason,
-        )
+        return build_reasoning_options_view(self.model_selection, provider, model)
 
     def preview_model(self, provider: str, model: str, option: str) -> ModelSwitchView:
-        selection = self.model_selection
-        if selection is None:
+        if self.model_selection is None:
             return ModelSwitchView(code="unavailable")
-        choice = next((c for c in selection.candidates() if (c.provider, c.model) == (provider, model)), None)
-        if choice is None:
-            return ModelSwitchView(code="config_error")
-        try:
-            resolved = selection.resolve(choice, option)
-        except Exception as exc:
-            return ModelSwitchView(code="config_error", error_type=type(exc).__name__)
-        return ModelSwitchView(
-            code="preview", model=choice.model_name, reasoning=resolved.reasoning, provider=choice.provider
-        )
+        return build_model_preview_view(self.model_selection, provider, model, option)
 
     def _model_result(
         self, status: CommandStatus, code: str, *, error_type: str = "", vision_unknown: bool = False

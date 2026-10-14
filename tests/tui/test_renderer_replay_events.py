@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from rich.cells import cell_len
 
-from austere.app.views import build_replay_view
+from austere.app.replay import build_replay_view
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
@@ -72,7 +72,7 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
 
 
 def test_event_replay_batches_skills_and_keeps_spawn_marker_muted(recording_console):
-    from austere.app.views import ReplayEvent, ReplayView
+    from austere.app.replay import ReplayEvent, ReplayView
     from austere.tui.theme import PALETTE
     from tests.helpers.tui_events import _bullet_triplet, _event
 

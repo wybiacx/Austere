@@ -14,6 +14,7 @@ from typing import Protocol
 
 from austere.app.attachments import AttachmentInput, AttachmentSpec, PromptSubmission, validate_attachment_spec
 from austere.app.reasoning import is_native_effort
+from austere.app.replay import ReplayView
 from austere.app.session import AgentSession, SessionCommandResult, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
@@ -22,7 +23,6 @@ from austere.app.views import (
     ModelsView,
     ModelSwitchView,
     ReasoningOptionsView,
-    ReplayView,
     ResumeHintView,
     RollbackDraft,
     RollbackPreviewView,

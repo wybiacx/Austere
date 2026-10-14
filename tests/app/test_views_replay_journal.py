@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from austere.app.views import (
-    build_replay_view,
-)
+from austere.app.replay import build_replay_view
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import EventKind

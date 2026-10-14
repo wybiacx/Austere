@@ -29,6 +29,7 @@ from austere.app.frontend import (
     build_question_answer,
     normalize_ask_user_question_arguments,
 )
+from austere.app.replay import ReplayView
 from austere.app.session import AgentSession, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
@@ -37,7 +38,6 @@ from austere.app.views import (
     ModelsView,
     ModelSwitchView,
     ReasoningOptionsView,
-    ReplayView,
     ResumeHintView,
     RollbackPreviewView,
     RollbackScope,

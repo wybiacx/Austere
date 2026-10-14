@@ -359,10 +359,10 @@ def build_subagent_budget_reminder_provider(
 
 
 def _latest_context_tokens(steps: Sequence[Step]) -> int:
-    # Parity with app.views._latest_context_step (deliberately not imported:
-    # that is the slash-command view layer). gate/llm steps carry the
+    # Deliberately differs from the context status in app.views, which also
+    # shows a compact step's post-summary usage: gate/llm steps carry the
     # projected ContextWindow before compaction; a compact step is not a new
-    # main-model water level and must never replace that measurement.
+    # main-model water level and must never replace that measurement here.
     # 校准值(provider 口径)优先:compact_line 是真实口径,分子分母才同单位。
     for step in reversed(steps):
         if step.node_id in ("gate", "llm"):

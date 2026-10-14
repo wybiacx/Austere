@@ -12,8 +12,9 @@ from prompt_toolkit.output import DummyOutput
 
 from austere.app.attachments import AttachmentSpec, PromptSubmission
 from austere.app.repl import _handle_command, _load_for_resume
+from austere.app.replay import ReplayMessage, ReplayView
 from austere.app.session import AgentSession, SessionCommandResult
-from austere.app.views import ReplayMessage, ReplayView, ResumeHintView
+from austere.app.views import ResumeHintView
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.console import interactive_terminal
 from austere.tui.session import TerminalPresentation, routed_output

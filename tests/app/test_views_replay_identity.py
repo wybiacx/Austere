@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
+from austere.app.replay import ReplayEvent, ReplayToolResult, build_replay_view
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.views import ReplayEvent, ReplayToolResult, build_replay_view
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind

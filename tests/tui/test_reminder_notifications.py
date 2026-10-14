@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from austere.app.views import ReplayEvent, build_replay_view
+from austere.app.replay import ReplayEvent, build_replay_view
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run

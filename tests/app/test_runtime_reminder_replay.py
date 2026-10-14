@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.app.views import ReplayUserPrompt, build_replay_view
+from austere.app.replay import ReplayUserPrompt, build_replay_view
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.runtime_reminders import (
     RuntimeReminder,

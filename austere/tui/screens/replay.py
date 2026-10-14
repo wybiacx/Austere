@@ -12,13 +12,7 @@ from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.app.views import (
-    ReplayApprovedPlan,
-    ReplayMessage,
-    ReplaySummary,
-    ReplayToolResult,
-    ReplayView,
-)
+from austere.app.replay import ReplayApprovedPlan, ReplayMessage, ReplaySummary, ReplayToolResult, ReplayView
 from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from austere.app.views import build_replay_view
+from austere.app.replay import build_replay_view
 from austere.core.context.history_metadata import node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
@@ -467,7 +467,7 @@ def test_replay_tool_status_line_styles_tool_name_with_label_tool():
     # The replay audit line must match the live tool-line grammar: the tool name
     # carries the lighter neutral `label.tool`, separators/metadata stay muted.
     # Assert the style spans, not just plain text.
-    from austere.app.views import ReplayToolResult
+    from austere.app.replay import ReplayToolResult
     from austere.tui.screens.replay import _replay_tool_status_line
 
     line = _replay_tool_status_line(

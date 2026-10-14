@@ -13,13 +13,7 @@ import 把这条环藏起来。驱动上移后依赖恢复单向：replay → di
 
 from __future__ import annotations
 
-from austere.app.views import (
-    ReplayApprovedPlan,
-    ReplayEvent,
-    ReplaySummary,
-    ReplayUserPrompt,
-    ReplayView,
-)
+from austere.app.replay import ReplayApprovedPlan, ReplayEvent, ReplaySummary, ReplayUserPrompt, ReplayView
 from austere.tui.display import get_display
 from austere.tui.screens import (
     print_memory_replay,

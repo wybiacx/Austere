@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from austere.app.views import build_replay_view
+from austere.app.replay import build_replay_view
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import Run

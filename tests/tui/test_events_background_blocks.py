@@ -428,7 +428,7 @@ def test_replayed_user_prompt_cannot_land_above_a_held_spawn(recording_console):
     # the event stream: a turn whose last event-stream item is a spawn (its
     # TURN_FINISHED lost to a crash) must still commit before the next turn's
     # prompt, not below it.
-    from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
+    from austere.app.replay import ReplayEvent, ReplayUserPrompt, ReplayView
     from austere.tui.stream import print_run_replay
 
     spawn = _spawn_events("审查子代理核心", "c761ffdec2f9")[-1]

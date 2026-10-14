@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from austere.app.replay import ReplayView
 from austere.app.session import SessionStatus
-from austere.app.views import ReplayView, TaskPanelRow
+from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import EventKind
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.transcript.viewport import TranscriptViewport

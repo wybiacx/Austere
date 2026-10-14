@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from austere.app.output_details import ToolOutputPage, ToolOutputReference, read_output_page
-from austere.app.views import build_replay_view
+from austere.app.replay import build_replay_view
 from austere.core.context.history_store import HistoryStore
 from austere.core.persistence.codec import restore_run, snapshot_run
 from austere.core.persistence.tool_outputs import ToolOutputStore

@@ -252,7 +252,7 @@ def test_auto_approved_reads_keep_batch_until_completion(recording_console):
     ],
 )
 def test_event_replay_denial_keeps_one_target_and_real_reason(recording_console, text, expected):
-    from austere.app.views import ReplayEvent, ReplayView
+    from austere.app.replay import ReplayEvent, ReplayView
     from austere.tui.stream import print_run_replay
 
     args = {"file_path": "/outside/file.txt"}
@@ -356,7 +356,7 @@ def test_approval_keeps_adjacent_reads_in_one_batch(recording_console):
 
 @pytest.mark.parametrize("mode", ["live", "event_replay", "semantic_replay"])
 def test_mixed_approved_tools_keep_one_batch(recording_console, mode):
-    from austere.app.views import ReplayEvent, ReplayView
+    from austere.app.replay import ReplayEvent, ReplayView
     from austere.tui.stream import print_run_replay
 
     recording_console.width = 140
@@ -376,7 +376,7 @@ def test_mixed_approved_tools_keep_one_batch(recording_console, mode):
             events.append(_event(EventKind.APPROVAL_REQUIRED, node_id="tools", name=name, arguments=args))
         events.append(_event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name=name, arguments=args, status="ok"))
     if mode == "semantic_replay":
-        from austere.app.views import build_replay_view
+        from austere.app.replay import build_replay_view
         from austere.core.context.history_metadata import node_metadata
         from austere.core.context.history_store import HistoryStore
         from austere.core.runtime.run import Run
@@ -490,7 +490,7 @@ async def test_real_modal_preserves_batch_and_draft(
 
 
 def test_semantic_replay_keeps_image_without_reconstructing_approval(recording_console):
-    from austere.app.views import build_replay_view
+    from austere.app.replay import build_replay_view
     from austere.core.context.history_metadata import node_metadata
     from austere.core.context.history_store import HistoryStore
     from austere.core.runtime.run import Run

@@ -7,7 +7,7 @@ ReplayMessage / ReplayToolResult 投影。
 
 from __future__ import annotations
 
-from austere.app.views import (
+from austere.app.replay import (
     ReplayApprovedPlan,
     ReplayEvent,
     ReplayMessage,

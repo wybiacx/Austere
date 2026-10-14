@@ -200,7 +200,7 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
 @pytest.mark.parametrize("task_count", [0, 1, 2])
 @pytest.mark.parametrize("next_tool", ["bash_output", "list_directory"])
 def test_background_notice_separates_following_tool(recording_console, monkeypatch, mode, width, task_count, next_tool):
-    from austere.app.views import ReplayEvent, ReplayView
+    from austere.app.replay import ReplayEvent, ReplayView
     from austere.tui.stream import print_run_replay, reset_event_stream_v2
     from austere.tui.transcript.model import TranscriptStore
     from austere.tui.transcript.render import render_block
@@ -280,7 +280,7 @@ def _rendered_transcript_lines(console):
 )
 @pytest.mark.parametrize("texts", [("请只读检查",), ("第一条指示", "第二条指示"), ("第一行\n最后一行",)])
 def test_steer_separates_following_assistant_text(recording_console, monkeypatch, retained, replay, chunks, texts):
-    from austere.app.views import ReplayEvent, ReplayUserPrompt, ReplayView
+    from austere.app.replay import ReplayEvent, ReplayUserPrompt, ReplayView
     from austere.tui.stream import print_run_replay
     from austere.tui.transcript.model import TranscriptStore
 

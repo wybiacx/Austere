@@ -27,7 +27,8 @@ from tests.helpers.runtime import FinalOnlyLLM
         # The whole platform contract a non-terminal frontend imports: if any of
         # these pulls in `austere.tui`, a Web or GUI adapter inherits
         # prompt_toolkit and Rich just by importing the protocol.
-        "austere.app.session, austere.app.events, austere.app.interactions, austere.app.views, austere.app.frontend",
+        "austere.app.session, austere.app.events, austere.app.interactions, austere.app.views, austere.app.replay, "
+        "austere.app.frontend",
         # Headless callers run turns through the runners.
         "austere.app.runners",
     ],
