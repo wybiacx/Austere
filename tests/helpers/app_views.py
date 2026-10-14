@@ -28,5 +28,5 @@ def _runtime(tmp_path: Path) -> AgentRuntimeV2:
         lambda command: command,
         risk=RiskLevel.RUNS_CODE,
     )
-    runtime.executor = ToolExecutor(provider)
+    runtime.tooling.executor = ToolExecutor(provider)
     return runtime

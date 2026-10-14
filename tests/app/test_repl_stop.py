@@ -61,8 +61,8 @@ class StopPromptingReplUI(PromptingReplUI):
 async def test_run_with_stop_marks_user_stop_and_cancels_turn(tmp_path):
     runtime = _runtime(tmp_path)
     llm = BlockingReactLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     session = AgentSession(runtime)
     frontend = StopReplUI(llm.started)
 
@@ -79,8 +79,8 @@ async def test_run_with_stop_autosave_clears_transient_user_stop(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.options.autosave = True
     llm = BlockingReactLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     session = AgentSession(runtime)
     frontend = StopReplUI(llm.started)
 
@@ -137,8 +137,8 @@ async def test_repl_message_stop_prints_no_extra_line(tmp_path):
     # 额外打一行——只剩退出提示。
     runtime = _runtime(tmp_path)
     llm = BlockingReactLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     session = AgentSession(runtime)
     frontend = StopPromptingReplUI(["hello", "/exit"], llm.started)
 
@@ -152,8 +152,8 @@ async def test_repl_message_stop_prints_no_extra_line(tmp_path):
 async def test_plan_command_stop_prints_no_extra_line(tmp_path):
     runtime = _runtime(tmp_path)
     llm = BlockingReactLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     frontend = StopReplUI(llm.started)
 
     await _handle_command("@planner make a plan", runtime, frontend)
@@ -182,8 +182,8 @@ async def test_skill_command_can_be_stopped(tmp_path):
         instructions=InstructionBundle(),
     )
     llm = BlockingReactLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     frontend = StopReplUI(llm.started)
 
     await _handle_command("/skill demo do it", runtime, frontend)

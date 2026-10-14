@@ -83,7 +83,7 @@ async def test_partial_batch_defers_background_notice_until_resume_completes(
 
     provider = build_user_question_provider()
     provider.register("background", "test background completion", {"type": "object"}, background_tool)
-    runtime.executor = ToolExecutor(provider, user_question_callback=answer, journal=runtime.tool_journal)
+    runtime.tooling.executor = ToolExecutor(provider, user_question_callback=answer, journal=runtime.tool_journal)
     graph = build_react_graph(SingleModelRouter(BatchLLM()), runtime.executor)
     engine = GraphEngine(tool_reminder_provider=runtime.collect_tool_reminders)
     runtime.begin_turn("start a task and ask")

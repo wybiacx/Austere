@@ -42,8 +42,8 @@ def _runtime(tmp_path, llm) -> AgentRuntimeV2:
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     return runtime
 
 
@@ -147,7 +147,7 @@ async def test_steer_during_interaction_wait_lands_after_the_batch(tmp_path):
     ask = _tool_call_chunks("call_q", "ask_user_question", {"questions": [{"text": "Which?", "choices": ["A", "B"]}]})
     llm = _ScriptedLLM([ask, "done"])
     runtime = _runtime(tmp_path, llm)
-    runtime.executor = ToolExecutor(build_user_question_provider())
+    runtime.tooling.executor = ToolExecutor(build_user_question_provider())
     session = AgentSession(runtime, interactions=Interactions())
 
     await session.submit_message("ask me")

@@ -34,5 +34,5 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     return runtime

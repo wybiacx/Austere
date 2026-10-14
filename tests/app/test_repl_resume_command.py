@@ -402,7 +402,7 @@ async def test_resume_command_reports_pending_tool_availability_warning(tmp_path
     snapshot = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     frontend = RecordingReplUI()
 
     await _handle_command(f"/resume {snapshot.run_id}", runtime, frontend)

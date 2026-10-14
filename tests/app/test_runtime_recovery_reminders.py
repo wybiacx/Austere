@@ -80,7 +80,7 @@ def _crash_runtime(tmp_path, run_id: str, setup_journal, *, pending=None, curren
         run_store=store,
         instructions=InstructionBundle(),
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.load_run(run_id)
     return runtime
 
@@ -158,7 +158,7 @@ def test_recovery_reminder_survives_repeat_load_of_stale_snapshot(tmp_path):
         run_store=first.run_store,
         instructions=InstructionBundle(),
     )
-    second.executor = ToolExecutor(LocalToolProvider())
+    second.tooling.executor = ToolExecutor(LocalToolProvider())
     second.load_run("run_reload")
 
     last = list(second.history.items())[-1]

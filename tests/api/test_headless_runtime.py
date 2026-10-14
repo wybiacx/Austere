@@ -189,7 +189,7 @@ async def test_safety_reviewer_degrades_unavailable_when_key_missing(monkeypatch
         HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path)
     )
 
-    reviewer = runtime._build_safety_reviewer()
+    reviewer = runtime.models.build_safety_reviewer(runtime._workspace_roots)
     result = await reviewer.review(
         ToolInvocation(
             tool_name="bash",

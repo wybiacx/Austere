@@ -11,7 +11,6 @@ from austere.app.config import resolve_web_fetch_llm_config
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.app.model_selection import ModelSelection
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.runtime.assembly import create_web_reader_llm
 from austere.app.session import AgentSession
 from austere.app.settings_file import SettingsError, load_settings
 from austere.core.resources.model import ResourceCapability
@@ -95,10 +94,10 @@ def test_reader_factory_follows_new_model_only_when_unconfigured(tmp_path, monke
         web_fetch_llm_config={"provider": "openai_responses", "model_name": "fixed"} if dedicated else None,
     )
     original_run = rt.run.id
-    first = create_web_reader_llm(rt)
-    rt.llm_config = {"provider": "openai_responses", "model_name": "second"}
+    first = rt.models.create_web_reader_llm()
+    rt.models.llm_config = {"provider": "openai_responses", "model_name": "second"}
     rt.clear_history()
-    second = create_web_reader_llm(rt)
+    second = rt.models.create_web_reader_llm()
     assert first.model_name == ("fixed" if dedicated else "first")
     assert second.model_name == ("fixed" if dedicated else "second")
     assert created[0]["current_run_id"]() == original_run + ":web"
@@ -239,8 +238,8 @@ async def test_runtime_query_pins_model_before_downloading(tmp_path, monkeypatch
     await rt.start(None)
     pending = asyncio.create_task(rt.provider.invoke("web_fetch", {"query": "Read", "url": "https://example.com/"}))
     await asyncio.wait_for(entered.wait(), 3)
-    rt.llm_config = {"provider": "chat_completions", "model_name": "second"}
-    rt.retry_delays = (0.02, 0.03)
+    rt.models.llm_config = {"provider": "chat_completions", "model_name": "second"}
+    rt.models.retry_delays = (0.02, 0.03)
     release.set()
     result = await pending
     assert result.display_metadata["web_fetch"]["model"] == "first"

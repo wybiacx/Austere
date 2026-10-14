@@ -376,12 +376,12 @@ async def run_case(output, name, setup, ledger, settings_file=None):
             approval_callback=port.request_tool_approval, user_question_callback=port.request_user_questions
         )
         confined = ConfinedProvider(runtime.provider, workspace, gateway, trace)
-        runtime.provider = confined
+        runtime.tooling.provider = confined
         runtime.executor.provider = confined
         # The executor's invocation helper also retains its provider.
         runtime.executor.provider_invoker.provider = confined
         port.provider = confined
-        meter(runtime._llm, name, ledger, output / "ledger.json")
+        meter(runtime.models.llm, name, ledger, output / "ledger.json")
         run = await asyncio.wait_for(
             run_react_v2(runtime, prompt, on_event=lambda event: None, interactions=port), timeout=900
         )

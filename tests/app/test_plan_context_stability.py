@@ -38,7 +38,7 @@ def _runtime(tmp_path, profile="react", **kwargs):
 @pytest.mark.parametrize("profile", ["react", custom_profile("You are a careful technical writer.", name="writer")])
 async def test_planning_preserves_provider_prefixes_and_only_appends_history(tmp_path, profile):
     runtime = _runtime(tmp_path, profile)
-    runtime.executor = _plan_executor(runtime.run, plan_files=runtime.plan_file_store)
+    runtime.tooling.executor = _plan_executor(runtime.run, plan_files=runtime.plan_file_store)
     builder, _ = runtime.build_context_builders()
     runtime.begin_turn("Inspect the implementation")
     windows = [await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)]

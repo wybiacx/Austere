@@ -494,7 +494,7 @@ async def test_llm_node_preserves_stream_setup_failures_as_node_errors():
 async def test_interrupted_message_metadata_is_persisted():
     runtime = _make_runtime()
     llm = SlowStreamingLLM()
-    runtime.model_router = SingleModelRouter(llm)
+    runtime.models.router = SingleModelRouter(llm)
     runtime.begin_turn("start")
     graph = build_react_graph(runtime.model_router, runtime.executor)
     engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)

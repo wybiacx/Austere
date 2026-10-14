@@ -93,12 +93,12 @@ def resolve_runtime_instructions(rt: AgentRuntimeV2) -> InstructionBundle:
         cwd=cwd,
         llm_config=rt.llm_config,
         external_mcp_enabled=bool(rt.mcp_server_configs),
-        tool_mode=rt._effective_tool_mode(),
+        tool_mode=rt.options.effective_tool_mode(),
         workspaces=workspaces,
         minimal_env=rt.minimal_env,
         env_allow=rt.env_allow,
         sandbox_writable=rt.sandbox_writable,
-        execution_tools_enabled=rt._execution_tools_enabled(),
+        execution_tools_enabled=rt.options.execution_tools_enabled(),
         memory_root=memory_root_path(rt) if rt.memory_enabled else None,
         current_project_memory_uri=(
             f"austere://memory/projects/{current_workspace_id(rt)}/" if rt.memory_enabled else None
@@ -217,7 +217,7 @@ def snapshot_metadata(rt: AgentRuntimeV2) -> GraphMetadata:
     return GraphMetadata(
         cwd=str(cwd.resolve(strict=False)),
         workspaces=tuple(str(path.resolve(strict=False)) for path in workspaces),
-        tool_mode=rt._effective_tool_mode(),
+        tool_mode=rt.options.effective_tool_mode(),
     )
 
 
@@ -252,9 +252,10 @@ def react_surface_instruction_layers(rt: AgentRuntimeV2, tool_names: set[str]) -
         return ()
     # sandboxed uses the same criterion as the environment instruction's
     # tool_mode line, so the env facts and the shell sandbox workarounds can
-    # never disagree (never assembly.execution_sandboxed, whose
+    # never disagree (never tooling.execution_sandboxed, whose
     # backend-availability check belongs to the approval review profile).
-    sources = list(first_party_tool_instruction_sources(tool_names, sandboxed=rt._effective_tool_mode() != "host"))
+    sandboxed = rt.options.effective_tool_mode() != "host"
+    sources = list(first_party_tool_instruction_sources(tool_names, sandboxed=sandboxed))
     # Both flag AND listing: the flag gates registration, but a ToolSelection
     # can still deny the registered tool by name — its guidance must follow.
     if rt.plan_mode_tool and ENTER_PLAN_MODE_TOOL in tool_names:

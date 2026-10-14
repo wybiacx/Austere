@@ -97,7 +97,7 @@ def test_runtime_v2_tool_guidance_follows_each_surface_listing(tmp_path):
         instruction_cwd=tmp_path,
     )
 
-    runtime.executor = ToolExecutor(_guidance_probe_provider())
+    runtime.tooling.executor = ToolExecutor(_guidance_probe_provider())
     llm_context, _compact_context = runtime.build_context_builders()
 
     # React lists the full probe set, so every guidance family appears.
@@ -132,7 +132,7 @@ def test_runtime_v2_tool_selection_removes_guidance_with_the_tool(tmp_path):
     )
 
     selection = ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}))
-    runtime.executor = ToolExecutor(FilteredToolProvider(_guidance_probe_provider(), selection))
+    runtime.tooling.executor = ToolExecutor(FilteredToolProvider(_guidance_probe_provider(), selection))
     llm_context, _compact_context = runtime.build_context_builders()
 
     react_names = {layer.name for layer in llm_context.instruction_layers}
@@ -165,7 +165,7 @@ def test_runtime_v2_plan_and_subagent_guidance_follow_listing(tmp_path):
             subagent_executor=fake_spawn,
         )
         provider = _guidance_probe_provider()
-        runtime.executor = ToolExecutor(
+        runtime.tooling.executor = ToolExecutor(
             FilteredToolProvider(provider, selection) if selection is not None else provider
         )
         llm_context, _compact_context = runtime.build_context_builders()
@@ -331,9 +331,9 @@ async def test_context_calibration_relearns_after_model_or_effort_change(change)
     assert calibrated.truncation_report.calibration_ratio == 2.0
     original_config = runtime.llm_config
     if change == "model":
-        runtime._llm = SimpleNamespace(model_name="new-model")
+        runtime.models.llm = SimpleNamespace(model_name="new-model")
     else:
-        runtime.llm_config = {**original_config, "reasoning_effort": "max"}
+        runtime.models.llm_config = {**original_config, "reasoning_effort": "max"}
     fresh = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
     assert fresh.model_source != baseline.model_source
     assert fresh.calibrated_tokens is None
@@ -349,8 +349,8 @@ async def test_context_calibration_relearns_after_model_or_effort_change(change)
     relearned = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
     assert relearned.truncation_report.calibration_ratio == 3.0
     assert relearned.estimated_tokens == fresh.estimated_tokens
-    runtime._llm = None
-    runtime.llm_config = original_config
+    runtime.models.llm = None
+    runtime.models.llm_config = original_config
     back = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm")
     assert back.truncation_report.calibration_ratio == 2.0
 
@@ -400,7 +400,7 @@ def test_runtime_v2_custom_prompt_profile_object_drives_main_surface_only(tmp_pa
         prompt_profile=custom,
     )
 
-    runtime.executor = ToolExecutor(_guidance_probe_provider())
+    runtime.tooling.executor = ToolExecutor(_guidance_probe_provider())
     llm_context, compact_context = runtime.build_context_builders()
 
     assert llm_context.prompt_profile is custom
@@ -428,7 +428,7 @@ async def test_compaction_reuses_main_prefix_with_persona_and_plan_state(tmp_pat
         instruction_cwd=tmp_path,
         prompt_profile=custom_profile("Technical writer") if custom else "react",
     )
-    runtime.executor = ToolExecutor(_guidance_probe_provider())
+    runtime.tooling.executor = ToolExecutor(_guidance_probe_provider())
     try:
         runtime.history.append_summary("Previous task state")
         if planning:

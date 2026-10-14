@@ -182,7 +182,7 @@ async def test_text_effort_protocol_notice_is_not_duplicated(recording_console, 
     assert text.count("Protocol suggestions") == 1
     assert "this process only" in text
     assert session.reasoning == ("high" if command == "/effort" else "future-effort")
-    await session.runtime._llm.close()
+    await session.runtime.models.llm.close()
 
 
 @pytest.mark.asyncio

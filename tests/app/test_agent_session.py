@@ -94,8 +94,8 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(FinalOnlyLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     return runtime
 
 
@@ -230,7 +230,7 @@ def test_run_and_resume_queries_do_not_hand_out_runtime_internals(tmp_path):
 async def test_request_stop_cancels_active_turn(tmp_path):
     runtime = _runtime(tmp_path)
     blocking = _BlockingLLM()
-    runtime.model_router = SingleModelRouter(blocking)
+    runtime.models.router = SingleModelRouter(blocking)
     session = AgentSession(runtime)
 
     task = asyncio.create_task(session.submit_message("stop me"))
@@ -255,7 +255,7 @@ async def test_run_replacement_is_blocked_until_active_turn_settles(tmp_path, op
     checkpoint = runtime.create_run_checkpoint(kind="manual_save")
     original_run = runtime.run
     llm = _GatedLLM()
-    runtime.model_router = SingleModelRouter(llm)
+    runtime.models.router = SingleModelRouter(llm)
     session = AgentSession(runtime)
     pending = asyncio.create_task(session.submit_message("original turn input"))
     await asyncio.wait_for(llm.started.wait(), 2)
@@ -366,7 +366,7 @@ async def test_run_replacement_remains_available_for_inactive_paused_run(tmp_pat
 async def test_user_kill_remains_available_during_active_turn(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     llm = _GatedLLM()
-    runtime.model_router = SingleModelRouter(llm)
+    runtime.models.router = SingleModelRouter(llm)
     monkeypatch.setattr(
         shell_background,
         "kill_task_for_user",
@@ -421,7 +421,7 @@ async def test_turn_finished_event_emitted_and_persisted_on_ok_turn(tmp_path):
 @pytest.mark.asyncio
 async def test_turn_finished_event_marks_error_outcome(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.model_router = SingleModelRouter(_ExplodingLLM())
+    runtime.models.router = SingleModelRouter(_ExplodingLLM())
     session = AgentSession(runtime)
 
     with pytest.raises(RuntimeError, match="boom"):
@@ -484,7 +484,7 @@ async def test_turn_finished_marks_canceled_through_real_approval_cancel(tmp_pat
     # 走真实 react 图的回归：审批 cancel-to-human 后图路由到 human 并 pause，
     # 持久化的 TURN_FINISHED 必须是 canceled 而不是被 await_human 掩盖成 ok。
     runtime = _runtime(tmp_path)
-    runtime.model_router = SingleModelRouter(_ToolThenFinalLLM())
+    runtime.models.router = SingleModelRouter(_ToolThenFinalLLM())
     provider = LocalToolProvider()
     provider.register(
         "echo",
@@ -512,7 +512,7 @@ async def test_turn_finished_marks_canceled_through_real_approval_cancel(tmp_pat
             continue_graph=True,
         )
 
-    runtime.executor = ToolExecutor(provider, policy=policy, approval_callback=cancel_to_human)
+    runtime.tooling.executor = ToolExecutor(provider, policy=policy, approval_callback=cancel_to_human)
     session = AgentSession(runtime)
 
     result = await session.submit_message("run echo")

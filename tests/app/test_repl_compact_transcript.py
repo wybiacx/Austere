@@ -38,7 +38,7 @@ async def test_manual_compact_transcript_uses_attachment_summary_not_payload(tmp
 @pytest.mark.parametrize("text", ["small result", "beta " * 8000])
 async def test_manual_compact_always_summarizes_full_tool_results(tmp_path, budget, text):
     runtime = _runtime(tmp_path)
-    runtime.token_budget = budget
+    runtime.models.token_budget = budget
     llm = CompactOnlyLLM()
     _install_compact_llm(runtime, llm)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "task one"}))

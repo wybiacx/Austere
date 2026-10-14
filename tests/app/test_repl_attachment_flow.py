@@ -51,8 +51,8 @@ async def test_plan_command_consumes_pending_attachment(monkeypatch, tmp_path):
 async def test_repl_sends_pending_attachment_with_next_prompt(tmp_path):
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     frontend = PromptingReplUI([f"/attach {image_path}", "describe it", "/exit"])
@@ -68,8 +68,8 @@ async def test_repl_sends_pending_attachment_with_next_prompt(tmp_path):
 async def test_repl_submission_attachments_ride_their_own_message(tmp_path):
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
     frontend = SubmissionReplUI(
         [
@@ -92,8 +92,8 @@ async def test_repl_restored_steer_draft_sends_its_pasted_image(tmp_path):
     # draft; submitting that idle must still send the draft's pasted image.
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
     frontend = SubmissionReplUI(
         [
@@ -117,8 +117,8 @@ async def test_repl_submission_attachments_do_not_leak_through_commands(tmp_path
     # the NEXT message.
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
     frontend = SubmissionReplUI(
         [
@@ -143,8 +143,8 @@ async def test_repl_ingest_failure_discards_pasted_attachment(tmp_path):
     # the previous submission's attachment.
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     spec = AttachmentSpec(path=image_path, kind="image", mime_type="image/png")
@@ -173,8 +173,8 @@ async def test_repl_attach_queue_retained_after_ingest_failure(tmp_path):
     # being reclaimed.
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
 
@@ -201,8 +201,8 @@ async def test_repl_attach_queue_retained_when_turn_opening_grew_history(tmp_pat
     # History grew, but the user message never landed — the /attach queue must
     # survive and fail again on the retry instead of being silently dropped.
     runtime = _runtime(tmp_path)
-    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.run.state.pending_tool_calls = [ToolCall(id="c1", name="read_file", arguments="{}")]
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
@@ -227,8 +227,8 @@ async def test_repl_attach_pending_survives_intervening_command(tmp_path):
     # submission, so the reclaim must not touch it across command detours.
     runtime = _runtime(tmp_path)
     llm = CaptureMessagesLLM()
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     frontend = PromptingReplUI([f"/attach {image_path}", "/approval", "describe it", "/exit"])

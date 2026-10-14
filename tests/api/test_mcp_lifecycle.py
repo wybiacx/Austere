@@ -11,7 +11,7 @@ import pytest_asyncio
 
 import austere
 from austere.app.factory import build_headless_runtime
-from austere.app.runtime import assembly
+from austere.app.runtime import tooling as assembly
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.tools.providers.mcp import MCPToolProvider
 

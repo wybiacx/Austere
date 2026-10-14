@@ -18,8 +18,8 @@ from tests.helpers.repl_commands import CaptureMessagesLLM, RecordingReplUI, Sto
 
 def _session(tmp_path, llm) -> AgentSession:
     runtime = _runtime(tmp_path)
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     return AgentSession(runtime)
 
 

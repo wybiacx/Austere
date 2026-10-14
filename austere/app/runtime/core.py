@@ -1,6 +1,6 @@
 """AgentRuntimeV2 facade：字段、第一段装配（__post_init__）与跨簇编排。
 
-职责子模块（同包）：assembly（start/close 第二段装配）、reminders、
+职责子模块（同包）：models（模型客户端与可切换设置）、tooling（start/close 第二段装配）、reminders、
 recovery（journal 崩溃恢复）、persistence（快照/检查点/存档）、rollback、
 instructions（指令/记忆/技能）、compaction（手动 /compact）、shared（常量）。
 子模块以自由函数承载实现，状态全部留在本 dataclass 上；这里保留
@@ -21,14 +21,13 @@ from pathlib import Path
 from typing import Literal
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
-from austere.app.model_selection import model_source_id
-from austere.app.runtime import assembly as assembly_mod
 from austere.app.runtime import compaction as compaction_mod
 from austere.app.runtime import instructions as instructions_mod
 from austere.app.runtime import persistence as persistence_mod
 from austere.app.runtime import rollback as rollback_mod
 from austere.app.runtime import rollback_recovery as rollback_recovery_mod
 from austere.app.runtime import task_control as task_control_mod
+from austere.app.runtime.models import ModelService
 from austere.app.runtime.notices import TurnNotices
 from austere.app.runtime.options import RuntimeOptions
 from austere.app.runtime.recovery import build_tool_journal, reconcile_tool_journal_after_load
@@ -47,6 +46,7 @@ from austere.app.runtime.shared import (
 )
 from austere.app.runtime.state import RunSlot, RuntimeResources
 from austere.app.runtime.steer import SteerInbox
+from austere.app.runtime.tooling import ToolingService
 from austere.core.context import (
     NoticeSource,
     PendingReminders,
@@ -65,7 +65,6 @@ from austere.core.instructions import (
     InstructionBundle,
     InstructionSource,
 )
-from austere.core.llm import ModelRouter
 from austere.core.persistence import (
     GraphMetadata,
     PlanFileStore,
@@ -100,28 +99,19 @@ from austere.core.skills import SkillRegistry, builtin_skills_root
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.provider import RiskLevel, ToolProvider
 from austere.core.tools.contracts.result import (
     ToolResult,
     ToolTermination,
     ToolTerminationKind,
 )
-from austere.core.tools.flow.executor import ToolExecutor
-from austere.core.tools.flow.safety_review import (
-    CommandSafetyReviewer,
-)
 from austere.core.tools.implementations.reminder import ReminderRegistry
 from austere.core.tools.implementations.reminder.registry import invalidate_reminders
-from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
 from austere.core.tools.implementations.subagent import (
     SubagentTaskRegistry,
-)
-from austere.core.tools.providers import (
-    MCPServerConfig,
 )
 
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
@@ -142,6 +132,13 @@ def _resource(name: str) -> property:
         setattr(self.resources, name, value)
 
     return property(get, set_, doc=f"Shared runtime resource `{name}`.")
+
+
+def _delegate(service: str, name: str) -> property:
+    """Read-only facade view of state owned by one runtime service."""
+    return property(
+        lambda self: getattr(getattr(self, service), name), doc=f"`{service}.{name}` (owned by that service)."
+    )
 
 
 class AgentRuntimeV2:
@@ -187,29 +184,27 @@ class AgentRuntimeV2:
     reminder_registry = _resource("reminder_registry")
     resource_resolver = _resource("resource_resolver")
 
+    llm_config = _delegate("models", "llm_config")
+    model_provider_alias = _delegate("models", "model_provider_alias")
+    token_budget = _delegate("models", "token_budget")
+    compact_threshold = _delegate("models", "compact_threshold")
+    max_auto_steps = _delegate("models", "max_auto_steps")
+    retry_delays = _delegate("models", "retry_delays")
+    discard_unknown_reasoning = _delegate("models", "discard_unknown_reasoning")
+    model_router = _delegate("models", "router")
+    provider = _delegate("tooling", "provider")
+    executor = _delegate("tooling", "executor")
+    approval_callback = _delegate("tooling", "approval_callback")
+
     def __init__(self, *args, **kwargs) -> None:
         options = RuntimeOptions(*args, **kwargs)
         self.options = options
         self.notices = TurnNotices()
         self.slot = RunSlot(self._new_run())
         # Session-switchable model settings; initial values come from options.
-        self.llm_config = options.llm_config
-        self.model_provider_alias = options.model_provider_alias
-        self.token_budget = options.token_budget
-        self.compact_threshold = options.compact_threshold
-        self.max_auto_steps = options.max_auto_steps
-        self.retry_delays = options.retry_delays
-        self.discard_unknown_reasoning = False
+        self.models = ModelService(options, self.slot, context_builders=lambda: self.build_context_builders())
         self.force_compact = options.force_compact
         self.instructions = options.instructions
-        self.model_router: ModelRouter | None = None
-        self._llm: object = None
-        self._retired_llms: list[object] = []
-        self.provider: ToolProvider | None = None
-        self.executor: ToolExecutor | None = None
-        self.approval_callback: object = None
-        self._safety_reviewer: CommandSafetyReviewer | None = None
-        self._active_configs: list[MCPServerConfig] = []
         self.latest_run_used_workspace_fallback = False
         self._active_checkpoint_id = ""
         self._memory_initialization_error: str | None = None
@@ -312,6 +307,16 @@ class AgentRuntimeV2:
             subagent_output_store=self.subagent_output_store,
             skill_registry=self.skill_registry if options.skills_enabled else None,
         )
+        self.tooling = ToolingService(
+            options,
+            self.slot,
+            self.resources,
+            self.models,
+            workspace_dirs=lambda: instructions_mod.instruction_workspaces(self, self._instruction_cwd_path),
+            workspace_roots=lambda: self._workspace_roots,
+            readonly_roots=self._filesystem_readonly_roots,
+            active_checkpoint_id=self.active_checkpoint_id,
+        )
         register_builtin_reminder_providers(self)
 
     @staticmethod
@@ -322,13 +327,10 @@ class AgentRuntimeV2:
     def _new_run(cls) -> Run:
         return Run(id=str(uuid.uuid4()), history=cls._new_history())
 
-    # --- 装配（实现在 assembly.py） ---
+    # --- 装配（实现在 tooling.py / models.py） ---
 
     async def start(self, approval_callback, user_question_callback=None) -> None:
-        await assembly_mod.start(self, approval_callback, user_question_callback)
-
-    def _build_safety_reviewer(self) -> CommandSafetyReviewer:
-        return assembly_mod.build_safety_reviewer(self)
+        await self.tooling.start(approval_callback, user_question_callback)
 
     def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:
         pattern = derive_bash_approval_pattern(invocation.arguments)
@@ -341,7 +343,7 @@ class AgentRuntimeV2:
         return await task_control_mod.kill_background_task(self, kind, task_id)
 
     async def close(self) -> None:
-        await assembly_mod.close(self)
+        await self.tooling.close()
 
     def _reset_turn_notices(self) -> None:
         # The one-shot notices describe the run they were stashed for; every
@@ -778,27 +780,4 @@ class AgentRuntimeV2:
         return instructions_mod.snapshot_metadata(self)
 
     def model_source(self) -> str:
-        config = dict(self.llm_config)
-        config["model_name"] = getattr(self._llm, "model_name", None) or config.get("model_name", "")
-        return model_source_id(config, self.model_provider_alias)
-
-    def _model_vision_enabled(self) -> bool:
-        # read_file's vision gate: only an explicit resolved vision=True opens
-        # it. None (the chat-completions default, e.g. DeepSeek) stays closed —
-        # fail-closed beats a whole-request provider rejection after the model
-        # already spent a turn reading the image.
-        return getattr(getattr(self._llm, "capabilities", None), "vision", None) is True
-
-    def _execution_tools_enabled(self) -> bool:
-        # Predicted from the static selection (bash/shell register with
-        # RUNS_CODE and FilteredToolProvider filters on static risk), so the
-        # environment instruction's shell facts follow the actual listing —
-        # a read-only tool_selection surface must not describe a shell
-        # environment it cannot touch. Callable before start(): needs no
-        # executor, matching the __post_init__ bundle-resolve timing.
-        if self.tool_selection is None or self.tool_selection.is_empty():
-            return True
-        return self.tool_selection.allows_name_risk(execution_tool_name(), RiskLevel.RUNS_CODE)
-
-    def _effective_tool_mode(self) -> str:
-        return self.mcp_mode or self.tool_mode
+        return self.models.model_source()

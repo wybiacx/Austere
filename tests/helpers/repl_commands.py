@@ -67,8 +67,8 @@ class CaptureMessagesLLM:
 
 
 def _install_compact_llm(runtime: AgentRuntimeV2, llm: CompactOnlyLLM) -> None:
-    runtime.model_router = SingleModelRouter(llm)
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(llm)
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
 
 def _session(runtime: AgentRuntimeV2) -> AgentSession:

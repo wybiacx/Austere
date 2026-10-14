@@ -44,10 +44,10 @@ def _session(tmp_path, provider):
         run_store_path=tmp_path,
     )
     # Real adapters and SDK clients; this test never generates or sends a request.
-    rt._llm = LLMFactory.create_llm(**initial.config)
-    rt.model_router = SingleModelRouter(rt._llm)
-    rt.provider = LocalToolProvider()
-    rt.executor = ToolExecutor(rt.provider, policy=rt.policy)
+    rt.models.llm = LLMFactory.create_llm(**initial.config)
+    rt.models.router = SingleModelRouter(rt.models.llm)
+    rt.tooling.provider = LocalToolProvider()
+    rt.tooling.executor = ToolExecutor(rt.provider, policy=rt.policy)
     return AgentSession(rt, model="first", reasoning=initial.reasoning, model_selection=selection)
 
 
@@ -56,7 +56,7 @@ def _session(tmp_path, provider):
 async def test_switch_awaits_real_sdk_client_close(tmp_path, monkeypatch, provider):
     session = _session(tmp_path, provider)
     rt = session.runtime
-    old = rt._llm
+    old = rt.models.llm
     original_close = old.client.close
     close_spy = AsyncMock(wraps=original_close)
     monkeypatch.setattr(old.client, "close", close_spy)
@@ -65,14 +65,14 @@ async def test_switch_awaits_real_sdk_client_close(tmp_path, monkeypatch, provid
         assert result.status == "ok" and result.view.code == "changed"
         close_spy.assert_awaited_once_with()
         assert old.client.is_closed()
-        assert rt._retired_llms == []
-        assert not rt._llm.client.is_closed()
+        assert rt.models.retired == []
+        assert not rt.models.llm.client.is_closed()
         await rt.close()
-        assert rt._llm.client.is_closed()
+        assert rt.models.llm.client.is_closed()
         close_spy.assert_awaited_once_with()
     finally:
         await original_close()
-        await rt._llm.client.close()
+        await rt.models.llm.client.close()
 
 
 @pytest.mark.asyncio
@@ -80,7 +80,7 @@ async def test_switch_awaits_real_sdk_client_close(tmp_path, monkeypatch, provid
 async def test_real_adapter_close_failure_is_retained_and_retried_on_shutdown(tmp_path, monkeypatch, provider):
     session = _session(tmp_path, provider)
     rt = session.runtime
-    old = rt._llm
+    old = rt.models.llm
     original_close = old.client.close
     attempts = 0
 
@@ -95,13 +95,13 @@ async def test_real_adapter_close_failure_is_retained_and_retried_on_shutdown(tm
     try:
         result = await session.set_model("service", "second")
         assert result.status == "ok" and result.view.code == "cleanup_warning"
-        assert rt._retired_llms == [old]
+        assert rt.models.retired == [old]
         assert not old.client.is_closed()
         assert session.model == "second"
         await rt.close()
         assert attempts == 2
-        assert old.client.is_closed() and rt._llm.client.is_closed()
-        assert rt._retired_llms == []
+        assert old.client.is_closed() and rt.models.llm.client.is_closed()
+        assert rt.models.retired == []
     finally:
         await original_close()
-        await rt._llm.client.close()
+        await rt.models.llm.client.close()

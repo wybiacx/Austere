@@ -73,7 +73,7 @@ async def test_begin_turn_clears_recovered_stop_after_batch_marker_before_new_ta
         {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
         lambda command: command,
     )
-    runtime.executor = ToolExecutor(provider)
+    runtime.tooling.executor = ToolExecutor(provider)
     runtime.run.state.current_node = "tools"
     runtime.run.state.pending_tool_calls = [ToolCall(id="new_call", name="echo", arguments='{"command": "new"}')]
     node = ToolNode("tools", runtime.executor)

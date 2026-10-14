@@ -43,20 +43,20 @@ def _runtime(tmp_path, budget):
 async def test_start_rejects_effective_budget_before_tools_and_closes_client(tmp_path, monkeypatch, budget, window):
     model = BudgetModel(window)
     tools_started = []
-    monkeypatch.setattr("austere.app.runtime.assembly.create_llm", lambda rt: model)
+    monkeypatch.setattr("austere.app.runtime.models.ModelService.create_client", lambda self: model)
 
     def tools(_config):
         tools_started.append(True)
         return LocalToolProvider()
 
-    monkeypatch.setattr("austere.app.runtime.assembly.build_first_party_provider", tools)
+    monkeypatch.setattr("austere.app.runtime.tooling.build_first_party_provider", tools)
     runtime = _runtime(tmp_path, budget)
     try:
         with pytest.raises(ValueError, match="effective token_budget.*40000"):
             await runtime.start(approval_callback=None)
         assert not tools_started
         assert model.closed == 1
-        assert runtime._llm is None
+        assert runtime.models.llm is None
         assert runtime.token_budget == budget
         assert not runtime.run.state.steps
     finally:
@@ -70,13 +70,13 @@ async def test_start_rejects_effective_budget_before_tools_and_closes_client(tmp
 )
 async def test_start_accepts_valid_budget_or_disabled_compaction(tmp_path, monkeypatch, budget, window, effective):
     model = BudgetModel(window)
-    monkeypatch.setattr("austere.app.runtime.assembly.create_llm", lambda rt: model)
-    monkeypatch.setattr("austere.app.runtime.assembly.build_first_party_provider", lambda config: LocalToolProvider())
+    monkeypatch.setattr("austere.app.runtime.models.ModelService.create_client", lambda self: model)
+    monkeypatch.setattr("austere.app.runtime.tooling.build_first_party_provider", lambda config: LocalToolProvider())
     runtime = _runtime(tmp_path, budget)
     try:
         await runtime.start(approval_callback=None)
         assert runtime.token_budget == effective
-        assert runtime._llm is model
+        assert runtime.models.llm is model
     finally:
         await runtime.close()
     assert model.closed == 1

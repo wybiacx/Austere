@@ -87,7 +87,7 @@ def observed_spawns(monkeypatch, tmp_path):
         observed.append(
             SimpleNamespace(
                 runtime=runtime,
-                window=runtime._llm.capabilities.context_window,
+                window=runtime.models.llm.capabilities.context_window,
                 timeout=timeout_seconds,
                 reminders=reminders,
             )

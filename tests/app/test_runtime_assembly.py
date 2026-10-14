@@ -22,7 +22,7 @@ from austere.core.tools.providers.mcp import MCPServerConfig
 async def test_runtime_startup_releases_acquired_providers_if_later_construction_fails(
     monkeypatch, tmp_path, failure_site, cleanup_failure
 ):
-    from austere.app.runtime import assembly
+    from austere.app.runtime import tooling as assembly
 
     closed = []
     owner = asyncio.current_task()
@@ -82,7 +82,7 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
         captured["configs"] = configs
         return LocalToolProvider()
 
-    monkeypatch.setattr("austere.app.runtime.assembly.build_mcp_provider", fake_build_provider)
+    monkeypatch.setattr("austere.app.runtime.tooling.build_mcp_provider", fake_build_provider)
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
@@ -105,7 +105,7 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     async def fail_build_provider(configs):
         pytest.fail("MCP provider should only be built from explicit configs")
 
-    monkeypatch.setattr("austere.app.runtime.assembly.build_mcp_provider", fail_build_provider)
+    monkeypatch.setattr("austere.app.runtime.tooling.build_mcp_provider", fail_build_provider)
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
@@ -152,7 +152,7 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
 
 @pytest.mark.asyncio
 async def test_runtime_v2_wires_read_file_vision_gate_from_live_model_capabilities(monkeypatch, tmp_path):
-    from austere.app.runtime import assembly as assembly_mod
+    from austere.app.runtime import tooling as assembly_mod
 
     class _FakeCapabilities:
         def __init__(self) -> None:
@@ -198,7 +198,7 @@ async def test_runtime_v2_wires_read_file_vision_gate_from_live_model_capabiliti
 
 @pytest.mark.asyncio
 async def test_runtime_v2_tool_vision_false_leaves_gate_unwired(monkeypatch, tmp_path):
-    from austere.app.runtime import assembly as assembly_mod
+    from austere.app.runtime import tooling as assembly_mod
 
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
     captured = {}

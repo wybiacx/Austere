@@ -10,7 +10,6 @@ import pytest
 from austere.app.model_selection import ModelSelection
 from austere.app.repl import _handle_command, _print_repl_error
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.runtime.assembly import build_safety_reviewer
 from austere.app.session import AgentSession
 from austere.app.settings_file import ModelEntry, ProviderEntry, Settings
 from austere.core.context.history_metadata import HistoryMetadata
@@ -80,7 +79,7 @@ async def test_rejected_effort_can_be_repaired_then_resumed_without_replaying_to
             return
         raise _parameter_error()
 
-    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    monkeypatch.setattr(rt.models.llm, "generate_stream", rejected)
     if mode == "compact":
         rt.history.append_message(LLMMessage(role="user", content=[TextBlock("keep original")]))
     try:
@@ -149,7 +148,7 @@ async def test_repair_qualification_cannot_escape_its_failed_request(tmp_path, m
         raise _parameter_error("temperature")
         yield
 
-    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    monkeypatch.setattr(rt.models.llm, "generate_stream", rejected)
     try:
         with pytest.raises(LLMRequestRejected) as caught:
             await session.submit_message("hello")
@@ -197,7 +196,7 @@ async def test_partial_parameter_rejection_does_not_allow_repair(tmp_path, monke
         yield StreamChunk(delta_type="text", text="partial")
         raise _parameter_error()
 
-    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    monkeypatch.setattr(rt.models.llm, "generate_stream", rejected)
     try:
         await session.submit_message("hello")
         assert not session._can_repair_effort()
@@ -222,7 +221,7 @@ async def test_partial_summary_rejection_preserves_pause_and_blocks_effort_repai
         yield StreamChunk(delta_type="text", text="partial summary")
         raise _parameter_error()
 
-    monkeypatch.setattr(rt._llm, "generate_stream", rejected)
+    monkeypatch.setattr(rt.models.llm, "generate_stream", rejected)
     try:
         with pytest.raises(LLMStreamInterrupted) as caught:
             await session.compact()
@@ -262,14 +261,14 @@ async def test_switch_rejects_insufficient_effective_budget_without_changing_run
 ):
     session, created = _session(tmp_path, monkeypatch, small_budget=budget, small_window=window)
     rt = session.runtime
-    old = (rt._llm, rt.model_router, rt.llm_config, rt.token_budget, rt.executor, session.model_selection.current)
+    old = (rt.models.llm, rt.model_router, rt.llm_config, rt.token_budget, rt.executor, session.model_selection.current)
     rt.history.append_message(LLMMessage(role="user", content=[TextBlock("keep original details")]))
     before = list(rt.history.items())
     try:
         result = await session.set_model("test", "small")
         assert result.status == "blocked" and result.view.code == "context_budget"
         assert (
-            rt._llm,
+            rt.models.llm,
             rt.model_router,
             rt.llm_config,
             rt.token_budget,
@@ -293,7 +292,7 @@ async def test_switch_accepts_budget_above_headroom_or_disabled_compaction(
         result = await session.set_model("test", "small")
         assert result.status == "ok"
         assert session.runtime.token_budget == effective
-        assert session.runtime._llm is created[0]
+        assert session.runtime.models.llm is created[0]
     finally:
         await session.runtime.close()
 
@@ -302,7 +301,7 @@ async def test_switch_accepts_budget_above_headroom_or_disabled_compaction(
 async def test_switch_preserves_runtime_and_new_turn_and_compact_use_new_model(tmp_path, monkeypatch):
     session, created = _session(tmp_path, monkeypatch)
     rt = session.runtime
-    old = rt._llm
+    old = rt.models.llm
     run, history, executor, provider, policy, registry = (
         rt.run,
         rt.history,
@@ -327,10 +326,10 @@ async def test_switch_preserves_runtime_and_new_turn_and_compact_use_new_model(t
     assert len(history) == 1
     assert not rt.run.events
     assert old.closed == 1 and len(created) == 1
-    assert rt._llm is created[0]
+    assert rt.models.llm is created[0]
     assert rt.token_budget == 64000 and rt.retry_delays == (0.01,)
     assert session.context_status().compact_at_tokens == 24000
-    assert not rt._model_vision_enabled()
+    assert not rt.models.vision_enabled()
     assert session.status().model == "small"
     assert (await session.submit_message("continue")).status == "ok"
     assert len(created[0].calls) == 1 and not old.calls
@@ -346,7 +345,7 @@ async def test_effort_command_updates_current_client_and_history_projection_with
 ):
     session, created = _session(tmp_path, monkeypatch)
     rt = session.runtime
-    old = rt._llm
+    old = rt.models.llm
     source = rt.model_source()
     choice = session.model_selection.current
     preserved = (rt.run, rt.history, rt.executor, rt.provider, rt.policy, rt.subagent_registry)
@@ -374,8 +373,8 @@ async def test_effort_command_updates_current_client_and_history_projection_with
         assert (rt.run, rt.history, rt.executor, rt.provider, rt.policy, rt.subagent_registry) == preserved
         assert rt.run.state.data["plan"] == {"active": True}
         assert len(rt.history) == 2 and not rt.run.events
-        assert rt._llm is created[0] and len(created) == 1 and old.closed == 1
-        assert rt._llm.config["reasoning_effort"] == rt.llm_config["reasoning_effort"] == "high"
+        assert rt.models.llm is created[0] and len(created) == 1 and old.closed == 1
+        assert rt.models.llm.config["reasoning_effort"] == rt.llm_config["reasoning_effort"] == "high"
         assert (statuses[-1].model, statuses[-1].reasoning) == ("large", "high")
         assert rt.model_source() != source
 
@@ -397,7 +396,7 @@ async def test_effort_command_updates_current_client_and_history_projection_with
         await _handle_command("/effort default", session, ui)
         assert results[-1].code == "changed" and len(created) == 2
         assert created[0].closed == 1
-        assert rt._llm.config["reasoning_effort"] == rt.llm_config["reasoning_effort"] == "medium"
+        assert rt.models.llm.config["reasoning_effort"] == rt.llm_config["reasoning_effort"] == "medium"
         assert (statuses[-1].model, statuses[-1].reasoning) == ("large", "medium")
         assert rt.model_source() == source and session.model_selection.current == choice
         assert session.model_selection.option == "default"
@@ -417,7 +416,7 @@ async def test_large_small_large_recovers_budget_and_effort_and_noop(tmp_path, m
     assert rt.retry_delays is None
     assert rt.llm_config["reasoning_effort"] == "high"
     assert session.reasoning == "high" and session.model_selection.option == "high"
-    assert rt._model_vision_enabled()
+    assert rt.models.vision_enabled()
     assert (await session.set_model("test", "large", "high")).status == "noop"
     assert len(created) == 2
     await session.set_model("test", "large", "default")
@@ -430,7 +429,7 @@ async def test_large_small_large_recovers_budget_and_effort_and_noop(tmp_path, m
 async def test_local_failure_is_atomic_and_does_not_echo_sdk_secrets(tmp_path, monkeypatch, failure):
     session, _ = _session(tmp_path, monkeypatch)
     rt = session.runtime
-    previous = (rt._llm, rt.llm_config, rt.model_router, rt.token_budget, session.model, session.reasoning)
+    previous = (rt.models.llm, rt.llm_config, rt.model_router, rt.token_budget, session.model, session.reasoning)
     if failure == "construct":
 
         def bad(**_kwargs):
@@ -442,8 +441,15 @@ async def test_local_failure_is_atomic_and_does_not_echo_sdk_secrets(tmp_path, m
     )
     assert result.status == "error"
     assert "sensitive-sdk-message" not in repr(result.view)
-    assert previous == (rt._llm, rt.llm_config, rt.model_router, rt.token_budget, session.model, session.reasoning)
-    assert rt._llm.closed == 0
+    assert previous == (
+        rt.models.llm,
+        rt.llm_config,
+        rt.model_router,
+        rt.token_budget,
+        session.model,
+        session.reasoning,
+    )
+    assert rt.models.llm.closed == 0
     assert session.model_selection.current.model == "large"
     await rt.close()
 
@@ -522,9 +528,9 @@ async def test_reviewer_cache_follows_only_when_not_pinned(tmp_path, monkeypatch
     rt = session.runtime
     if fixed:
         rt.options.safety_review_llm_config = dict(rt.llm_config)
-    rt._safety_reviewer = build_safety_reviewer(rt)
-    rt.executor.safety_reviewer = rt._safety_reviewer
-    reviewer = rt._safety_reviewer
+    rt.models.safety_reviewer = rt.models.build_safety_reviewer(rt._workspace_roots)
+    rt.executor.safety_reviewer = rt.models.safety_reviewer
+    reviewer = rt.models.safety_reviewer
     previous = await reviewer._acquire_llm()
     await session.set_model("test", "small")
     assert rt.executor.safety_reviewer is reviewer
@@ -540,7 +546,7 @@ async def test_reviewer_cache_follows_only_when_not_pinned(tmp_path, monkeypatch
 @pytest.mark.asyncio
 async def test_cleanup_failure_reports_applied_and_retains_resource_for_shutdown(tmp_path, monkeypatch):
     session, _ = _session(tmp_path, monkeypatch)
-    old = session.runtime._llm
+    old = session.runtime.models.llm
     attempts = 0
 
     async def close():
@@ -553,7 +559,7 @@ async def test_cleanup_failure_reports_applied_and_retains_resource_for_shutdown
     result = await session.set_model("test", "small")
     assert result.status == "ok" and result.view.code == "cleanup_warning"
     assert session.model == "small"
-    assert session.runtime._retired_llms == [old]
+    assert session.runtime.models.retired == [old]
     assert "sensitive-close-error" not in repr(result.view)
     await session.runtime.close()
     assert attempts == 2
@@ -569,7 +575,7 @@ async def test_clear_and_saved_run_loading_do_not_restore_model_selection(tmp_pa
     session.clear_conversation()
     assert session.model == "small"
     await session.load_run(snapshot.run_id)
-    assert session.model == "small" and rt._llm.model_name == "small"
+    assert session.model == "small" and rt.models.llm.model_name == "small"
     fresh, _ = _session(tmp_path, monkeypatch)
     assert fresh.model == "large"
     await fresh.runtime.close()
@@ -667,25 +673,25 @@ async def test_cross_provider_switch_keeps_run_id_hooks_and_uses_native_reasonin
         run_store=InMemoryRunStore(),
         run_store_path=tmp_path,
     )
-    rt._llm = FakeLLM(**initial.config)
-    rt.model_router = SingleModelRouter(rt._llm)
-    rt.executor = ToolExecutor(LocalToolProvider())
+    rt.models.llm = FakeLLM(**initial.config)
+    rt.models.router = SingleModelRouter(rt.models.llm)
+    rt.tooling.executor = ToolExecutor(LocalToolProvider())
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **config: FakeLLM(**config)))
     session = AgentSession(rt, model=initial.choice.model_name, model_selection=selection)
     original_source = rt.model_source()
     assert (await session.set_model("router", "mini", "high")).status == "ok"
-    assert rt._llm.config["extra_body"]["reasoning"]["effort"] == "high"
-    assert "reasoning_effort" not in rt._llm.config
-    hook = rt._llm.config["current_run_id"]
+    assert rt.models.llm.config["extra_body"]["reasoning"]["effort"] == "high"
+    assert "reasoning_effort" not in rt.models.llm.config
+    hook = rt.models.llm.config["current_run_id"]
     previous_id = rt.run.id
     assert hook() == previous_id
     rt.clear_history()
     assert hook() == rt.run.id and hook() != previous_id
     assert rt.model_source() != original_source
     assert (await session.set_model("responses", "mini", "high")).status == "ok"
-    assert rt._llm.config["reasoning"] == {"effort": "high"}
-    assert "extra_body" not in rt._llm.config
-    assert rt._llm.config["current_run_id"]() == rt.run.id
+    assert rt.models.llm.config["reasoning"] == {"effort": "high"}
+    assert "extra_body" not in rt.models.llm.config
+    assert rt.models.llm.config["current_run_id"]() == rt.run.id
     await rt.close()
 
 

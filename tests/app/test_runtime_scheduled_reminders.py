@@ -354,7 +354,7 @@ async def test_stop_leaves_timer_and_close_cancels_it(scheduled):
             await asyncio.Event().wait()
             yield StreamChunk(delta_type="done")
 
-    rt.model_router = SingleModelRouter(BlockingLLM())
+    rt.models.router = SingleModelRouter(BlockingLLM())
     session = AgentSession(rt, background_wake=True)
     registry.create("check", 1, 2)
     running = asyncio.create_task(session.submit_message("work"))
@@ -400,8 +400,8 @@ async def test_real_tool_batch_delivers_once_after_all_observations(scheduled):
 
     provider = LocalToolProvider()
     provider.register("tick", "tick", {"type": "object", "properties": {}}, tick)
-    rt.executor = ToolExecutor(provider)
-    rt.model_router = SingleModelRouter(ToolThenText())
+    rt.tooling.executor = ToolExecutor(provider)
+    rt.models.router = SingleModelRouter(ToolThenText())
     registry.create("check", 1)
     await runners.run_react_v2(rt, "go")
     assert len(_events(rt)) == 1

@@ -61,13 +61,13 @@ class _PlanApproveLLM:
 
 def _plan_runtime(tmp_path, llm=None) -> AgentRuntimeV2:
     runtime = _runtime(tmp_path)
-    runtime.model_router = SingleModelRouter(llm or _PlanApproveLLM())
+    runtime.models.router = SingleModelRouter(llm or _PlanApproveLLM())
     provider = build_plan_mode_provider(
         lambda: runtime.run.state.data,
         plan_files=runtime.plan_file_store,
         current_run_id=lambda: runtime.run.id,
     )
-    runtime.executor = ToolExecutor(
+    runtime.tooling.executor = ToolExecutor(
         provider,
         policy=build_default_tool_policy(),
         approval_callback=lambda invocation: ToolApprovalResult(
@@ -277,7 +277,7 @@ async def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
         run_store=store,
         instructions=InstructionBundle(),
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.load_run("run_exit_crash")
 
     assert is_plan_active(runtime.run.state) is False

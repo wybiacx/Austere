@@ -30,7 +30,7 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
         },
         instructions=InstructionBundle(),
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
@@ -54,7 +54,7 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
         },
         instructions=InstructionBundle(),
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.history.append_summary("<summary>older conversation</summary>")
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "continue"}))
 
@@ -81,7 +81,7 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
         instruction_cwd=tmp_path,
         mcp_workspace=[str(tmp_path)],
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
@@ -383,8 +383,8 @@ async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch
         instruction_cwd=tmp_path,
         mcp_workspace=[str(tmp_path)],
     )
-    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(FinalOnlyLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
     def fail_refresh():
         raise AssertionError("runtime instructions must stay stable within a loaded run")
@@ -432,8 +432,8 @@ async def test_resume_react_execution_uses_reresolved_runtime_instructions(monke
         mcp_workspace=[str(tmp_path)],
         run_store_path=tmp_path / "runs",
     )
-    restored.model_router = SingleModelRouter(FinalOnlyLLM())
-    restored.executor = ToolExecutor(LocalToolProvider())
+    restored.models.router = SingleModelRouter(FinalOnlyLLM())
+    restored.tooling.executor = ToolExecutor(LocalToolProvider())
     restored.load_run(saved.run_id)
 
     await resume_react_v2(restored)
@@ -620,7 +620,7 @@ def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
     assert runtime.instructions is custom
     assert runtime.instruction_layers == ()
 
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
     assert llm_context.instruction_layers == ()
 

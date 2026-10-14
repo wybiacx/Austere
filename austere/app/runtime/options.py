@@ -22,6 +22,7 @@ from austere.core.tools.assembly.instructions import TASK_TOOL_NAMES
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.flow.journal import ToolInvocationJournal
 from austere.core.tools.flow.policy import PolicySet, build_default_tool_policy
+from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.subagent import SubagentExecutor
 from austere.core.tools.providers import MCPServerConfig, ToolSelection
 
@@ -94,7 +95,7 @@ class RuntimeOptions:
     # first review, so a missing reviewer API key degrades to `unavailable` at
     # review time instead of failing sessions that never trigger a review.
     # None = fall back to the main llm_config (a separate lazily-built client
-    # instance, never self._llm).
+    # instance, never the live session client).
     safety_review_llm_config: dict | Callable[[], dict | None] | None = None
     safety_review_timeout: float | None = None
     web_fetch_llm_config: dict | Callable[[], dict | None] | None = None
@@ -222,3 +223,17 @@ class RuntimeOptions:
             raise ValueError(
                 "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)
             )
+
+    def effective_tool_mode(self) -> str:
+        return self.mcp_mode or self.tool_mode
+
+    def execution_tools_enabled(self) -> bool:
+        # Predicted from the static selection (bash/shell register with
+        # RUNS_CODE and FilteredToolProvider filters on static risk), so the
+        # environment instruction's shell facts follow the actual listing —
+        # a read-only tool_selection surface must not describe a shell
+        # environment it cannot touch. Needs no executor, so it is valid
+        # before start(), when the instruction bundle first resolves.
+        if self.tool_selection is None or self.tool_selection.is_empty():
+            return True
+        return self.tool_selection.allows_name_risk(execution_tool_name(), RiskLevel.RUNS_CODE)

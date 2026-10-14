@@ -28,7 +28,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
         },
         run_store_path=tmp_path / "runs",
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "persist me"}))
 
     snapshot = runtime.save_run()

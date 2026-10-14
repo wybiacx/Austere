@@ -147,8 +147,8 @@ def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntime
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(llm or PlanFlowLLM())
-    runtime.executor = _plan_executor(runtime.run, calls, plan_files=runtime.plan_file_store)
+    runtime.models.router = SingleModelRouter(llm or PlanFlowLLM())
+    runtime.tooling.executor = _plan_executor(runtime.run, calls, plan_files=runtime.plan_file_store)
     return runtime
 
 

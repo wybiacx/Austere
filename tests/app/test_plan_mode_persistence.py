@@ -128,8 +128,8 @@ def test_bare_plan_exit_persists_across_reload(tmp_path):
             instructions=InstructionBundle(),
             autosave=True,
         )
-        runtime.model_router = SingleModelRouter(PlanFlowLLM())
-        runtime.executor = _plan_executor(runtime.run, plan_files=runtime.plan_file_store)
+        runtime.models.router = SingleModelRouter(PlanFlowLLM())
+        runtime.tooling.executor = _plan_executor(runtime.run, plan_files=runtime.plan_file_store)
         return runtime
 
     runtime = make_runtime()

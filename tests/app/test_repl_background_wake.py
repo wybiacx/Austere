@@ -102,8 +102,8 @@ async def test_repl_reminder_wake_respects_user_submission(tmp_path, monkeypatch
     runtime.reminder_registry = registry
     registry.create("check deployment", 1)
     clock.advance(1)
-    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     frontend = WakeCapableSubmissionReplUI([PromptSubmission(text="/exit")]) if user_submission else WakeCapableReplUI()
     try:
         await asyncio.wait_for(repl_module.repl_v2(AgentSession(runtime, background_wake=True), frontend), timeout=10)
@@ -121,8 +121,8 @@ async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monke
     runtime = _runtime(tmp_path)
     if planning:
         runtime.begin_plan_turn("inspect the pending work")
-    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     fake = _install_background_exits(monkeypatch, [_bg_task_exit()])
     session = AgentSession(runtime, background_wake=True)
     frontend = WakeCapableReplUI()

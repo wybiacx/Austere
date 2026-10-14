@@ -25,8 +25,7 @@ from austere.app.runners import (
     run_wake_v2,
 )
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2
-from austere.app.runtime.assembly import close_llm_client
-from austere.app.runtime.model_switch import ModelSwitchRejected, commit_model, prepare_model
+from austere.app.runtime.models import ModelSwitchRejected
 from austere.app.views import (
     CheckpointsView,
     ContextStatusView,
@@ -341,21 +340,19 @@ class AgentSession:
                 selection.commit(resolved)
                 return self._model_result("noop", "unchanged")
             try:
-                prepared = await prepare_model(self.runtime, resolved)
+                prepared = await self.runtime.models.prepare(resolved)
             except ModelSwitchRejected as exc:
                 return self._model_result("blocked", exc.code)
             except Exception as exc:
                 return self._model_result("error", "prepare_error", error_type=type(exc).__name__)
-            old_llm = commit_model(self.runtime, resolved, prepared)
+            old_llm = self.runtime.models.commit(resolved, prepared)
             selection.commit(resolved)
             self.model = choice.model_name
             self.reasoning = resolved.reasoning
             try:
-                if selection.reviewer_follows_main and self.runtime._safety_reviewer is not None:
-                    await self.runtime._safety_reviewer.close()
-                closed = await close_llm_client(old_llm)
-                if closed and old_llm is not None:
-                    self.runtime._retired_llms.remove(old_llm)
+                closed = await self.runtime.models.close_after_switch(
+                    old_llm, close_reviewer=selection.reviewer_follows_main
+                )
             except asyncio.CancelledError:
                 # The commit already happened. Do not report it as a canceled
                 # selection or restore a client whose close may have started.

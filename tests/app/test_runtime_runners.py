@@ -38,8 +38,8 @@ async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
             "base_url": "http://127.0.0.1/v1",
         },
     )
-    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(FinalOnlyLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
     first = await run_react_v2(runtime, "first")
     artifact = Artifact(name="first.txt", content="content")
@@ -73,8 +73,8 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
-    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(FinalOnlyLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
     await run_react_v2(runtime, "persist automatically")
 
@@ -95,8 +95,8 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
         },
         run_store_path=tmp_path / "runs",
     )
-    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(FinalOnlyLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "resume this"}))
     runtime.run.state.current_node = "llm"
     runtime.run.state.done = False
@@ -111,8 +111,8 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
         },
         run_store_path=tmp_path / "runs",
     )
-    restored.model_router = SingleModelRouter(FinalOnlyLLM())
-    restored.executor = ToolExecutor(LocalToolProvider())
+    restored.models.router = SingleModelRouter(FinalOnlyLLM())
+    restored.tooling.executor = ToolExecutor(LocalToolProvider())
     restored.load_run(saved.run_id)
 
     assert restored.can_resume() is True
@@ -135,8 +135,8 @@ async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
         },
         max_auto_steps=4,
     )
-    runtime.model_router = SingleModelRouter(CalculatorLoopLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(CalculatorLoopLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
     with pytest.raises(RuntimeError, match="max_auto_steps"):
         await run_react_v2(runtime, "go")
@@ -159,8 +159,8 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatc
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
-    runtime.model_router = SingleModelRouter(CalculatorLoopLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(CalculatorLoopLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
     with pytest.raises(RuntimeError, match="max_auto_steps"):
         await run_react_v2(runtime, "go")

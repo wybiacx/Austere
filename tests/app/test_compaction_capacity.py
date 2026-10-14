@@ -72,8 +72,8 @@ def _runtime(tmp_path, model):
     )
     provider = LocalToolProvider()
     provider.register("read_data", "Return sample data", {"type": "object", "properties": {}}, lambda: "beta " * 80_000)
-    runtime.executor = ToolExecutor(provider)
-    runtime.model_router = SingleModelRouter(model)
+    runtime.tooling.executor = ToolExecutor(provider)
+    runtime.models.router = SingleModelRouter(model)
     return runtime
 
 
@@ -87,7 +87,7 @@ async def test_capacity_follows_acquired_compact_model_not_main_model(tmp_path):
             return compact if purpose == "compact" else main
 
     runtime = _runtime(tmp_path, main)
-    runtime.model_router = SplitRouter()
+    runtime.models.router = SplitRouter()
     try:
         with pytest.raises(LLMProviderStreamError):
             await AgentSession(runtime).submit_message("alpha " * 12000)
@@ -117,7 +117,7 @@ async def test_threshold_compaction_can_be_summarized_and_resumed(tmp_path, entr
             model.fail_compact = False
             model.requests.clear()
             if entry == "manual":
-                runtime.token_budget = 0
+                runtime.models.token_budget = 0
                 result = await session.compact()
             else:
                 run_id = runtime.run.id

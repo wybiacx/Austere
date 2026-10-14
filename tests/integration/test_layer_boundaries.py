@@ -65,8 +65,8 @@ async def test_run_react_v2_runs_headless():
         },
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.models.router = SingleModelRouter(FinalOnlyLLM())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
 
     run = await run_react_v2(
         runtime,

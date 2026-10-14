@@ -23,5 +23,5 @@ def _make_runtime() -> AgentRuntimeV2:
         },
         instructions=InstructionBundle(),
     )
-    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.tooling.executor = ToolExecutor(LocalToolProvider())
     return runtime

@@ -922,7 +922,7 @@ async def test_model_commands_leave_only_updated_status(recording_console, monke
         await controller._buffer._load_history_task
         await _send(controller, pipe, "\x1b[A")
         assert controller._buffer.text == command
-    await session.runtime._llm.close()
+    await session.runtime.models.llm.close()
 
 
 @pytest.mark.asyncio

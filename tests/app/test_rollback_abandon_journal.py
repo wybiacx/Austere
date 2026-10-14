@@ -50,8 +50,8 @@ def _runtime(root, provider):
         run_store=SQLiteRunStore(root / "runs"),
         autosave=True,
     )
-    runtime.provider = provider
-    runtime.executor = ToolExecutor(provider, journal=runtime.tool_journal)
+    runtime.tooling.provider = provider
+    runtime.tooling.executor = ToolExecutor(provider, journal=runtime.tool_journal)
     return runtime
 
 

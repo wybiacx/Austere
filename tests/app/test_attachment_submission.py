@@ -43,7 +43,7 @@ def _runtime(tmp_path, *, autosave):
 async def test_failed_attachment_batch_cannot_accumulate_or_persist(tmp_path, monkeypatch, autosave, failure):
     runtime = _runtime(tmp_path, autosave=autosave)
     llm = _UnexpectedLLM()
-    runtime.model_router = SingleModelRouter(llm)
+    runtime.models.router = SingleModelRouter(llm)
     existing = runtime.run.artifacts.put(Artifact(name="existing", content=b"existing"))
     session = AgentSession(runtime)
     good = AttachmentSpec(data=b"first image", mime_type="image/png")

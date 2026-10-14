@@ -71,10 +71,10 @@ def _session(tmp_path, monkeypatch, *, fixed_reviewer=False, small_window=64000,
         run_store=InMemoryRunStore(),
         run_store_path=tmp_path,
     )
-    runtime._llm = FakeLLM(**initial.config)
-    runtime.model_router = SingleModelRouter(runtime._llm)
-    runtime.provider = LocalToolProvider()
-    runtime.executor = ToolExecutor(runtime.provider, policy=runtime.policy)
+    runtime.models.llm = FakeLLM(**initial.config)
+    runtime.models.router = SingleModelRouter(runtime.models.llm)
+    runtime.tooling.provider = LocalToolProvider()
+    runtime.tooling.executor = ToolExecutor(runtime.provider, policy=runtime.policy)
     created = []
 
     def create(**config):
