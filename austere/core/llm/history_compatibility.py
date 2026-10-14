@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+from austere.core.llm.adapter_constants import RESPONSES_OUTPUT_ITEMS_METADATA_KEY
 from austere.core.llm.messages import LLMMessage
-from austere.core.llm.openai_responses import RESPONSES_OUTPUT_ITEMS_METADATA_KEY
 
 
 def compatible_history_message(

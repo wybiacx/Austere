@@ -119,6 +119,28 @@ def test_import_austere_does_not_import_tui():
     assert eval(result.stdout.strip()) == []
 
 
+def test_import_austere_defers_provider_and_mcp_sdks():
+    """Provider SDKs load with the selected adapter; MCP loads on connect."""
+    code = (
+        "import sys; "
+        "import austere; "
+        "loaded = sorted(m for m in ('anthropic', 'openai', 'mcp') if m in sys.modules); "
+        "from austere.core.tools.providers import MCPToolProvider; "
+        "print(repr((loaded, MCPToolProvider.__module__, 'mcp' in sys.modules)))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    loaded, provider_module, mcp_loaded = eval(result.stdout.strip())
+    assert loaded == []
+    assert provider_module == "austere.core.tools.providers.mcp"
+    assert mcp_loaded
+
+
 def test_host_depends_only_on_the_public_sdk():
     """austere.host is an adapter over austere.api; it must not reach into app/core internals."""
     host_dir = Path(austere.__file__).parent / "host"

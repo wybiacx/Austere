@@ -354,7 +354,14 @@ class SQLiteRunStore:
 
     def repair_orphan_run_indexes(self, *, run_id: str | None = None) -> int:
         repaired = 0
-        candidates = [run_id] if run_id is not None else list(self._run_ids_from_dirs())
+        if run_id is not None:
+            candidates = [run_id]
+            indexed = None
+        else:
+            candidates = list(self._run_ids_from_dirs())
+            # One index read for the full scan; a per-run lookup would open a
+            # connection per history entry on every startup.
+            indexed = self.index.run_states()
         for candidate in candidates:
             if candidate is None:
                 continue
@@ -363,8 +370,21 @@ class SQLiteRunStore:
             except ValueError:
                 continue
             operation = None
-            if self.index.run_record_exists(candidate):
-                if not self.index.run_exists(candidate):
+            if indexed is None:
+                has_record = self.index.run_record_exists(candidate)
+                tombstoned = has_record and not self.index.run_exists(candidate)
+            else:
+                has_record = candidate in indexed
+                tombstoned = indexed.get(candidate, False)
+            if has_record:
+                if tombstoned:
+                    continue
+                # Indexed runs are repaired only via rollback index_dirty
+                # progress, and rollback writes the marker before its first row.
+                # The candidate is a validated directory name from runs_root, so
+                # this existence probe skips _run_dir's per-run path resolution;
+                # marked runs still go through it below.
+                if indexed is not None and not rollback_sqlite.has_marker(self.runs_root / candidate):
                     continue
                 operation = self.rollback_operation(candidate)
                 if operation is None or operation.pending or not operation.index_dirty:

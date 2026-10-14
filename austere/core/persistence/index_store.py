@@ -167,6 +167,12 @@ class RunIndexStore:
             row = conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone()
         return row is not None
 
+    def run_states(self) -> dict[str, bool]:
+        """Map every indexed run ID to whether its row is a deletion tombstone."""
+        with self._connection() as conn:
+            rows = conn.execute("SELECT run_id, deleted_at FROM runs").fetchall()
+        return {str(row["run_id"]): row["deleted_at"] is not None for row in rows}
+
     def record_invocation_route(self, invocation_id: str, run_id: str) -> None:
         validate_run_id(run_id)
         with self._connection() as conn:

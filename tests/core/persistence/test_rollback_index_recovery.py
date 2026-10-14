@@ -16,6 +16,7 @@ from austere.core.persistence import (
     SQLiteToolInvocationJournal,
     WorkspaceMutation,
     restore_run,
+    rollback_sqlite,
     snapshot_run,
 )
 from austere.core.persistence.errors import PersistenceError
@@ -366,6 +367,26 @@ def test_delayed_save_index_publication_does_not_overwrite_newer_save(tmp_path, 
     assert len(interleaved) == 1
     _assert_waiting_projection_and_index(delayed, newer)
     _assert_waiting_projection_and_index(SQLiteRunStore(tmp_path / "runs"), newer)
+
+
+def test_startup_repair_checks_only_marked_rollbacks_while_explicit_repair_needs_no_marker(tmp_path):
+    store, operation, previous = _settled_rollback(tmp_path)
+    run_dir = store.run_db_path(operation.run_id).parent
+    assert rollback_sqlite.has_marker(run_dir)
+    store.repair_orphan_run_indexes(run_id=operation.run_id)
+    newer = _waiting_snapshot(previous)
+    _index_trigger(store, enabled=True)
+    with pytest.raises(sqlite3.IntegrityError, match="injected index write failure"):
+        store.save(newer)
+    _index_trigger(store, enabled=False)
+    (run_dir / rollback_sqlite.ROLLBACK_MARKER_NAME).unlink()
+
+    reopened = SQLiteRunStore(tmp_path / "runs")
+
+    assert reopened.rollback_operation(operation.run_id).index_dirty
+    assert reopened.repair_orphan_run_indexes(run_id=operation.run_id) == 1
+    assert not reopened.rollback_operation(operation.run_id).index_dirty
+    _assert_waiting_projection_and_index(reopened, newer)
 
 
 @pytest.mark.parametrize("phase", ["committed", "abandoned"])

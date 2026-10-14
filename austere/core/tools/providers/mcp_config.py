@@ -4,10 +4,13 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from austere.core.tools.contracts.provider import RiskLevel
-from austere.core.tools.providers.mcp import MCPServerConfig, MCPToolProvider
+from austere.core.tools.providers.mcp_server_config import MCPServerConfig
+
+if TYPE_CHECKING:
+    from austere.core.tools.providers.mcp import MCPToolProvider
 
 _ENV_PLACEHOLDER_PREFIX = "${"
 _ENV_PLACEHOLDER_SUFFIX = "}"
@@ -19,6 +22,9 @@ async def build_mcp_provider(
     *,
     default_risk: RiskLevel = RiskLevel.SAFE,
 ) -> MCPToolProvider:
+    # The MCP SDK is loaded only when external servers are actually connected.
+    from austere.core.tools.providers.mcp import MCPToolProvider
+
     provider = MCPToolProvider(configs, default_risk=default_risk)
     await provider.connect()
     return provider

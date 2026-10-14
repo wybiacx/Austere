@@ -20,6 +20,34 @@ from austere.core.persistence.snapshot import RunSnapshot
 if TYPE_CHECKING:
     from austere.core.persistence.run_data_store import RunDataStore
 
+ROLLBACK_MARKER_NAME = "rollback.marker"
+
+
+def ensure_marker(run_dir: Path) -> None:
+    """Startup index repair opens only marked run databases.
+
+    The marker must be durable before the first rollback row exists, otherwise a
+    crash could leave an unmarked run whose index projection is dirty.
+    """
+    marker = run_dir / ROLLBACK_MARKER_NAME
+    if marker.exists():
+        return
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    if os.name != "nt":
+        dir_fd = os.open(run_dir, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+
+
+def has_marker(run_dir: Path) -> bool:
+    return (run_dir / ROLLBACK_MARKER_NAME).exists()
+
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     # Every object is idempotent: an interrupted migration may have left only
@@ -148,6 +176,7 @@ def _write(
 
 
 def prepare(data: RunDataStore, operation: RollbackOperation) -> RollbackOperation:
+    ensure_marker(data.run_dir)
     with data._connection() as conn:
         guard_write(conn, operation.revision)
         # Only the current recovery operation is needed. Keep unresolved

@@ -13,6 +13,7 @@ from austere.core.persistence import (
     restore_run,
     snapshot_run,
 )
+from austere.core.persistence.index_store import RunIndexStore
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
@@ -129,6 +130,49 @@ def test_sqlite_run_store_repairs_orphan_run_index_after_crash_window(monkeypatc
     assert repaired.index.run_exists("orphan_repair") is True
     assert repaired.load("orphan_repair").run_id == "orphan_repair"
     assert [record.run_id for record in repaired.list_records()] == ["orphan_repair"]
+
+
+def _count_startup_scan(monkeypatch, root, run_count, *, orphan=None):
+    store = SQLiteRunStore(root)
+    for index in range(run_count):
+        metadata = GraphMetadata(workspaces=("/w",))
+        store.save(snapshot_run(_make_run(f"clean_{index}"), graph_name="react", graph_metadata=metadata))
+    if orphan is not None:
+        with sqlite3.connect(store.db_path) as conn:
+            conn.execute("DELETE FROM runs WHERE run_id = ?", (orphan,))
+    opened: list[str] = []
+    index_connections: list[None] = []
+    original_open = SQLiteRunStore._open_data_store
+    original_connect = RunIndexStore._connect
+
+    def counting_open(self, run_id):
+        opened.append(run_id)
+        return original_open(self, run_id)
+
+    def counting_connect(self):
+        index_connections.append(None)
+        return original_connect(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SQLiteRunStore, "_open_data_store", counting_open)
+        patch.setattr(RunIndexStore, "_connect", counting_connect)
+        reopened = SQLiteRunStore(root)
+    return reopened, opened, len(index_connections)
+
+
+def test_sqlite_run_store_startup_scan_cost_does_not_grow_with_clean_history(monkeypatch, tmp_path):
+    _, small_opened, small_connections = _count_startup_scan(monkeypatch, tmp_path / "small", 1)
+    _, large_opened, large_connections = _count_startup_scan(monkeypatch, tmp_path / "large", 6)
+
+    assert small_opened == large_opened == []
+    assert small_connections == large_connections
+
+
+def test_sqlite_run_store_startup_scan_opens_only_orphan_run_database(monkeypatch, tmp_path):
+    reopened, opened, _ = _count_startup_scan(monkeypatch, tmp_path / "runs", 4, orphan="clean_2")
+
+    assert opened == ["clean_2"]
+    assert reopened.index.run_exists("clean_2")
 
 
 def test_sqlite_run_store_load_missing_per_run_db_does_not_create_empty_db(tmp_path):

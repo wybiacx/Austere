@@ -8,6 +8,7 @@ from typing import Any
 
 import openai
 
+from austere.core.llm.adapter_constants import RESPONSES_OUTPUT_ITEMS_METADATA_KEY
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk, resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import (
@@ -32,7 +33,6 @@ from austere.core.llm.messages import (
 from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 DEFAULT_OPENAI_RESPONSES_BASE_URL = "https://api.openai.com/v1"
-RESPONSES_OUTPUT_ITEMS_METADATA_KEY = "responses_output_items"
 _PROMPT_CACHE_KEY_PREFIX = "ar-v1-"
 _PROMPT_CACHE_KEY_DIGEST_CHARS = 48
 _RESPONSES_KWARGS = frozenset(

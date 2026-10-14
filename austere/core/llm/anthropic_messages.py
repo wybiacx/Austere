@@ -8,6 +8,7 @@ from typing import Any
 
 import anthropic
 
+from austere.core.llm.adapter_constants import DEFAULT_MAX_TOKENS
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk, resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import (
@@ -29,7 +30,6 @@ from austere.core.llm.messages import (
 from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
-DEFAULT_MAX_TOKENS = 64_000
 DEFAULT_CACHE_CONTROL = {"type": "ephemeral"}
 # Anthropic 允许打 cache_control 断点的 block 类型;thinking/redacted_thinking 不接受断点。
 _CACHEABLE_BLOCK_TYPES = frozenset({"text", "image", "tool_use", "tool_result", "document"})
