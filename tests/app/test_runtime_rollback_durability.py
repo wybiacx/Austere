@@ -207,7 +207,7 @@ runtime = AgentRuntimeV2(
     autosave=True, run_store=SQLiteRunStore(root / 'runs'),
 )
 runtime.load_run(run_id)
-restore = files._restore_operation
+restore = files.restore_operation
 update = runtime.run_store.update_rollback
 def interrupted_restore(operation):
     if point == 'before_restore':
@@ -220,7 +220,7 @@ def interrupted_update(operation):
     if point == 'after_progress' and saved.cursor == 1 and not saved.intent:
         os._exit(73)
     return saved
-files._restore_operation = interrupted_restore
+files.restore_operation = interrupted_restore
 runtime.run_store.update_rollback = interrupted_update
 runtime.rollback(checkpoint_id, force=force == 'true')
 raise AssertionError('Expected process interruption was not reached')
@@ -330,7 +330,7 @@ def test_postcommit_cleanup_failure_warns_and_retries_without_reapplying_files(m
 def test_abandon_after_partial_restore_retains_files_and_original_history(monkeypatch, tmp_path):
     scenario = _scenario(tmp_path)
     runtime = scenario.runtime
-    restore = rollback_files._restore_operation
+    restore = rollback_files.restore_operation
     calls = 0
 
     def fail_second(operation):
@@ -341,7 +341,7 @@ def test_abandon_after_partial_restore_retains_files_and_original_history(monkey
         restore(operation)
 
     with monkeypatch.context() as patch:
-        patch.setattr(rollback_files, "_restore_operation", fail_second)
+        patch.setattr(rollback_files, "restore_operation", fail_second)
         failed = runtime.rollback(scenario.checkpoint.checkpoint_id)
     assert not failed.applied
     partial = [path.read_bytes() for path in scenario.paths]
@@ -437,7 +437,7 @@ def test_progress_keeps_plan_bytes_immutable_and_commit_discards_recovery_preima
             "WHEN NEW.phase IN ('prepared', 'restoring') "
             "BEGIN SELECT RAISE(FAIL, 'pending recovery plan must stay immutable'); END"
         )
-    restore = rollback_files._restore_operation
+    restore = rollback_files.restore_operation
 
     def fail_second_path(operation):
         if operation.path == str(scenario.paths[0]):
@@ -445,7 +445,7 @@ def test_progress_keeps_plan_bytes_immutable_and_commit_discards_recovery_preima
         restore(operation)
 
     with monkeypatch.context() as patch:
-        patch.setattr(rollback_files, "_restore_operation", fail_second_path)
+        patch.setattr(rollback_files, "restore_operation", fail_second_path)
         failed = runtime.rollback(scenario.checkpoint.checkpoint_id)
     assert not failed.applied
     assert failed.restored_paths == (str(scenario.paths[1]),)
@@ -512,7 +512,7 @@ def test_abandon_keeps_uninspectable_inflight_path_and_records_uncertainty(monke
         raise OSError("injected failure after durable restore intent")
 
     with monkeypatch.context() as patch:
-        patch.setattr(rollback_files, "_restore_operation", fail_restore)
+        patch.setattr(rollback_files, "restore_operation", fail_restore)
         result = runtime.rollback(scenario.checkpoint.checkpoint_id)
     assert not result.applied
     pending = runtime.run_store.rollback_operation(runtime.run.id)

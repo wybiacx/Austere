@@ -176,9 +176,9 @@ def _execute(rt: AgentRuntimeV2, current: RollbackOperation, *, force: bool) -> 
                 if not _matches(state, expected) and not force:
                     raise OSError(f"{item.path}: file changed; explicit --force is required to overwrite")
                 current = store.update_rollback(replace(current, phase="restoring", intent=True, intent_state=state))
-                files._restore_operation(item)
+                files.restore_operation(item)
             else:
-                files._remove_created_dirs(item.created_dirs)
+                files.remove_created_dirs(item.created_dirs)
             current = store.update_rollback(replace(current, cursor=index + 1, intent=False, intent_state={}))
         _check_completed_paths(current)
         snapshot = _candidate_snapshot(rt, current)

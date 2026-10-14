@@ -96,7 +96,7 @@ def apply_rollback(
     for mutation in reversed(mutations):
         for operation in reversed(mutation.operations):
             try:
-                _restore_operation(operation)
+                restore_operation(operation)
                 restored.append(operation.path)
             except Exception as exc:
                 errors.append(f"{operation.path}: {exc}")
@@ -145,14 +145,14 @@ def _operation_conflict(operation: FileMutationOperation) -> str:
     return ""
 
 
-def _restore_operation(operation: FileMutationOperation) -> None:
+def restore_operation(operation: FileMutationOperation) -> None:
     path = Path(operation.path)
     if not operation.existed_before:
         try:
             path.unlink()
         except FileNotFoundError:
             pass
-        _remove_created_dirs(operation.created_dirs)
+        remove_created_dirs(operation.created_dirs)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     data = operation.before_content or b""
@@ -174,7 +174,7 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _remove_created_dirs(created_dirs: tuple[str, ...]) -> None:
+def remove_created_dirs(created_dirs: tuple[str, ...]) -> None:
     for directory in created_dirs:
         try:
             Path(directory).rmdir()

@@ -89,7 +89,7 @@ def test_partial_restore_reload_and_abandon(tmp_path, monkeypatch):
     created_file(rt, target, first, 1)
     created_file(rt, target, second, 2)
     rt.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
-    original = file_rollback._restore_operation
+    original = file_rollback.restore_operation
 
     def fail_first(operation):
         if operation.path == str(first):
@@ -97,7 +97,7 @@ def test_partial_restore_reload_and_abandon(tmp_path, monkeypatch):
         original(operation)
 
     with monkeypatch.context() as patch:
-        patch.setattr(file_rollback, "_restore_operation", fail_first)
+        patch.setattr(file_rollback, "restore_operation", fail_first)
         result = rt.rollback(target.checkpoint_id)
     assert not result.applied
     assert result.restored_paths == (str(second),)

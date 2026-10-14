@@ -78,7 +78,7 @@ def test_memory_partial_rollback_survives_runtime_reload_without_autosave(tmp_pa
         _overwrite(runtime, target, path, index)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
     original_run = runtime.run
-    restore = file_rollback._restore_operation
+    restore = file_rollback.restore_operation
 
     def fail_first(operation):
         if operation.path == str(first):
@@ -86,7 +86,7 @@ def test_memory_partial_rollback_survives_runtime_reload_without_autosave(tmp_pa
         restore(operation)
 
     with monkeypatch.context() as patch:
-        patch.setattr(file_rollback, "_restore_operation", fail_first)
+        patch.setattr(file_rollback, "restore_operation", fail_first)
         result = runtime.rollback(target.checkpoint_id)
     assert not result.applied
     assert result.errors == ("file restore failed",)
@@ -225,13 +225,13 @@ def test_corrupt_mutation_refuses_rollback_before_any_file_restore(tmp_path, mon
             payload = json.dumps(decoded)
         conn.execute("UPDATE workspace_mutations SET operations_json=? WHERE mutation_id='mutation-1'", (payload,))
     restored = []
-    restore = file_rollback._restore_operation
+    restore = file_rollback.restore_operation
 
     def record_restore(operation):
         restored.append(operation.path)
         restore(operation)
 
-    monkeypatch.setattr(file_rollback, "_restore_operation", record_restore)
+    monkeypatch.setattr(file_rollback, "restore_operation", record_restore)
     with pytest.raises(ValueError):
         runtime.rollback(target.checkpoint_id)
     assert restored == []
