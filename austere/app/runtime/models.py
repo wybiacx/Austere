@@ -60,10 +60,9 @@ async def close_llm_client(llm: object) -> bool:
 
 
 class ModelService:
-    def __init__(self, options: RuntimeOptions, slot: RunSlot, context_builders: ContextBuildersFactory) -> None:
+    def __init__(self, options: RuntimeOptions, slot: RunSlot) -> None:
         self._options = options
         self._slot = slot
-        self._context_builders = context_builders
         self.llm_config: dict = options.llm_config
         self.model_provider_alias: str = options.model_provider_alias
         self.token_budget: int = options.token_budget
@@ -163,8 +162,12 @@ class ModelService:
 
     # --- in-session switch ---
 
-    async def prepare(self, resolved: ResolvedModelChoice) -> PreparedModel:
-        """Build and vet the replacement client without touching the live one."""
+    async def prepare(self, resolved: ResolvedModelChoice, context_builders: ContextBuildersFactory) -> PreparedModel:
+        """Build and vet the replacement client without touching the live one.
+
+        `context_builders` projects the current history, so an image-bearing
+        window can reject a model without vision.
+        """
         llm = LLMFactory.create_llm(**self.config_for_create(resolved.config))
         try:
             caps = getattr(llm, "capabilities", None)
@@ -172,7 +175,7 @@ class ModelService:
                 raise ModelSwitchRejected("reasoning_unavailable")
             vision = getattr(caps, "vision", None)
             if vision is False:
-                builder, _ = self._context_builders()
+                builder, _ = context_builders()
                 window = await builder.build(self._slot.history, node_id="llm", run_id=self._slot.run.id)
                 if any(
                     message.role == "user" and any(isinstance(block, ImageBlock) for block in message.content)

@@ -125,7 +125,7 @@ async def test_runtime_rollback_prunes_tool_outputs_after_checkpoint(tmp_path, r
         FirstPartyToolConfig(
             tool_mode="host",
             workspace=[str(workspace)],
-            readonly_roots_provider=runtime._filesystem_readonly_roots,
+            readonly_roots_provider=runtime.workspace.readonly_roots,
             resource_resolver=runtime.resource_resolver,
         )
     )

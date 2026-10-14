@@ -292,5 +292,5 @@ async def test_child_runtime_follows_the_parent_skill_roots(tmp_path, observed_s
     )
     assert (await execute(_REQUEST)).status == "completed"
     child = observed_spawns[-1].runtime
-    assert child._skills_root_paths() == ((tmp_path / "app-skills").resolve(),)
-    assert str(Path.home() / ".austere" / "skills") not in child._filesystem_readonly_roots()
+    assert child.workspace.skills_root_paths() == ((tmp_path / "app-skills").resolve(),)
+    assert str(Path.home() / ".austere" / "skills") not in child.workspace.readonly_roots()

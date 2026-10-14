@@ -37,7 +37,7 @@ def test_runtime_bootstraps_memory_index_skeleton(tmp_path):
         run_store_path=tmp_path / "runs",
         memory_root=memory_root,
     )
-    project_id = runtime._current_workspace_id()
+    project_id = runtime.workspace.current_workspace_id()
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
 
     assert (memory_root / "index.md").is_file()
@@ -62,7 +62,7 @@ def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
         instruction_cwd=workspace,
         run_store_path=tmp_path / "probe-runs",
         memory_root=tmp_path / "probe-memory",
-    )._current_workspace_id()
+    ).workspace.current_workspace_id()
     project_index = memory_root / "projects" / project_id / "index.md"
     project_index.parent.mkdir(parents=True)
     (memory_root / "index.md").write_text("custom root\n", encoding="utf-8")
@@ -103,12 +103,12 @@ def test_runtime_project_memory_id_is_frozen_after_startup_cwd_changes(tmp_path,
         run_store_path=tmp_path / "runs",
         memory_root=tmp_path / "memory",
     )
-    project_id = runtime._current_workspace_id()
+    project_id = runtime.workspace.current_workspace_id()
 
     monkeypatch.chdir(other)
 
-    assert runtime._current_workspace_id() == project_id
-    rendered = "\n".join(layer.content for layer in runtime._resolve_runtime_instructions().layers)
+    assert runtime.workspace.current_workspace_id() == project_id
+    rendered = "\n".join(layer.content for layer in runtime.workspace.resolve().layers)
     assert f"current project memory: austere://memory/projects/{project_id}/" in rendered
 
 
@@ -141,7 +141,7 @@ def test_runtime_project_memory_id_uses_git_root_for_subdirectories(tmp_path):
         memory_root=tmp_path / "subdir-memory",
     )
 
-    assert subdir_runtime._current_workspace_id() == root_runtime._current_workspace_id()
+    assert subdir_runtime.workspace.current_workspace_id() == root_runtime.workspace.current_workspace_id()
 
 
 def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
@@ -177,7 +177,7 @@ def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
         memory_root=tmp_path / "expected-memory",
     )
 
-    assert runtime._current_workspace_id() == expected._current_workspace_id()
+    assert runtime.workspace.current_workspace_id() == expected.workspace.current_workspace_id()
 
 
 def test_runtime_memory_can_be_disabled(tmp_path):

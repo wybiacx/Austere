@@ -65,7 +65,7 @@ def test_each_namespace_can_be_overridden(tmp_path):
 
     assert runtime.run_store.root == tmp_path / "runs-root"
     assert (tmp_path / "mem" / "index.md").is_file()
-    assert runtime._skills_root_paths() == ((tmp_path / "skills-a").resolve(),)
+    assert runtime.workspace.skills_root_paths() == ((tmp_path / "skills-a").resolve(),)
     assert not (tmp_path / "home").exists()
 
 
@@ -99,7 +99,7 @@ async def test_skills_dirs_are_discovered_in_order_and_readable(monkeypatch, tmp
 
     async with austere.Client(config) as client:
         await client.ask("hello")
-        readonly = client._runtime._filesystem_readonly_roots()
+        readonly = client._runtime.workspace.readonly_roots()
 
     prompt = _prompt_text(llm.messages)
     assert "app-only: bundled with the app" in prompt

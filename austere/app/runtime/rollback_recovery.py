@@ -257,7 +257,7 @@ def abandon(rt: AgentRuntimeV2) -> RollbackRecoveryInfo:
         # user-role message between the assistant call and its tool results.
         candidate.state.data.setdefault(_ABANDON_NOTICES_KEY, []).append(text)
         flush_abandon_notices(candidate)
-        instructions = rt._resolve_runtime_instructions() if rt._runtime_owned_instructions else None
+        instructions = rt.workspace.resolve() if rt.workspace.owns_instructions else None
         snapshot = snapshot_run(
             candidate,
             graph_name=current.original.graph.name,
@@ -302,7 +302,7 @@ def abandon(rt: AgentRuntimeV2) -> RollbackRecoveryInfo:
 def _candidate_snapshot(rt: AgentRuntimeV2, current: RollbackOperation) -> RunSnapshot:
     candidate = restore_run(current.checkpoint.snapshot)
     invalidate_reminders(candidate.state.data, reason="rollback")
-    instructions = rt._resolve_runtime_instructions() if rt._runtime_owned_instructions else None
+    instructions = rt.workspace.resolve() if rt.workspace.owns_instructions else None
     return snapshot_run(
         candidate,
         graph_name=current.checkpoint.snapshot.graph.name,
@@ -317,8 +317,7 @@ def _candidate_snapshot(rt: AgentRuntimeV2, current: RollbackOperation) -> RunSn
 def _install(rt: AgentRuntimeV2, snapshot: RunSnapshot, current: RollbackOperation, *, rolled_back: bool) -> None:
     candidate = restore_run(snapshot)
     rt.slot.replace(candidate)
-    if rt._runtime_owned_instructions:
-        rt.instructions = snapshot.runtime_instructions
+    rt.workspace.adopt_snapshot_instructions(snapshot.runtime_instructions)
     rt._rollback_reload_required = False
     if rolled_back:
         if rt.reminder_registry is not None:

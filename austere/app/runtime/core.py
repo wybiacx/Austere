@@ -2,7 +2,7 @@
 
 职责子模块（同包）：models（模型客户端与可切换设置）、tooling（start/close 第二段装配）、reminders、
 recovery（journal 崩溃恢复）、persistence（快照/检查点/存档）、rollback、
-instructions（指令/记忆/技能）、compaction（手动 /compact）、shared（常量）。
+workspace（指令/记忆/技能）、compaction（手动 /compact）、shared（常量）。
 子模块以自由函数承载实现，状态全部留在本 dataclass 上；这里保留
 回合生命周期、`load_run`/`rollback` 有序编排器，以及公共名与测试触碰
 私有名的薄委托。跨簇内部调用凡目标名保留为委托（如
@@ -17,12 +17,10 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import Literal
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.app.runtime import compaction as compaction_mod
-from austere.app.runtime import instructions as instructions_mod
 from austere.app.runtime import persistence as persistence_mod
 from austere.app.runtime import rollback as rollback_mod
 from austere.app.runtime import rollback_recovery as rollback_recovery_mod
@@ -47,6 +45,7 @@ from austere.app.runtime.shared import (
 from austere.app.runtime.state import RunSlot, RuntimeResources
 from austere.app.runtime.steer import SteerInbox
 from austere.app.runtime.tooling import ToolingService
+from austere.app.runtime.workspace import WorkspaceService
 from austere.core.context import (
     NoticeSource,
     PendingReminders,
@@ -61,12 +60,7 @@ from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.history_metadata import HistoryMetadata, HostContext
 from austere.core.context.history_store import HistoryStore
-from austere.core.instructions import (
-    InstructionBundle,
-    InstructionSource,
-)
 from austere.core.persistence import (
-    GraphMetadata,
     PlanFileStore,
     RunCheckpointRecord,
     RunSnapshot,
@@ -195,6 +189,7 @@ class AgentRuntimeV2:
     provider = _delegate("tooling", "provider")
     executor = _delegate("tooling", "executor")
     approval_callback = _delegate("tooling", "approval_callback")
+    instructions = _delegate("workspace", "instructions")
 
     def __init__(self, *args, **kwargs) -> None:
         options = RuntimeOptions(*args, **kwargs)
@@ -202,18 +197,11 @@ class AgentRuntimeV2:
         self.notices = TurnNotices()
         self.slot = RunSlot(self._new_run())
         # Session-switchable model settings; initial values come from options.
-        self.models = ModelService(options, self.slot, context_builders=lambda: self.build_context_builders())
+        self.models = ModelService(options, self.slot)
+        self.workspace = WorkspaceService(options, self.slot, self.models)
         self.force_compact = options.force_compact
-        self.instructions = options.instructions
         self.latest_run_used_workspace_fallback = False
         self._active_checkpoint_id = ""
-        self._memory_initialization_error: str | None = None
-        # True only when the runtime auto-resolved its own instruction bundle
-        # (constructed with instructions=None). A caller-provided bundle is owned by
-        # the caller and must not be overwritten by runtime re-resolution.
-        self._runtime_owned_instructions = False
-        self._workspace_roots: tuple[Path, ...] = ()
-        self._current_project_memory_id = ""
         # notice_sources are the one-shot notifications every channel peeks and
         # marks after injecting; those with has_pending can open an idle wake.
         # runtime_reminder_providers are pure projections run at turn opening;
@@ -252,17 +240,9 @@ class AgentRuntimeV2:
 
     def _assemble(self) -> None:
         options = self.options
-        self._instruction_cwd_path = (
-            (Path(options.instruction_cwd) if options.instruction_cwd is not None else Path.cwd())
-            .expanduser()
-            .resolve(strict=False)
-        )
-        self._workspace_roots = instructions_mod.resolve_instruction_workspaces(self, self._instruction_cwd_path)
-        self._current_project_memory_id = instructions_mod.derive_project_memory_id(self._workspace_roots[0])
-        bash_approval_prefix_store = BashApprovalPrefixStore(self._instruction_cwd_path)
+        workspace = self.workspace
+        bash_approval_prefix_store = BashApprovalPrefixStore(workspace.cwd)
         bash_approval_prefix_store.install_into_policy(self.policy)
-        if options.memory_enabled:
-            instructions_mod.bootstrap_memory_store(self)
         run_store = options.run_store if options.run_store is not None else SQLiteRunStore(options.run_store_path)
         # Plan drafts, web pages and subagent answers live beside the run's
         # persisted data when the store has a disk root; a memory run store gets
@@ -280,13 +260,11 @@ class AgentRuntimeV2:
             bash_approval_prefix_store=bash_approval_prefix_store,
             skill_registry=SkillRegistry(
                 builtin_root=builtin_skills_root(),
-                global_roots=self._skills_root_paths(),
-                project_roots=[path / ".austere" / "skills" for path in self._workspace_roots],
+                global_roots=workspace.skills_root_paths(),
+                project_roots=[path / ".austere" / "skills" for path in workspace.roots],
             ),
         )
-        if self.instructions is None:
-            self.instructions = self._resolve_runtime_instructions()
-            self._runtime_owned_instructions = True
+        workspace.attach(self.resources)
         if options.subagent_executor is not None and options.subagent_background:
             self.resources.subagent_registry = SubagentTaskRegistry(
                 executor=options.subagent_executor,
@@ -301,8 +279,8 @@ class AgentRuntimeV2:
             tool_output_store=self.tool_output_store,
             web_page_store=self.web_page_store,
             current_run_id=lambda: self.run.id,
-            memory_root=instructions_mod.memory_root_path(self) if options.memory_enabled else None,
-            current_workspace_id=self._current_workspace_id if options.memory_enabled else None,
+            memory_root=workspace.memory_root() if options.memory_enabled else None,
+            current_workspace_id=workspace.current_workspace_id if options.memory_enabled else None,
             plan_file_store=self.plan_file_store,
             subagent_output_store=self.subagent_output_store,
             skill_registry=self.skill_registry if options.skills_enabled else None,
@@ -312,9 +290,9 @@ class AgentRuntimeV2:
             self.slot,
             self.resources,
             self.models,
-            workspace_dirs=lambda: instructions_mod.instruction_workspaces(self, self._instruction_cwd_path),
-            workspace_roots=lambda: self._workspace_roots,
-            readonly_roots=self._filesystem_readonly_roots,
+            workspace_dirs=workspace.workspace_dirs,
+            workspace_roots=lambda: workspace.roots,
+            readonly_roots=workspace.readonly_roots,
             active_checkpoint_id=self.active_checkpoint_id,
         )
         register_builtin_reminder_providers(self)
@@ -364,8 +342,7 @@ class AgentRuntimeV2:
         self._reset_turn_notices()
         self.force_compact = False
         self._active_checkpoint_id = ""
-        if self._runtime_owned_instructions:
-            self.instructions = self._resolve_runtime_instructions()
+        self.workspace.refresh()
 
     def begin_turn(
         self,
@@ -750,34 +727,16 @@ class AgentRuntimeV2:
 
     @property
     def instruction_layers(self) -> tuple[PromptLayer, ...]:
-        return self.instructions.layers if self.instructions is not None else ()
+        return self.workspace.instruction_layers
 
     def refresh_runtime_instructions(self) -> None:
-        instructions_mod.refresh_runtime_instructions(self)
+        self.workspace.refresh()
 
     def reload_skills(self) -> None:
-        instructions_mod.reload_skills(self)
+        self.workspace.reload_skills()
 
     def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
-        return instructions_mod.build_context_builders(self)
-
-    def _resolve_runtime_instructions(self) -> InstructionBundle:
-        return instructions_mod.resolve_runtime_instructions(self)
-
-    def _skills_root_paths(self) -> tuple[Path, ...]:
-        return instructions_mod.skills_root_paths(self)
-
-    def _current_workspace_id(self) -> str:
-        return instructions_mod.current_workspace_id(self)
-
-    def _filesystem_readonly_roots(self) -> list[str]:
-        return instructions_mod.filesystem_readonly_roots(self)
-
-    def _subagent_instruction_sources(self) -> tuple[InstructionSource, ...]:
-        return instructions_mod.subagent_instruction_sources(self)
-
-    def _snapshot_metadata(self) -> GraphMetadata:
-        return instructions_mod.snapshot_metadata(self)
+        return self.workspace.build_context_builders(self.tooling.executor.llm_tools())
 
     def model_source(self) -> str:
         return self.models.model_source()

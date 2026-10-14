@@ -260,12 +260,12 @@ def test_runtime_exposes_skill_roots_as_readonly(tmp_path):
         run_store_path=tmp_path,
     )
 
-    roots = runtime._filesystem_readonly_roots()
+    roots = runtime.workspace.readonly_roots()
 
     # Built-in and global skill roots are exposed read-only so read_file can load
     # bundled files that live outside the workspace.
     assert str(builtin_skills_root()) in roots
-    assert all(str(root) in roots for root in runtime._skills_root_paths())
+    assert all(str(root) in roots for root in runtime.workspace.skills_root_paths())
 
 
 @pytest.mark.asyncio

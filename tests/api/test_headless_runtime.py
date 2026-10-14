@@ -189,7 +189,7 @@ async def test_safety_reviewer_degrades_unavailable_when_key_missing(monkeypatch
         HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path)
     )
 
-    reviewer = runtime.models.build_safety_reviewer(runtime._workspace_roots)
+    reviewer = runtime.models.build_safety_reviewer(runtime.workspace.roots)
     result = await reviewer.review(
         ToolInvocation(
             tool_name="bash",
@@ -358,7 +358,7 @@ def test_workspace_does_not_change_cwd_and_updates_metadata(tmp_path):
 
     assert Path.cwd() == cwd
     assert runtime.instruction_cwd == tmp_path
-    metadata = runtime._snapshot_metadata()
+    metadata = runtime.workspace.snapshot_metadata()
     assert metadata.workspaces == (str(tmp_path.resolve(strict=False)), str(other.resolve(strict=False)))
 
 

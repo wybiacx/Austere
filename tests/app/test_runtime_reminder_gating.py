@@ -4,7 +4,6 @@ import pytest
 
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.runtime.instructions import react_surface_instruction_layers
 from austere.app.subagent import SUBAGENT_TOOL_SELECTION
 from austere.core.tools.implementations.reminder import REMINDER_TOOL_NAMES
 from austere.core.tools.providers import ToolSelection
@@ -24,7 +23,7 @@ async def test_runtime_reminder_surface_and_instructions(tmp_path, monkeypatch, 
         await rt.start(approval_callback=None)
         names = {tool.name for tool in rt.provider.list()}
         assert bool(names & REMINDER_TOOL_NAMES) == (enabled and not filtered)
-        layers = react_surface_instruction_layers(rt, names)
+        layers = rt.workspace.react_surface_instruction_layers(names)
         assert any(layer.name == "instructions.reminder_tools" for layer in layers) == (enabled and not filtered)
     finally:
         await rt.close()

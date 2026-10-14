@@ -528,7 +528,7 @@ async def test_reviewer_cache_follows_only_when_not_pinned(tmp_path, monkeypatch
     rt = session.runtime
     if fixed:
         rt.options.safety_review_llm_config = dict(rt.llm_config)
-    rt.models.safety_reviewer = rt.models.build_safety_reviewer(rt._workspace_roots)
+    rt.models.safety_reviewer = rt.models.build_safety_reviewer(rt.workspace.roots)
     rt.executor.safety_reviewer = rt.models.safety_reviewer
     reviewer = rt.models.safety_reviewer
     previous = await reviewer._acquire_llm()

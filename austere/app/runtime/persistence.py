@@ -14,7 +14,6 @@ import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from austere.app.runtime import instructions as instructions_mod
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import llm_message_text
 from austere.core.persistence import (
@@ -46,8 +45,8 @@ def _snapshot_run(
         run,
         graph_name=graph_name,
         graph_version=graph_version,
-        graph_metadata=rt._snapshot_metadata(),
-        runtime_instructions=instructions_mod.snapshot_runtime_instructions(rt),
+        graph_metadata=rt.workspace.snapshot_metadata(),
+        runtime_instructions=rt.workspace.snapshot_instructions(),
     )
 
 
@@ -73,8 +72,8 @@ def checkpoint_run(
                 run,
                 graph_name=graph_name,
                 graph_version=graph_version,
-                graph_metadata=rt._snapshot_metadata(),
-                runtime_instructions=instructions_mod.snapshot_runtime_instructions(rt),
+                graph_metadata=rt.workspace.snapshot_metadata(),
+                runtime_instructions=rt.workspace.snapshot_instructions(),
             )
             return
         else:
@@ -107,8 +106,8 @@ def create_run_checkpoint(
                 rt.run,
                 graph_name=graph_name,
                 graph_version=graph_version,
-                graph_metadata=rt._snapshot_metadata(),
-                runtime_instructions=instructions_mod.snapshot_runtime_instructions(rt),
+                graph_metadata=rt.workspace.snapshot_metadata(),
+                runtime_instructions=rt.workspace.snapshot_instructions(),
             )
         sequence = _next_checkpoint_sequence(rt, rt.run.id)
         created_at = time.time()
@@ -119,8 +118,8 @@ def create_run_checkpoint(
             kind=kind,  # type: ignore[arg-type]
             graph_name=graph_name,
             graph_version=graph_version,
-            graph_metadata=rt._snapshot_metadata(),
-            runtime_instructions=instructions_mod.snapshot_runtime_instructions(rt),
+            graph_metadata=rt.workspace.snapshot_metadata(),
+            runtime_instructions=rt.workspace.snapshot_instructions(),
             summary=summary if summary is not None else _checkpoint_summary_from_run(rt.run),
             created_at=created_at,
         )
@@ -196,14 +195,14 @@ def list_saved_run_records(rt: AgentRuntimeV2) -> list[SavedRunRecord]:
 
 
 def list_resumable_run_records(rt: AgentRuntimeV2, *, limit: int) -> list[SavedRunRecord]:
-    return rt.run_store.list_resumable_records(tuple(instructions_mod.current_workspace_keys(rt)), limit=limit)
+    return rt.run_store.list_resumable_records(tuple(rt.workspace.current_workspace_keys()), limit=limit)
 
 
 def list_loadable_run_records(rt: AgentRuntimeV2) -> list[SavedRunRecord]:
     records = [
         record
         for record in rt.list_saved_run_records()
-        if record.status != "corrupted" and instructions_mod.record_matches_current_workspace(rt, record)
+        if record.status != "corrupted" and rt.workspace.record_matches_current_workspace(record)
     ]
     records.sort(key=lambda record: record.updated_at, reverse=True)
     return records
@@ -255,7 +254,7 @@ def load_latest_run(rt: AgentRuntimeV2) -> RunSnapshot:
     records = [record for record in rt.list_saved_run_records() if record.status != "corrupted"]
     if not records:
         raise FileNotFoundError("no saved runs")
-    workspace_matches = [record for record in records if instructions_mod.record_matches_current_workspace(rt, record)]
+    workspace_matches = [record for record in records if rt.workspace.record_matches_current_workspace(record)]
     candidates = workspace_matches or records
     latest = max(candidates, key=lambda record: record.updated_at)
     used_fallback = not bool(workspace_matches)

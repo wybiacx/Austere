@@ -370,7 +370,7 @@ async def run_case(output, name, setup, ledger, settings_file=None):
         runtime.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=None, current_run_id=lambda: runtime.run.id, skill_registry=runtime.skill_registry
         )
-        runtime.instructions = runtime._resolve_runtime_instructions()
+        runtime.workspace.instructions = runtime.workspace.resolve()
         port = EvalPort()
         await runtime.start(
             approval_callback=port.request_tool_approval, user_question_callback=port.request_user_questions

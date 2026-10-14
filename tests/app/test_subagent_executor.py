@@ -954,7 +954,7 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     sync_runtime = build_headless_runtime(
         HeadlessRuntimeConfig(provider="deepseek", workspace=str(tmp_path), run_store="memory")
     )
-    [sync_source] = sync_runtime._subagent_instruction_sources()
+    [sync_source] = sync_runtime.workspace.subagent_instruction_sources()
     assert "subagent_kill" not in sync_source.content
     # persistence bullet 跟 store 走(app runtime 无条件构建),同步面也落盘。
     assert "austere://subagent/" in sync_source.content
@@ -964,7 +964,7 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
             provider="deepseek", workspace=str(tmp_path), run_store="memory", subagent_background=True
         )
     )
-    [background_source] = background_runtime._subagent_instruction_sources()
+    [background_source] = background_runtime.workspace.subagent_instruction_sources()
     assert "subagent_kill" in background_source.content
     assert "austere://subagent/" in background_source.content
 

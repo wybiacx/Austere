@@ -340,7 +340,7 @@ class AgentSession:
                 selection.commit(resolved)
                 return self._model_result("noop", "unchanged")
             try:
-                prepared = await self.runtime.models.prepare(resolved)
+                prepared = await self.runtime.models.prepare(resolved, self.runtime.build_context_builders)
             except ModelSwitchRejected as exc:
                 return self._model_result("blocked", exc.code)
             except Exception as exc:
