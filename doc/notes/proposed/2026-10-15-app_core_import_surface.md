@@ -25,20 +25,34 @@ app→api 的反向依赖已消除，当前分层见[架构](../../v2_architectu
 `app/frontend.py`、`runtime/reminders.py`、`views.py`。
 
 core 的 12 个子包都已有 `__init__.py` 并定义了 `__all__`，但入口与 app 的实际需求不匹配：
-app 以深路径导入的 300 个名称中，109 个已在对应子包的 `__all__` 中，191 个没有。
+app 以深路径导入的不同名称共 159 个（按“子包 + 名称”去重），43 个已在对应子包的 `__all__` 中，116 个没有。
 
 | 子包 | 已导出 | 未导出 |
 |---|---|---|
-| tools | 37 | 88 |
-| runtime | 33 | 36 |
-| context | 14 | 22 |
-| llm | 4 | 19 |
-| persistence | 6 | 12 |
-| prompts | 13 | 7 |
-| orchestration | 2 | 7 |
+| tools | 15 | 60 |
+| runtime | 5 | 19 |
+| context | 6 | 11 |
+| llm | 3 | 8 |
+| persistence | 6 | 7 |
+| prompts | 6 | 6 |
+| orchestration | 2 | 5 |
 
-后果：core 内部挪动一个模块或改名，app 就要跟着改；评审时也无法从 core 一侧看出哪些名称被上层依赖、
+入口现状：
+
+- 入口导出的范围很不均匀：`core/runtime/__init__.py` 只导出 7 个名称，`core/tools/__init__.py` 导出 30 个。
+- `core/tools/__init__.py` 已经在导入时直接加载具体实现（`implementations.builtins` 的
+  `build_local_provider`、`ALL_BUILTIN_TOOL_NAMES`，`implementations.user_question` 的
+  `AskUserQuestionResult`）。全仓库经该入口导入的名称只有 `ToolApprovalResult`，且只出现在测试中，
+  没有调用方经入口使用这些具体实现。
+- 没有任何子包入口使用模块级 `__getattr__` 做延迟导出。
+
+后果：core 内部挪动一个模块，app 就要跟着改；评审时也无法从 core 一侧看出哪些名称被上层依赖、
 哪些可以自由修改。
+
+收益的实际规模：2026-07-15 至 2026-10-15，core 内只有一次模块改名
+（`5cacfd49`，system reminders 改名为 runtime reminders），而且同时改了类名，即使 app 经入口导入也要跟着改。
+也就是说，这段时间里本提案能挡住的“只挪位置、不改名称”的变动为零。当前的主要收益是让上层依赖在 core 一侧可见，
+而不是减少已经发生的连带修改。
 
 ## 需求范围
 
@@ -54,7 +68,11 @@ app 以深路径导入的 300 个名称中，109 个已在对应子包的 `__all
 
 - api→core 是否同样收窄。api 是公共 SDK，直接使用 `Run`、`Step`、`HistoryItem`、`ToolSelection` 等
   core 类型；收窄可以减少 core 内部变化对 SDK 的冲击，但 api 的需求和 app 不同，可能需要单独的公开集合。
+  倾向：本提案不处理。api 只有 30 条 core 导入，且 SDK 本来就把这些 core 类型交给使用者；
+  等 app 的公开集合稳定后再单独评估。
 - `app/frontend.py` 是否改为从子包入口转出。它本身就是转出模块，可以视为另一类装配点。
+  倾向：不设例外，同样经子包入口导入。它转出的名称多为供 TUI 使用的契约类型，正好用来检验公开集合是否合理；
+  确属实现细节的名称再逐个评估（尚未逐个核对）。
 
 不做：
 
@@ -83,12 +101,15 @@ app 以深路径导入的 300 个名称中，109 个已在对应子包的 `__all
 
 ## 推进顺序
 
+先只做 tools 作为试点，根据试点的改动量、合并冲突和启动加载变化，决定是否继续后面的子包。
 按子包逐个推进，每个子包是一次可单独评审和回退的改动：
 
-1. **tools**：依赖最多（81 条，88 个名称未导出），也是 core 内部最常调整的子包
-   （2026-07-15 至 2026-10-15 的提交中涉及 tools 的文件改动 210 次，其次是 context 和 skills，各 68 次），收益最大。
+1. **tools**：依赖最多（81 条导入语句，60 个名称未导出），也是 core 内部最常调整的子包
+   （2026-07-15 至 2026-10-15 的提交中涉及 tools 的文件改动 210 次，其次是 context 和 skills，各 68 次）。
    先区分“契约”（contracts、flow 中的策略与执行入口）和“具体实现”（implementations、providers），
-   入口只导出契约；具体实现留给装配模块深路径导入。
+   入口只导出契约；具体实现留给装配模块深路径导入。这意味着要把现有入口中的 `build_local_provider`、
+   `ALL_BUILTIN_TOOL_NAMES`、`AskUserQuestionResult` 移出（目前没有调用方经入口使用它们），
+   入口也就不再加载 `implementations`。试点前后记录 `import austere` 加载的模块集合和 CLI 启动时间。
 2. **runtime**、**context**：依赖次多，且大部分是数据类型，导出风险低。
 3. **llm**、**persistence**、**prompts**、**orchestration** 及其余子包。
 
