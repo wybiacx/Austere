@@ -19,9 +19,9 @@ from austere.app.runtime.reminders import run_scope_display
 from austere.core.context import ReminderDisplayEvent, inject_user_message
 from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.orchestration.engine import InputBoundary
-from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+from austere.core.runtime.compaction_state import clear_compact_completed
 from austere.core.runtime.event import Event, EventKind
-from austere.core.runtime.interrupts import InterruptStateKey
+from austere.core.runtime.interrupts import is_user_stop_requested
 from austere.core.runtime.run import Run
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ class SteerInbox:
         if (
             boundary == "closing"
             or run.state.pending_tool_calls
-            or run.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value)
+            or is_user_stop_requested(run.state)
             or (boundary == "before_pause" and _approval_canceled(run))
             or not self._pending
         ):
@@ -102,7 +102,7 @@ class SteerInbox:
         # a steer landing right behind a summary must not make the gate read
         # "the last compaction could not shrink the context" and skip a
         # compaction that now can make progress.
-        run.state.data.pop(COMPACT_COMPLETED_KEY, None)
+        clear_compact_completed(run.state)
         display = run_scope_display(rt, on_event)
         for ticket in tickets:
             inject_user_message(

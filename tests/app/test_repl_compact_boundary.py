@@ -4,7 +4,7 @@ import pytest
 
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, RESUME_GRAPH_KEY
 from austere.core.context.history_store import HistoryItemKind
-from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+from austere.core.runtime.compaction_state import COMPACT_COMPLETED_KEY
 from austere.core.runtime.human import HumanStateKey, is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.tools.contracts.call import ToolCall

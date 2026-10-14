@@ -7,7 +7,7 @@ import logging
 from austere.core.orchestration.node import NodeContext, NodeResult, ToolBatchProgress
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
-from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.runtime.tool_recovery import consume_recovered_stop_after_batch, mark_recovered_stop_after_batch
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult, ToolTermination, ToolTerminationKind
@@ -51,7 +51,7 @@ class ToolNode:
         except Exception as exc:
             if progress.stop_after_batch:
                 if progress.pending_tool_calls:
-                    self._mark_stop_after_batch(ctx)
+                    mark_recovered_stop_after_batch(ctx.state, ctx.node_id)
                 else:
                     progress.stop = True
             exc.tool_batch_progress = progress
@@ -59,7 +59,7 @@ class ToolNode:
 
     async def _run_batch(self, ctx: NodeContext, progress: ToolBatchProgress) -> NodeResult:
         observations = progress.observations
-        stop_after_batch = self._consume_recovered_stop_after_batch(ctx)
+        stop_after_batch = consume_recovered_stop_after_batch(ctx.state, ctx.node_id)
         progress.stop_after_batch = stop_after_batch
         return_to_human = False
         tool_calls = list(progress.pending_tool_calls)
@@ -272,28 +272,12 @@ class ToolNode:
             progress.pending_tool_calls = []
         if record is not None and record.continue_graph is False:
             if progress.pending_tool_calls:
-                self._mark_stop_after_batch(ctx)
+                mark_recovered_stop_after_batch(ctx.state, ctx.node_id)
             else:
                 progress.stop = True
 
     def _emit_event(self, ctx: NodeContext, event: ToolAuditEvent) -> None:
         ctx.emit(_AUDIT_TO_EVENT[event.kind], event.payload)
-
-    def _mark_stop_after_batch(self, ctx: NodeContext) -> None:
-        nodes = ctx.state.data.setdefault(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY, [])
-        if ctx.node_id not in nodes:
-            nodes.append(ctx.node_id)
-
-    def _consume_recovered_stop_after_batch(self, ctx: NodeContext) -> bool:
-        node_ids = ctx.state.data.get(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY)
-        if not isinstance(node_ids, list) or ctx.node_id not in node_ids:
-            return False
-        remaining = [node_id for node_id in node_ids if node_id != ctx.node_id]
-        if remaining:
-            ctx.state.data[RECOVERED_TOOL_STOP_AFTER_BATCH_KEY] = remaining
-        else:
-            ctx.state.data.pop(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY, None)
-        return True
 
     def _cancel_remaining(self, tool_calls, reason: str | None = None) -> list[ToolObservation]:
         observations: list[ToolObservation] = []

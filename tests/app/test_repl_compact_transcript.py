@@ -59,7 +59,7 @@ async def test_manual_compact_always_summarizes_full_tool_results(tmp_path, budg
 
 
 def test_manual_compact_input_boundary_clears_stale_flags(tmp_path):
-    from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+    from austere.core.runtime.compaction_state import COMPACT_COMPLETED_KEY
     from austere.core.runtime.plan import mark_plan_entry_used, plan_entry_used
 
     runtime = _runtime(tmp_path)

@@ -207,7 +207,7 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
 
 @pytest.mark.asyncio
 async def test_manual_compact_completion_flag_cleared_by_next_user_turn(tmp_path):
-    from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+    from austere.core.runtime.compaction_state import COMPACT_COMPLETED_KEY
 
     runtime = _runtime(tmp_path)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))

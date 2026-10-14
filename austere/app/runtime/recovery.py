@@ -26,7 +26,8 @@ from austere.core.runtime.plan import (
     deactivate_plan_mode,
     mark_plan_entry_used,
 )
-from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.runtime.tool_recovery import mark_recovered_stop_after_batch
+from austere.core.runtime.turn_state import drop_pending_tool_calls, stop_after_recovery
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.observation import ToolObservation, ToolRecovery
 from austere.core.tools.contracts.result import ToolResult, ToolTermination, ToolTerminationKind
@@ -71,13 +72,9 @@ def reconcile_tool_journal_after_load(rt: AgentRuntimeV2) -> None:
     skipped_call_ids, stop_graph = _apply_recovered_batch_controls(rt, current_pending_records)
     terminal_call_ids = {record.tool_call_id for record in current_pending_records} | skipped_call_ids
     if terminal_call_ids:
-        rt.run.state.pending_tool_calls = [
-            call for call in rt.run.state.pending_tool_calls if call.id not in terminal_call_ids
-        ]
+        drop_pending_tool_calls(rt.run.state, terminal_call_ids)
     if stop_graph:
-        rt.run.state.pending_tool_calls = []
-        rt.run.state.current_node = None
-        rt.run.state.done = True
+        stop_after_recovery(rt.run.state)
     for record in unknown_records:
         _record_unknown_tool_event(rt, record)
     # A repeat load of the same stale snapshot (a crash before the first
@@ -299,7 +296,7 @@ def _apply_recovered_batch_controls(
             break
         if not continue_graph:
             if remaining_to_run:
-                _mark_recovered_stop_after_batch(rt, record.node_id)
+                mark_recovered_stop_after_batch(rt.run.state, record.node_id)
             else:
                 stop_graph = True
     return skipped_call_ids, stop_graph
@@ -370,15 +367,6 @@ def _record_batch_stopped_call(rt: AgentRuntimeV2, call: ToolCall, node_id: str,
         observation,
         metadata=rt._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
     )
-
-
-def _mark_recovered_stop_after_batch(rt: AgentRuntimeV2, node_id: str) -> None:
-    node_ids = rt.run.state.data.get(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY)
-    if not isinstance(node_ids, list):
-        node_ids = []
-    if node_id not in node_ids:
-        node_ids.append(node_id)
-    rt.run.state.data[RECOVERED_TOOL_STOP_AFTER_BATCH_KEY] = node_ids
 
 
 def _has_tool_observation_for_record(rt: AgentRuntimeV2, record: ToolInvocationRecord) -> bool:

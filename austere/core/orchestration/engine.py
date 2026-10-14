@@ -26,8 +26,8 @@ from austere.core.llm.errors import request_rejection
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext, NodeResult, ToolBatchProgress
-from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.orchestration.spec import CompiledGraph
+from austere.core.runtime.compaction_state import mark_compact_completed
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import clear_human_state, is_awaiting_human
 from austere.core.runtime.run import Run, RunState
@@ -392,7 +392,7 @@ class GraphEngine:
             # Completion marker for the gate's no-progress guard: set only
             # when a summary actually lands, so an abandoned or failed
             # compaction never masquerades as one that ran.
-            run.state.data[COMPACT_COMPLETED_KEY] = True
+            mark_compact_completed(run.state)
             # The notice warns the model that the summary is a paraphrase, not
             # a transcript. It goes first (right behind the summary it
             # qualifies); the still-open turn's carried reminders follow, and

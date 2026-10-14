@@ -1,19 +1,12 @@
 from __future__ import annotations
 
 from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.runtime.compaction_state import (
+    clear_force_compact,
+    is_force_compact_requested,
+    take_compact_completed,
+)
 from austere.core.runtime.event import EventKind
-
-# Set by the engine when a summary actually lands in history; popped by the
-# next gate pass. INVARIANT: the flag is only meaningful within one
-# uninterrupted graph pass. Recording completion (not the gate's routing
-# intent) keeps it truthful when the compact never runs (max_auto_steps, a
-# user stop, a failed summarize call leave no flag), and begin_turn clears it
-# on new user input — fresh input adds compactable material, so "the last
-# compaction could not shrink the context" no longer follows (a manual
-# /compact graph has no gate to consume it, so it would otherwise always
-# leak into the next turn). The flag persists in RunState.data, so a crash
-# between the summary and the gate resumes with the correct meaning.
-COMPACT_COMPLETED_KEY = "compact_completed"
 
 
 class ContextGateNode:
@@ -23,8 +16,8 @@ class ContextGateNode:
     async def run(self, ctx: NodeContext) -> NodeResult:
         report = ctx.window.truncation_report
         overflow_tokens = report.overflow_tokens if report else 0
-        force_compact = bool(ctx.state.data.get("force_compact"))
-        just_compacted = bool(ctx.state.data.pop(COMPACT_COMPLETED_KEY, None))
+        force_compact = is_force_compact_requested(ctx.state)
+        just_compacted = take_compact_completed(ctx.state)
 
         def payload(target: str, reason: str) -> dict:
             return {"target": target, "reason": reason, "overflow_tokens": overflow_tokens}
@@ -41,7 +34,7 @@ class ContextGateNode:
                 # an honest provider error.
                 ctx.emit(EventKind.PHASE_TRANSITION, payload("llm", "compact_no_progress"))
                 return NodeResult(outcome="llm", output_text="compact_no_progress")
-            ctx.state.data["force_compact"] = False
+            clear_force_compact(ctx.state)
             reason = "force_compact" if force_compact else "overflow"
             ctx.emit(EventKind.PHASE_TRANSITION, payload("compact", reason))
             return NodeResult(outcome="compact", output_text=reason)

@@ -16,9 +16,10 @@ from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
-from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY, ContextGateNode
+from austere.core.orchestration.nodes.context_gate_node import ContextGateNode
 from austere.core.orchestration.nodes.human_node import HumanNode
 from austere.core.prompts.catalog import COMPACT_TASK_MESSAGE
+from austere.core.runtime.compaction_state import COMPACT_COMPLETED_KEY
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.plan import is_plan_active
 from austere.core.runtime.run import Run

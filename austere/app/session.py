@@ -63,7 +63,7 @@ from austere.core.persistence import PersistenceError, RunCheckpoint
 from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import is_waiting_for_human
-from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
+from austere.core.runtime.interrupts import InterruptReason, clear_user_stop, request_user_stop
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult
 from austere.core.runtime.run import Run
 from austere.core.skills import SkillDescriptor, load_skill_body, render_skill_body
@@ -731,8 +731,7 @@ class AgentSession:
             return False
         self._stop_requested = True
         self._stop_reason = reason or InterruptReason.USER_STOP.value
-        self.runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
-        self.runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = self._stop_reason
+        request_user_stop(self.runtime.run.state, self._stop_reason)
         self._checkpoint_after_stop(graph_name=self._active_graph_name)
         self._active_task.cancel()
         return True
@@ -1081,7 +1080,7 @@ class AgentSession:
                     # The turn is over; clear the in-process stop flag so it never
                     # lingers in live state. Persistence already drops it (see
                     # TRANSIENT_STATE_KEYS), so any checkpoint here is clean.
-                    self.runtime.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+                    clear_user_stop(self.runtime.run.state)
                     self._checkpoint_after_stop(graph_name=graph_name)
             finally:
                 try:

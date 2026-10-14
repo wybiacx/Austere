@@ -64,7 +64,6 @@ from austere.core.instructions import (
     InstructionSource,
 )
 from austere.core.llm import ModelRouter
-from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.persistence import (
     GraphMetadata,
     PlanFileStore,
@@ -82,14 +81,10 @@ from austere.core.persistence.web_pages import WebPageStore
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, contract_layer_violations
 from austere.core.resources import AustereResourceResolver
+from austere.core.runtime.compaction_state import clear_compact_completed, request_force_compact
 from austere.core.runtime.event import Event
-from austere.core.runtime.human import (
-    clear_human_state,
-    is_awaiting_human,
-    is_waiting_for_human,
-    mark_human_input_ready,
-)
-from austere.core.runtime.interrupts import InterruptStateKey
+from austere.core.runtime.human import is_awaiting_human, is_waiting_for_human
+from austere.core.runtime.interrupts import clear_user_stop, take_cancel_reason
 from austere.core.runtime.plan import (
     activate_plan_mode,
     clear_plan_entry_used,
@@ -99,7 +94,8 @@ from austere.core.runtime.plan import (
 )
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, build_rollback_preview
 from austere.core.runtime.run import Run
-from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.runtime.tool_recovery import clear_recovered_stop_after_batch
+from austere.core.runtime.turn_state import drop_pending_tool_calls, reopen_for_input
 from austere.core.skills import SkillRegistry, builtin_skills_root
 from austere.core.tools.assembly.instructions import TASK_TOOL_NAMES
 from austere.core.tools.contracts.call import ToolCall
@@ -452,7 +448,7 @@ class AgentRuntimeV2:
 
         self._open_turn(checkpoint_summary=persistence_mod.input_checkpoint_summary(user_input), inject=inject)
         if self.force_compact:
-            self.run.state.data["force_compact"] = True
+            request_force_compact(self.run.state)
             self.force_compact = False
         return self.run
 
@@ -501,18 +497,12 @@ class AgentRuntimeV2:
         # The gate's no-progress flag is scoped to one uninterrupted pass:
         # new input adds fresh compactable material, so "the last
         # compaction could not shrink the context" no longer follows.
-        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
+        clear_compact_completed(self.run.state)
         awaiting_human = is_awaiting_human(self.run.state)
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=checkpoint_summary)
         inject()
-        self.run.state.done = False
-        if awaiting_human:
-            mark_human_input_ready(self.run.state)
-            self.run.state.current_node = "human"
-        else:
-            clear_human_state(self.run.state)
-            self.run.state.current_node = None
+        reopen_for_input(self.run.state, awaiting_human=awaiting_human)
 
     def register_notice_source(self, source: NoticeSource) -> None:
         self.notice_sources.append(source)
@@ -586,10 +576,10 @@ class AgentRuntimeV2:
         # ToolObservation for each unmatched call with the real reason so the
         # history stays legal and the model can see why its plan was cut off.
         pending = list(self.run.state.pending_tool_calls)
-        self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+        clear_user_stop(self.run.state)
         # New user input resets the per-turn agent plan-entry limit.
         clear_plan_entry_used(self.run.state)
-        reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
+        reason = take_cancel_reason(self.run.state)
         if reason or pending:
             # Consumed by reminders.interrupt_reminders at the next begin_turn. A
             # recorded reason without pending calls is a stop mid-text; it
@@ -597,8 +587,8 @@ class AgentRuntimeV2:
             self._interrupt_notice = (reason or default_reason, len(pending))
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
-            self.run.state.pending_tool_calls = []
-            self.run.state.data.pop(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY, None)
+            drop_pending_tool_calls(self.run.state)
+            clear_recovered_stop_after_batch(self.run.state)
         return reason
 
     def _pending_tool_node_id(self) -> str:

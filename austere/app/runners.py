@@ -15,7 +15,7 @@ from austere.core.context.history_metadata import HostContext
 from austere.core.orchestration.engine import GraphEngine, StepLimitExceeded
 from austere.core.runtime.event import Event
 from austere.core.runtime.human import is_waiting_for_human
-from austere.core.runtime.interrupts import InterruptStateKey
+from austere.core.runtime.interrupts import record_cancel_reason
 from austere.core.runtime.run import Run
 
 # runner 是低层执行层，只输出原始事件流（on_event 回调）。RunEventSink 的
@@ -151,34 +151,36 @@ async def _execute_with_reason_capture(
         ensure_reminder_invalidations(runtime, on_event=on_event)
         await run_graph(runtime, run, on_event, interactions)
     except KeyboardInterrupt:
-        run.state.data.setdefault(
-            InterruptStateKey.CANCEL_REASON.value,
+        record_cancel_reason(
+            run.state,
             "user pressed Ctrl+C before the pending tool call received a result",
+            overwrite=False,
         )
         _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except asyncio.CancelledError:
-        run.state.data.setdefault(
-            InterruptStateKey.CANCEL_REASON.value,
+        record_cancel_reason(
+            run.state,
             "execution was canceled before the pending tool call received a result",
+            overwrite=False,
         )
         _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except RuntimeError as exc:
         if isinstance(exc, StepLimitExceeded):
-            run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
+            record_cancel_reason(
+                run.state,
                 f"reached the max_auto_steps limit ({runtime.max_auto_steps}) "
-                "before the run paused, stopped, or completed"
+                "before the run paused, stopped, or completed",
             )
         else:
-            run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
-                f"runtime error before the pending tool call received a result: {exc}"
-            )
+            record_cancel_reason(run.state, f"runtime error before the pending tool call received a result: {exc}")
         _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except Exception as exc:
-        run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
-            f"unexpected error before the pending tool call received a result: {type(exc).__name__}: {exc}"
+        record_cancel_reason(
+            run.state,
+            f"unexpected error before the pending tool call received a result: {type(exc).__name__}: {exc}",
         )
         _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
