@@ -14,10 +14,10 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING
 
+from austere.app.runtime.notices import UserKillNotice
 from austere.app.runtime.rollback import lost_subagent_notice_text
 from austere.app.runtime.scheduled_reminders import has_pending_scheduled_reminders, scheduled_notices
 from austere.app.runtime.shared import _approved_file_from_result
-from austere.app.runtime.task_control import UserKillNotice
 from austere.core.context import (
     NoticeSource,
     PendingReminders,
@@ -102,7 +102,7 @@ def register_builtin_providers(rt: AgentRuntimeV2) -> None:
         NoticeSource(
             "background_task_user_killed",
             partial(user_kill_notices, rt),
-            has_pending=lambda: bool(rt._user_kill_notices),
+            has_pending=lambda: bool(rt.notices.user_kills),
         )
     )
     rt.register_notice_source(
@@ -228,13 +228,6 @@ def plan_exit_task_reminders(rt: AgentRuntimeV2, observation: ToolObservation) -
     return task_reminders(rt)
 
 
-def _clear_mailbox(rt: AgentRuntimeV2, field_name: str) -> Callable[[], None]:
-    def clear() -> None:
-        setattr(rt, field_name, None)
-
-    return clear
-
-
 def recovery_notices(rt: AgentRuntimeV2) -> PendingReminders:
     """Peek the crash-recovery notice.
 
@@ -245,12 +238,12 @@ def recovery_notices(rt: AgentRuntimeV2) -> PendingReminders:
     first: the first post-resume closed tool batch (the legal position the
     load-time injection could not take) or the next begin_turn.
     """
-    notice = rt._recovery_notice
+    notice = rt.notices.recovery
     if not notice:
         return PendingReminders()
     return PendingReminders(
         (RuntimeReminder(name="crash_recovery", content=notice),),
-        (_clear_mailbox(rt, "_recovery_notice"),),
+        (rt.notices.clear_recovery,),
     )
 
 
@@ -261,10 +254,10 @@ def interrupt_notices(rt: AgentRuntimeV2) -> PendingReminders:
     tool failures and tends to re-run them; a mid-text stop leaves no
     trace at all.
     """
-    notice = rt._interrupt_notice
+    notice = rt.notices.interrupt
     if notice is None:
         return PendingReminders()
-    return PendingReminders(_interrupt_reminder(notice), (_clear_mailbox(rt, "_interrupt_notice"),))
+    return PendingReminders(_interrupt_reminder(notice), (rt.notices.clear_interrupt,))
 
 
 def _interrupt_reminder(notice: tuple[str, int]) -> tuple[RuntimeReminder, ...]:
@@ -454,14 +447,13 @@ def user_kill_notices(rt: AgentRuntimeV2) -> PendingReminders:
     account of the exit. Deliver it during both planning and execution so
     a session waiting on the killed task can resolve that wait.
     """
-    mailbox = rt._user_kill_notices
+    mailbox = rt.notices.user_kills
     if not mailbox:
         return PendingReminders()
     keys = tuple(mailbox)
 
     def mark() -> None:
-        for key in keys:
-            mailbox.pop(key, None)
+        rt.notices.drop_user_kills(keys)
 
     return PendingReminders(build_user_kill_reminder(tuple(mailbox.values())), (mark,))
 
@@ -552,12 +544,12 @@ def lost_subagent_notices(rt: AgentRuntimeV2) -> PendingReminders:
     the same injection, so the user-kill mailbox it consults is intact.
     A notice whose text resolves empty is still cleared.
     """
-    notice = rt._lost_subagent_notice
+    notice = rt.notices.lost_subagent
     if not notice:
         return PendingReminders()
     text = lost_subagent_notice_text(rt, notice)
     reminders = (RuntimeReminder(name="subagent_lost", content=text),) if text else ()
-    return PendingReminders(reminders, (_clear_mailbox(rt, "_lost_subagent_notice"),))
+    return PendingReminders(reminders, (rt.notices.clear_lost_subagent,))
 
 
 def task_reminders(rt: AgentRuntimeV2) -> tuple[RuntimeReminder, ...]:

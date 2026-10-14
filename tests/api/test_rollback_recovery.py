@@ -73,7 +73,7 @@ async def test_sdk_terminal_cleanup_preserves_unsaved_later_turn(tmp_path, monke
             await client.retry_rollback()
         else:
             await client.abandon_rollback()
-        client._runtime.autosave = False  # the pending fixture enabled it to seed the recovery record
+        client._runtime.options.autosave = False  # the pending fixture enabled it to seed the recovery record
         await client.ask("unsaved after recovery")
         run_id = client.run_id
         assert client._dirty

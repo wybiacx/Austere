@@ -87,7 +87,7 @@ async def test_shell_kill_persists_output_and_injects_reminder(tmp_path, monkeyp
 
     assert outcome.status == "ok"
     assert calls == [(TASK_ID, runtime.run.id)]
-    [notice] = runtime._user_kill_notices.values()
+    [notice] = runtime.notices.user_kills.values()
     assert notice.uri.startswith("austere://tool-output/bash-killed-")
     assert notice.inline_tail == ""
     # persist-then-stash: the URI in the notice must already resolve.
@@ -119,7 +119,7 @@ async def test_shell_kill_persists_output_and_injects_reminder(tmp_path, monkeyp
     reminder_count = len(_reminder_texts(runtime))
     runtime.begin_turn("again")
     assert len(_reminder_texts(runtime)) == reminder_count
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
 
 
 @pytest.mark.asyncio
@@ -134,7 +134,7 @@ async def test_shell_kill_without_store_inlines_the_tail(tmp_path, monkeypatch):
     outcome = await runtime.kill_background_task("shell", TASK_ID)
 
     assert outcome.status == "ok"
-    [notice] = runtime._user_kill_notices.values()
+    [notice] = runtime.notices.user_kills.values()
     assert notice.uri == ""
     assert notice.inline_tail == "x" * 2048
 
@@ -157,7 +157,7 @@ async def test_shell_kill_of_exited_task_is_a_noop_that_spares_the_completion(tm
     # The completion notification owns the exit story; no kill notice.
     assert outcome.status == "noop"
     assert "completion notification is on the way" in outcome.message
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
 
 
 @pytest.mark.asyncio
@@ -168,7 +168,7 @@ async def test_shell_kill_unknown_task(tmp_path, monkeypatch):
     outcome = await runtime.kill_background_task("shell", TASK_ID)
 
     assert outcome.status == "not_found"
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
 
 
 @pytest.mark.asyncio
@@ -239,7 +239,7 @@ async def test_settling_subagent_kill_points_at_the_possible_answer(tmp_path, mo
     assert outcome.status == "ok"
     assert "still terminating" in outcome.message
     # Observers (the SDK) must not report this unconfirmed kill as finished.
-    assert runtime._user_kill_notices[("subagent", task_id)].settling is True
+    assert runtime.notices.user_kills[("subagent", task_id)].settling is True
 
     # The swallowed cancel later completes: the answer file lands silently.
     stubborn.release.set()
@@ -262,7 +262,7 @@ async def test_subagent_kill_of_completed_task_spares_the_completion(tmp_path):
     outcome = await runtime.kill_background_task("subagent", "aaaabbbbcccc")
 
     assert outcome.status == "noop"
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     assert registry.tasks["aaaabbbbcccc"].notified is False
 
     runtime.begin_turn("hello")
@@ -297,14 +297,14 @@ async def test_tool_channel_drains_the_kill_notice_once(tmp_path, monkeypatch):
 
     # Collecting alone only peeks: nothing is consumed until injected.
     runtime.collect_tool_reminders([observation])
-    assert runtime._user_kill_notices
+    assert runtime.notices.user_kills
 
     first = inject_tool_batch(runtime, [observation])
     second = inject_tool_batch(runtime, [observation])
 
     assert any(reminder.name == "background_task_user_killed" for reminder in first)
     assert not any(reminder.name == "background_task_user_killed" for reminder in second)
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
 
 
 @pytest.mark.asyncio
@@ -320,7 +320,7 @@ async def test_plan_mode_delivers_the_kill_notice(tmp_path, monkeypatch):
     # Planning receives user-kill notices through the same delivery paths as
     # ordinary turns, so waiting work can account for the stopped task.
     assert any("killed by the user" in text for text in _reminder_texts(runtime))
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
 
 
 @pytest.mark.asyncio
@@ -346,7 +346,7 @@ async def test_run_switch_during_a_shell_kill_drops_the_notice(tmp_path, monkeyp
     # …but nothing was stashed, so no kill bubble can ever be rendered: the
     # frontend must not read "ok" as "the user will hear about it elsewhere".
     assert outcome.notice_stashed is False
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     old_files = list(runtime.tool_output_store.output_dir(old_run_id).glob("bash-killed-*"))
     assert len(old_files) == 1
     new_dir = runtime.tool_output_store.output_dir(runtime.run.id)
@@ -372,7 +372,7 @@ async def test_run_switch_during_a_subagent_kill_drops_the_notice(tmp_path, monk
 
     assert outcome.status == "ok"
     assert outcome.notice_stashed is False
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     runtime.begin_turn("hello")
     assert all("killed by the user" not in text for text in _reminder_texts(runtime))
 
@@ -442,7 +442,7 @@ async def test_subagent_kill_crossing_run_replacement_requires_surviving_spawn(
         else:
             result = session.clear_conversation()
         assert result.status in {"ok", "noop"}
-        assert runtime._user_kill_notices == {}
+        assert runtime.notices.user_kills == {}
     finally:
         release.set()
         return_kill.set()
@@ -450,7 +450,7 @@ async def test_subagent_kill_crossing_run_replacement_requires_surviving_spawn(
     survives = replacement.endswith("after")
     assert outcome.status == "ok"
     assert outcome.message
-    assert bool(runtime._user_kill_notices) is survives
+    assert bool(runtime.notices.user_kills) is survives
     assert outcome.notice_expected is (survives and auto_wake)
     assert session.has_pending_background_wake() is (survives and auto_wake)
     if survives and auto_wake:
@@ -531,7 +531,7 @@ async def test_shell_kill_crossing_rollback_checks_spawn_invocation(tmp_path, mo
     assert outcome.status == "ok"
     surviving_spawn = retained_spawn in {"valid", "windows"}
     assert outcome.notice_stashed is surviving_spawn
-    assert bool(runtime._user_kill_notices) is surviving_spawn
+    assert bool(runtime.notices.user_kills) is surviving_spawn
     assert list(runtime.tool_output_store.output_dir(old_run.id).glob("bash-killed-*"))
     runtime.begin_turn("after rollback")
     reminders = "\n".join(_reminder_texts(runtime))
@@ -543,11 +543,11 @@ async def test_run_switch_drops_stashed_kill_notices(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_shell_kill(monkeypatch, UserKillResult(status="killed", command="sleep 30", exit_code=-9))
     await runtime.kill_background_task("shell", TASK_ID)
-    assert runtime._user_kill_notices
+    assert runtime.notices.user_kills
 
     runtime.clear_history()
 
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     runtime.begin_turn("hello")
     assert all("killed by the user" not in text for text in _reminder_texts(runtime))
 
@@ -566,7 +566,7 @@ async def test_kill_notice_alone_opens_a_wake_turn(tmp_path, monkeypatch):
 
     assert run is runtime.run
     assert any("killed by the user" in text for text in _reminder_texts(runtime))
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     assert _killed_events(runtime.run)
     # Drained: a stale doorbell never opens an empty turn.
     assert runtime.begin_wake_turn() is None
@@ -588,10 +588,10 @@ async def test_wake_checkpoint_failure_keeps_the_kill_notice(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match="store down"):
         runtime.begin_wake_turn()
 
-    assert runtime._user_kill_notices
+    assert runtime.notices.user_kills
     del runtime.create_run_checkpoint
     runtime.begin_turn("hello")
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
 
 
 @pytest.mark.asyncio
@@ -610,7 +610,7 @@ async def test_wake_turn_carries_the_kill_notice_along(tmp_path, monkeypatch):
     appended = "\n".join(_reminder_texts(runtime))
     assert "task 'abc123'" in appended  # the completion that woke the session
     assert "killed by the user" in appended
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     [carried] = [
         llm_text(item.content)
         for item in runtime.history.items()

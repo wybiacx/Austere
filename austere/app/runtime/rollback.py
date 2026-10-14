@@ -3,7 +3,7 @@
 ``rollback`` / ``preview_rollback`` 的有序编排本体留在 core.py（顺序契约：
 refresh_runtime_instructions 必须在 apply_rollback 之后、prune 与
 checkpoint 写入之前，见 core 的编排注释）；这里只承载可独立的步骤。
-:func:`stash_lost_subagent_notice` 写入 ``rt._lost_subagent_notice`` 信箱，
+:func:`stash_lost_subagent_notice` 写入 ``rt.notices`` 的丢失子代理信箱，
 由 reminders 簇一次性 drain。
 """
 
@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from austere.app.runtime.notices import LostSubagentNotice
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import llm_message_text
 from austere.core.persistence import SUBAGENT_URI_PREFIX, RunCheckpoint, subagent_uri
@@ -51,14 +51,6 @@ _SUBAGENT_RESOLVED_RES = (
     re.compile(r"\[killed subagent task '([0-9a-f]{12})'\]"),
     re.compile(r"subagent task '([0-9a-f]{12})' was lost"),
 )
-
-
-@dataclass(frozen=True)
-class LostSubagentNotice:
-    """Candidates captured during recovery, filtered again at delivery."""
-
-    cause: Literal["restart", "rollback"]
-    task_ids: tuple[str, ...]
 
 
 def prune_tool_outputs_after(rt: AgentRuntimeV2, run_id: str, *, created_after: float) -> None:
@@ -212,14 +204,14 @@ def stash_lost_subagent_notice(rt: AgentRuntimeV2, *, cause: Literal["restart", 
     for pattern in _SUBAGENT_RESOLVED_RES:
         resolved.update(match.group(1) for match in pattern.finditer(joined))
     orphans = sorted(started - resolved)
-    rt._lost_subagent_notice = LostSubagentNotice(cause, tuple(orphans)) if orphans else None
+    rt.notices.stash_lost_subagent(LostSubagentNotice(cause, tuple(orphans)) if orphans else None)
 
 
 def lost_subagent_notice_text(rt: AgentRuntimeV2, notice: LostSubagentNotice) -> str:
     # A user kill can settle before rollback/load but reach its mailbox
     # afterward. Its authoritative receipt must replace the stale lost
     # candidate, while unrelated orphan notices still need delivery.
-    task_ids = tuple(task_id for task_id in notice.task_ids if ("subagent", task_id) not in rt._user_kill_notices)
+    task_ids = tuple(task_id for task_id in notice.task_ids if ("subagent", task_id) not in rt.notices.user_kills)
     if not task_ids:
         return ""
     # 措辞约束:行内 "was lost" 前缀是 _SUBAGENT_RESOLVED_RES 的稳定

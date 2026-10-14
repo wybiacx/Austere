@@ -70,7 +70,7 @@ async def test_rollback_before_spawn_cancels_task_and_stays_silent(tmp_path, mon
 
     # spawn 被回滚出历史:恢复后的时间线里任务从未存在——取消运行、无待投递
     # 通知,lost 扫描也不得为一个历史里没有的任务发通知。
-    assert runtime._lost_subagent_notice is None
+    assert runtime.notices.lost_subagent is None
     with pytest.raises(asyncio.CancelledError):
         await registry.tasks[task_id].handle
     await asyncio.sleep(0)  # pre-start cancels settle via the done callback
@@ -95,7 +95,7 @@ def test_rollback_before_spawn_sheds_undrained_completion(tmp_path, monkeypatch)
     assert record.notified is True
     assert record.outcome is None
     assert registry.pending_completion_notifications(runtime.run.id) == ()
-    assert runtime._lost_subagent_notice is None
+    assert runtime.notices.lost_subagent is None
     assert runtime.subagent_output_store.exists(runtime.run.id, "aaaabbbbcccc.md")
 
 
@@ -117,7 +117,7 @@ def test_rollback_keeps_deliverable_tasks_spawned_before_checkpoint(tmp_path, mo
 
     # spawn 在 checkpoint 前的活任务(运行中/完成未 drain)不受回滚影响:
     # 不被结算、不被扫成 lost,通知照常送达。
-    assert runtime._lost_subagent_notice is None
+    assert runtime.notices.lost_subagent is None
     assert registry.tasks["ddddeeeeffff"].status == "running"
     assert registry.tasks["aaaabbbbcccc"].notified is False
 
@@ -158,7 +158,7 @@ def test_rollback_before_spawn_drops_ghost_even_when_persistence_fails(tmp_path,
 
     # 落盘持续失败也不得幽灵投递:恢复后的时间线从未 spawn 过该任务,而且
     # not-persisted 分支会全文内联,连预览的字符预算都拦不住它。孤本丢弃。
-    assert runtime._lost_subagent_notice is None
+    assert runtime.notices.lost_subagent is None
     assert registry.tasks["aaaabbbbcccc"].notified is True
     assert registry.tasks["aaaabbbbcccc"].outcome is None
     runtime.begin_turn("after rollback")

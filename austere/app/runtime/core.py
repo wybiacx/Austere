@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -30,6 +29,8 @@ from austere.app.runtime import persistence as persistence_mod
 from austere.app.runtime import rollback as rollback_mod
 from austere.app.runtime import rollback_recovery as rollback_recovery_mod
 from austere.app.runtime import task_control as task_control_mod
+from austere.app.runtime.notices import TurnNotices
+from austere.app.runtime.options import RuntimeOptions
 from austere.app.runtime.recovery import build_tool_journal, reconcile_tool_journal_after_load
 from austere.app.runtime.reminders import (
     collect_tool_batch_reminders,
@@ -44,6 +45,7 @@ from austere.app.runtime.shared import (
     REMOVED_PLAN_NODES,
     RESUME_GRAPH_KEY,
 )
+from austere.app.runtime.state import RunSlot, RuntimeResources
 from austere.app.runtime.steer import SteerInbox
 from austere.core.context import (
     NoticeSource,
@@ -69,7 +71,6 @@ from austere.core.persistence import (
     PlanFileStore,
     RunCheckpointRecord,
     RunSnapshot,
-    RunStore,
     SavedRunRecord,
     SQLiteRunStore,
     SubagentOutputStore,
@@ -78,8 +79,7 @@ from austere.core.persistence import (
 )
 from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
 from austere.core.persistence.web_pages import WebPageStore
-from austere.core.prompts.model import PromptLayer, PromptProfile
-from austere.core.prompts.profiles import RESERVED_PROFILE_NAMES, contract_layer_violations
+from austere.core.prompts.model import PromptLayer
 from austere.core.resources import AustereResourceResolver
 from austere.core.runtime.compaction_state import clear_compact_completed, request_force_compact
 from austere.core.runtime.event import Event
@@ -97,7 +97,6 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import clear_recovered_stop_after_batch
 from austere.core.runtime.turn_state import drop_pending_tool_calls, reopen_for_input
 from austere.core.skills import SkillRegistry, builtin_skills_root
-from austere.core.tools.assembly.instructions import TASK_TOOL_NAMES
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
@@ -108,10 +107,6 @@ from austere.core.tools.contracts.result import (
     ToolTerminationKind,
 )
 from austere.core.tools.flow.executor import ToolExecutor
-from austere.core.tools.flow.journal import (
-    ToolInvocationJournal,
-)
-from austere.core.tools.flow.policy import PolicySet, build_default_tool_policy
 from austere.core.tools.flow.safety_review import (
     CommandSafetyReviewer,
 )
@@ -123,252 +118,199 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     derive_bash_approval_pattern,
 )
 from austere.core.tools.implementations.subagent import (
-    SubagentExecutor,
     SubagentTaskRegistry,
 )
 from austere.core.tools.providers import (
     MCPServerConfig,
-    ToolSelection,
 )
 
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
 
 
-@dataclass
+def _option(name: str) -> property:
+    """Read-only facade view of a construction option."""
+    return property(lambda self: getattr(self.options, name), doc=f"Construction option `{name}`.")
+
+
+def _resource(name: str) -> property:
+    """Facade view of a shared store or registry held in RuntimeResources."""
+
+    def get(self):
+        return getattr(self.resources, name)
+
+    def set_(self, value) -> None:
+        setattr(self.resources, name, value)
+
+    return property(get, set_, doc=f"Shared runtime resource `{name}`.")
+
+
 class AgentRuntimeV2:
-    llm_config: dict
-    model_provider_alias: str = field(default="", kw_only=True)
-    discard_unknown_reasoning: bool = field(init=False, default=False)
-    tool_mode: str = "host"
-    mcp_mode: str | None = None
-    mcp_workspace: list[str] | None = None
-    max_auto_steps: int | None = None
-    token_budget: int = 200000
-    # Matches app.config.DEFAULT_COMPACT_THRESHOLD (the CLI always resolves and
-    # passes an explicit value; this default covers direct embedding).
-    compact_threshold: float = 0.9
-    # LLM retry backoff schedule (the `retry_delays` runtime knob); the length
-    # is the retry budget. None = the built-in schedule in austere.core.llm.retry.
-    retry_delays: tuple[float, ...] | None = None
-    force_compact: bool = False
-    minimal_env: bool = False
-    env_allow: list[str] = field(default_factory=list)
-    # Extra sandbox-writable roots for the shell sandbox (sandbox tool-mode
-    # only; validated fail-closed at execution-tool configure time).
-    sandbox_writable: list[str] = field(default_factory=list)
-    mcp_server_configs: list[MCPServerConfig] | None = None
-    # Optional subset of the assembled tool surface. When set, the LLM only sees
-    # the surviving tools (see FilteredToolProvider). None = full tool set.
-    tool_selection: ToolSelection | None = None
-    # Register the enter_plan_mode tool so the agent can enter plan mode on
-    # its own. Gates only agent-initiated entry: exit_plan_mode is always
-    # registered so an entered plan mode always has an exit. Headless assembly
-    # disables entry by default — with no approval callback exit_plan_mode is
-    # never approved under manual/auto_edits, so an unattended run
-    # entering plan mode would stall instead of finishing its work. (An
-    # explicit approval="auto" auto-approves before the callback, executing
-    # the plan unreviewed — the configured full-auto semantics.)
-    plan_mode_tool: bool = True
-    # Resident prompt profile for the main surface. "react" is the
-    # interactive engineering assistant; "explorer" is the read-only
-    # exploration subagent (see prompts/profiles.explorer_profile). A
-    # PromptProfile object is a custom (user-persona) main surface built by
-    # prompts/profiles.custom_profile: the persona keeps Austere's base
-    # interactive-agent identity, replaces the react role+safety layers, and
-    # keeps the other framework contracts — which the constructor enforces as
-    # whole layers, exactly once (see _validate_prompt_profile), so any
-    # hand-built profile must carry them as the factory emits them. Plan mode
-    # adds a runtime reminder without switching this resident identity.
-    prompt_profile: Literal["react", "explorer"] | PromptProfile = "react"
-    instructions: InstructionBundle | None = None
-    instruction_cwd: str | Path | None = None
-    autosave: bool = False
-    run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
-    memory_enabled: bool = True
-    memory_root: str | Path | None = None
-    # Global skill tier, scanned in order (a later root overrides an earlier
-    # same-named skill). None = ~/.austere/skills.
-    global_skill_roots: Sequence[str | Path] | None = None
-    # Skills surface: gates the skill tool registration AND the Available
-    # Skills manifest layer together (same-birth-same-death — a manifest
-    # without the tool, or the tool without the manifest, would each be a
-    # capability lie). Subagent runtimes disable it: skill bodies routinely
-    # instruct write/execute actions a read-only surface cannot perform.
-    skills_enabled: bool = True
-    run_store: RunStore | None = None
-    tool_journal: ToolInvocationJournal | None = None
-    resume_command_base: tuple[str, ...] = ("austere",)
-    # Reviewer model for the command safety review (auto_edits mode).
-    # Accepts a resolved config dict or a zero-arg callable resolved lazily on
-    # first review, so a missing reviewer API key degrades to `unavailable` at
-    # review time instead of failing sessions that never trigger a review.
-    # None = fall back to the main llm_config (a separate lazily-built client
-    # instance, never self._llm).
-    safety_review_llm_config: dict | Callable[[], dict | None] | None = None
-    safety_review_timeout: float | None = None
-    web_fetch_llm_config: dict | Callable[[], dict | None] | None = None
-    web_fetch_timeout: float | None = None
-    web_page_store: WebPageStore = field(init=False)
-    # Executor for the spawn tool (explore). None = the tool is not
-    # registered; subagent runtimes are built with None, which is what caps
-    # spawn nesting at one level.
-    subagent_executor: SubagentExecutor | None = None
-    # Background spawn capability (run_in_background + subagent_kill + the
-    # completion-notification drain). Default OFF: backgrounding is only
-    # honest when the frontend consumes notifications (the REPL's reminder
-    # channels + wake doorbell). A one-shot SDK ask() would otherwise get a
-    # spawn confirmation, then cancel the exploration at close(); headless
-    # embedders may opt in knowing completions surface only at the next
-    # turn's begin_turn. With this off, every explore call runs on the
-    # caller's await chain and the tool surface carries no background
-    # promise.
-    subagent_background: bool = False
-    # Only enabled by a frontend that consumes idle reminder wakeups.
-    reminder_tools: bool = False
-    # Concurrency cap for background spawns; a spawn over the cap returns an
-    # error tool result (no queueing). Overridable via setting.json subagent
-    # section (see app/subagent.py defaults).
-    subagent_max_concurrent: int = 8
-    # Strict git scope for unattended runtimes: escalate when the discovered
-    # repository root lies outside the workspace (see GitToolset).
-    git_confine_to_workspace: bool = False
-    # Whether read_file may deliver image files as vision input. Gated twice:
-    # this flag wires the capability closure at assembly time, and the closure
-    # itself reports the resolved model capability vision=True at call time —
-    # so the gate follows the live LLM instance, not a captured snapshot.
-    # Subagent runtimes set False: their image artifacts could never reach the
-    # parent's context, and the explorer model has no declared vision.
-    tool_vision: bool = True
-    # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
-    # cycling `policy.approval_mode` must update the same instance the
-    # ToolExecutor consults).
-    policy: PolicySet = field(default_factory=build_default_tool_policy)
+    tool_mode = _option("tool_mode")
+    mcp_mode = _option("mcp_mode")
+    mcp_workspace = _option("mcp_workspace")
+    minimal_env = _option("minimal_env")
+    env_allow = _option("env_allow")
+    sandbox_writable = _option("sandbox_writable")
+    mcp_server_configs = _option("mcp_server_configs")
+    tool_selection = _option("tool_selection")
+    plan_mode_tool = _option("plan_mode_tool")
+    prompt_profile = _option("prompt_profile")
+    instruction_cwd = _option("instruction_cwd")
+    autosave = _option("autosave")
+    run_store_path = _option("run_store_path")
+    memory_enabled = _option("memory_enabled")
+    memory_root = _option("memory_root")
+    global_skill_roots = _option("global_skill_roots")
+    skills_enabled = _option("skills_enabled")
+    resume_command_base = _option("resume_command_base")
+    safety_review_llm_config = _option("safety_review_llm_config")
+    safety_review_timeout = _option("safety_review_timeout")
+    web_fetch_llm_config = _option("web_fetch_llm_config")
+    web_fetch_timeout = _option("web_fetch_timeout")
+    subagent_executor = _option("subagent_executor")
+    subagent_background = _option("subagent_background")
+    reminder_tools = _option("reminder_tools")
+    subagent_max_concurrent = _option("subagent_max_concurrent")
+    git_confine_to_workspace = _option("git_confine_to_workspace")
+    tool_vision = _option("tool_vision")
+    policy = _option("policy")
 
-    run: Run = field(init=False)
-    history: HistoryStore = field(init=False)
-    model_router: ModelRouter = field(init=False, default=None)
-    _llm: object = field(init=False, default=None)
-    _retired_llms: list[object] = field(init=False, default_factory=list, repr=False)
-    provider: ToolProvider = field(init=False, default=None)
-    executor: ToolExecutor = field(init=False, default=None)
-    approval_callback: object = field(init=False, default=None)
-    _safety_reviewer: CommandSafetyReviewer | None = field(init=False, default=None)
-    bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
-    tool_output_store: ToolOutputStore | None = field(init=False, default=None)
-    plan_file_store: PlanFileStore = field(init=False)
-    subagent_output_store: SubagentOutputStore = field(init=False)
-    subagent_registry: SubagentTaskRegistry | None = field(init=False, default=None)
-    reminder_registry: ReminderRegistry | None = field(init=False, default=None)
-    resource_resolver: AustereResourceResolver = field(init=False)
-    skill_registry: SkillRegistry = field(init=False)
-    _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
-    latest_run_used_workspace_fallback: bool = field(init=False, default=False)
-    _active_checkpoint_id: str = field(init=False, default="")
-    _memory_initialization_error: str | None = field(init=False, default=None)
-    # True only when the runtime auto-resolved its own instruction bundle
-    # (constructed with instructions=None). A caller-provided bundle is owned by
-    # the caller and must not be overwritten by runtime re-resolution.
-    _runtime_owned_instructions: bool = field(init=False, default=False)
-    _instruction_cwd_path: Path = field(init=False)
-    _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
-    _current_project_memory_id: str = field(init=False, default="")
-    # Internal registries, not part of the constructor/SDK surface.
-    # notice_sources are the one-shot notifications every channel peeks and
-    # marks after injecting; those with has_pending can open an idle wake.
-    # runtime_reminder_providers are pure projections run at turn opening;
-    # tool_reminder_providers run per tool observation after the batch lands
-    # in history (wired into GraphEngine by the runners).
-    notice_sources: list[NoticeSource] = field(init=False, default_factory=list)
-    runtime_reminder_providers: list[RuntimeReminderProvider] = field(init=False, default_factory=list)
-    tool_reminder_providers: list[ToolReminderProvider] = field(init=False, default_factory=list)
-    # summary_reminder_providers regenerate no-carry state projections right
-    # after every summary the engine writes (wired via GraphEngine's
-    # summary_reminder_provider by the runners).
-    summary_reminder_providers: list[RuntimeReminderProvider] = field(init=False, default_factory=list)
-    # One-shot notices peeked by the built-in notice sources.
-    # In-process only, never persisted: losing one to a crash costs only the
-    # advisory text (the synthesized observations stay in history).
-    _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
-    _recovery_notice: str | None = field(init=False, default=None)
-    _lost_subagent_notice: rollback_mod.LostSubagentNotice | None = field(init=False, default=None)
-    # User-initiated background-task kills awaiting their reminder. Keyed by
-    # (kind, task_id) so a settling→killed retry stays one notice.
-    _user_kill_notices: dict[tuple[str, str], task_control_mod.UserKillNotice] = field(init=False, default_factory=dict)
-    # In-process /steer input for the running react turn; opened and drained
-    # by AgentSession around each turn, never persisted.
-    steer_inbox: SteerInbox = field(init=False, default_factory=SteerInbox)
-    # Monotonic count of begin_turn user messages that entered history. Lives
-    # on the runtime (not the run) so load/clear never move it backwards;
-    # frontends compare it across a submit to decide whether bound attachments
-    # were consumed. History length cannot answer that: opening a turn may
-    # append canceled tool observations before the message's ingest fails.
-    landed_user_inputs: int = field(init=False, default=0)
+    run_store = _resource("run_store")
+    tool_journal = _resource("tool_journal")
+    tool_output_store = _resource("tool_output_store")
+    web_page_store = _resource("web_page_store")
+    plan_file_store = _resource("plan_file_store")
+    subagent_output_store = _resource("subagent_output_store")
+    bash_approval_prefix_store = _resource("bash_approval_prefix_store")
+    skill_registry = _resource("skill_registry")
+    subagent_registry = _resource("subagent_registry")
+    reminder_registry = _resource("reminder_registry")
+    resource_resolver = _resource("resource_resolver")
 
-    _rollback_reload_required: bool = field(init=False, default=False)
+    def __init__(self, *args, **kwargs) -> None:
+        options = RuntimeOptions(*args, **kwargs)
+        self.options = options
+        self.notices = TurnNotices()
+        self.slot = RunSlot(self._new_run())
+        # Session-switchable model settings; initial values come from options.
+        self.llm_config = options.llm_config
+        self.model_provider_alias = options.model_provider_alias
+        self.token_budget = options.token_budget
+        self.compact_threshold = options.compact_threshold
+        self.max_auto_steps = options.max_auto_steps
+        self.retry_delays = options.retry_delays
+        self.discard_unknown_reasoning = False
+        self.force_compact = options.force_compact
+        self.instructions = options.instructions
+        self.model_router: ModelRouter | None = None
+        self._llm: object = None
+        self._retired_llms: list[object] = []
+        self.provider: ToolProvider | None = None
+        self.executor: ToolExecutor | None = None
+        self.approval_callback: object = None
+        self._safety_reviewer: CommandSafetyReviewer | None = None
+        self._active_configs: list[MCPServerConfig] = []
+        self.latest_run_used_workspace_fallback = False
+        self._active_checkpoint_id = ""
+        self._memory_initialization_error: str | None = None
+        # True only when the runtime auto-resolved its own instruction bundle
+        # (constructed with instructions=None). A caller-provided bundle is owned by
+        # the caller and must not be overwritten by runtime re-resolution.
+        self._runtime_owned_instructions = False
+        self._workspace_roots: tuple[Path, ...] = ()
+        self._current_project_memory_id = ""
+        # notice_sources are the one-shot notifications every channel peeks and
+        # marks after injecting; those with has_pending can open an idle wake.
+        # runtime_reminder_providers are pure projections run at turn opening;
+        # tool_reminder_providers run per tool observation after the batch lands
+        # in history (wired into GraphEngine by the runners).
+        self.notice_sources: list[NoticeSource] = []
+        self.runtime_reminder_providers: list[RuntimeReminderProvider] = []
+        self.tool_reminder_providers: list[ToolReminderProvider] = []
+        # summary_reminder_providers regenerate no-carry state projections right
+        # after every summary the engine writes (wired via GraphEngine's
+        # summary_reminder_provider by the runners).
+        self.summary_reminder_providers: list[RuntimeReminderProvider] = []
+        # In-process /steer input for the running react turn; opened and drained
+        # by AgentSession around each turn, never persisted.
+        self.steer_inbox = SteerInbox()
+        # Monotonic count of begin_turn user messages that entered history. Lives
+        # on the runtime (not the run) so load/clear never move it backwards;
+        # frontends compare it across a submit to decide whether bound attachments
+        # were consumed. History length cannot answer that: opening a turn may
+        # append canceled tool observations before the message's ingest fails.
+        self.landed_user_inputs = 0
+        self._rollback_reload_required = False
+        self._assemble()
 
-    def __post_init__(self) -> None:
-        self._validate_prompt_profile()
-        self._validate_explorer_surface()
+    @property
+    def run(self) -> Run:
+        return self.slot.run
+
+    @run.setter
+    def run(self, run: Run) -> None:
+        self.slot.replace(run)
+
+    @property
+    def history(self) -> HistoryStore:
+        return self.slot.history
+
+    def _assemble(self) -> None:
+        options = self.options
         self._instruction_cwd_path = (
-            (Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd())
+            (Path(options.instruction_cwd) if options.instruction_cwd is not None else Path.cwd())
             .expanduser()
             .resolve(strict=False)
         )
         self._workspace_roots = instructions_mod.resolve_instruction_workspaces(self, self._instruction_cwd_path)
         self._current_project_memory_id = instructions_mod.derive_project_memory_id(self._workspace_roots[0])
-        self.bash_approval_prefix_store = BashApprovalPrefixStore(self._instruction_cwd_path)
-        self.bash_approval_prefix_store.install_into_policy(self.policy)
-        if self.memory_enabled:
+        bash_approval_prefix_store = BashApprovalPrefixStore(self._instruction_cwd_path)
+        bash_approval_prefix_store.install_into_policy(self.policy)
+        if options.memory_enabled:
             instructions_mod.bootstrap_memory_store(self)
-        self.skill_registry = SkillRegistry(
-            builtin_root=builtin_skills_root(),
-            global_roots=self._skills_root_paths(),
-            project_roots=[path / ".austere" / "skills" for path in self._workspace_roots],
+        run_store = options.run_store if options.run_store is not None else SQLiteRunStore(options.run_store_path)
+        # Plan drafts, web pages and subagent answers live beside the run's
+        # persisted data when the store has a disk root; a memory run store gets
+        # a lazily created temp root instead. Subagent answers are stored even
+        # without a subagent executor: resuming a run that spawned subagents must
+        # be able to read the answers back regardless of this session's tooling.
+        disk_root = run_store.runs_root if isinstance(run_store, SQLiteRunStore) else None
+        self.resources = RuntimeResources(
+            run_store=run_store,
+            tool_journal=options.tool_journal,
+            tool_output_store=ToolOutputStore(disk_root) if disk_root is not None else None,
+            web_page_store=WebPageStore(disk_root),
+            plan_file_store=PlanFileStore(disk_root),
+            subagent_output_store=SubagentOutputStore(disk_root),
+            bash_approval_prefix_store=bash_approval_prefix_store,
+            skill_registry=SkillRegistry(
+                builtin_root=builtin_skills_root(),
+                global_roots=self._skills_root_paths(),
+                project_roots=[path / ".austere" / "skills" for path in self._workspace_roots],
+            ),
         )
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
             self._runtime_owned_instructions = True
-        if self.run_store is None:
-            self.run_store = SQLiteRunStore(self.run_store_path)
-        if isinstance(self.run_store, SQLiteRunStore):
-            self.tool_output_store = ToolOutputStore(self.run_store.runs_root)
-        # Plan drafts live beside the run's persisted data when the store has a
-        # disk root; a memory run store gets a lazily created temp root instead
-        # (the plan file is a live-session working file, not run persistence).
-        self.web_page_store = WebPageStore(
-            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
-        )
-        self.plan_file_store = PlanFileStore(
-            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
-        )
-        # Subagent answers mirror the plan-draft placement (disk root beside
-        # the persisted run, temp root for memory stores). Built even without
-        # a subagent executor: resuming a run that spawned subagents must be
-        # able to read the answers back regardless of this session's tooling.
-        self.subagent_output_store = SubagentOutputStore(
-            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
-        )
-        if self.subagent_executor is not None and self.subagent_background:
-            self.subagent_registry = SubagentTaskRegistry(
-                executor=self.subagent_executor,
+        if options.subagent_executor is not None and options.subagent_background:
+            self.resources.subagent_registry = SubagentTaskRegistry(
+                executor=options.subagent_executor,
                 output_store=self.subagent_output_store,
-                max_concurrent=self.subagent_max_concurrent,
+                max_concurrent=options.subagent_max_concurrent,
             )
-        if self.tool_journal is None:
-            self.tool_journal = build_tool_journal(self)
-        self.run = self._new_run()
-        self.history = self.run.history
-        if self.reminder_tools:
-            self.reminder_registry = ReminderRegistry(lambda: self.run.state.data)
-        self.resource_resolver = AustereResourceResolver.for_runtime(
+        if self.resources.tool_journal is None:
+            self.resources.tool_journal = build_tool_journal(self)
+        if options.reminder_tools:
+            self.resources.reminder_registry = ReminderRegistry(lambda: self.run.state.data)
+        self.resources.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=self.tool_output_store,
             web_page_store=self.web_page_store,
             current_run_id=lambda: self.run.id,
-            memory_root=instructions_mod.memory_root_path(self) if self.memory_enabled else None,
-            current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
+            memory_root=instructions_mod.memory_root_path(self) if options.memory_enabled else None,
+            current_workspace_id=self._current_workspace_id if options.memory_enabled else None,
             plan_file_store=self.plan_file_store,
             subagent_output_store=self.subagent_output_store,
-            skill_registry=self.skill_registry if self.skills_enabled else None,
+            skill_registry=self.skill_registry if options.skills_enabled else None,
         )
         register_builtin_reminder_providers(self)
 
@@ -405,22 +347,18 @@ class AgentRuntimeV2:
         # The one-shot notices describe the run they were stashed for; every
         # entry point that replaces self.run must drop them or the next
         # begin_turn would inject another run's warning.
-        self._interrupt_notice = None
-        self._recovery_notice = None
-        self._lost_subagent_notice = None
-        self._user_kill_notices.clear()
+        self.notices.reset()
 
     def clear_history(self) -> None:
         self._rollback_reload_required = False
         if self.reminder_registry is not None:
             self.reminder_registry.reset()
-        self.run = self._new_run()
+        self.slot.replace(self._new_run())
         if self.subagent_registry is not None:
             # Run switch: tasks owned by the old run can never deliver to the
             # fresh one — cancel the running, shed the undrained. (Same
             # settlement as the in-process load_run path.)
             self.subagent_registry.reconcile_for_run(self.run.id)
-        self.history = self.run.history
         self._reset_turn_notices()
         self.force_compact = False
         self._active_checkpoint_id = ""
@@ -584,7 +522,7 @@ class AgentRuntimeV2:
             # Consumed by reminders.interrupt_reminders at the next begin_turn. A
             # recorded reason without pending calls is a stop mid-text; it
             # still deserves the explanation.
-            self._interrupt_notice = (reason or default_reason, len(pending))
+            self.notices.stash_interrupt(reason or default_reason, len(pending))
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
             drop_pending_tool_calls(self.run.state)
@@ -775,7 +713,7 @@ class AgentRuntimeV2:
         # sandbox-mode run resumed on a backend-less host that degraded to
         # host mode). The persisted bundle stays in the snapshot for audit.
         self.refresh_runtime_instructions()
-        self.run = restore_run(snapshot)
+        self.slot.replace(restore_run(snapshot))
         if self.reminder_registry is not None:
             self.reminder_registry.reset()
         invalidate_reminders(self.run.state.data, reason="restart")
@@ -783,7 +721,6 @@ class AgentRuntimeV2:
         # Legacy snapshots may carry an active plan-review-loop state the
         # collapsed runtime cannot resume; clear it instead of trusting it.
         normalize_plan_state(self.run.state)
-        self.history = self.run.history
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
         self._active_checkpoint_id = checkpoints[-1].checkpoint_id if checkpoints else ""
@@ -839,91 +776,6 @@ class AgentRuntimeV2:
 
     def _snapshot_metadata(self) -> GraphMetadata:
         return instructions_mod.snapshot_metadata(self)
-
-    def _validate_prompt_profile(self) -> None:
-        """Reject custom profile objects that shadow a reserved profile name
-        or drop the framework contract layers.
-
-        The runtime-side gate of the reserved-name double gate (the settings
-        parser is the other): SDK text and directly constructed runtimes never
-        pass through settings validation. Framework stage names stay reserved;
-        an "explorer" object must not wear the explorer name while skipping
-        `_validate_explorer_surface`'s read-only requirements.
-
-        The layer check enforces structurally what the field's type only
-        describes: a custom main surface is custom in its persona, and the
-        framework contract layers must reach the model verbatim, exactly once.
-        Checking whole layers (not just their names) is what makes that a
-        guarantee — a same-named layer carrying other text, another role, or
-        another priority would leave the runtime's own protocols undeclared
-        while looking well-formed. What the gate does NOT do is police the rest
-        of the profile: extra layers are no more constrained than the persona
-        text itself, which replaces the react safety layer by design. Same
-        fail-instead-of-degrade posture as `_validate_explorer_surface`."""
-        if not isinstance(self.prompt_profile, PromptProfile):
-            return
-        if self.prompt_profile.name in RESERVED_PROFILE_NAMES:
-            raise ValueError(
-                f"custom prompt_profile name {self.prompt_profile.name!r} is reserved; "
-                f"reserved names: {sorted(RESERVED_PROFILE_NAMES)}"
-            )
-        violations = contract_layer_violations(self.prompt_profile)
-        if violations:
-            raise ValueError(
-                f"custom prompt_profile {self.prompt_profile.name!r} does not carry framework contract layers "
-                f"{list(violations)} verbatim exactly once (missing, altered, or duplicated); "
-                f"build it with austere.core.prompts.profiles.custom_profile"
-            )
-
-    def _validate_explorer_surface(self) -> None:
-        """Fail closed on prompt/surface contradictions, at the constructor.
-
-        The explorer profile claims a read-only, spawnless surface. Risk
-        subsetting alone cannot honor that claim: skill/task tools are SAFE
-        and bash_output is READS_FS. Assembly omits plan tools structurally;
-        requiring plan_mode_tool=False also rejects an entry configuration
-        that contradicts this profile instead of silently ignoring it.
-        Enforced here — not only in the headless factory — so directly
-        constructed runtimes honor the same configuration contract. Same
-        fail-instead-of-degrade posture as an explicit ``--tool-mode
-        sandbox`` without a backend."""
-        if self.prompt_profile != "explorer":
-            return
-        problems: list[str] = []
-        selection = self.tool_selection
-        if (
-            selection is None
-            or selection.allow_risks is None
-            or not selection.allow_risks <= {RiskLevel.SAFE, RiskLevel.READS_FS}
-        ):
-            problems.append("a tool_selection whose allow_risks is a subset of {SAFE, READS_FS}")
-        else:
-            stray = [
-                name
-                for name, risk in (
-                    ("bash_output", RiskLevel.READS_FS),
-                    *((task_name, RiskLevel.SAFE) for task_name in sorted(TASK_TOOL_NAMES)),
-                )
-                if selection.allows_name_risk(name, risk)
-            ]
-            if stray:
-                problems.append(f"a tool_selection that removes {', '.join(stray)}")
-        if self.plan_mode_tool:
-            problems.append("plan_mode_tool=False (plan entry contradicts the explorer profile)")
-        if self.memory_enabled:
-            problems.append("memory_enabled=False")
-        if self.skills_enabled:
-            problems.append("skills_enabled=False")
-        if self.subagent_executor is not None:
-            problems.append("no subagent_executor (nesting stays structurally capped)")
-        if self.tool_vision:
-            problems.append("tool_vision=False (image artifacts cannot reach the parent's context)")
-        if self.reminder_tools:
-            problems.append("reminder_tools=False (explorers cannot schedule reminders)")
-        if problems:
-            raise ValueError(
-                "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)
-            )
 
     def model_source(self) -> str:
         config = dict(self.llm_config)

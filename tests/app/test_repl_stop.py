@@ -77,7 +77,7 @@ async def test_run_with_stop_marks_user_stop_and_cancels_turn(tmp_path):
 @pytest.mark.asyncio
 async def test_run_with_stop_autosave_clears_transient_user_stop(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     llm = BlockingReactLLM()
     runtime.model_router = SingleModelRouter(llm)
     runtime.executor = ToolExecutor(LocalToolProvider())

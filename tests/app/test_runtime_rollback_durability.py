@@ -138,7 +138,7 @@ def _texts(runtime: AgentRuntimeV2) -> list[str]:
 def test_rollback_commit_failure_keeps_projection_and_all_recovery_records(monkeypatch, tmp_path, autosave):
     scenario = _scenario(tmp_path)
     runtime = scenario.runtime
-    runtime.autosave = autosave
+    runtime.options.autosave = autosave
     original_write = RunDataStore._write_checkpoint
 
     def fail_result_checkpoint(data, conn, checkpoint):

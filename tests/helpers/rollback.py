@@ -34,7 +34,7 @@ async def _started_runtime(tmp_path) -> AgentRuntimeV2:
 
 def _prepare_pending_rollback(runtime: AgentRuntimeV2) -> RollbackOperation:
     """Persist an interrupted conversation rollback for frontend recovery tests."""
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(LLMMessage(role="user", content=[TextBlock("before")]))
     marker = runtime.create_run_checkpoint(kind="turn_start")
     assert marker is not None

@@ -3,7 +3,7 @@
 入口只有两个：:func:`build_tool_journal`（装配期）与
 :func:`reconcile_tool_journal_after_load`（``load_run`` 的固定步骤之一，
 顺序契约见 core.py 的编排注释）。其余均为模块私有 helper。写入
-``rt._recovery_notice`` 信箱由 reminders 簇的通知来源消费；B′ 合成观察 helper
+``rt.notices`` 的恢复信箱，由 reminders 簇的通知来源消费；B′ 合成观察 helper
 （``rt._pending_tool_node_id`` / ``rt._pending_tool_metadata``）留在
 runtime 实例上，经属性查找调用。
 """
@@ -103,7 +103,7 @@ def reconcile_tool_journal_after_load(rt: AgentRuntimeV2) -> None:
         # lands, or at begin_turn if the user redirects first.
         reminder = RuntimeReminder(name="crash_recovery", content=notice)
         if not inject_runtime_reminders(rt, PendingReminders((reminder,))):
-            rt._recovery_notice = notice
+            rt.notices.stash_recovery(notice)
 
 
 def _append_journal_observation_if_missing(rt: AgentRuntimeV2, record: ToolInvocationRecord) -> bool:

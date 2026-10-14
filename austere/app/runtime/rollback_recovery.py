@@ -316,8 +316,7 @@ def _candidate_snapshot(rt: AgentRuntimeV2, current: RollbackOperation) -> RunSn
 
 def _install(rt: AgentRuntimeV2, snapshot: RunSnapshot, current: RollbackOperation, *, rolled_back: bool) -> None:
     candidate = restore_run(snapshot)
-    rt.run = candidate
-    rt.history = candidate.history
+    rt.slot.replace(candidate)
     if rt._runtime_owned_instructions:
         rt.instructions = snapshot.runtime_instructions
     rt._rollback_reload_required = False

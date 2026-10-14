@@ -15,7 +15,7 @@ from tests.helpers.llm_messages import llm_from_dict
 
 def _turn_checkpoint(runtime: AgentRuntimeV2):
     """A turn_start checkpoint plus the RunCheckpoint carrying its snapshot."""
-    runtime.autosave = True
+    runtime.options.autosave = True
     record = runtime.create_run_checkpoint(kind="turn_start")
     assert record is not None
     return runtime.preview_rollback(record.checkpoint_id).checkpoint

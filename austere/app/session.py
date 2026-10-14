@@ -573,7 +573,7 @@ class AgentSession:
         drops the whole mailbox, so anything listed here is about to lose its
         `Killed by user` bubble.
         """
-        return tuple(notice.task_id for notice in self.runtime._user_kill_notices.values())
+        return self.runtime.notices.pending_kill_task_ids()
 
     @staticmethod
     def _dropped_kill_notice_note(task_ids: Sequence[str]) -> str:

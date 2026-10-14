@@ -137,7 +137,7 @@ async def test_clear_blocked_preserves_display_and_attachments(tmp_path):
 @pytest.mark.parametrize("scope", ["conversation", None])
 async def test_rollback_replaces_only_on_success_and_preserves_draft(tmp_path, scope):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     _message(runtime, "before")
     assert runtime.create_run_checkpoint(kind="turn_start") is not None
     _message(runtime, "rolled back draft")

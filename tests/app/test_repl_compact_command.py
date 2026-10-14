@@ -86,7 +86,7 @@ async def test_compact_usage_survives_sqlite_load_rollback_and_repeated_compacti
     from austere.core.runtime.step import Step, StepOutput, Usage
 
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     llm = CompactOnlyLLM("short summary")
     _install_compact_llm(runtime, llm)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "history " * 4000}))

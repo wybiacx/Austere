@@ -228,7 +228,7 @@ async def test_abandon_preserves_unexecuted_tail_and_defers_notice_until_results
     case = _case(tmp_path, tail=True)
     await _execute_head_without_history(case)
     restored = _load_pending_rollback(tmp_path, case)
-    restored.autosave = autosave
+    restored.options.autosave = autosave
 
     restored.abandon_rollback()
 

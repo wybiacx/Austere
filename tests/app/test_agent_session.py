@@ -218,7 +218,7 @@ def test_run_and_resume_queries_do_not_hand_out_runtime_internals(tmp_path):
     # No checkpoints yet — the id query answers None rather than raising.
     assert session.latest_turn_checkpoint_id() is None
 
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     # The id, not the RunCheckpointRecord — the frontend contract must not
@@ -251,7 +251,7 @@ async def test_run_replacement_is_blocked_until_active_turn_settles(tmp_path, op
     runtime = _runtime(tmp_path)
     saved_run_id = runtime.save_run().run_id
     runtime.clear_history()
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="manual_save")
     original_run = runtime.run
     llm = _GatedLLM()
@@ -378,7 +378,7 @@ async def test_user_kill_remains_available_during_active_turn(tmp_path, monkeypa
         await asyncio.wait_for(llm.started.wait(), 2)
         killed = await session.kill_background_task("shell", "abc123def456")
         assert killed.status == "ok" and killed.notice_expected
-        assert runtime._user_kill_notices
+        assert runtime.notices.user_kills
         assert not session.has_pending_background_wake()
     finally:
         llm.release.set()
@@ -389,7 +389,7 @@ async def test_user_kill_remains_available_during_active_turn(tmp_path, monkeypa
 @pytest.mark.asyncio
 async def test_turn_finished_event_emitted_and_persisted_on_ok_turn(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     sink = _RecordingSink()
     session = AgentSession(runtime, events=sink)
 
@@ -580,7 +580,7 @@ async def test_submit_background_wake_runs_turn(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_background_notified_event_reaches_sink_and_persists(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     _install_background_exits(monkeypatch, [_task_exit()])
     sink = _RecordingSink()
     session = AgentSession(runtime, background_wake=True, events=sink)
@@ -753,7 +753,7 @@ async def test_kill_background_task_command_maps_outcomes(tmp_path, monkeypatch)
     result = await session.kill_background_task("shell", "abc123def456")
     assert result.status == "ok"
     assert "killed background task 'abc123def456'" in result.message
-    assert runtime._user_kill_notices
+    assert runtime.notices.user_kills
     # Wake is off in this session: nothing drains the notice until the user
     # speaks again, so no bubble is promised and the frontend must echo.
     assert result.notice_expected is False
@@ -824,7 +824,7 @@ async def test_kill_rings_the_wake_doorbell(tmp_path, monkeypatch):
     assert session.has_pending_background_wake() is True
     wake = await session.submit_background_wake()
     assert wake.status == "ok"
-    assert runtime._user_kill_notices == {}
+    assert runtime.notices.user_kills == {}
     assert session.has_pending_background_wake() is False
 
 

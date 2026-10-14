@@ -213,7 +213,7 @@ def _record_created_file_mutation(tmp_path, runtime: AgentRuntimeV2, checkpoint_
 @pytest.mark.asyncio
 async def test_checkpoints_command_lists_current_run_checkpoints(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.create_run_checkpoint(kind="turn_start", summary="write code")
     runtime.create_run_checkpoint(kind="node_boundary")
     runtime.create_run_checkpoint(kind="manual_save")
@@ -232,7 +232,7 @@ async def test_checkpoints_command_lists_current_run_checkpoints(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -250,7 +250,7 @@ async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
 async def test_rollback_success_reprints_run_replay(tmp_path):
     # 回滚成功后像 resume 一样重打完整 transcript，覆盖 scrollback 里的残留。
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -278,7 +278,7 @@ async def test_rollback_success_reprints_run_replay(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_canceled_scope_does_not_reprint_replay(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -302,7 +302,7 @@ async def test_rollback_canceled_scope_does_not_reprint_replay(tmp_path):
 async def test_rollback_prefills_the_rolled_back_input(tmp_path):
     # 回滚后原文回到输入行，可以改了再发；换行必须原样保留。
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -318,7 +318,7 @@ async def test_rollback_prefills_the_rolled_back_input(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_canceled_scope_does_not_prefill(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "keep me"}))
@@ -332,7 +332,7 @@ async def test_rollback_canceled_scope_does_not_prefill(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_prefill_reports_unrestored_attachments(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     runtime.history.append_message(
@@ -355,7 +355,7 @@ async def test_rollback_reports_attachments_for_an_attachment_only_turn(tmp_path
     # 空提示词 + 附件（SDK 才造得出）回填不出文字；这行提示是用户唯一
     # 能看出"那一轮确实有东西、只是还不回来"的线索，不能被空文本跳过。
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     runtime.history.append_message(
@@ -377,7 +377,7 @@ async def test_rollback_reports_attachments_for_an_attachment_only_turn(tmp_path
 async def test_rollback_succeeds_when_ui_cannot_prefill(tmp_path):
     # duck-typed UI without the optional surface: rollback still applies.
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "drop me"}))
@@ -392,7 +392,7 @@ async def test_rollback_succeeds_when_ui_cannot_prefill(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_without_args_uses_checkpoint_selection(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     selected = runtime.create_run_checkpoint(kind="turn_start", summary="selected request")
     assert selected is not None
@@ -410,7 +410,7 @@ async def test_rollback_without_args_uses_checkpoint_selection(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_hides_current_rollback_baseline_from_default_selection(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     first = runtime.create_run_checkpoint(kind="turn_start", summary="first request")
     assert first is not None
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "first"}))
@@ -442,7 +442,7 @@ async def test_rollback_hides_current_rollback_baseline_from_default_selection(t
 @pytest.mark.asyncio
 async def test_rollback_cancel_target_selection(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start", summary="request")
     assert checkpoint is not None
     frontend = RollbackSelectingReplUI(selected_checkpoint_id=None, scope="conversation")
@@ -463,7 +463,7 @@ async def test_rollback_cancel_target_selection(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_cancel_scope_selection(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -480,7 +480,7 @@ async def test_rollback_cancel_scope_selection(tmp_path):
 async def test_rollback_scope_menu_gets_the_preview(tmp_path):
     # 预览是选范围时的判断依据，作为视图交给前端；它不再自己打进 scrollback。
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start", summary="write the file")
     assert checkpoint is not None
     _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
@@ -500,7 +500,7 @@ async def test_rollback_canceled_notice_is_separated_from_history(tmp_path):
     # 选单擦除后 scrollback 的结尾还是上一条历史消息，而单行通知只补尾部空行
     # ——取消提示必须自己先结清前导空行，否则会贴在历史消息下面。
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
 
@@ -525,7 +525,7 @@ async def test_rollback_canceled_notice_is_separated_from_history(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -544,7 +544,7 @@ async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_all_restores_workspace_files(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -563,7 +563,7 @@ async def test_rollback_all_restores_workspace_files(tmp_path):
 @pytest.mark.asyncio
 async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None

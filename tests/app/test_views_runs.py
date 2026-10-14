@@ -44,8 +44,7 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
     runtime = _runtime(tmp_path)
     saved_ids: list[str] = []
     for index in range(12):
-        runtime.run = Run(id=f"run-{index}", history=HistoryStore())
-        runtime.history = runtime.run.history
+        runtime.slot.replace(Run(id=f"run-{index}", history=HistoryStore()))
         runtime.history.append_message(llm_from_dict({"role": "user", "content": f"request {index}"}))
         runtime.history.append_summary(f"summary {index}")
         saved = runtime.save_run()
@@ -70,8 +69,7 @@ def test_resume_candidates_view_shows_all_loadable_runs_newest_first(tmp_path):
         ("older-extra-run", "done"),
         ("newest-extra-run", "incomplete"),
     ):
-        runtime.run = Run(id=run_id, history=HistoryStore())
-        runtime.history = runtime.run.history
+        runtime.slot.replace(Run(id=run_id, history=HistoryStore()))
         runtime.history.append_message(llm_from_dict({"role": "user", "content": run_id}))
         if status == "waiting":
             runtime.run.state.current_node = "human"

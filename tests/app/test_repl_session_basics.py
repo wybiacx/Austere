@@ -47,7 +47,13 @@ def test_format_repl_error_leaves_regular_errors_unchanged():
 def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.id = "run-hint"
-    runtime.resume_command_base = ("austere", "--run-store", "sqlite", "--run-store-path", str(tmp_path / "runs"))
+    runtime.options.resume_command_base = (
+        "austere",
+        "--run-store",
+        "sqlite",
+        "--run-store-path",
+        str(tmp_path / "runs"),
+    )
     frontend = RecordingReplUI()
 
     _print_exit_resume_hint(runtime, frontend)

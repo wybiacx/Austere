@@ -41,8 +41,7 @@ async def test_prune_runs_done_deletes_only_completed_runs(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.state.done = True
     done = runtime.save_run()
-    runtime.run = Run(id="waiting-run", history=HistoryStore())
-    runtime.history = runtime.run.history
+    runtime.slot.replace(Run(id="waiting-run", history=HistoryStore()))
     runtime.run.state.current_node = "human"
     waiting = runtime.save_run()
     frontend = RecordingReplUI()

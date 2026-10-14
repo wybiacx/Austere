@@ -15,6 +15,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from austere.app.runtime.notices import UserKillNotice
 from austere.app.runtime.rollback import history_spawned_subagent_ids
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.persistence import subagent_uri
@@ -32,30 +33,6 @@ _INLINE_TAIL_MAX_CHARS = 2048
 
 # ToolOutputStore 文件名 label;unique 键传 task_id,重复 kill 幂等覆盖。
 _KILLED_OUTPUT_LABEL = "bash-killed"
-
-
-@dataclass(frozen=True)
-class UserKillNotice:
-    """One user-initiated kill, waiting for the next injection point."""
-
-    kind: Literal["shell", "subagent"]
-    task_id: str
-    # command (shell) or task brief (subagent).
-    label: str
-    # Shell only: the call's explanation, for the user-facing kill bubble. The
-    # model-facing reminder keeps quoting `label` — the command is how the
-    # model identifies the task.
-    explanation: str = ""
-    uri: str = ""
-    inline_tail: str = ""
-    exit_code: int | None = None
-    # Shell spawn identity, used only when a same-run load/rollback replaced
-    # the conversation while termination or residual-output IO was pending.
-    spawn_invocation_id: str = ""
-    # Subagent only: the kill returned before the task confirmed its end.
-    # The model is still told (it can never get a completion), but observers
-    # such as the SDK must not report the task as finished yet.
-    settling: bool = False
 
 
 @dataclass(frozen=True)
@@ -194,7 +171,7 @@ def _stash_notice(rt: AgentRuntimeV2, source_run: Run, notice: UserKillNotice) -
         # must not resurrect into a timeline that never saw the task.
         logger.debug("dropping user-kill notice for %s: its conversation was replaced", notice.task_id)
         return False
-    rt._user_kill_notices[(notice.kind, notice.task_id)] = notice
+    rt.notices.record_user_kill(notice)
     return True
 
 

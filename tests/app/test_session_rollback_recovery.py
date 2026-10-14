@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from austere.app.runtime import rollback_recovery as recovery_module
-from austere.app.runtime.task_control import UserKillNotice
+from austere.app.runtime.notices import UserKillNotice
 from austere.app.session import AgentSession
 from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
 from austere.core.runtime.plan import activate_plan_mode
@@ -59,7 +59,7 @@ def test_terminal_cleanup_retry_succeeds_without_discarding_current_notices(tmp_
     original_run = runtime.run
     original_history = tuple(runtime.history.items())
     notice = UserKillNotice(kind="shell", task_id="later-task", label="later work")
-    runtime._user_kill_notices[(notice.kind, notice.task_id)] = notice
+    runtime.notices.record_user_kill(notice)
 
     result = session.retry_rollback()
 
@@ -70,7 +70,7 @@ def test_terminal_cleanup_retry_succeeds_without_discarding_current_notices(tmp_
     assert "index cleanup failed" not in result.message
     assert runtime.run is original_run
     assert tuple(runtime.history.items()) == original_history
-    assert runtime._user_kill_notices == {(notice.kind, notice.task_id): notice}
+    assert runtime.notices.user_kills == {(notice.kind, notice.task_id): notice}
     assert runtime.rollback_recovery().phase == phase
     assert not runtime.rollback_recovery().warnings
     assert runtime.retry_rollback().applied is (phase == "committed")
@@ -264,7 +264,7 @@ async def test_pending_recovery_defers_background_wake_without_consuming_notific
 @pytest.mark.parametrize("failure_point", ["preview_rollback", "rollback"])
 def test_session_rollback_reports_prepare_failure(tmp_path, monkeypatch, failure_point):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
 
     def fail(*_args, **_kwargs):

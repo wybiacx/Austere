@@ -370,7 +370,7 @@ def test_build_subagent_panel_rows_is_empty_without_a_registry(tmp_path):
 def test_build_resume_hint_projects_persisted_run_as_raw_argv(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.id = "run-hint"
-    runtime.resume_command_base = ("austere", "--run-store-path", str(tmp_path / "runs"))
+    runtime.options.resume_command_base = ("austere", "--run-store-path", str(tmp_path / "runs"))
 
     hint = build_resume_hint(runtime)
 

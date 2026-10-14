@@ -203,7 +203,7 @@ async def test_load_repairs_plan_state_at_execution_boundary(tmp_path, open_batc
 @pytest.mark.asyncio
 async def test_rollback_restores_state_then_execution_repairs_its_reminder(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.autosave = True
+    runtime.options.autosave = True
     activate_plan_mode(runtime.run.state, "original task")
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     runtime.begin_turn("later turn")
@@ -226,7 +226,7 @@ def test_explorer_rejects_user_plan_entry_before_mutating_history(tmp_path):
     runtime = _runtime(tmp_path)
     # The runtime's constructor separately enforces the read-only surface;
     # exercise this lifecycle guard without duplicating that assembly fixture.
-    runtime.prompt_profile = "explorer"
+    runtime.options.prompt_profile = "explorer"
     with pytest.raises(ValueError, match="explorer runtimes cannot enter plan mode"):
         runtime.begin_plan_turn("task")
     assert runtime.run.state.data.get("plan") is None
