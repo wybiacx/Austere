@@ -46,6 +46,33 @@ def _executor(settings=None, **overrides):
     return build_subagent_spawn_executor(**kwargs)
 
 
+async def _run_with_wall_clock(monkeypatch, tmp_path, llm):
+    """Run one sub-agent request under a 0.2s wall-clock limit."""
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
+    execute = _executor(settings=load_settings(settings_path), workspaces=[str(tmp_path)])
+    return await execute(_request())
+
+
+def _direct_runtime(tmp_path, **extra):
+    from austere.app.runtime import AgentRuntimeV2
+    from austere.core.instructions import InstructionBundle
+
+    return AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store_path=tmp_path / "runs",
+        instructions=InstructionBundle(),
+        subagent_executor=_executor(workspaces=[str(tmp_path)]),
+        **extra,
+    )
+
+
 class _ReadThenAnswerLLM:
     """First call: read a file. Second call: final answer with cache usage."""
 
@@ -353,13 +380,7 @@ async def test_executor_inherits_generic_max_steps_knob_and_refluxes_partial(mon
 @pytest.mark.asyncio
 async def test_executor_timeout_returns_timeout(monkeypatch, tmp_path):
     llm = _SlowLLM()
-    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
-    settings_path = tmp_path / "setting.json"
-    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
-    settings = load_settings(settings_path)
-
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
-    outcome = await execute(_request())
+    outcome = await _run_with_wall_clock(monkeypatch, tmp_path, llm)
 
     assert outcome.status == "timeout"
     assert outcome.failure_reason == "wall-clock limit 0.2s"
@@ -373,13 +394,7 @@ async def test_timeout_swallowed_cancellation_still_reports_timeout(monkeypatch,
     # semantics, not a bug: an answer that overran the wall clock is STILL a
     # timeout — the label stays honest and the answer still flows back.
     llm = _AbsorbsCancelLLM()
-    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
-    settings_path = tmp_path / "setting.json"
-    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
-    settings = load_settings(settings_path)
-
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
-    outcome = await execute(_request())
+    outcome = await _run_with_wall_clock(monkeypatch, tmp_path, llm)
 
     assert outcome.status == "timeout"
     assert outcome.failure_reason == "wall-clock limit 0.2s"
@@ -394,13 +409,7 @@ async def test_timeout_exception_replacement_still_reports_timeout(monkeypatch, 
     # RuntimeError arm — expired() must classify it as a timeout, and the
     # failure reason must be the wall clock's, not the impostor's.
     llm = _RaisesOnCancelLLM()
-    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
-    settings_path = tmp_path / "setting.json"
-    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
-    settings = load_settings(settings_path)
-
-    execute = _executor(settings=settings, workspaces=[str(tmp_path)])
-    outcome = await execute(_request())
+    outcome = await _run_with_wall_clock(monkeypatch, tmp_path, llm)
 
     assert outcome.status == "timeout"
     assert outcome.failure_reason == "wall-clock limit 0.2s"
@@ -770,26 +779,13 @@ def test_default_timeout_is_far_above_intuition():
 @pytest.mark.asyncio
 async def test_background_spawn_completes_and_notifies_next_turn(monkeypatch, tmp_path):
     """集成:真实 executor 后台跑完 → 答案落盘 → 下一 turn 的 reminder 送达。"""
-    from austere.app.runtime import AgentRuntimeV2
-    from austere.core.instructions import InstructionBundle
     from tests.helpers.llm_messages import llm_text
 
     llm = _ReadThenAnswerLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
 
-    runtime = AgentRuntimeV2(
-        llm_config={
-            "provider": "chat_completions",
-            "model_name": "test",
-            "api_key": "not-needed",
-            "base_url": "http://127.0.0.1/v1",
-        },
-        run_store_path=tmp_path / "runs",
-        instructions=InstructionBundle(),
-        subagent_executor=_executor(workspaces=[str(tmp_path)]),
-        subagent_background=True,
-    )
+    runtime = _direct_runtime(tmp_path, subagent_background=True)
     assert runtime.subagent_registry is not None
 
     task_id = runtime.subagent_registry.spawn(_request(), owner_run_id=runtime.run.id, task_brief="map path handling")
@@ -812,8 +808,6 @@ async def test_sync_explore_persists_through_runtime_wiring(monkeypatch, tmp_pat
     executor.execute 全链路落盘 —— assembly 把 subagent_output_store 接进
     provider,ToolExecutionContext.run_id 决定落盘目录,resource resolver
     能解析结果上的恢复 URI。"""
-    from austere.app.runtime import AgentRuntimeV2
-    from austere.core.instructions import InstructionBundle
     from austere.core.resources.model import ResourceCapability
     from austere.core.tools.contracts.invocation import ToolInvocation
     from austere.core.tools.flow.policy import PolicyDecision
@@ -822,17 +816,7 @@ async def test_sync_explore_persists_through_runtime_wiring(monkeypatch, tmp_pat
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
     (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
 
-    runtime = AgentRuntimeV2(
-        llm_config={
-            "provider": "chat_completions",
-            "model_name": "test",
-            "api_key": "not-needed",
-            "base_url": "http://127.0.0.1/v1",
-        },
-        run_store_path=tmp_path / "runs",
-        instructions=InstructionBundle(),
-        subagent_executor=_executor(workspaces=[str(tmp_path)]),
-    )
+    runtime = _direct_runtime(tmp_path)
     assert runtime.subagent_registry is None
     await runtime.start(approval_callback=None)
     try:
@@ -875,20 +859,8 @@ def test_subagent_background_gate_and_passthrough(monkeypatch, tmp_path):
     """后台能力前端门控:runtime 默认不建 registry;HeadlessRuntimeConfig
     的 opt-in 传递生效。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
-    from austere.app.runtime import AgentRuntimeV2
-    from austere.core.instructions import InstructionBundle
 
-    direct = AgentRuntimeV2(
-        llm_config={
-            "provider": "chat_completions",
-            "model_name": "test",
-            "api_key": "not-needed",
-            "base_url": "http://127.0.0.1/v1",
-        },
-        run_store_path=tmp_path / "runs",
-        instructions=InstructionBundle(),
-        subagent_executor=_executor(workspaces=[str(tmp_path)]),
-    )
+    direct = _direct_runtime(tmp_path)
     assert direct.subagent_registry is None
 
     headless_default = build_headless_runtime(

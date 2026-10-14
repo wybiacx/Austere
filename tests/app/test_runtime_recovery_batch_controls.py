@@ -28,6 +28,47 @@ from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.runtime_recovery import _runtime_for_sqlite_journal, _save_pending_tool_run
 
 
+def _plan(
+    journal,
+    invocation_id,
+    run_id,
+    tool_name,
+    arguments,
+    risk,
+    *,
+    step_id="step_tools",
+    call_id="call_1",
+    provider="local",
+):
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=run_id,
+            step_id=step_id,
+            node_id="tools",
+            tool_call_id=call_id,
+            batch_index=0,
+            tool_name=tool_name,
+            arguments=arguments,
+            risk=risk,
+            provider=provider,
+        )
+    )
+
+
+def _deny(journal, invocation_id, reason, *, continue_batch, continue_graph, rule_name="deny_bash"):
+    journal.record_policy_decided(
+        invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason=reason,
+            rule_name=rule_name,
+            continue_batch=continue_batch,
+            continue_graph=continue_graph,
+        ),
+    )
+
+
 def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_tools(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = Run(id="run_denied_batch", history=HistoryStore())
@@ -39,30 +80,8 @@ def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_denied_batch:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_denied_batch",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="bash",
-            arguments={"command": "deny"},
-            risk=RiskLevel.RUNS_CODE,
-            provider="local",
-        )
-    )
-    journal.record_policy_decided(
-        invocation_id,
-        PolicyResult(
-            decision=PolicyDecision.DENY,
-            reason="stop batch",
-            rule_name="deny_bash",
-            continue_batch=False,
-            continue_graph=True,
-        ),
-    )
+    _plan(journal, invocation_id, "run_denied_batch", "bash", {"command": "deny"}, RiskLevel.RUNS_CODE)
+    _deny(journal, invocation_id, "stop batch", continue_batch=False, continue_graph=True)
     journal.record_finished(invocation_id, ToolResult(status="denied", text="denied"))
 
     runtime = _runtime_for_sqlite_journal(tmp_path, store)
@@ -93,20 +112,7 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_plan_batch_stop:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_plan_batch_stop",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="enter_plan_mode",
-            arguments={"task": "refactor"},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
-    )
+    _plan(journal, invocation_id, "run_plan_batch_stop", "enter_plan_mode", {"task": "refactor"}, RiskLevel.SAFE)
     journal.record_finished(
         invocation_id,
         ToolResult(status="ok", text="Entering plan mode", data=result_data),
@@ -155,20 +161,7 @@ def test_recovered_noop_plan_entry_preserves_state_and_stops_batch(tmp_path, ent
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_plan_noop:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id=run.id,
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="enter_plan_mode",
-            arguments={"task": "replacement"},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
-    )
+    _plan(journal, invocation_id, run.id, "enter_plan_mode", {"task": "replacement"}, RiskLevel.SAFE)
     journal.record_finished(
         invocation_id,
         ToolResult(status="ok", text="Already in plan mode", data={"entered": False}),
@@ -201,20 +194,7 @@ def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_p
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_plan_error_stop:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_plan_error_stop",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="enter_plan_mode",
-            arguments={"task": ""},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
-    )
+    _plan(journal, invocation_id, "run_plan_error_stop", "enter_plan_mode", {"task": ""}, RiskLevel.SAFE)
     journal.record_finished(
         invocation_id,
         ToolResult(status="error", text="enter_plan_mode requires a non-empty 'task'."),
@@ -257,20 +237,7 @@ def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_plan_exit_stop:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_plan_exit_stop",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="exit_plan_mode",
-            arguments={},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
-    )
+    _plan(journal, invocation_id, "run_plan_exit_stop", "exit_plan_mode", {}, RiskLevel.SAFE)
     journal.record_finished(
         invocation_id,
         ToolResult(status="ok", text="Your plan was approved under the current approval policy."),
@@ -294,30 +261,8 @@ def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_pat
     _save_pending_tool_run(store, "run_denied_graph")
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_denied_graph:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_denied_graph",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="bash",
-            arguments={"command": "touch x"},
-            risk=RiskLevel.RUNS_CODE,
-            provider="local",
-        )
-    )
-    journal.record_policy_decided(
-        invocation_id,
-        PolicyResult(
-            decision=PolicyDecision.DENY,
-            reason="stop graph",
-            rule_name="deny_bash",
-            continue_batch=False,
-            continue_graph=False,
-        ),
-    )
+    _plan(journal, invocation_id, "run_denied_graph", "bash", {"command": "touch x"}, RiskLevel.RUNS_CODE)
+    _deny(journal, invocation_id, "stop graph", continue_batch=False, continue_graph=False)
     journal.record_finished(invocation_id, ToolResult(status="denied", text="denied"))
 
     runtime = _runtime_for_sqlite_journal(tmp_path, store)
@@ -356,19 +301,14 @@ def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
             }
         ]
     }
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_user_input_denied",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name=ASK_USER_QUESTION_TOOL,
-            arguments=arguments,
-            risk=RiskLevel.USER_INPUT,
-            provider="first_party",
-        )
+    _plan(
+        journal,
+        invocation_id,
+        "run_user_input_denied",
+        ASK_USER_QUESTION_TOOL,
+        arguments,
+        RiskLevel.USER_INPUT,
+        provider="first_party",
     )
     journal.record_finished(
         invocation_id,
@@ -398,19 +338,14 @@ def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_legacy_user_input_denied:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_legacy_user_input_denied",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name=ASK_USER_QUESTION_TOOL,
-            arguments={"questions": []},
-            risk=RiskLevel.USER_INPUT,
-            provider="first_party",
-        )
+    _plan(
+        journal,
+        invocation_id,
+        "run_legacy_user_input_denied",
+        ASK_USER_QUESTION_TOOL,
+        {"questions": []},
+        RiskLevel.USER_INPUT,
+        provider="first_party",
     )
     journal.record_finished(invocation_id, ToolResult(status="denied", text="legacy user input denied"))
 
@@ -435,30 +370,8 @@ async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_t
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_stop_after_batch:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_stop_after_batch",
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="bash",
-            arguments={"command": "deny"},
-            risk=RiskLevel.RUNS_CODE,
-            provider="local",
-        )
-    )
-    journal.record_policy_decided(
-        invocation_id,
-        PolicyResult(
-            decision=PolicyDecision.DENY,
-            reason="finish batch then stop",
-            rule_name="deny_bash",
-            continue_batch=True,
-            continue_graph=False,
-        ),
-    )
+    _plan(journal, invocation_id, "run_stop_after_batch", "bash", {"command": "deny"}, RiskLevel.RUNS_CODE)
+    _deny(journal, invocation_id, "finish batch then stop", continue_batch=True, continue_graph=False)
     journal.record_finished(invocation_id, ToolResult(status="denied", text="denied"))
 
     runtime = _runtime_for_sqlite_journal(tmp_path, store)
@@ -514,30 +427,17 @@ def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     old_invocation_id = "run_history_batch:old_step:old_call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=old_invocation_id,
-            run_id="run_history_batch",
-            step_id="old_step",
-            node_id="tools",
-            tool_call_id="old_call_1",
-            batch_index=0,
-            tool_name="bash",
-            arguments={"command": "old"},
-            risk=RiskLevel.RUNS_CODE,
-            provider="local",
-        )
-    )
-    journal.record_policy_decided(
+    _plan(
+        journal,
         old_invocation_id,
-        PolicyResult(
-            decision=PolicyDecision.DENY,
-            reason="old stop batch",
-            rule_name="old_deny",
-            continue_batch=False,
-            continue_graph=True,
-        ),
+        "run_history_batch",
+        "bash",
+        {"command": "old"},
+        RiskLevel.RUNS_CODE,
+        step_id="old_step",
+        call_id="old_call_1",
     )
+    _deny(journal, old_invocation_id, "old stop batch", continue_batch=False, continue_graph=True, rule_name="old_deny")
     journal.record_finished(old_invocation_id, ToolResult(status="denied", text="old denied"))
 
     runtime = _runtime_for_sqlite_journal(tmp_path, store)
@@ -566,29 +466,18 @@ def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     old_invocation_id = "run_history_graph:old_step:old_call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=old_invocation_id,
-            run_id="run_history_graph",
-            step_id="old_step",
-            node_id="tools",
-            tool_call_id="old_call_1",
-            batch_index=0,
-            tool_name="bash",
-            arguments={"command": "old"},
-            risk=RiskLevel.RUNS_CODE,
-            provider="local",
-        )
-    )
-    journal.record_policy_decided(
+    _plan(
+        journal,
         old_invocation_id,
-        PolicyResult(
-            decision=PolicyDecision.DENY,
-            reason="old stop graph",
-            rule_name="old_deny",
-            continue_batch=False,
-            continue_graph=False,
-        ),
+        "run_history_graph",
+        "bash",
+        {"command": "old"},
+        RiskLevel.RUNS_CODE,
+        step_id="old_step",
+        call_id="old_call_1",
+    )
+    _deny(
+        journal, old_invocation_id, "old stop graph", continue_batch=False, continue_graph=False, rule_name="old_deny"
     )
     journal.record_finished(old_invocation_id, ToolResult(status="denied", text="old denied"))
 
@@ -619,20 +508,7 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = "run_reused_call_id:new_step:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id="run_reused_call_id",
-            step_id="new_step",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="echo",
-            arguments={"command": "new"},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
-    )
+    _plan(journal, invocation_id, "run_reused_call_id", "echo", {"command": "new"}, RiskLevel.SAFE, step_id="new_step")
     journal.record_started(invocation_id)
     journal.record_finished(invocation_id, ToolResult(status="ok", text="new"))
 
@@ -666,19 +542,14 @@ def test_runtime_load_does_not_clear_current_pending_for_historical_missing_obse
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     old_invocation_id = "run_historical_missing:old_step:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=old_invocation_id,
-            run_id="run_historical_missing",
-            step_id="old_step",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="echo",
-            arguments={"command": "old"},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
+    _plan(
+        journal,
+        old_invocation_id,
+        "run_historical_missing",
+        "echo",
+        {"command": "old"},
+        RiskLevel.SAFE,
+        step_id="old_step",
     )
     journal.record_started(old_invocation_id)
     journal.record_finished(old_invocation_id, ToolResult(status="ok", text="old"))
@@ -709,29 +580,17 @@ def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pend
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     old_invocation_id = "run_historical_denial:old_step:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=old_invocation_id,
-            run_id="run_historical_denial",
-            step_id="old_step",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="echo",
-            arguments={"command": "old"},
-            risk=RiskLevel.SAFE,
-            provider="local",
-        )
-    )
-    journal.record_policy_decided(
+    _plan(
+        journal,
         old_invocation_id,
-        PolicyResult(
-            decision=PolicyDecision.DENY,
-            reason="old stop graph",
-            rule_name="old_deny",
-            continue_batch=False,
-            continue_graph=False,
-        ),
+        "run_historical_denial",
+        "echo",
+        {"command": "old"},
+        RiskLevel.SAFE,
+        step_id="old_step",
+    )
+    _deny(
+        journal, old_invocation_id, "old stop graph", continue_batch=False, continue_graph=False, rule_name="old_deny"
     )
     journal.record_finished(old_invocation_id, ToolResult(status="denied", text="old denied"))
 
@@ -763,20 +622,7 @@ def test_runtime_load_replays_batch_stop_for_canceled_invocation(tmp_path):
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
     invocation_id = f"{run_id}:step_tools:call_1:1"
-    journal.record_planned(
-        ToolInvocationRecord(
-            invocation_id=invocation_id,
-            run_id=run_id,
-            step_id="step_tools",
-            node_id="tools",
-            tool_call_id="call_1",
-            batch_index=0,
-            tool_name="bash",
-            arguments={"command": "touch x"},
-            risk=RiskLevel.RUNS_CODE,
-            provider="first_party",
-        )
-    )
+    _plan(journal, invocation_id, run_id, "bash", {"command": "touch x"}, RiskLevel.RUNS_CODE, provider="first_party")
     journal.record_canceled(invocation_id, "user requested stop")
 
     runtime = _runtime_for_sqlite_journal(tmp_path, store)

@@ -734,10 +734,7 @@ def _sub_outcome(answer: str = "paths.py:88 resolves"):
     return SubagentOutcome(status="completed", answer=answer, model="mini", steps=9)
 
 
-@pytest.mark.asyncio
-async def test_kill_background_task_command_maps_outcomes(tmp_path, monkeypatch):
-    runtime = _runtime(tmp_path)
-    session = AgentSession(runtime)
+def _stub_user_kill(monkeypatch):
     monkeypatch.setattr(
         shell_background,
         "kill_task_for_user",
@@ -745,6 +742,13 @@ async def test_kill_background_task_command_maps_outcomes(tmp_path, monkeypatch)
             status="killed", command="sleep 30", exit_code=-9
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_kill_background_task_command_maps_outcomes(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    _stub_user_kill(monkeypatch)
 
     result = await session.kill_background_task("shell", "abc123def456")
     assert result.status == "ok"
@@ -766,13 +770,7 @@ async def test_run_reset_reports_kill_notices_it_drops(tmp_path, monkeypatch):
     # the fact, so the command that did it has to say so.
     runtime = _runtime(tmp_path)
     session = AgentSession(runtime, background_wake=True)
-    monkeypatch.setattr(
-        shell_background,
-        "kill_task_for_user",
-        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
-            status="killed", command="sleep 30", exit_code=-9
-        ),
-    )
+    _stub_user_kill(monkeypatch)
     kill = await session.kill_background_task("shell", "abc123def456")
     assert kill.notice_expected is True
 
@@ -815,13 +813,7 @@ async def test_kill_rings_the_wake_doorbell(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
     session = AgentSession(runtime, background_wake=True)
-    monkeypatch.setattr(
-        shell_background,
-        "kill_task_for_user",
-        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
-            status="killed", command="sleep 30", exit_code=-9
-        ),
-    )
+    _stub_user_kill(monkeypatch)
     assert session.has_pending_background_wake() is False
 
     session._wake_event.clear()
@@ -845,13 +837,7 @@ async def test_kill_promises_a_bubble_only_when_the_notice_can_be_delivered(tmp_
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
     session = AgentSession(runtime, background_wake=True)
-    monkeypatch.setattr(
-        shell_background,
-        "kill_task_for_user",
-        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
-            status="killed", command="sleep 30", exit_code=-9
-        ),
-    )
+    _stub_user_kill(monkeypatch)
 
     result = await session.kill_background_task("shell", "abc123def456")
     assert result.notice_expected is True
@@ -879,13 +865,7 @@ async def test_kill_wakes_during_plan_mode(tmp_path, monkeypatch):
     assert "task 'abc123'" in _background_notice_texts(runtime)[0]
     assert session.has_pending_background_wake() is False  # already delivered
 
-    monkeypatch.setattr(
-        shell_background,
-        "kill_task_for_user",
-        lambda task_id, *, caller_run_id: shell_background.UserKillResult(
-            status="killed", command="sleep 30", exit_code=-9
-        ),
-    )
+    _stub_user_kill(monkeypatch)
     result = await session.kill_background_task("shell", "abc123def456")
 
     assert result.status == "ok"

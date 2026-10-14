@@ -7,6 +7,24 @@ from austere.tui.stream import on_event_v2
 from tests.helpers.tui_events import _event
 
 
+def _started(name, arguments):
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+
+
+def _completed(name, arguments, text, *, status="ok", **extra):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name=name,
+            arguments=arguments,
+            status=status,
+            text=text,
+            **extra,
+        )
+    )
+
+
 def test_read_only_tool_batch_is_summarized_as_2b(recording_console):
     calls = [
         ("list_directory", {"path": "/Users/me/project", "depth": 3}, "."),
@@ -16,17 +34,8 @@ def test_read_only_tool_batch_is_summarized_as_2b(recording_console):
         ("read_file", {"file_path": "/Users/me/project/shuffle_benchmark.cpp"}, "shuffle"),
     ]
     for name, arguments, text in calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text=text,
-            )
-        )
+        _started(name, arguments)
+        _completed(name, arguments, text)
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
@@ -51,17 +60,8 @@ def test_skills_join_mixed_read_batch_and_keep_names_only_in_live_detail(recordi
         ("skill", {"name": "karpathy-guidelines"}),
     ]
     for name, arguments in calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text="private manual body",
-            )
-        )
+        _started(name, arguments)
+        _completed(name, arguments, "private manual body")
         on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     view = get_display().read_batch_view()
@@ -82,19 +82,10 @@ def test_skills_join_mixed_read_batch_and_keep_names_only_in_live_detail(recordi
 
 def test_single_skill_uses_singular_tally_and_non_read_tool_seals_it(recording_console):
     arguments = {"name": "code-review"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="skill", arguments=arguments))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="skill",
-            arguments=arguments,
-            status="ok",
-            text="manual body",
-        )
-    )
+    _started("skill", arguments)
+    _completed("skill", arguments, "manual body")
     assert recording_console.export_text() == ""
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments={"command": "pwd"}))
+    _started("bash", {"command": "pwd"})
     assert recording_console.export_text().strip() == "Loaded 1 skill"
 
 
@@ -103,18 +94,12 @@ def test_failed_skill_leaves_batch_and_keeps_name_error_and_hint(recording_conso
 
     for name, status in (("code-review", "ok"), ("missing-skill", "error")):
         arguments = {"name": name}
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="skill", arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name="skill",
-                arguments=arguments,
-                status=status,
-                text=(
-                    "manual body" if status == "ok" else "unknown skill 'missing-skill'.\nHint: check available skills"
-                ),
-            )
+        _started("skill", arguments)
+        _completed(
+            "skill",
+            arguments,
+            "manual body" if status == "ok" else "unknown skill 'missing-skill'.\nHint: check available skills",
+            status=status,
         )
 
     assert get_display().read_batch_view() is None
@@ -142,22 +127,12 @@ def test_plan_drafts_join_reads_and_keep_content_only_in_details(recording_conso
     ]
     identity = None
     for name, arguments in calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        _started(name, arguments)
         if identity is None:
             identity = get_event_stream_state().read_batch_block_id
         assert get_event_stream_state().read_batch_block_id == identity
         on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", name=name, decision="allow"))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text="private result",
-                display_diff="private diff",
-            )
-        )
+        _completed(name, arguments, "private result", display_diff="private diff")
         on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
         recent = get_display().read_batch_view().recent
         if name == "write_plan":
@@ -206,7 +181,7 @@ def test_unsuccessful_plan_draft_stays_out_of_success_tally(recording_console, n
         if name == "write_plan"
         else {"old_string": "before", "new_string": "after"}
     )
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+    _started(name, arguments)
     on_event_v2(_event(EventKind.APPROVAL_REQUIRED, node_id="tools", name=name, arguments=arguments))
     if outcome != "interrupted":
         on_event_v2(
@@ -242,24 +217,15 @@ def test_plan_draft_batch_ends_at_non_batch_tool(recording_console, boundary):
     for kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED):
         on_event_v2(_event(kind, node_id="tools", name="update_plan", arguments=arguments, status="ok"))
     assert recording_console.export_text() == ""
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=boundary, arguments={}))
+    _started(boundary, {})
     assert recording_console.export_text().strip() == "Updated plan 1 time"
 
 
 def test_single_read_only_call_uses_same_2b_line(recording_console):
     """紧凑观感不依赖模型的调用节奏:单次调用也走同样的 2b 语法 `Search 1`。"""
     args = {"path": "austere/tui", "pattern": "safety_review"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="rg", arguments=args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="rg",
-            arguments=args,
-            status="ok",
-            text="match",
-        )
-    )
+    _started("rg", args)
+    _completed("rg", args, "match")
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
@@ -272,17 +238,8 @@ def test_thinking_delta_does_not_seal_read_only_batch(recording_console):
     """隐形推理不封口:两次读之间只夹 thinking,应合并成一条 2b,由后续真实事件封口。"""
     for path in ("/repo/a.py", "/repo/b.py"):
         args = {"file_path": path}
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name="read_file",
-                arguments=args,
-                status="ok",
-                text="ok",
-            )
-        )
+        _started("read_file", args)
+        _completed("read_file", args, "ok")
         on_event_v2(_event(EventKind.THINKING_DELTA, text="pondering"))
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
@@ -300,10 +257,8 @@ def test_node_boundaries_do_not_seal_read_only_batch(recording_console):
         on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
         on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="llm"))
         on_event_v2(_event(EventKind.NODE_STARTED, node_id="tools"))
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments={}))
-        on_event_v2(
-            _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name=name, arguments={}, status="ok", text="ok")
-        )
+        _started(name, {})
+        _completed(name, {}, "ok")
         on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
@@ -318,10 +273,8 @@ def test_read_only_start_sets_live_overlay_and_seal_clears_it(recording_console)
     from austere.tui.display import get_display
 
     args = {"file_path": "/repo/x.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-    on_event_v2(
-        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="read_file", arguments=args, status="ok", text="ok")
-    )
+    _started("read_file", args)
+    _completed("read_file", args, "ok")
 
     # Overlay is set on the read and survives its (hide()-calling) completion.
     view = get_display().read_batch_view()
@@ -341,17 +294,8 @@ def test_read_batch_overlay_shows_latest_two_ops_and_overflow(recording_console)
 
     for i in range(5):
         args = {"file_path": f"/f{i}.py"}
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name="read_file",
-                arguments=args,
-                status="ok",
-                text="ok",
-            )
-        )
+        _started("read_file", args)
+        _completed("read_file", args, "ok")
 
     view = get_display().read_batch_view()
     assert view is not None
@@ -370,18 +314,9 @@ def test_failed_lone_read_clears_live_overlay(recording_console):
     from austere.tui.display import get_display
 
     args = {"file_path": "/missing.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    _started("read_file", args)
     assert get_display().read_batch_view() is not None
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="read_file",
-            arguments=args,
-            status="error",
-            text="no such file",
-        )
-    )
+    _completed("read_file", args, "no such file", status="error")
 
     assert get_display().read_batch_view() is None
     assert "no such file" in recording_console.export_text()
@@ -391,7 +326,7 @@ def test_denied_lone_read_clears_live_overlay(recording_console):
     from austere.tui.display import get_display
 
     args = {"file_path": "/secret.txt"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    _started("read_file", args)
     assert get_display().read_batch_view() is not None
     on_event_v2(
         _event(EventKind.TOOL_DENIED, node_id="tools", name="read_file", arguments=args, reason="policy denied")
@@ -406,29 +341,11 @@ def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_co
         ("read_file", {"file_path": "/repo/b.py"}, "b"),
     ]
     for name, arguments, text in ok_calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text=text,
-            )
-        )
+        _started(name, arguments)
+        _completed(name, arguments, text)
     failed_args = {"file_path": "/repo/missing.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=failed_args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="read_file",
-            arguments=failed_args,
-            status="error",
-            text="no such file",
-        )
-    )
+    _started("read_file", failed_args)
+    _completed("read_file", failed_args, "no such file", status="error")
 
     out = recording_console.export_text()
     # Prior ok reads commit as a 2b tally (no filenames); the failed read still
@@ -442,25 +359,9 @@ def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_co
 def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_console):
     for path in ("/repo/a.py", "/repo/b.py"):
         args = {"path": path}
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name="read_file",
-                arguments=args,
-                status="ok",
-                text=path,
-            )
-        )
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_STARTED,
-            node_id="tools",
-            name="calculator",
-            arguments={"expression": "6*7"},
-        )
-    )
+        _started("read_file", args)
+        _completed("read_file", args, path)
+    _started("calculator", {"expression": "6*7"})
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
 
     out = recording_console.export_text()
@@ -478,17 +379,8 @@ def test_read_only_tool_batch_tallies_mixed_tool_types(recording_console):
         ("file_info", {"file_path": "src/config.py"}, "info"),
     ]
     for name, arguments, text in calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text=text,
-            )
-        )
+        _started(name, arguments)
+        _completed(name, arguments, text)
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
@@ -505,17 +397,8 @@ def test_read_only_git_batch_keeps_subcommand_labels(recording_console):
         ("git_diff", {"staged": True}, "diff"),
     ]
     for name, arguments, text in calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text=text,
-            )
-        )
+        _started(name, arguments)
+        _completed(name, arguments, text)
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
@@ -536,17 +419,8 @@ def test_read_batch_overlay_shows_git_context_economy_args(recording_console):
         ("git_show", {"ref": "HEAD~2", "stat": True}),
     ]
     for name, arguments in calls:
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name=name,
-                arguments=arguments,
-                status="ok",
-                text="ok",
-            )
-        )
+        _started(name, arguments)
+        _completed(name, arguments, "ok")
 
     view = get_display().read_batch_view()
     assert view is not None
@@ -558,17 +432,8 @@ def test_read_batch_overlay_shows_git_log_include_body(recording_console):
     from austere.tui.display import get_display
 
     args = {"include_body": True}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="git_log", arguments=args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="git_log",
-            arguments=args,
-            status="ok",
-            text="ok",
-        )
-    )
+    _started("git_log", args)
+    _completed("git_log", args, "ok")
 
     view = get_display().read_batch_view()
     assert view is not None
@@ -627,7 +492,7 @@ def test_subagent_read_only_action_takes_the_main_agent_grammar(recording_consol
     from austere.tui.stream import format_subagent_action
 
     args = {"file_path": "/ws/doc/frontend_integration.md", "offset": 1, "limit": 100}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    _started("read_file", args)
     view = get_display().read_batch_view()
     assert view is not None
 
@@ -676,29 +541,15 @@ def test_image_read_result_leaves_batch_and_prints_info_line(recording_console):
     """图片读取不能被 "Read N files" 聚合吞掉:几 MB 的 wire 负载进上下文必须
     在 live transcript 可见(渲染器 info 行是 replay 输出的 live 对应物)。"""
     text_args = {"file_path": "/repo/a.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=text_args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="read_file",
-            arguments=text_args,
-            status="ok",
-            text="1\thello",
-        )
-    )
+    _started("read_file", text_args)
+    _completed("read_file", text_args, "1\thello")
     image_args = {"file_path": "/repo/shot.png"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=image_args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="read_file",
-            arguments=image_args,
-            status="ok",
-            text="Read image file: /repo/shot.png (image/png, 1024x768, 2097152 bytes)",
-            display_metadata={"image": {"mime_type": "image/png", "width": 1024, "height": 768, "size_bytes": 2097152}},
-        )
+    _started("read_file", image_args)
+    _completed(
+        "read_file",
+        image_args,
+        "Read image file: /repo/shot.png (image/png, 1024x768, 2097152 bytes)",
+        display_metadata={"image": {"mime_type": "image/png", "width": 1024, "height": 768, "size_bytes": 2097152}},
     )
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
