@@ -80,3 +80,7 @@ austere/
 
 Only `austere/app/cli.py` constructs the terminal adapter. Python applications and
 the stdio Host use the public SDK without depending on terminal rendering.
+
+## License
+
+Austere is licensed under the [MIT License](LICENSE).

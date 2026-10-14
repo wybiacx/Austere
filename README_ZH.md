@@ -75,3 +75,7 @@ austere/
 
 只有 `austere/app/cli.py` 构造终端适配器。Python 应用和 stdio Host 使用公共 SDK，
 不依赖终端渲染实现。
+
+## 许可证
+
+Austere 采用 [MIT 许可证](LICENSE)。
