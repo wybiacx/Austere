@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.llm.messages import (
     LLMMessage,
     LLMToolCall,
@@ -147,7 +149,8 @@ def test_phase4_openai_responses_parser_returns_neutral_message():
     assert result.message_raw["tool_calls"][0]["function"]["arguments"] == '{"text":"hi"}'
 
 
-def test_phase4_openai_responses_usage_maps_cached_tokens():
+@pytest.mark.parametrize(("cached", "miss"), [(80, 20), (0, 100)])
+def test_phase4_openai_responses_usage_maps_cached_tokens(cached, miss):
     result = parse_openai_responses_response(
         {
             "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
@@ -155,7 +158,7 @@ def test_phase4_openai_responses_usage_maps_cached_tokens():
                 "input_tokens": 100,
                 "output_tokens": 3,
                 "total_tokens": 103,
-                "input_tokens_details": {"cached_tokens": 80},
+                "input_tokens_details": {"cached_tokens": cached},
             },
         }
     )
@@ -164,30 +167,8 @@ def test_phase4_openai_responses_usage_maps_cached_tokens():
         "prompt_tokens": 100,
         "completion_tokens": 3,
         "total_tokens": 103,
-        "cache_hit_tokens": 80,
-        "cache_miss_tokens": 20,
-    }
-
-
-def test_phase4_openai_responses_usage_maps_zero_cached_tokens():
-    result = parse_openai_responses_response(
-        {
-            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
-            "usage": {
-                "input_tokens": 100,
-                "output_tokens": 3,
-                "total_tokens": 103,
-                "input_tokens_details": {"cached_tokens": 0},
-            },
-        }
-    )
-
-    assert result.usage == {
-        "prompt_tokens": 100,
-        "completion_tokens": 3,
-        "total_tokens": 103,
-        "cache_hit_tokens": 0,
-        "cache_miss_tokens": 100,
+        "cache_hit_tokens": cached,
+        "cache_miss_tokens": miss,
     }
 
 

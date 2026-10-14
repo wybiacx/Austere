@@ -79,8 +79,13 @@ def test_capabilities_not_in_llm_config_when_absent(tmp_path, clean_env, monkeyp
     assert "capabilities" not in resolve_config("my-ds", "pro", settings=settings)
 
 
-def test_unknown_capability_field_is_rejected(tmp_path):
-    with pytest.raises(SettingsError, match="capability"):
+@pytest.mark.parametrize(
+    ("capabilities", "match"),
+    [({"nope": True}, "capability"), ({"vision": 1}, "boolean")],
+    ids=["unknown-field", "wrong-type"],
+)
+def test_malformed_capabilities_are_rejected(tmp_path, capabilities, match):
+    with pytest.raises(SettingsError, match=match):
         load_settings(
             _write(
                 tmp_path,
@@ -88,24 +93,7 @@ def test_unknown_capability_field_is_rejected(tmp_path):
                     "providers": {
                         "my-ds": {
                             "type": "anthropic_messages",
-                            "models": {"pro": {"model_name": "x", "capabilities": {"nope": True}}},
-                        }
-                    }
-                },
-            )
-        )
-
-
-def test_capability_wrong_type_is_rejected(tmp_path):
-    with pytest.raises(SettingsError, match="boolean"):
-        load_settings(
-            _write(
-                tmp_path,
-                {
-                    "providers": {
-                        "my-ds": {
-                            "type": "anthropic_messages",
-                            "models": {"pro": {"model_name": "x", "capabilities": {"vision": 1}}},
+                            "models": {"pro": {"model_name": "x", "capabilities": capabilities}},
                         }
                     }
                 },

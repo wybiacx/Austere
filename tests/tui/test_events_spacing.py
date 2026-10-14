@@ -22,35 +22,11 @@ def test_compact_completed_does_not_glue_to_stream_text(recording_console):
     assert "done" in out
 
 
-def test_tool_call_after_content_uses_single_blank_separator(recording_console):
-    on_event_v2(_event(EventKind.TEXT_DELTA, text="confirm result:"))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_STARTED,
-            name="list_directory",
-            arguments={"path": "."},
-        )
-    )
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="list_directory",
-            arguments={"path": "."},
-            status="ok",
-            text=".",
-        )
-    )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
-    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
-
-    out = recording_console.export_text()
-    assert "\n\n\nList" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}List" in out
-
-
-def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recording_console):
-    on_event_v2(_event(EventKind.TEXT_DELTA, text="confirm result:\n\n"))
+@pytest.mark.parametrize(
+    "text", ["confirm result:", "confirm result:\n\n"], ids=["open-content", "committed-paragraph"]
+)
+def test_tool_call_after_content_uses_single_blank_separator(recording_console, text):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text=text))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,

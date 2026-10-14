@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
 
@@ -173,26 +175,24 @@ def test_adapter_intercepts_turn_finished_event_without_printing(recording_conso
     assert frontend._turn_finished_payload == {"duration_ms": 87000, "outcome": "ok"}
 
 
-def test_end_turn_renders_from_turn_finished_payload(recording_console):
+@pytest.mark.parametrize(
+    ("payload", "duration", "outcome"),
+    # payload 时长优先于本地 monotonic 计时
+    [
+        ({"duration_ms": 87000, "outcome": "ok"}, "1m 27s", "✓"),
+        ({"duration_ms": 2000, "outcome": "error"}, "2s", "✕ error"),
+    ],
+    ids=["ok", "error"],
+)
+def test_end_turn_renders_from_turn_finished_payload(recording_console, payload, duration, outcome):
     frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()
     frontend.reset_run_events()
-    frontend.on_event(_turn_finished_event({"duration_ms": 87000, "outcome": "ok"}))
+    frontend.on_event(_turn_finished_event(payload))
     frontend._end_turn()
     out = recording_console.export_text()
-    assert "1m 27s" in out  # payload 时长优先于本地 monotonic 计时
-    assert "✓" in out
-
-
-def test_end_turn_renders_error_outcome_from_payload(recording_console):
-    frontend = TerminalAdapter(PolicySet())
-    frontend._begin_turn()
-    frontend.reset_run_events()
-    frontend.on_event(_turn_finished_event({"duration_ms": 2000, "outcome": "error"}))
-    frontend._end_turn()
-    out = recording_console.export_text()
-    assert "✕ error" in out
-    assert "2s" in out
+    assert duration in out
+    assert outcome in out
 
 
 def test_end_turn_local_outcome_beats_payload_ok(recording_console):

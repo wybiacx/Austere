@@ -32,7 +32,8 @@ async def test_attach_command_adds_pending_attachment_and_clear_removes_it(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_attach_command_accepts_double_quoted_path_with_spaces(tmp_path):
+@pytest.mark.parametrize("quote", ['"', "'"], ids=["double", "single"])
+async def test_attach_command_accepts_quoted_path_with_spaces(tmp_path, quote):
     runtime = _runtime(tmp_path)
     frontend = RecordingReplUI()
     image_dir = tmp_path / "image dir"
@@ -41,29 +42,11 @@ async def test_attach_command_accepts_double_quoted_path_with_spaces(tmp_path):
     image_path.write_bytes(b"png bytes")
     pending = []
 
-    await _handle_command(f'/attach "{image_path}"', runtime, frontend, pending_attachments=pending)
+    await _handle_command(f"/attach {quote}{image_path}{quote}", runtime, frontend, pending_attachments=pending)
 
     assert len(pending) == 1
     assert pending[0].path == image_path
     assert frontend.info_messages[0] == "attached: image file.png"
-    assert frontend.error_messages == []
-
-
-@pytest.mark.asyncio
-async def test_attach_command_accepts_single_quoted_path_with_spaces(tmp_path):
-    runtime = _runtime(tmp_path)
-    frontend = RecordingReplUI()
-    image_dir = tmp_path / "image dir"
-    image_dir.mkdir()
-    image_path = image_dir / "single quoted.png"
-    image_path.write_bytes(b"png bytes")
-    pending = []
-
-    await _handle_command(f"/attach '{image_path}'", runtime, frontend, pending_attachments=pending)
-
-    assert len(pending) == 1
-    assert pending[0].path == image_path
-    assert frontend.info_messages[0] == "attached: single quoted.png"
     assert frontend.error_messages == []
 
 

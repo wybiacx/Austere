@@ -54,7 +54,12 @@ def test_escape_retracts_last_pending_before_stopping():
     assert controller.stop_event.is_set()
 
 
-def test_escape_retract_uses_urgent_redraw_when_safe():
+@pytest.mark.parametrize(
+    ("running_in_terminal", "expected"),
+    [(False, "redraw"), (True, "invalidate")],
+    ids=["urgent-redraw-when-safe", "invalidate-during-terminal-output"],
+)
+def test_escape_retract_redraw_depends_on_terminal_output(running_in_terminal, expected):
     controller = _controller()
     controller._submit("first")
     binding = _bindings(controller)[("escape",)]
@@ -62,7 +67,7 @@ def test_escape_retract_uses_urgent_redraw_when_safe():
     ev = SimpleNamespace(
         app=SimpleNamespace(
             is_running=True,
-            _running_in_terminal=False,
+            _running_in_terminal=running_in_terminal,
             _redraw=lambda: calls.append("redraw"),
             invalidate=lambda: calls.append("invalidate"),
         )
@@ -71,27 +76,7 @@ def test_escape_retract_uses_urgent_redraw_when_safe():
     binding.handler(ev)
 
     assert controller.pending() == []
-    assert calls == ["redraw"]
-
-
-def test_escape_retract_falls_back_to_invalidate_during_terminal_output():
-    controller = _controller()
-    controller._submit("first")
-    binding = _bindings(controller)[("escape",)]
-    calls: list[str] = []
-    ev = SimpleNamespace(
-        app=SimpleNamespace(
-            is_running=True,
-            _running_in_terminal=True,
-            _redraw=lambda: calls.append("redraw"),
-            invalidate=lambda: calls.append("invalidate"),
-        )
-    )
-
-    binding.handler(ev)
-
-    assert controller.pending() == []
-    assert calls == ["invalidate"]
+    assert calls == [expected]
 
 
 def test_double_escape_queues_rollback_when_idle():

@@ -76,34 +76,12 @@ async def test_update_file_approve_registers_result_diff_suppression(recording_c
 
 
 @pytest.mark.asyncio
-async def test_cancel_choice_returns_to_human(recording_console, monkeypatch):
+@pytest.mark.parametrize("choice", ["cancel_to_human", None], ids=["cancel", "escape"])
+async def test_cancel_choice_returns_to_human(recording_console, monkeypatch, choice):
     calls = []
 
     async def fake_select(self, *a, **kw):
-        return "cancel_to_human"
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(
-        v2_approval,
-        "suppress_next_write_result_detail",
-        lambda tool_name, arguments: calls.append((tool_name, arguments)),
-    )
-    result = await _frontend().request_tool_approval(
-        _invocation("update_file", {"file_path": "x.py", "old_string": "old", "new_string": "new"})
-    )
-    assert result.approved is False
-    assert result.continue_batch is False
-    assert result.continue_graph is True
-    assert result.reason == BASH_APPROVAL_CANCEL_REASON
-    assert calls == []
-
-
-@pytest.mark.asyncio
-async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypatch):
-    calls = []
-
-    async def fake_select(self, *a, **kw):
-        return None
+        return choice
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(

@@ -82,22 +82,18 @@ def test_steer_argument_may_follow_any_whitespace(separator):
     assert controller.pending() == []
 
 
-def test_steer_prefix_must_be_the_whole_command_word():
-    controller, steered, _notices = _controller(active=True)
+@pytest.mark.parametrize(
+    ("active", "text"),
+    [(True, "/steering wheel"), (False, "/steer do it")],
+    ids=["prefix-must-be-whole-command-word", "idle-steer-is-a-command"],
+)
+def test_non_steer_input_is_queued_as_a_command(active, text):
+    controller, steered, _notices = _controller(active=active)
 
-    _enter(controller, "/steering wheel")
-
-    assert steered == []
-    assert controller.pending() == ["/steering wheel"]
-
-
-def test_idle_steer_is_queued_as_a_command():
-    controller, steered, _notices = _controller(active=False)
-
-    _enter(controller, "/steer do it")
+    _enter(controller, text)
 
     assert steered == []
-    assert controller.pending() == ["/steer do it"]
+    assert controller.pending() == [text]
 
 
 def test_steer_rejects_attachments_and_keeps_the_draft():

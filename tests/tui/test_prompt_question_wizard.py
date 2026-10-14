@@ -285,19 +285,19 @@ def test_wizard_submit_step_pins_submit_right_and_lists_questions():
 
 
 @pytest.mark.asyncio
-async def test_wizard_single_select_picks_and_auto_advances():
+@pytest.mark.parametrize(
+    ("keys", "picked"),
+    [
+        # A number pick advances to the submit step; Enter there finishes.
+        ("1\r", "a"),
+        # ↓ highlights the second option; Enter picks it AND advances; a second Enter finishes.
+        ("\x1b[B\r\r", "b"),
+    ],
+    ids=["number", "arrows-then-enter"],
+)
+async def test_wizard_single_select_picks_and_auto_advances(keys, picked):
     single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
-    # A single-select pick advances to the next step (here the submit step);
-    # Enter there finishes.
-    assert await _drive_wizard(single, "1\r") == [(["a"], "")]
-
-
-@pytest.mark.asyncio
-async def test_wizard_single_arrows_then_enter_picks_and_advances():
-    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
-    # ↓ highlights the second option; Enter picks it AND advances to submit; a
-    # second Enter finishes.
-    assert await _drive_wizard(single, "\x1b[B\r\r") == [(["b"], "")]
+    assert await _drive_wizard(single, keys) == [([picked], "")]
 
 
 @pytest.mark.asyncio

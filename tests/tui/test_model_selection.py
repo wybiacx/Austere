@@ -330,11 +330,16 @@ def test_model_result_messages_are_rendered_from_catalog(recording_console, code
         assert "token_budget <= 0" in text
 
 
-def test_model_command_is_in_help_and_completion(recording_console):
+@pytest.mark.parametrize(
+    ("help_entry", "typed", "command"),
+    [("/model", "/mo", "/model"), ("/effort [option]", "/EF", "/effort")],
+    ids=["model", "effort"],
+)
+def test_command_is_in_help_and_completion(recording_console, help_entry, typed, command):
     print_help()
-    assert "/model" in recording_console.export_text()
-    completions = list(V2CommandCompleter().get_completions(Document("/mo"), CompleteEvent()))
-    assert [entry.text for entry in completions] == ["/model"]
+    assert help_entry in recording_console.export_text()
+    completions = list(V2CommandCompleter().get_completions(Document(typed), CompleteEvent()))
+    assert [entry.text for entry in completions] == [command]
 
 
 @pytest.mark.asyncio
@@ -400,10 +405,3 @@ def test_effort_results_render_localized_messages(recording_console, monkeypatch
         assert "/effort" in text and "default" in text and "Quick pass" in text and "high" in text
     if code in {"changed", "unchanged", "cleanup_warning", "default_only"}:
         assert "example" in text and "high" in text
-
-
-def test_effort_command_is_in_help_and_completion(recording_console):
-    print_help()
-    assert "/effort [option]" in recording_console.export_text()
-    completions = list(V2CommandCompleter().get_completions(Document("/EF"), CompleteEvent()))
-    assert [entry.text for entry in completions] == ["/effort"]

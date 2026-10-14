@@ -8,30 +8,27 @@ from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
 
 
 @pytest.mark.asyncio
-async def test_approval_decision_record_is_silent_of_accepted(recording_console, monkeypatch):
+@pytest.mark.parametrize(
+    ("choice", "record", "dropped_word"),
+    [
+        # A plain approval is silent of ceremony: the record names the tool, not "accepted".
+        ("approve", "approval · RunBash", "accepted"),
+        # A canceled approval is led by a red ● that conveys "canceled", so the word is dropped.
+        ("cancel_to_human", "● approval · RunBash", "canceled"),
+    ],
+    ids=["accepted", "canceled"],
+)
+async def test_approval_decision_record_names_tool_without_outcome_word(
+    recording_console, monkeypatch, choice, record, dropped_word
+):
     async def fake_select(self, *a, **kw):
-        return "approve"
+        return choice
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     await _frontend().request_tool_approval(_invocation())
     out = recording_console.export_text()
-    # A plain approval is silent of ceremony: the record names the tool, not "accepted".
-    assert "approval · RunBash" in out
-    assert "accepted" not in out
-
-
-@pytest.mark.asyncio
-async def test_approval_decision_record_prints_canceled(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        return "cancel_to_human"
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    await _frontend().request_tool_approval(_invocation())
-    out = recording_console.export_text()
-    # A canceled approval commits a compact record led by a red ● (the bullet
-    # conveys "canceled", so the word itself is dropped).
-    assert "● approval · RunBash" in out
-    assert "canceled" not in out
+    assert record in out
+    assert dropped_word not in out
 
 
 @pytest.mark.asyncio

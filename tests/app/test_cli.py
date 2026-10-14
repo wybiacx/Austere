@@ -121,27 +121,20 @@ def test_resolve_tool_mode_implicit_degrades_to_host_without_backend(monkeypatch
     assert "host mode" in adapter.infos[0]
 
 
-def test_resolve_tool_mode_explicit_sandbox_passes_through_without_backend(monkeypatch):
-    # Explicit --tool-mode sandbox stays fail-closed: no silent degrade, no info
-    # line; the deeper configure guard errors downstream.
+@pytest.mark.parametrize(
+    ("mode", "backend_available"),
+    # Explicit --tool-mode sandbox stays fail-closed without a backend: no silent
+    # degrade, no info line; the deeper configure guard errors downstream.
+    [("sandbox", False), ("host", True)],
+)
+def test_resolve_tool_mode_explicit_mode_passes_through(monkeypatch, mode, backend_available):
     monkeypatch.setattr(
         "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
-        lambda: False,
+        lambda: backend_available,
     )
     adapter = _RecordingAdapter()
 
-    assert _resolve_tool_mode("sandbox", adapter) == "sandbox"
-    assert adapter.infos == []
-
-
-def test_resolve_tool_mode_explicit_host_passes_through(monkeypatch):
-    monkeypatch.setattr(
-        "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
-        lambda: True,
-    )
-    adapter = _RecordingAdapter()
-
-    assert _resolve_tool_mode("host", adapter) == "host"
+    assert _resolve_tool_mode(mode, adapter) == mode
     assert adapter.infos == []
 
 

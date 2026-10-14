@@ -572,17 +572,15 @@ class TestGitShow:
         assert "Author:" in result
         assert "diff --git" in result
 
-    def test_bad_ref(self, repo: Path):
+    @pytest.mark.parametrize(
+        ("ref", "prefix"),
+        [("nonexistent-ref-12345", "Error:"), ("", "Error: ref is required")],
+        ids=["bad", "empty"],
+    )
+    def test_invalid_ref(self, repo: Path, ref, prefix):
         from austere.core.tools.implementations.git.commands import git_show
 
-        result = git_show(ref="nonexistent-ref-12345")
-        assert result.startswith("Error:")
-
-    def test_empty_ref(self, repo: Path):
-        from austere.core.tools.implementations.git.commands import git_show
-
-        result = git_show(ref="")
-        assert result.startswith("Error: ref is required")
+        assert git_show(ref=ref).startswith(prefix)
 
     def test_option_like_ref_rejected(self, populated_repo: Path):
         from austere.core.tools.implementations.git.commands import git_show

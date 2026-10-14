@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.runtime.event import EventKind
 from austere.tui.stream import on_event_v2
 from austere.tui.stream import paths as paths_module
@@ -87,20 +89,13 @@ def test_shorten_display_path_does_not_match_sibling_prefix(monkeypatch):
     assert paths_module._shorten_display_path("/repo2/src/a.py") == "/repo2/src/a.py"
 
 
-def test_shorten_display_path_relativizes_windows_drive_paths(monkeypatch):
+@pytest.mark.parametrize("path", [r"C:\repo\src\a.py", "C:/repo/src/a.py"], ids=["backslash", "mixed-separators"])
+def test_shorten_display_path_relativizes_windows_drive_paths(monkeypatch, path):
     monkeypatch.setattr("austere.tui.stream.paths.os.sep", "\\")
     monkeypatch.setattr("austere.tui.stream.paths.os.altsep", "/")
     monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: r"C:\repo")
 
-    assert paths_module._shorten_display_path(r"C:\repo\src\a.py") == "src/a.py"
-
-
-def test_shorten_display_path_relativizes_mixed_windows_separators(monkeypatch):
-    monkeypatch.setattr("austere.tui.stream.paths.os.sep", "\\")
-    monkeypatch.setattr("austere.tui.stream.paths.os.altsep", "/")
-    monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: r"C:\repo")
-
-    assert paths_module._shorten_display_path("C:/repo/src/a.py") == "src/a.py"
+    assert paths_module._shorten_display_path(path) == "src/a.py"
 
 
 def test_shorten_display_path_relativizes_home(monkeypatch):

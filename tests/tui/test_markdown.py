@@ -71,15 +71,20 @@ def test_markdown_separates_top_level_blocks_once(recording_console, block):
     assert not any(left == right == "" for left, right in zip(lines, lines[1:], strict=False))
 
 
-def test_compact_markdown_adds_single_blank_line_before_tables_after_content(recording_console):
+@pytest.mark.parametrize(
+    ("lead", "preceding"),
+    [("Intro paragraph.", "Intro paragraph."), ("- one\n- two", " - two")],
+    ids=["after-paragraph", "after-list"],
+)
+def test_compact_markdown_adds_single_blank_line_before_tables(recording_console, lead, preceding):
     text = _rendered_text(
         recording_console,
-        "Intro paragraph.\n\n| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n",
+        f"{lead}\n\n| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n",
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
     table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
+    assert lines[table_start - 2] == f"{_MARGIN}{preceding}"
     assert lines[table_start - 1].strip() == ""
 
 
@@ -102,18 +107,6 @@ def test_compact_markdown_adds_blank_line_after_list_before_paragraph(recording_
     lines = [line.rstrip() for line in text.splitlines()]
     paragraph = next(index for index, line in enumerate(lines) if line == f"{_MARGIN}需要我帮你做什么？")
     assert lines[paragraph - 1].strip() == ""
-
-
-def test_compact_markdown_adds_single_blank_line_after_list_before_table(recording_console):
-    text = _rendered_text(
-        recording_console,
-        "- one\n- two\n\n| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n",
-    )
-
-    lines = [line.rstrip() for line in text.splitlines()]
-    table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN} - two"
-    assert lines[table_start - 1].strip() == ""
 
 
 def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording_console):

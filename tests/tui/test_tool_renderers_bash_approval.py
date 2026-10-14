@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.tui.tools import (
     ToolRenderContext,
     get_renderer,
@@ -27,34 +29,19 @@ def test_bash_approval_shows_full_long_command(recording_console):
     assert "sandbox" not in out
 
 
-def test_bash_approval_title_shows_in_sandbox():
-    ctx = ToolRenderContext(
-        name="bash",
-        arguments={"command": "uv run pytest", "explanation": "run focused tests"},
-        execution_sandboxed=True,
-    )
+@pytest.mark.parametrize(
+    ("arguments", "sandboxed", "suffix"),
+    [
+        ({"command": "uv run pytest", "explanation": "run focused tests"}, True, "run focused tests · in sandbox"),
+        ({"command": "uv run pytest"}, False, "out of sandbox"),
+        ({"command": "uv run pytest", "sandbox": False}, False, "out of sandbox"),
+    ],
+    ids=["in-sandbox", "out-of-sandbox", "per-call-escape"],
+)
+def test_bash_approval_title_labels_sandbox(arguments, sandboxed, suffix):
+    ctx = ToolRenderContext(name="bash", arguments=arguments, execution_sandboxed=sandboxed)
 
-    assert get_renderer("bash").approval_title_suffix(ctx) == "run focused tests · in sandbox"
-
-
-def test_bash_approval_title_shows_out_of_sandbox():
-    ctx = ToolRenderContext(
-        name="bash",
-        arguments={"command": "uv run pytest"},
-        execution_sandboxed=False,
-    )
-
-    assert get_renderer("bash").approval_title_suffix(ctx) == "out of sandbox"
-
-
-def test_bash_approval_title_labels_per_call_escape_as_out_of_sandbox():
-    ctx = ToolRenderContext(
-        name="bash",
-        arguments={"command": "uv run pytest", "sandbox": False},
-        execution_sandboxed=False,
-    )
-
-    assert get_renderer("bash").approval_title_suffix(ctx) == "out of sandbox"
+    assert get_renderer("bash").approval_title_suffix(ctx) == suffix
 
 
 def test_shell_approval_title_shows_out_of_sandbox(recording_console):
@@ -71,55 +58,33 @@ def test_shell_approval_title_shows_out_of_sandbox(recording_console):
     assert "Get-ChildItem" in out
 
 
-def test_bash_approval_shows_explanation_in_title(recording_console):
-    ctx = ToolRenderContext(
-        name="bash",
-        arguments={"command": "rm build/cache", "explanation": "clear the stale build cache"},
-    )
-    renderer = get_renderer("bash")
-    assert renderer.approval_title_suffix(ctx) == "clear the stale build cache"
-    out = _render_to_text(recording_console, renderer.render_approval_detail(ctx))
-    assert "rm build/cache" in out
-
-
-def test_bash_call_shows_explanation_in_title(recording_console):
-    ctx = ToolRenderContext(
-        name="bash",
-        arguments={"command": "rm build/cache", "explanation": "clear the stale build cache"},
-    )
-
-    out = _render_to_text(recording_console, get_renderer("bash").render_call(ctx))
-
-    assert "Bash · clear the stale build cache" in out
-    assert "tool ·" not in out
-    assert "rm build/cache" in out
-
-
 def test_bash_approval_omits_blank_explanation():
     ctx = ToolRenderContext(name="bash", arguments={"command": "ls", "explanation": "  "})
     assert get_renderer("bash").approval_title_suffix(ctx) == ""
 
 
-def test_shell_approval_shows_explanation_in_title(recording_console):
-    ctx = ToolRenderContext(
-        name="shell",
-        arguments={"command": "Remove-Item cache", "explanation": "drop\n  stale   cache"},
-    )
-    renderer = get_renderer("shell")
+_EXPLAINED = [
+    ("bash", "Bash", "rm build/cache", "clear the stale build cache", "clear the stale build cache"),
     # Newlines and runs of whitespace collapse to single spaces for the title.
-    assert renderer.approval_title_suffix(ctx) == "drop stale cache"
+    ("shell", "Shell", "Remove-Item cache", "drop\n  stale   cache", "drop stale cache"),
+]
+
+
+@pytest.mark.parametrize(("name", "label", "command", "explanation", "title"), _EXPLAINED, ids=["bash", "shell"])
+def test_approval_shows_explanation_in_title(recording_console, name, label, command, explanation, title):
+    ctx = ToolRenderContext(name=name, arguments={"command": command, "explanation": explanation})
+    renderer = get_renderer(name)
+    assert renderer.approval_title_suffix(ctx) == title
     out = _render_to_text(recording_console, renderer.render_approval_detail(ctx))
-    assert "Remove-Item cache" in out
+    assert command in out
 
 
-def test_shell_call_shows_explanation_in_title(recording_console):
-    ctx = ToolRenderContext(
-        name="shell",
-        arguments={"command": "Remove-Item cache", "explanation": "drop\n  stale   cache"},
-    )
+@pytest.mark.parametrize(("name", "label", "command", "explanation", "title"), _EXPLAINED, ids=["bash", "shell"])
+def test_call_shows_explanation_in_title(recording_console, name, label, command, explanation, title):
+    ctx = ToolRenderContext(name=name, arguments={"command": command, "explanation": explanation})
 
-    out = _render_to_text(recording_console, get_renderer("shell").render_call(ctx))
+    out = _render_to_text(recording_console, get_renderer(name).render_call(ctx))
 
-    assert "Shell · drop stale cache" in out
+    assert f"{label} · {title}" in out
     assert "tool ·" not in out
-    assert "Remove-Item cache" in out
+    assert command in out

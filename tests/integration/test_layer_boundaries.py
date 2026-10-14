@@ -20,18 +20,24 @@ from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 
 
-def test_app_protocol_modules_stay_tui_free():
-    """The four modules a non-terminal frontend imports must not pull in TUI.
-
-    `session` / `events` / `interactions` / `views` are the whole platform
-    contract; if any of them transitively imports `austere.tui`, a Web or GUI
-    adapter inherits prompt_toolkit and Rich just by importing the protocol.
-    Subprocess for the same reason as the runners test below.
-    """
+@pytest.mark.parametrize(
+    "modules",
+    [
+        # The whole platform contract a non-terminal frontend imports: if any of
+        # these pulls in `austere.tui`, a Web or GUI adapter inherits
+        # prompt_toolkit and Rich just by importing the protocol.
+        "austere.app.session, austere.app.events, austere.app.interactions, austere.app.views",
+        # Headless callers run turns through the runners.
+        "austere.app.runners",
+    ],
+    ids=["app-protocol", "runners"],
+)
+def test_headless_app_modules_stay_tui_free(modules):
+    # A subprocess isolates the import footprint: `sys.modules` in the test
+    # process is polluted by other tests that legitimately load TUI modules.
     code = (
         "import sys; "
-        "import austere.app.session, austere.app.events, "
-        "austere.app.interactions, austere.app.views; "
+        f"import {modules}; "
         "leaked = sorted(m for m in sys.modules if m.startswith('austere.tui')); "
         "print(repr(leaked))"
     )
@@ -43,36 +49,13 @@ def test_app_protocol_modules_stay_tui_free():
     )
 
     leaked = eval(result.stdout.strip())
-    assert leaked == [], f"app protocol modules transitively imported tui: {leaked}"
+    assert leaked == [], f"{modules} transitively imported tui: {leaked}"
 
 
 class _FinalOnlyLLM:
     async def generate_stream(self, messages, tools=None):
         yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
-
-
-def test_runners_module_does_not_import_tui():
-    """austere.app.runners must stay TUI-free so headless callers can use it.
-
-    Uses a subprocess for isolation — `sys.modules` in the test process is
-    polluted by other tests that legitimately load TUI modules, so we cannot
-    observe runners' own import footprint here directly.
-    """
-    code = (
-        "import sys; "
-        "import austere.app.runners; "
-        "leaked = sorted(m for m in sys.modules if m.startswith('austere.tui')); "
-        "print(repr(leaked))"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    leaked = eval(result.stdout.strip())
-    assert leaked == [], f"app.runners transitively imported tui modules: {leaked}"
 
 
 @pytest.mark.asyncio

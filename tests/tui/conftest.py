@@ -26,8 +26,7 @@ def pytest_collection_modifyitems(config, items):
             "test_controller_binds_expected_keys",
             "test_escape_stops_when_no_pending",
             "test_escape_retracts_last_pending_before_stopping",
-            "test_escape_retract_uses_urgent_redraw_when_safe",
-            "test_escape_retract_falls_back_to_invalidate_during_terminal_output",
+            "test_escape_retract_redraw_depends_on_terminal_output",
             "test_accept_handler_queues_and_clears",
             "test_accept_handler_ignores_blank_input",
             "test_next_submission_returns_queued_text",
@@ -42,7 +41,8 @@ def pytest_collection_modifyitems(config, items):
         }
         skip_input = pytest.mark.skip(reason="TUI input tests require a real Windows console")
         for item in items:
-            if item.name in _console_tests:
+            # originalname drops the parametrize id, so parametrized entries still match.
+            if item.originalname in _console_tests:
                 item.add_marker(skip_input)
 
 

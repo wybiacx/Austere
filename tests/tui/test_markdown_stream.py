@@ -1,32 +1,58 @@
-from __future__ import annotations
+import pytest
 
 from austere.tui.markdown import split_committable_markdown, split_markdown_blocks
 
 
-def test_split_commits_complete_paragraph_before_tail():
-    result = split_committable_markdown("First paragraph.\n\nSecond in progress")
+@pytest.mark.parametrize(
+    ("text", "committed", "rest"),
+    [
+        pytest.param(
+            "First paragraph.\n\nSecond in progress", "First paragraph.\n\n", "Second in progress", id="paragraph"
+        ),
+        pytest.param("# Heading\nbody\n\nTail", "# Heading\nbody\n\n", "Tail", id="atx-heading-with-block"),
+        pytest.param(
+            "```python\ndef f():\n\n    return 1\n```\n\nTail",
+            "```python\ndef f():\n\n    return 1\n```\n\n",
+            "Tail",
+            id="closed-fence",
+        ),
+        pytest.param(
+            "1. item title\n\n   continuation paragraph\n\n2. next item\n\n# Next\n",
+            "1. item title\n\n   continuation paragraph\n\n2. next item\n\n",
+            "# Next\n",
+            id="loose-list-until-next-block",
+        ),
+        pytest.param(
+            "| A | B |\n|---|---|\n| 1 | 2 |\n\nTail", "| A | B |\n|---|---|\n| 1 | 2 |\n\n", "Tail", id="table"
+        ),
+        pytest.param("> quoted\n> text\n\n---\n\nTail", "> quoted\n> text\n\n---\n\n", "Tail", id="blockquote"),
+        pytest.param(
+            "> quoted\nlazy continuation\n\nTail",
+            "> quoted\nlazy continuation\n\n",
+            "Tail",
+            id="blockquote-lazy-continuation",
+        ),
+    ],
+)
+def test_split_commits_finished_blocks(text, committed, rest):
+    result = split_committable_markdown(text)
 
     assert result is not None
-    assert result.text == "First paragraph.\n\n"
-    assert result.rest == "Second in progress"
+    assert result.text == committed
+    assert result.rest == rest
 
 
-def test_split_waits_for_unfinished_paragraph():
-    assert split_committable_markdown("First paragraph still streaming") is None
-
-
-def test_split_keeps_atx_heading_with_following_text_until_blank():
-    result = split_committable_markdown("# Heading\nbody")
-
-    assert result is None
-
-
-def test_split_commits_atx_heading_with_following_block():
-    result = split_committable_markdown("# Heading\nbody\n\nTail")
-
-    assert result is not None
-    assert result.text == "# Heading\nbody\n\n"
-    assert result.rest == "Tail"
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("First paragraph still streaming", id="unfinished-paragraph"),
+        pytest.param("# Heading\nbody", id="atx-heading-until-blank"),
+        pytest.param("1. item title\n\n   continuation paragraph\n\n2. next item\n", id="open-loose-list"),
+        pytest.param("| A | B |\n|---|---|\n| 1 | 2 |\n", id="table-without-terminator"),
+    ],
+)
+def test_split_waits_for_open_block(text):
+    assert split_committable_markdown(text) is None
 
 
 def test_split_keeps_unclosed_fence_in_tail():
@@ -35,62 +61,6 @@ def test_split_keeps_unclosed_fence_in_tail():
     assert result is not None
     assert result.text == "Intro.\n\n"
     assert result.rest.startswith("```python")
-
-
-def test_split_commits_closed_fence():
-    result = split_committable_markdown("```python\ndef f():\n\n    return 1\n```\n\nTail")
-
-    assert result is not None
-    assert result.text == "```python\ndef f():\n\n    return 1\n```\n\n"
-    assert result.rest == "Tail"
-
-
-def test_split_keeps_loose_list_until_following_block_starts():
-    text = "1. item title\n\n   continuation paragraph\n\n2. next item\n\n# Next\n"
-    result = split_committable_markdown(text)
-
-    assert result is not None
-    assert result.text == "1. item title\n\n   continuation paragraph\n\n2. next item\n\n"
-    assert result.rest == "# Next\n"
-
-
-def test_split_does_not_commit_open_loose_list():
-    text = "1. item title\n\n   continuation paragraph\n\n2. next item\n"
-
-    assert split_committable_markdown(text) is None
-
-
-def test_split_commits_table_after_blank_line():
-    text = "| A | B |\n|---|---|\n| 1 | 2 |\n\nTail"
-    result = split_committable_markdown(text)
-
-    assert result is not None
-    assert result.text == "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
-    assert result.rest == "Tail"
-
-
-def test_split_keeps_table_open_without_terminator():
-    text = "| A | B |\n|---|---|\n| 1 | 2 |\n"
-
-    assert split_committable_markdown(text) is None
-
-
-def test_split_commits_blockquote_when_next_block_starts():
-    text = "> quoted\n> text\n\n---\n\nTail"
-    result = split_committable_markdown(text)
-
-    assert result is not None
-    assert result.text == "> quoted\n> text\n\n---\n\n"
-    assert result.rest == "Tail"
-
-
-def test_split_keeps_blockquote_lazy_continuation_together():
-    text = "> quoted\nlazy continuation\n\nTail"
-    result = split_committable_markdown(text)
-
-    assert result is not None
-    assert result.text == "> quoted\nlazy continuation\n\n"
-    assert result.rest == "Tail"
 
 
 # ── split_markdown_blocks / is_structural_block ───────────────────────────────
