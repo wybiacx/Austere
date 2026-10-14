@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from austere.app.factory import InMemoryRunStore
 from austere.app.views import (
     ShellTaskRow,
     SubagentPanelRow,
@@ -16,6 +15,7 @@ from austere.app.views import (
     build_tools_view,
 )
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.persistence import InMemoryRunStore
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult

@@ -88,7 +88,7 @@ def test_resume_warnings_flag_removed_plan_nodes(tmp_path):
 def test_plan_flow_works_with_memory_run_store(tmp_path):
     # An in-memory run store keeps run data off disk; the plan draft lands in
     # a lazily created temp root instead, so the flow is identical.
-    from austere.app.factory import InMemoryRunStore
+    from austere.core.persistence import InMemoryRunStore
 
     runtime = AgentRuntimeV2(
         llm_config={

@@ -18,7 +18,7 @@ from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextUsageSnapshot
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
-from austere.core.persistence import RunCheckpoint, RunCheckpointRecord
+from austere.core.persistence import InMemoryRunStore, RunCheckpoint, RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.rollback import RollbackPreview
 from austere.core.runtime.run import Run
@@ -512,11 +512,6 @@ def build_resume_candidates_view(runtime: AgentRuntimeV2) -> RunsView:
 
 
 def build_resume_hint(runtime: AgentRuntimeV2) -> ResumeHintView:
-    # Imported here, not at module scope: `factory` pulls the whole runtime
-    # assembly (providers, MCP, settings) and views must stay cheap to import
-    # for frontends that only want the dataclasses.
-    from austere.app.factory import InMemoryRunStore
-
     run_id = runtime.run.id
     if isinstance(runtime.run_store, InMemoryRunStore):
         return ResumeHintView(run_id=run_id, resumable=False)

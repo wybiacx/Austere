@@ -84,7 +84,7 @@ def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
 
 
 def test_runtime_resource_resolver_reports_memory_only_tool_outputs_unavailable():
-    from austere.app.factory import InMemoryRunStore
+    from austere.core.persistence import InMemoryRunStore
 
     runtime = AgentRuntimeV2(
         llm_config={

@@ -12,9 +12,8 @@ from austere import (
     Client,
     ClientConfig,
 )
-from austere.app.factory import InMemoryRunStore
 from austere.core.llm import LLMFactory
-from austere.core.persistence import SQLiteRunStore
+from austere.core.persistence import InMemoryRunStore, SQLiteRunStore
 from tests.helpers.sdk_api import BlockingLLM, _FinalOnlyLLM
 
 

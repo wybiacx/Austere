@@ -36,7 +36,6 @@ from austere.app.config import (
     resolve_sandbox_writable,
     resolve_web_fetch_llm_config,
 )
-from austere.app.factory import InMemoryRunStore
 from austere.app.model_selection import ModelSelection
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
@@ -44,7 +43,7 @@ from austere.app.session import AgentSession
 from austere.app.settings_file import Settings, load_settings
 from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
 from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
-from austere.core.persistence import RunStore, SQLiteRunStore
+from austere.core.persistence import InMemoryRunStore, RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging

@@ -7,7 +7,6 @@ import httpx2
 import openai
 import pytest
 
-from austere.app.factory import InMemoryRunStore
 from austere.app.model_selection import ModelSelection
 from austere.app.repl import _handle_command, _print_repl_error
 from austere.app.runtime import AgentRuntimeV2
@@ -26,6 +25,7 @@ from austere.core.llm.messages import (
     TextBlock,
     serialize_llm_messages_to_openai_chat,
 )
+from austere.core.persistence import InMemoryRunStore
 from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.flow.executor import ToolExecutor

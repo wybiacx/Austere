@@ -12,6 +12,7 @@ from austere.core.persistence.codec import (
     snapshot_to_dict,
 )
 from austere.core.persistence.errors import PersistenceError, SnapshotDecodeError, SnapshotVersionError
+from austere.core.persistence.memory_store import InMemoryRunStore
 from austere.core.persistence.plan_file import (
     PLAN_URI_PREFIX,
     PlanFileStore,
@@ -40,6 +41,7 @@ from austere.core.persistence.tool_outputs import StoredToolOutput, ToolOutputSt
 __all__ = [
     "FileMutationOperation",
     "GraphMetadata",
+    "InMemoryRunStore",
     "IncrementalRunStore",
     "PLAN_URI_PREFIX",
     "PersistenceError",

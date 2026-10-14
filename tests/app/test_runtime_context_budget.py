@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from austere.app.factory import InMemoryRunStore
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
+from austere.core.persistence import InMemoryRunStore
 from austere.core.tools.providers.local import LocalToolProvider
 
 

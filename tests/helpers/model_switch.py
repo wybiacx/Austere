@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from austere.app.factory import InMemoryRunStore
 from austere.app.model_selection import ModelSelection
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
@@ -8,6 +7,7 @@ from austere.app.settings_file import ModelEntry, ProviderEntry, SafetyReviewEnt
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import LLMFactory, SingleModelRouter, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.persistence import InMemoryRunStore
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 

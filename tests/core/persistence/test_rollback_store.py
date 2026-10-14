@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from austere.app.factory import InMemoryRunStore
 from austere.core.context.history_store import HistoryStore
 from austere.core.persistence import (
     FileMutationOperation,
     GraphMetadata,
     IncrementalRunStore,
+    InMemoryRunStore,
     RunCheckpoint,
     SQLiteRunStore,
     WorkspaceMutation,

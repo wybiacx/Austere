@@ -7,11 +7,10 @@ from datetime import datetime
 import pytest
 
 from austere.app import runners
-from austere.app.factory import InMemoryRunStore
 from austere.app.runtime.scheduled_reminders import ensure_reminder_invalidations, has_pending_scheduled_reminders
 from austere.app.session import AgentSession
 from austere.core.llm import SingleModelRouter, StreamChunk
-from austere.core.persistence import restore_run
+from austere.core.persistence import InMemoryRunStore, restore_run
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.plan import is_plan_active
 from austere.core.tools.contracts.call import ToolCall
