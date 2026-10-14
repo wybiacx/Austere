@@ -129,10 +129,13 @@ def test_bash_sandboxed_success_and_clean_failures_return_plain_string(monkeypat
 def test_bash_host_and_escape_runs_never_carry_denial_marker(monkeypatch, tmp_path):
     # Host mode: no sandbox, no marker even on matching output.
     bash_server.configure(mode="host", workspace=[str(tmp_path)])
-    assert isinstance(bash_server.bash("echo 'Permission denied' >&2; exit 1", "host failure test"), str)
+    result = bash_server.bash("echo 'Permission denied' >&2; exit 1", "host failure test")
+    assert isinstance(result, str)
+    assert SANDBOX_DENIAL_HINT not in result
 
     # sandbox=false escape inside sandbox mode: this specific run is unconfined.
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _PassthroughBackend())
     bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
     result = bash_server.bash("echo 'Permission denied' >&2; exit 1", "escape failure test", sandbox=False)
     assert isinstance(result, str)
+    assert SANDBOX_DENIAL_HINT not in result

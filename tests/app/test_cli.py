@@ -354,24 +354,14 @@ def test_resolve_reasoning_display_reads_resolved_config(llm_config, expected):
 class TestVersionFlag:
     """Tests for --version."""
 
-    def test_version_flag_exits_cleanly(self):
-        """--version should trigger SystemExit(0) via argparse action='version'."""
+    def test_version_flag_prints_installed_version_and_exits_cleanly(self, capsys):
         parser = build_parser()
         with pytest.raises(SystemExit) as exc_info:
             parser.parse_args(["--version"])
         assert exc_info.value.code == 0
-
-    def test_version_in_help_output(self):
-        """--help should mention --version."""
-        parser = build_parser()
-        help_text = parser.format_help()
-        assert "--version" in help_text
-
-    def test_get_version_returns_string(self):
-        """_get_version should return a non-empty string."""
-        ver = _get_version()
-        assert isinstance(ver, str)
-        assert len(ver) > 0
+        version = _get_version()
+        assert version != "unknown"
+        assert capsys.readouterr().out.split()[-1] == version
 
 
 def test_austere_cli_sandbox_writable_defaults_to_unset():
