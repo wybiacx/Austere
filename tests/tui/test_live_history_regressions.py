@@ -124,20 +124,26 @@ def test_reverse_preview_keeps_existing_cluster_boundaries(text):
 
 
 def test_leading_joiner_tail_preview_terminates_in_subprocess():
+    # Cold imports must not consume the preview's deadlock-detection budget.
     script = (
+        "import faulthandler\n"
         "from io import StringIO\n"
         "from austere.tui.layout.copying import reverse_text_clusters\n"
         "from austere.tui.blocks.activity import ToolActivity\n"
         "from austere.tui.console import create_console\n"
-        "text = chr(0x200d) + 'A'\n"
-        "assert sum(1 for _ in reverse_text_clusters(text)) == 2\n"
-        "output = StringIO()\n"
-        "console = create_console(file=output, width=80, force_terminal=False)\n"
-        "console.print(ToolActivity('tool', 0.0, lines=(text,)))\n"
-        "assert 'A' in output.getvalue()\n"
+        "faulthandler.dump_traceback_later(3, exit=True)\n"
+        "try:\n"
+        "    text = chr(0x200d) + 'A'\n"
+        "    assert sum(1 for _ in reverse_text_clusters(text)) == 2\n"
+        "    output = StringIO()\n"
+        "    console = create_console(file=output, width=80, force_terminal=False)\n"
+        "    console.print(ToolActivity('tool', 0.0, lines=(text,)))\n"
+        "    assert 'A' in output.getvalue()\n"
+        "finally:\n"
+        "    faulthandler.cancel_dump_traceback_later()\n"
         "print('ok')\n"
     )
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=3, check=True)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=True)
     assert result.stdout == "ok\n"
 
 

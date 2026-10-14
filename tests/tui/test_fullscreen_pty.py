@@ -40,9 +40,9 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
     os.close(slave)
     output = bytearray()
 
-    def read_until(expected: bytes):
+    def read_until(expected: bytes, *, timeout=10):
         start = len(output)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + timeout
         while expected not in output[start:]:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -62,7 +62,8 @@ def test_one_terminal_owner_through_modal_scroll_resize_and_shutdown(tmp_path, e
         os.write(master, text.encode())
 
     try:
-        read_until(b"SESSION_READY")
+        # The first prompt includes interpreter startup and cold imports.
+        read_until(b"SESSION_READY", timeout=30)
         send("SHIFT_A\x1b[27;2;13~SHIFT_B\x1b[13;2uSHIFT_C\r")
         read_until(b"SHIFT_ENTER_OK")
         send("/effort\r")

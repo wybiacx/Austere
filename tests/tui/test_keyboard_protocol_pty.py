@@ -59,14 +59,15 @@ def test_query_key_dispatch_and_restore_over_pty(tmp_path, support, ending):
             os.write(master, reply[:4])
             os.write(master, reply[4:])
 
-    def until(predicate):
-        deadline = time.monotonic() + 5
+    def until(predicate, *, timeout=5):
+        deadline = time.monotonic() + timeout
         while not predicate():
             assert time.monotonic() < deadline, bytes(output[-2000:])
             pump()
 
     try:
-        until(lambda: b"Type A," in output)
+        # The first prompt includes interpreter startup and cold imports.
+        until(lambda: b"Type A," in output, timeout=30)
         if support in ("supported", "existing_flags"):
             until(lambda: replies == 2)
         else:
