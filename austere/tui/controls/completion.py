@@ -7,32 +7,10 @@ from __future__ import annotations
 
 from prompt_toolkit.completion import Completer, WordCompleter
 
-_V2_COMMANDS = [
-    "/help",
-    "/exit",
-    "/quit",
-    "/messages",
-    "/model",
-    "/effort",
-    "/attach",
-    "/clear",
-    "/stats",
-    "/compact",
-    "/summary",
-    "/approval",
-    "@planner",
-    "/plan",
-    "/steer",
-    "/tools",
-    "/skill",
-    "/save",
-    "/runs",
-    "/checkpoints",
-    "/rollback",
-    "/resume",
-    "/delete-run",
-    "/prune-runs",
-]
+from austere.app.commands import completion_words
+
+# Single source: the app-layer command catalog (completion order).
+_V2_COMMANDS = completion_words()
 
 
 class V2CommandCompleter(Completer):

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from rich.console import Group
 from rich.text import Text
 
+from austere.app.commands import help_rows
 from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display
@@ -36,30 +37,8 @@ _BANNER_FIXED_HINTS = ("help", "exit")
 # 横幅在会话开头就打完了。
 _BANNER_TIP_HINTS = ("newline", "clear_input", "paste", "approval")
 
-# /help 命令节：左列是命令写法（标识符，不进目录），右列取目录说明。
-_COMMAND_ROWS = (
-    ("/exit, /quit", "exit"),
-    ("/messages", "messages"),
-    ("/model", "model"),
-    ("/effort [option]", "effort"),
-    ("/attach <path>", "attach"),
-    ("/clear", "clear"),
-    ("/stats", "stats"),
-    ("/compact", "compact"),
-    ("/summary", "summary"),
-    ("@planner <task>, /plan <task>", "plan"),
-    ("/steer <text>", "steer"),
-    ("/tools", "tools"),
-    ("/skill [list | reload | <name> [task]]", "skill"),
-    ("/save", "save"),
-    ("/runs", "runs"),
-    ("/checkpoints", "checkpoints"),
-    ("/rollback [id|--last-turn]", "rollback"),
-    ("/resume [id|latest]", "resume"),
-    ("/delete-run <id>", "delete_run"),
-    ("/prune-runs --done", "prune_runs"),
-    ("/approval", "approval"),
-)
+# /help 命令节：左列是命令写法（标识符，不进目录，取自 app 层命令表），右列取目录说明。
+_COMMAND_ROWS = help_rows()
 
 # /help 键位节（D23）：左列由 `keys.key_syntax` 拼，所以写法与实际绑定同源；
 # 一条覆盖一个绑定，包括横幅上说不下的那几个（↓ 聚焦 chip、面板三键）。

@@ -150,7 +150,7 @@ def test_restored_steer_keeps_the_drafts_pasted_image_bound_when_idle():
 
 @pytest.mark.parametrize("active", [False, True])
 def test_restored_steer_starting_with_slash_is_never_a_command(active):
-    from austere.app.repl import _is_repl_command
+    from austere.app.commands import is_command_input
 
     controller, steered, _notices = _controller(active=active)
     controller.restore_steers(["/clear the earlier conclusions; analyse again"])
@@ -166,7 +166,7 @@ def test_restored_steer_starting_with_slash_is_never_a_command(active):
         # text as a plain message instead of dispatching /clear.
         [queued] = controller.pending()
         assert queued == "/steer /clear the earlier conclusions; analyse again"
-        assert _is_repl_command(queued) and queued.split()[0] == "/steer"
+        assert is_command_input(queued) and queued.split()[0] == "/steer"
 
 
 def test_live_steer_event_renders_a_labeled_user_message(recording_console):

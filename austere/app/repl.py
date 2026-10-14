@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from austere.app.attachments import AttachmentInput, AttachmentSpec, PromptSubmission, validate_attachment_spec
+from austere.app.commands import ROLLBACK_USAGE, is_command_input, parse_rollback_args, resolve_command
 from austere.app.reasoning import is_native_effort
 from austere.app.replay import ReplayView
 from austere.app.session import AgentSession, SessionCommandResult, SessionStatus, StopSignal
@@ -131,7 +132,7 @@ async def repl_v2(
             _discard_unconsumed_submission_attachments(submission, pending_attachments, repl_ui)
             continue
 
-        if _is_repl_command(user_input):
+        if is_command_input(user_input):
             result = await _handle_command(
                 user_input,
                 session,
@@ -179,28 +180,30 @@ async def _handle_command(
 ) -> str | None:
     cmd = user_input.lower().split()[0]
     parts = user_input.split()
-    if cmd in ("/exit", "/quit", "exit", "quit") and len(parts) == 1:
+    command = resolve_command(cmd)
+    command_id = command.command_id if command is not None else None
+    if command_id == "exit" and len(parts) == 1:
         _print_exit_resume_hint(session, repl_ui)
         return "exit"
-    if cmd == "/help":
+    if command_id == "help":
         repl_ui.print_help()
         return None
-    if cmd == "/model":
+    if command_id == "model":
         if len(parts) != 1:
             repl_ui.print_model_result(ModelSwitchView(code="usage"))
         else:
             await _handle_model_command(session, repl_ui)
         return None
-    if cmd == "/effort":
+    if command_id == "effort":
         await _handle_effort_command(user_input, session, repl_ui)
         return None
-    if cmd == "/attach":
+    if command_id == "attach":
         _handle_attach_command(user_input, pending_attachments, repl_ui)
         return None
-    if cmd == "/messages":
+    if command_id == "messages":
         repl_ui.print_messages(session.messages_view())
         return None
-    if cmd == "/clear":
+    if command_id == "clear":
         result = session.clear_conversation()
         if result.status == "ok":
             if pending_attachments is not None:
@@ -212,10 +215,10 @@ async def _handle_command(
             _replace_transcript(None, repl_ui)
         _print_command_result(result, repl_ui)
         return None
-    if cmd == "/stats":
+    if command_id == "stats":
         repl_ui.print_stats(session.stats_view())
         return None
-    if cmd == "/compact":
+    if command_id == "compact":
         if len(parts) != 1:
             repl_ui.print_error("usage: /compact")
             return None
@@ -227,15 +230,15 @@ async def _handle_command(
         except Exception as exc:
             _print_repl_error(exc, session, repl_ui)
         return None
-    if cmd == "/summary":
+    if command_id == "summary":
         repl_ui.print_summary(session.summary_view())
         return None
-    if cmd == "/approval":
+    if command_id == "approval":
         session.cycle_approval_mode()
         repl_ui.print_info(f"approval mode: {session.approval_mode_label()}")
         repl_ui.print_blank()
         return None
-    if cmd == "/steer":
+    if command_id == "steer":
         # A running turn's /steer never reaches here (the input box hands it
         # to the session directly). Arriving here means it was typed while
         # idle or reached a turn that had already closed: the text is sent as
@@ -248,24 +251,14 @@ async def _handle_command(
             return None
         repl_ui.print_info("no turn is running; sending /steer text as a new message")
         repl_ui.print_blank()
-        attachments = tuple(pending_attachments or ())
-        landed_before = session.landed_user_input_count
-        try:
-            result = await _run_with_stop(
-                session,
-                repl_ui,
-                lambda text=text, attachments=attachments: session.submit_message(text, attachments=attachments),
-            )
-            if result is not None and result.status in {"ok", "stopped"} and pending_attachments is not None:
-                pending_attachments.clear()
-            if result is not None:
-                _print_command_result(result, repl_ui)
-        except Exception as exc:
-            if pending_attachments is not None and session.landed_user_input_count > landed_before:
-                pending_attachments.clear()
-            _print_repl_error(exc, session, repl_ui)
+        await _submit_with_pending_attachments(
+            session,
+            repl_ui,
+            lambda attachments: session.submit_message(text, attachments=attachments),
+            pending_attachments,
+        )
         return None
-    if cmd in ("@planner", "/plan"):
+    if command_id == "plan":
         task = user_input[len(parts[0]) :].strip()
         if not task:
             # Bare /plan is the explicit exit for persistent plan mode.
@@ -276,56 +269,46 @@ async def _handle_command(
             repl_ui.print_blank()
             return None
         repl_ui.print_blank()
-        attachments = tuple(pending_attachments or ())
-        landed_before = session.landed_user_input_count
-        try:
-            result = await _run_with_stop(
-                session,
-                repl_ui,
-                lambda task=task, attachments=attachments: session.submit_plan(task, attachments=attachments),
-            )
-            if result is not None and result.status in {"ok", "stopped"} and pending_attachments is not None:
-                pending_attachments.clear()
-            if result is not None:
-                _print_command_result(result, repl_ui)
-        except Exception as exc:
-            if pending_attachments is not None and session.landed_user_input_count > landed_before:
-                pending_attachments.clear()
-            _print_repl_error(exc, session, repl_ui)
+        await _submit_with_pending_attachments(
+            session,
+            repl_ui,
+            lambda attachments: session.submit_plan(task, attachments=attachments),
+            pending_attachments,
+        )
         return None
-    if cmd == "/tools":
+    if command_id == "tools":
         repl_ui.print_tools(session.tools_view())
         return None
-    if cmd == "/skill":
+    if command_id == "skill":
         await _handle_skill_command(user_input, parts, session, repl_ui, pending_attachments)
         return None
-    if cmd == "/save":
+    if command_id == "save":
         _print_command_result(session.save_run(), repl_ui)
         return None
-    if cmd == "/runs":
+    if command_id == "runs":
         repl_ui.print_runs(session.runs_view())
         return None
-    if cmd == "/checkpoints":
+    if command_id == "checkpoints":
         _print_checkpoints(session, repl_ui)
         return None
-    if cmd == "/rollback":
+    if command_id == "rollback":
         await _handle_rollback(parts, session, repl_ui)
         return None
-    if cmd == "/delete-run":
+    if command_id == "delete_run":
         if len(parts) != 2 or parts[1].lower() == "latest":
             repl_ui.print_info("usage: /delete-run <run_id>")
             repl_ui.print_blank()
             return None
         _print_command_result(session.delete_run(parts[1]), repl_ui)
         return None
-    if cmd == "/prune-runs":
+    if command_id == "prune_runs":
         if len(parts) != 2 or parts[1] != "--done":
             repl_ui.print_info("usage: /prune-runs --done")
             repl_ui.print_blank()
             return None
         _print_command_result(session.prune_done_runs(), repl_ui)
         return None
-    if cmd == "/resume":
+    if command_id == "resume":
         if len(parts) >= 2:
             await _load_and_maybe_resume(session, parts[1], repl_ui)
             return None
@@ -352,6 +335,31 @@ async def _handle_command(
         return None
     repl_ui.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
+
+
+async def _submit_with_pending_attachments(
+    session: AgentSession,
+    repl_ui: ReplUI,
+    submit: Callable[[tuple[AttachmentInput, ...]], Awaitable[SessionCommandResult]],
+    pending_attachments: list[AttachmentInput] | None,
+) -> None:
+    """Submit text-carrying command input like a plain message.
+
+    The pending attachments ride along; they are consumed once the input
+    landed — even if the turn then failed — and kept when it never did.
+    """
+    attachments = tuple(pending_attachments or ())
+    landed_before = session.landed_user_input_count
+    try:
+        result = await _run_with_stop(session, repl_ui, lambda: submit(attachments))
+        if result is not None and result.status in {"ok", "stopped"} and pending_attachments is not None:
+            pending_attachments.clear()
+        if result is not None:
+            _print_command_result(result, repl_ui)
+    except Exception as exc:
+        if pending_attachments is not None and session.landed_user_input_count > landed_before:
+            pending_attachments.clear()
+        _print_repl_error(exc, session, repl_ui)
 
 
 async def _handle_model_command(session: AgentSession, repl_ui: ReplUI) -> None:
@@ -567,31 +575,20 @@ def _parse_attach_path_arg(user_input: str) -> str | None:
 
 
 async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: ReplUI) -> None:
-    usage = "usage: /rollback [checkpoint_id|--last-turn] [--force] | /rollback --retry [--force] | /rollback --abandon"
-    retry = "--retry" in parts
-    abandon = "--abandon" in parts
-    if retry or abandon:
-        if (
-            (retry and abandon)
-            or (abandon and parts[1:] != ["--abandon"])
-            or (retry and any(part not in {"--retry", "--force"} for part in parts[1:]))
-        ):
-            repl_ui.print_info(usage)
-            repl_ui.print_blank()
-            return
+    args = parse_rollback_args(parts)
+    if args is None:
+        repl_ui.print_info(ROLLBACK_USAGE)
+        repl_ui.print_blank()
+        return
+    if args.action != "rollback":
         previous_run = session.current_run
-        result = session.retry_rollback(force="--force" in parts) if retry else session.abandon_rollback()
+        result = session.retry_rollback(force=args.force) if args.action == "retry" else session.abandon_rollback()
         if result.status == "ok" and result.run is not previous_run:
             _replace_transcript(session.replay_view(), repl_ui)
         repl_ui.print_blank()
         _print_command_result(result, repl_ui)
         return
-    force = "--force" in parts
-    args = [part for part in parts[1:] if part != "--force"]
-    if len(args) > 1:
-        repl_ui.print_info(usage)
-        repl_ui.print_blank()
-        return
+    force = args.force
     recovery = session.rollback_recovery()
     if recovery is not None and recovery.pending:
         repl_ui.print_error(
@@ -599,14 +596,14 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
         )
         repl_ui.print_blank()
         return
-    if args and args[0] == "--last-turn":
+    if args.last_turn:
         checkpoint_id = session.latest_turn_checkpoint_id()
         if checkpoint_id is None:
             repl_ui.print_info("no conversation checkpoints are available.")
             repl_ui.print_blank()
             return
-    elif args:
-        checkpoint_id = args[0]
+    elif args.target is not None:
+        checkpoint_id = args.target
     else:
         checkpoints = session.checkpoints_view()
         if not checkpoints.checkpoints:
@@ -693,12 +690,6 @@ def _print_checkpoints(session: AgentSession, repl_ui: ReplUI) -> None:
     for checkpoint in checkpoints.checkpoints:
         repl_ui.print_info(f"- {checkpoint.label}")
     repl_ui.print_blank()
-
-
-def _is_repl_command(user_input: str) -> bool:
-    parts = user_input.lower().split()
-    cmd = parts[0]
-    return user_input.startswith("/") or cmd == "@planner" or (cmd in {"exit", "quit"} and len(parts) == 1)
 
 
 async def _load_for_resume(session: AgentSession, run_id: str, repl_ui: ReplUI) -> SessionCommandResult:
