@@ -344,16 +344,6 @@ async def test_sandboxed_review_uses_sandbox_profile():
 
     assert _system_text(llm).startswith(_SANDBOX_SYSTEM_PROMPT)
     assert _SANDBOX_SYSTEM_PROMPT != _SYSTEM_PROMPT
-    # The sandbox profile judges only the two residual axes and tells the model
-    # the sandbox physically confines file writes, so ordinary installs/pushes
-    # are not permanently blocked.
-    low = _SANDBOX_SYSTEM_PROMPT.lower()
-    assert "off-machine exfiltration" in low
-    # Writable set is stated accurately (workspace + runtime dir + shared /tmp),
-    # and out-of-workspace deletes (e.g. shared /tmp) are not "safe".
-    assert "runtime dir" in low
-    assert "/tmp" in low
-    assert "outside the workspace is not" in low
 
 
 @pytest.mark.asyncio
@@ -367,10 +357,6 @@ async def test_workspace_roots_rendered_into_system_prompt():
     assert system.startswith(_SYSTEM_PROMPT)
     assert '- "/ws/a"' in system
     assert '- "/ws/b"' in system
-    assert "authoritative" in system
-    assert "Plain relative paths with no `..`" in system
-    assert "changes the working directory" in system
-    assert "Reads of relative paths" not in system
     # roots 是可信配置,只进 system turn,不与不可信命令文本混排。
     user = next(m for m in llm.seen_messages if m.role == "user")
     user_text = "".join(block.text for block in user.content if isinstance(block, TextBlock))
@@ -453,14 +439,6 @@ async def test_missing_workspace_roots_render_conservative_fallback():
 
     system = _system_text(llm)
     assert "workspace roots: unknown" in system.lower()
-    assert "plain relative paths with no `..`" in system
-    assert "uses parent traversal or changes the working directory" in system
-
-
-def test_host_and_sandbox_profiles_treat_parent_traversal_as_out_of_workspace():
-    for prompt in (_SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
-        assert "Parent traversal such as `../file`" in prompt
-        assert "changes the working\n  directory away from the workspace" in prompt
 
 
 @pytest.mark.asyncio

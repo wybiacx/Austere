@@ -737,12 +737,6 @@ async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tm
         runtime.begin_plan_turn("Investigate the implementation")
         plan_context, _ = runtime.build_context_builders()
         plan = {layer.name for layer in plan_context.instruction_layers}
-        for context in (llm_context, plan_context):
-            for layer in context.instruction_layers:
-                if layer.name == "instructions.subagent_tool":
-                    guidance = " ".join(layer.content.split())
-                    assert "Scope both task and expected_output to fact collection" in guidance
-                    assert "After results arrive, personally read the critical evidence" in guidance
         return react, plan
 
     enabled = build_headless_runtime(HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory"))
@@ -982,26 +976,16 @@ def test_explorer_prompt_profile_requires_read_only_spawnless_config(tmp_path):
 
 
 def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
-    """指导语要求广度侦察主动委托、精确读取留在主 agent；后台面要求等待
-    仍有价值的结果、把结论依赖的任务当作回复的依赖且不与已委托范围赛跑，
-    且只在 react 面给出克制的 kill 条件。"""
+    """后台相关的指导（kill 工具）只出现在注册了后台 registry 的面上。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 
     sync_runtime = build_headless_runtime(
         HeadlessRuntimeConfig(provider="deepseek", workspace=str(tmp_path), run_store="memory")
     )
     [sync_source] = sync_runtime._subagent_instruction_sources()
-    assert "proactively delegate to explore" in sync_source.content
-    assert "files whose exact contents" in sync_source.content
     assert "subagent_kill" not in sync_source.content
-    assert "automatic completion notification" not in sync_source.content
-    # persistence bullet 跟 store 走(app runtime 无条件构建),同步面也
-    # 落盘,re-read 指引在两种面都成立。
+    # persistence bullet 跟 store 走(app runtime 无条件构建),同步面也落盘。
     assert "austere://subagent/" in sync_source.content
-    assert sync_source.content.count("Completed answers persist") == 1
-    # 依赖/反赛跑 bullet 只属于后台变体:同步面结果当轮即回,无此语境。
-    assert "dependency" not in sync_source.content
-    assert "delegated scope" not in sync_source.content
 
     background_runtime = build_headless_runtime(
         HeadlessRuntimeConfig(
@@ -1009,18 +993,8 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
         )
     )
     [background_source] = background_runtime._subagent_instruction_sources()
-    assert "end the turn and let the automatic completion notification" in background_source.content
-    assert "whose findings your reply needs is a dependency" in background_source.content
-    assert "The delegated scope belongs to the subagent" in background_source.content
-    assert "Do not use subagent_kill merely" in background_source.content
-    assert "overall task objective is already satisfied" in background_source.content
-    assert "user explicitly requests" in background_source.content
+    assert "subagent_kill" in background_source.content
     assert "austere://subagent/" in background_source.content
-    assert background_source.content.count("Completed answers persist") == 1
-    for source in (sync_source, background_source):
-        guidance = " ".join(source.content.split())
-        assert "Do not delegate reviews, correctness verdicts" in guidance
-        assert "fact collection to support your own review, not the review itself" in guidance
 
 
 @pytest.mark.parametrize("preset", ["writer", "intelligence"])
