@@ -1,20 +1,20 @@
+"""Scheduled-reminder notices: due timers and reminders invalidated by load/rollback."""
+
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from time import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from austere.core.context import PendingReminders, ReminderDisplayEvent, RuntimeReminder, defuse_reminder_tags
-from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.event import EventKind
+from austere.core.tools.implementations.reminder import ReminderRegistry
 from austere.core.tools.implementations.reminder.registry import (
     format_reminder_time,
     mark_invalidations_notified,
     pending_invalidations,
 )
-
-if TYPE_CHECKING:
-    from austere.app.runtime.core import AgentRuntimeV2
 
 
 def _build_notice(
@@ -67,18 +67,14 @@ def _build_notice(
     )
 
 
-def has_pending_scheduled_reminders(rt: AgentRuntimeV2) -> bool:
-    return bool(
-        (rt.reminder_registry is not None and rt.reminder_registry.peek_due())
-        or pending_invalidations(rt.run.state.data)
-    )
+def has_pending_scheduled_reminders(registry: ReminderRegistry | None, data: dict[str, Any]) -> bool:
+    return bool((registry is not None and registry.peek_due()) or pending_invalidations(data))
 
 
-def _invalidation_notices(rt: AgentRuntimeV2) -> PendingReminders:
-    records = pending_invalidations(rt.run.state.data)
+def invalidation_notices(data: dict[str, Any]) -> PendingReminders:
+    records = pending_invalidations(data)
     if not records:
         return PendingReminders()
-    data = rt.run.state.data
     ids = [record["id"] for record in records]
     return PendingReminders(
         _build_notice(records, invalidated=True),
@@ -86,9 +82,8 @@ def _invalidation_notices(rt: AgentRuntimeV2) -> PendingReminders:
     )
 
 
-def scheduled_notices(rt: AgentRuntimeV2) -> PendingReminders:
+def scheduled_notices(registry: ReminderRegistry | None, data: dict[str, Any]) -> PendingReminders:
     """Due reminders then invalidations; marks consume exactly what was peeked."""
-    registry = rt.reminder_registry
     due = registry.peek_due() if registry is not None else ()
     pending = PendingReminders()
     if due:
@@ -99,12 +94,4 @@ def scheduled_notices(rt: AgentRuntimeV2) -> PendingReminders:
             _build_notice(due, invalidated=False, delivered_at=time()),
             (lambda: registry.mark_notified(ids),),
         )
-    return pending + _invalidation_notices(rt)
-
-
-def ensure_reminder_invalidations(rt: AgentRuntimeV2, *, on_event: Callable[[Event], None] | None = None) -> None:
-    # Direct resume may skip begin_turn. An open batch defers in the entry
-    # point; the tool channel delivers the same invalidations after it closes.
-    from austere.app.runtime.reminders import inject_runtime_reminders
-
-    inject_runtime_reminders(rt, _invalidation_notices(rt), on_event=on_event)
+    return pending + invalidation_notices(data)

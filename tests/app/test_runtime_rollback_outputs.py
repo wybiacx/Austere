@@ -143,7 +143,7 @@ def test_rollback_prunes_ui_diff_without_touching_other_files(tmp_path):
     from dataclasses import asdict
     from types import SimpleNamespace
 
-    from austere.app.runtime.rollback import prune_tool_outputs_after
+    from austere.app.runtime.rollback import RollbackService
     from austere.core.persistence.tool_outputs import ToolOutputStore
 
     store = ToolOutputStore(tmp_path / "runs")
@@ -158,8 +158,11 @@ def test_rollback_prunes_ui_diff_without_touching_other_files(tmp_path):
         for created, ref in ((2, asdict(saved)), (3, {"path": str(outside)}))
     ]
     records[0].result.display_metadata["diff_output"]["persisted"]["path"] = str(saved.path)
-    runtime = SimpleNamespace(tool_output_store=store, tool_journal=SimpleNamespace(records_for_run=lambda _: records))
-    prune_tool_outputs_after(runtime, "run-1", created_after=1)
+    resources = SimpleNamespace(
+        tool_output_store=store, tool_journal=SimpleNamespace(records_for_run=lambda _: records)
+    )
+    rollbacks = RollbackService(slot=None, resources=resources, workspace=None, persistence=None, recovery=None)
+    rollbacks.prune_tool_outputs_after("run-1", created_after=1)
     assert not saved.path.exists()
     assert outside.read_text() == "keep"
 

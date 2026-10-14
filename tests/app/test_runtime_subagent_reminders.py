@@ -220,13 +220,13 @@ def test_begin_wake_turn_checkpoint_failure_keeps_subagent_pending(tmp_path, mon
     def broken_checkpoint(**kwargs):
         raise RuntimeError("store down")
 
-    runtime.create_run_checkpoint = broken_checkpoint
+    runtime.persistence.create_run_checkpoint = broken_checkpoint
     with pytest.raises(RuntimeError, match="store down"):
         runtime.begin_wake_turn()
 
     assert registry.tasks["aaaabbbbcccc"].notified is False
     assert _subagent_notified_events(runtime.run) == []
-    del runtime.create_run_checkpoint
+    del runtime.persistence.create_run_checkpoint
     runtime.begin_turn("hello")
     assert registry.tasks["aaaabbbbcccc"].notified is True
 

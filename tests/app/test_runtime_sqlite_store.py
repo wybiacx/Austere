@@ -34,7 +34,7 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     def fail_snapshot(**_kwargs):
         raise AssertionError("full runtime snapshot should not be used for SQLite autosave checkpoints")
 
-    runtime.snapshot = fail_snapshot
+    runtime.persistence.snapshot = fail_snapshot
     runtime.checkpoint_run()
     loaded = restore_run(store.load(runtime.run.id))
 

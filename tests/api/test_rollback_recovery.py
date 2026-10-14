@@ -5,7 +5,6 @@ from dataclasses import replace
 import pytest
 
 import austere
-from austere.app.runtime import rollback_recovery as recovery_module
 from austere.core.llm import LLMFactory
 from austere.core.persistence import SQLiteRunStore, restore_run
 from tests.helpers.rollback import _prepare_pending_rollback
@@ -153,7 +152,7 @@ async def test_sdk_committed_rollback_requires_reload_when_live_installation_fai
             raise OSError("live installation failed")
 
         with monkeypatch.context() as patch:
-            patch.setattr(recovery_module, "_install", fail_install)
+            patch.setattr(client._runtime.rollbacks, "_install", fail_install)
             info = await client.retry_rollback()
 
         assert info.phase == "committed"

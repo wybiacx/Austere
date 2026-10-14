@@ -33,7 +33,7 @@ async def test_manual_compact_cancels_pending_tools_even_below_threshold(tmp_pat
     runtime.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}')]
     runtime.run.state.current_node = "tools"
     runtime.run.state.data[COMPACT_COMPLETED_KEY] = True
-    runtime.force_compact = True
+    runtime.turns.force_compact = True
     llm = CompactOnlyLLM()
     _install_compact_llm(runtime, llm)
 

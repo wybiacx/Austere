@@ -15,7 +15,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from austere.app.runtime.reminders import run_scope_display
 from austere.core.context import ReminderDisplayEvent, inject_user_message
 from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.orchestration.engine import InputBoundary
@@ -25,7 +24,7 @@ from austere.core.runtime.interrupts import is_user_stop_requested
 from austere.core.runtime.run import Run
 
 if TYPE_CHECKING:
-    from austere.app.runtime.core import AgentRuntimeV2
+    from austere.app.runtime.reminders import ReminderService
 
 # Steps that do not reflect how the turn's work ended: the pause bookkeeping
 # node and the context gate.
@@ -71,7 +70,7 @@ class SteerInbox:
 
     def boundary(
         self,
-        rt: AgentRuntimeV2,
+        reminders: ReminderService,
         run: Run,
         boundary: InputBoundary,
         *,
@@ -103,7 +102,7 @@ class SteerInbox:
         # "the last compaction could not shrink the context" and skip a
         # compaction that now can make progress.
         clear_compact_completed(run.state)
-        display = run_scope_display(rt, on_event)
+        display = reminders.run_scope_display(on_event)
         for ticket in tickets:
             inject_user_message(
                 run.history,

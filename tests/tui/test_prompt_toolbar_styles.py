@@ -211,7 +211,7 @@ async def test_toolbar_updates_on_compact_completion_without_another_node(tmp_pa
     if manual:
         await run_manual_compact_v2(runtime, on_event=on_event)
     else:
-        runtime.force_compact = True
+        runtime.turns.force_compact = True
         await run_react_v2(runtime, "continue", on_event=on_event)
     assert len(rendered) == 1
 

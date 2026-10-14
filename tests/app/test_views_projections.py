@@ -346,7 +346,7 @@ def test_build_subagent_panel_rows_projects_registry_rows(tmp_path):
                 ),
             )
 
-    runtime.subagent_registry = _Registry()
+    runtime.resources.subagent_registry = _Registry()
 
     assert build_subagent_panel_rows(runtime) == (
         SubagentPanelRow(
@@ -362,7 +362,7 @@ def test_build_subagent_panel_rows_projects_registry_rows(tmp_path):
 
 def test_build_subagent_panel_rows_is_empty_without_a_registry(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.subagent_registry = None
+    runtime.resources.subagent_registry = None
 
     assert build_subagent_panel_rows(runtime) == ()
 
@@ -389,7 +389,7 @@ def test_build_resume_hint_projects_persisted_run_as_raw_argv(tmp_path):
 def test_build_resume_hint_reports_memory_only_run_as_unresumable(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.id = "run-mem"
-    runtime.run_store = InMemoryRunStore()
+    runtime.resources.run_store = InMemoryRunStore()
 
     hint = build_resume_hint(runtime)
 

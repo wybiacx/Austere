@@ -167,3 +167,86 @@ def test_layer_imports_follow_dependency_direction(layer):
                 continue
             offenders.append(f"{relative}:{lineno} {module}")
     assert offenders == []
+
+
+def _python_files(*layers: str):
+    for layer in layers:
+        for path in sorted((_PACKAGE_ROOT / layer).rglob("*.py")):
+            yield path.relative_to(_PACKAGE_ROOT).as_posix(), ast.parse(path.read_text(encoding="utf-8"))
+
+
+def test_runtime_services_do_not_depend_on_the_facade():
+    # Services receive explicit collaborators; only the facade module (and the
+    # package re-export) may name AgentRuntimeV2, even for type annotations.
+    offenders = [
+        f"{relative}:{node.lineno}"
+        for relative, tree in _python_files("app/runtime")
+        if relative not in {"app/runtime/core.py", "app/runtime/__init__.py"}
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name | ast.alias)
+        and (node.id if isinstance(node, ast.Name) else node.name) == "AgentRuntimeV2"
+    ]
+    assert offenders == []
+
+
+def test_app_does_not_reach_into_other_objects_private_attributes():
+    # State belongs to the object that owns it; other modules go through its
+    # methods. Dunder names are protocol, not privacy.
+    offenders = [
+        f"{relative}:{node.lineno} {ast.unparse(node)}"
+        for relative, tree in _python_files("app")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr.startswith("_")
+        and not node.attr.startswith("__")
+        and not (isinstance(node.value, ast.Name) and node.value.id in {"self", "cls"})
+    ]
+    assert offenders == []
+
+
+_RUN_STATE_FIELDS = {"current_node", "done", "pending_tool_calls", "data", "iteration", "steps"}
+_MUTATING_DICT_METHODS = {"pop", "popitem", "setdefault", "update", "clear"}
+# The single module that owns the app's own RunState.data keys.
+_RUN_STATE_KEY_OWNER = "app/runtime/run_keys.py"
+
+
+def _is_run_state(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Attribute) and node.attr == "state") or (
+        isinstance(node, ast.Name) and node.id == "state"
+    )
+
+
+def _is_run_state_data(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "data" and _is_run_state(node.value)
+
+
+def test_app_and_api_change_run_state_only_through_owning_helpers():
+    # Core-defined fields and keys change through austere.core.runtime helpers;
+    # app-defined keys only inside run_keys.py.
+    offenders: list[str] = []
+    for relative, tree in _python_files("app", "api"):
+        if relative == _RUN_STATE_KEY_OWNER:
+            continue
+        for node in ast.walk(tree):
+            targets: list[ast.AST] = []
+            if isinstance(node, ast.Assign):
+                targets = list(node.targets)
+            elif isinstance(node, ast.AugAssign | ast.AnnAssign):
+                targets = [node.target]
+            elif isinstance(node, ast.Delete):
+                targets = list(node.targets)
+            for target in targets:
+                if (
+                    isinstance(target, ast.Attribute)
+                    and target.attr in _RUN_STATE_FIELDS
+                    and _is_run_state(target.value)
+                ) or (isinstance(target, ast.Subscript) and _is_run_state_data(target.value)):
+                    offenders.append(f"{relative}:{node.lineno} {ast.unparse(target)}")
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _MUTATING_DICT_METHODS
+                and _is_run_state_data(node.func.value)
+            ):
+                offenders.append(f"{relative}:{node.lineno} {ast.unparse(node.func)}")
+    assert offenders == []

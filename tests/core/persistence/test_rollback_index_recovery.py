@@ -505,7 +505,7 @@ def test_missing_index_runtime_recovers_journal_before_resuming_tools(tmp_path, 
 
     assert not reopened.index.run_record_exists(run.id)
     assert runtime.run.state.pending_tool_calls == []
-    assert runtime._active_checkpoint_id == checkpoint.checkpoint_id
+    assert runtime.persistence.active_checkpoint_id == checkpoint.checkpoint_id
     observations = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(observations) == 1
     assert observations[0].content.tool_call_id == record.tool_call_id

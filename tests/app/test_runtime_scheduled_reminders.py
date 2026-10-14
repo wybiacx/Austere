@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 from austere.app import runners
-from austere.app.runtime.scheduled_reminders import ensure_reminder_invalidations, has_pending_scheduled_reminders
+from austere.app.runtime.scheduled_reminders import has_pending_scheduled_reminders
 from austere.app.session import AgentSession
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.persistence import InMemoryRunStore, restore_run
@@ -29,7 +29,9 @@ def scheduled(tmp_path, monkeypatch):
     _install_background_exits(monkeypatch, [])
     clock = ReminderClock()
     monkeypatch.setattr("austere.app.runtime.scheduled_reminders.time", clock.time)
-    rt.reminder_registry = ReminderRegistry(lambda: rt.run.state.data, clock=clock.time, call_later=clock.call_later)
+    rt.resources.reminder_registry = ReminderRegistry(
+        lambda: rt.run.state.data, clock=clock.time, call_later=clock.call_later
+    )
     yield rt, rt.reminder_registry, clock
     rt.reminder_registry.close()
 
@@ -58,7 +60,7 @@ def test_due_notice_shared_drain_and_finite_counts(scheduled, channel):
         notices = inject_tool_batch(rt, [_observation("echo")])
         assert any(notice.name == "reminder_due" for notice in notices)
     assert registry.list_active()[0]["notifications_delivered"] == 1
-    assert not has_pending_scheduled_reminders(rt)
+    assert not has_pending_scheduled_reminders(rt.reminder_registry, rt.run.state.data)
     assert rt.begin_wake_turn() is None
     pending = rt.collect_tool_reminders([_observation("echo")])
     assert not any(notice.name == "reminder_due" for notice in pending.reminders)
@@ -116,7 +118,7 @@ def test_delivery_clock_is_sampled_once_per_batch_not_by_peeks(scheduled, monkey
     registry.create("one", 1)
     registry.create("two", 1)
     clock.advance(2)
-    assert has_pending_scheduled_reminders(rt)
+    assert has_pending_scheduled_reminders(rt.reminder_registry, rt.run.state.data)
     registry.list_active()
     registry.peek_due()
     assert sampled == []
@@ -132,7 +134,7 @@ def test_delivery_clock_is_sampled_once_per_batch_not_by_peeks(scheduled, monkey
 def test_notification_time_and_final_flag_survive_round_trip(scheduled, memory):
     rt, registry, clock = scheduled
     if memory:
-        rt.run_store = InMemoryRunStore()
+        rt.resources.run_store = InMemoryRunStore()
     registry.create("one", 1)
     clock.advance(3)
     rt.begin_wake_turn()
@@ -151,19 +153,19 @@ def test_checkpoint_failure_does_not_count_or_rearm(scheduled, monkeypatch):
     rt, registry, clock = scheduled
     registry.create("check", 1, 3)
     clock.advance(1)
-    original = rt.create_run_checkpoint
+    original = rt.persistence.create_run_checkpoint
 
     def broken(**kwargs):
         raise RuntimeError("store down")
 
-    monkeypatch.setattr(rt, "create_run_checkpoint", broken)
+    monkeypatch.setattr(rt.persistence, "create_run_checkpoint", broken)
     with pytest.raises(RuntimeError, match="store down"):
         rt.begin_wake_turn()
     assert registry.list_active()[0]["notifications_delivered"] == 0
     assert len(clock.timers) == 1
     assert not _events(rt)
     clock.advance(8)
-    monkeypatch.setattr(rt, "create_run_checkpoint", original)
+    monkeypatch.setattr(rt.persistence, "create_run_checkpoint", original)
     rt.begin_wake_turn()
     assert registry.list_active()[0]["notifications_delivered"] == 1
     assert len(clock.timers) == 2
@@ -207,7 +209,7 @@ def test_plan_mode_remains_active_and_multiple_reminders_share_wake(scheduled):
 def test_recovery_records_invalidations_without_restoring_timers(scheduled, tmp_path, memory):
     rt, registry, clock = scheduled
     if memory:
-        rt.run_store = InMemoryRunStore()
+        rt.resources.run_store = InMemoryRunStore()
     active = registry.create("active", 10, 3)
     done = registry.create("done", 1)
     canceled = registry.create("canceled", 10)
@@ -218,7 +220,7 @@ def test_recovery_records_invalidations_without_restoring_timers(scheduled, tmp_
     json.dumps(saved.state)
     registry.close()
     restored = _runtime(tmp_path)
-    restored.run_store = rt.run_store
+    restored.resources.run_store = rt.run_store
     # Recovery works even where the reminder tools are disabled (headless).
     assert restored.reminder_registry is None
     restored.load_run(saved.run_id)
@@ -250,7 +252,7 @@ def test_clear_load_and_late_callbacks_never_deliver_old_due(scheduled):
     saved = rt.save_run()
     rt.clear_history()
     clock.timers[0].fire()
-    assert not has_pending_scheduled_reminders(rt)
+    assert not has_pending_scheduled_reminders(rt.reminder_registry, rt.run.state.data)
     assert registry.list_active() == []
     registry.create("new", 1)
     rt.load_run(saved.run_id)
@@ -319,7 +321,7 @@ def test_direct_resume_open_batch_defers_invalidation(scheduled):
     rt.load_run(rt.run.id)
     rt.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments="{}")]
     before = len(rt.history)
-    ensure_reminder_invalidations(rt)
+    rt.reminders.ensure_reminder_invalidations()
     assert len(rt.history) == before
     assert pending_invalidations(rt.run.state.data)
     notices = inject_tool_batch(rt, [_observation("echo")])

@@ -133,7 +133,7 @@ def test_begin_turn_checkpoint_failure_does_not_consume_notification(tmp_path, m
     def broken_checkpoint(**kwargs):
         raise RuntimeError("store down")
 
-    runtime.create_run_checkpoint = broken_checkpoint
+    runtime.persistence.create_run_checkpoint = broken_checkpoint
     with pytest.raises(RuntimeError, match="store down"):
         runtime.begin_turn("hello")
 
@@ -249,7 +249,7 @@ def test_begin_wake_turn_checkpoint_failure_does_not_consume_notification(tmp_pa
 
     # Instance-attribute shadow (not monkeypatch: undoing it would also strip
     # the fake background patches this test still needs afterwards).
-    runtime.create_run_checkpoint = broken_checkpoint
+    runtime.persistence.create_run_checkpoint = broken_checkpoint
     with pytest.raises(RuntimeError, match="store down"):
         runtime.begin_wake_turn()
 
@@ -258,7 +258,7 @@ def test_begin_wake_turn_checkpoint_failure_does_not_consume_notification(tmp_pa
     # a bubble must never appear for an unconsumed notification.
     assert fake.marked == []
     assert _notified_events(runtime.run) == []
-    del runtime.create_run_checkpoint
+    del runtime.persistence.create_run_checkpoint
     runtime.begin_turn("hello")
     assert fake.marked == ["abc123"]
     assert "task 'abc123'" in llm_text(list(runtime.history.items())[-1].content)

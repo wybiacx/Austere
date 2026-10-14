@@ -41,7 +41,7 @@ def test_lost_subagent_notice_lists_orphans_and_survivors(tmp_path, monkeypatch)
     # The first orphan's answer reached disk before the restart.
     runtime.subagent_output_store.write_text(runtime.run.id, "aaaabbbbcccc", "saved answer")
 
-    runtime._stash_lost_subagent_notice()
+    runtime.reminders.stash_lost_subagent_notice()
     runtime.begin_turn("hello")
 
     notice = "\n".join(llm_text(item.content) for item in runtime.history.items() if item.metadata.runtime_reminder)
@@ -67,7 +67,7 @@ def test_lost_subagent_scan_treats_all_markers_as_resolution(tmp_path, monkeypat
     _append_spawn_result(runtime, "111122223333")
     _append_user_text(runtime, "- subagent task '111122223333' was lost by a restart before completing")
 
-    runtime._stash_lost_subagent_notice()
+    runtime.reminders.stash_lost_subagent_notice()
 
     # finished / killed / prior lost-notice all count as resolved: no orphans.
     assert runtime.notices.lost_subagent is None
@@ -94,7 +94,7 @@ def test_lost_subagent_scan_ignores_markers_from_foreign_sources(tmp_path, monke
         "and promises a notification.",
     )
 
-    runtime._stash_lost_subagent_notice()
+    runtime.reminders.stash_lost_subagent_notice()
 
     assert runtime.notices.lost_subagent is None
 
@@ -111,9 +111,9 @@ def test_user_kill_reminder_resolves_the_lost_scan(tmp_path, monkeypatch):
     # re-reported as lost.
     runtime.notices.record_user_kill(UserKillNotice(kind="subagent", task_id="aaaabbbbcccc", label="recon"))
     runtime.begin_turn("hello")
-    runtime.subagent_registry = None  # simulate the post-restart registry
+    runtime.resources.subagent_registry = None  # simulate the post-restart registry
 
-    runtime._stash_lost_subagent_notice()
+    runtime.reminders.stash_lost_subagent_notice()
 
     assert runtime.notices.lost_subagent is None
 
@@ -125,7 +125,7 @@ def test_late_user_kill_suppresses_only_its_own_lost_notice(tmp_path, monkeypatc
     _install_background_exits(monkeypatch, [])
     _append_spawn_result(runtime, "aaaabbbbcccc")
     _append_spawn_result(runtime, "ddddeeeeffff")
-    runtime._stash_lost_subagent_notice(cause="rollback")
+    runtime.reminders.stash_lost_subagent_notice(cause="rollback")
     runtime.notices.record_user_kill(UserKillNotice(kind="subagent", task_id="aaaabbbbcccc", label="recon"))
 
     runtime.begin_turn("after rollback")
@@ -160,7 +160,7 @@ def test_load_run_keeps_live_tasks_out_of_lost_notice(tmp_path, monkeypatch):
     undrained.status = "completed"
     undrained.outcome = _sub_outcome()
     registry.tasks[undrained.task_id] = undrained
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
 
     # 同 run 进程内重载:两个任务都会正常通知(运行中/已完成未 drain),
     # 绝不能被宣告为"重启丢失"——否则模型同轮收到丢失+完成的矛盾指令。
@@ -200,7 +200,7 @@ async def test_load_run_finalizes_other_runs_tasks(tmp_path, monkeypatch):
     undrained.status = "completed"
     undrained.outcome = _sub_outcome("x" * 10_000)
     registry.tasks[undrained.task_id] = undrained
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
 
     # 切到其他 run:旧 run 的任务无法向新 run 投递——运行中的取消止损,
     # 已完成未 drain 的收敛为骨架(答案在盘上),不再烧 token、不再泄漏。

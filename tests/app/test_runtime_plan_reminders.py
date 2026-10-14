@@ -5,7 +5,6 @@ import json
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.runtime.reminders import ensure_plan_state_reminder
 from austere.core.agents import build_react_graph
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.runtime_reminders import (
@@ -303,7 +302,7 @@ async def test_crash_replay_restores_approved_file_and_reminder(tmp_path):
     assert "restored from the invocation journal" in llm_text(items[reminder_indexes[2]].content)
     # Entry repair appends current state after the replayed approval and
     # recovery notices; the resulting LLM request still supports execution.
-    ensure_plan_state_reminder(runtime)
+    runtime.reminders.ensure_plan_state_reminder()
     builder, _ = runtime.build_context_builders()
     window = await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
     _assert_execution_handoff(window.llm_messages)

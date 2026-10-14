@@ -62,7 +62,7 @@ async def test_rollback_before_spawn_cancels_task_and_stays_silent(tmp_path, mon
         owner_run_id=runtime.run.id,
         task_brief="live",
     )
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
     _append_spawn_result(runtime, task_id)
 
     result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
@@ -150,7 +150,7 @@ def test_rollback_before_spawn_drops_ghost_even_when_persistence_fails(tmp_path,
     record.status = "completed"
     record.outcome = _sub_outcome("only copy")
     registry.tasks[record.task_id] = record
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
     _append_spawn_result(runtime, "aaaabbbbcccc")  # spawn 在 checkpoint 之后
 
     result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)

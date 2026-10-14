@@ -8,8 +8,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from austere.app.attachments import AttachmentInput
 from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
-from austere.app.runtime.reminders import ensure_plan_state_reminder
-from austere.app.runtime.scheduled_reminders import ensure_reminder_invalidations
 from austere.core.agents import build_manual_compact_graph, build_react_graph
 from austere.core.context.history_metadata import HostContext
 from austere.core.orchestration.engine import GraphEngine, StepLimitExceeded
@@ -147,8 +145,8 @@ async def _execute_with_reason_capture(
     if run_graph is None:
         run_graph = _run_current_react
     try:
-        ensure_plan_state_reminder(runtime)
-        ensure_reminder_invalidations(runtime, on_event=on_event)
+        runtime.reminders.ensure_plan_state_reminder()
+        runtime.reminders.ensure_reminder_invalidations(on_event=on_event)
         await run_graph(runtime, run, on_event, interactions)
     except KeyboardInterrupt:
         record_cancel_reason(
@@ -216,7 +214,7 @@ async def _run_current_react(
         summary_reminder_provider=runtime.collect_summary_reminders,
         summary_context_provider=lambda: compact_context.build_window(run.history, node_id="compact", run_id=run.id),
         input_boundary=lambda boundary_run, boundary: runtime.steer_inbox.boundary(
-            runtime, boundary_run, boundary, on_event=on_event
+            runtime.reminders, boundary_run, boundary, on_event=on_event
         ),
     )
     await engine.run(

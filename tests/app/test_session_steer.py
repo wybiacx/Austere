@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.runtime.reminders import ReminderService
 from austere.app.runtime.steer import SteerInbox
 from austere.app.session import AgentSession
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
@@ -82,13 +83,13 @@ def _user_messages(runtime):
 
 def _record_checkpoint_kinds(runtime) -> list[str]:
     kinds: list[str] = []
-    original = runtime.create_run_checkpoint
+    original = runtime.persistence.create_run_checkpoint
 
     def recording(**kwargs):
         kinds.append(kwargs.get("kind", ""))
         return original(**kwargs)
 
-    runtime.create_run_checkpoint = recording
+    runtime.persistence.create_run_checkpoint = recording
     return kinds
 
 
@@ -316,10 +317,10 @@ async def test_steer_behind_a_summary_lets_the_gate_compact_again(tmp_path):
             ConditionalRoute("gate", lambda _run, _current, result: "compact" if result.outcome == "compact" else "llm")
         ],
     )
-    rt = SimpleNamespace(run=run)
+    reminders = ReminderService(None, SimpleNamespace(run=run), None, None)
     engine = GraphEngine(
         context_builder=_OverBudgetWhileUserTextFollowsSummary(),
-        input_boundary=lambda boundary_run, kind: inbox.boundary(rt, boundary_run, kind),
+        input_boundary=lambda boundary_run, kind: inbox.boundary(reminders, boundary_run, kind),
     )
 
     await engine.run(graph, run)
@@ -337,7 +338,7 @@ def test_compaction_flag_survives_a_boundary_that_injects_nothing(tmp_path):
     run = _run_with_last_step("")
     run.state.data[COMPACT_COMPLETED_KEY] = True
 
-    assert inbox.boundary(runtime, run, "before_model") is False
+    assert inbox.boundary(runtime.reminders, run, "before_model") is False
     assert run.state.data[COMPACT_COMPLETED_KEY] is True
 
 
@@ -363,7 +364,7 @@ def test_approval_cancel_returns_steer_instead_of_continuing(tmp_path):
     inbox.accept("after cancel")
     run = _run_with_last_step("approval_canceled")
 
-    assert inbox.boundary(runtime, run, "before_pause") is False
+    assert inbox.boundary(runtime.reminders, run, "before_pause") is False
     assert inbox.accepting is False
     assert [ticket.text for ticket in inbox.drain()] == ["after cancel"]
     assert len(run.history) == 0
@@ -379,19 +380,19 @@ def test_inbox_keeps_steer_while_a_tool_batch_is_open(tmp_path):
     run = _run_with_last_step("")
     run.state.pending_tool_calls = [ToolCall(id="c1", name="echo", arguments="{}")]
 
-    assert inbox.boundary(runtime, run, "before_model") is False
+    assert inbox.boundary(runtime.reminders, run, "before_model") is False
     assert inbox.accepting is True
     run.state.pending_tool_calls = []
-    assert inbox.boundary(runtime, run, "before_model") is True
+    assert inbox.boundary(runtime.reminders, run, "before_model") is True
     [item] = list(run.history.items(kind=HistoryItemKind.MESSAGE))
     assert item.metadata.steer is True
     # Multiple steers land as separate messages in arrival order.
     inbox.accept("one")
     inbox.accept("two")
-    inbox.boundary(runtime, run, "before_model")
+    inbox.boundary(runtime.reminders, run, "before_model")
     texts = [llm_message_text(item.content) for item in run.history.items(kind=HistoryItemKind.MESSAGE)]
     assert texts == ["wait for the batch", "one", "two"]
     inbox.accept("left over")
-    assert inbox.boundary(runtime, run, "closing") is False
+    assert inbox.boundary(runtime.reminders, run, "closing") is False
     assert inbox.accepting is False
     assert [ticket.text for ticket in inbox.drain()] == ["left over"]

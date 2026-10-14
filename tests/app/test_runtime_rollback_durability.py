@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from austere.app.runtime import AgentRuntimeV2, rollback_recovery
+from austere.app.runtime import AgentRuntimeV2
+from austere.app.runtime import rollback as rollback_recovery
 from austere.app.session import AgentSession
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.persistence import SQLiteRunStore, restore_run
@@ -379,7 +380,7 @@ def test_failure_after_commit_requires_reload_and_never_repeats_file_restore(mon
         if failure_site == "commit_acknowledgement":
             patch.setattr(runtime.run_store, "commit_rollback", lose_acknowledgement)
         else:
-            patch.setattr(rollback_recovery, "_install", fail_install)
+            patch.setattr(runtime.rollbacks, "_install", fail_install)
         result = runtime.rollback(scenario.checkpoint.checkpoint_id)
 
     assert result.applied
@@ -559,7 +560,7 @@ def test_session_rollback_rejects_legacy_store_before_calling_new_strict_signatu
             reads.append("mutations")
             return original_store.list_workspace_mutations(run_id, after_sequence=after_sequence)
 
-    runtime.run_store = LegacyStore()
+    runtime.resources.run_store = LegacyStore()
     session = AgentSession(runtime)
 
     result = session.rollback(scenario.checkpoint.checkpoint_id, restore_workspace=True)

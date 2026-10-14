@@ -65,7 +65,7 @@ async def test_compact_completion_immediately_updates_context_status(tmp_path, m
     if manual:
         await compact_runner(runtime, on_event=on_event)
     else:
-        runtime.force_compact = True
+        runtime.turns.force_compact = True
         await run_react_v2(runtime, "continue", on_event=on_event)
 
     assert len(observations) == 1
@@ -285,7 +285,7 @@ async def test_manual_compact_cancels_pending_tools_before_summary(tmp_path):
 async def test_manual_compact_clears_deferred_force_compact(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing"}))
-    runtime.force_compact = True
+    runtime.turns.force_compact = True
     llm = CompactOnlyLLM("forced flag cleared")
     _install_compact_llm(runtime, llm)
 

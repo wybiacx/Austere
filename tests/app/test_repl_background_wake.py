@@ -99,7 +99,7 @@ async def test_repl_reminder_wake_respects_user_submission(tmp_path, monkeypatch
     _install_background_exits(monkeypatch, [])
     clock = ReminderClock()
     registry = ReminderRegistry(lambda: runtime.run.state.data, clock=clock.time, call_later=clock.call_later)
-    runtime.reminder_registry = registry
+    runtime.resources.reminder_registry = registry
     registry.create("check deployment", 1)
     clock.advance(1)
     runtime.models.router = SingleModelRouter(CaptureMessagesLLM())

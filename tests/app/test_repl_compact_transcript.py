@@ -66,8 +66,8 @@ def test_manual_compact_input_boundary_clears_stale_flags(tmp_path):
     runtime.run.state.data[COMPACT_COMPLETED_KEY] = True
     mark_plan_entry_used(runtime.run.state)
 
-    runtime._manual_compact_input_boundary()
-    runtime._manual_compact_input_boundary()
+    runtime.turns.manual_compact_input_boundary()
+    runtime.turns.manual_compact_input_boundary()
 
     assert COMPACT_COMPLETED_KEY not in runtime.run.state.data
     assert not plan_entry_used(runtime.run.state)

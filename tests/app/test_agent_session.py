@@ -724,7 +724,7 @@ def _install_subagent_completions(runtime, *entries):
         record.outcome = outcome
         registry.tasks[task_id] = record
         runtime.subagent_output_store.write_text(runtime.run.id, task_id, outcome_to_text(outcome))
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
     return registry
 
 

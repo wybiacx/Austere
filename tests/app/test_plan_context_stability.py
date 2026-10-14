@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
-from austere.app.runtime.reminders import ensure_plan_state_reminder
 from austere.app.subagent import SUBAGENT_TOOL_SELECTION
 from austere.core.llm.anthropic_messages import build_anthropic_messages_request
 from austere.core.llm.chat_completions_compatible import build_chat_completion_kwargs
@@ -49,7 +48,7 @@ async def test_planning_preserves_provider_prefixes_and_only_appends_history(tmp
     result = await provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "a different task"})
     assert result.status == "ok" and result.data == {"entered": False}
     before_repeat = list(runtime.history.items())
-    ensure_plan_state_reminder(runtime)
+    runtime.reminders.ensure_plan_state_reminder()
     assert list(runtime.history.items()) == before_repeat
     windows.append(await builder.build(runtime.history, node_id="llm", run_id=runtime.run.id))
 

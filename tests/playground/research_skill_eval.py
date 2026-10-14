@@ -366,8 +366,8 @@ async def run_case(output, name, setup, ledger, settings_file=None):
         report["model"] = runtime.llm_config.get("model_name")
         report["provider"] = runtime.llm_config.get("provider")
         report["api_key"] = "已设置" if runtime.llm_config.get("api_key") else "未设置"
-        runtime.skill_registry = SkillRegistry(builtin_root=SKILL_ROOT.parent)
-        runtime.resource_resolver = AustereResourceResolver.for_runtime(
+        runtime.resources.skill_registry = SkillRegistry(builtin_root=SKILL_ROOT.parent)
+        runtime.resources.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=None, current_run_id=lambda: runtime.run.id, skill_registry=runtime.skill_registry
         )
         runtime.workspace.instructions = runtime.workspace.resolve()

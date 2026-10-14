@@ -59,7 +59,7 @@ def _spawn_running_subagent(runtime) -> str:
         output_store=runtime.subagent_output_store,
         max_concurrent=4,
     )
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
     task_id = registry.spawn(
         SubagentRequest(task="map the code", expected_output="anchors"),
         owner_run_id=runtime.run.id,
@@ -125,7 +125,7 @@ async def test_shell_kill_persists_output_and_injects_reminder(tmp_path, monkeyp
 @pytest.mark.asyncio
 async def test_shell_kill_without_store_inlines_the_tail(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
-    runtime.tool_output_store = None
+    runtime.resources.tool_output_store = None
     _install_shell_kill(
         monkeypatch,
         UserKillResult(status="killed", command="sleep 30", exit_code=-9, log_text="x" * 5000),
@@ -190,7 +190,7 @@ async def test_subagent_kill_stashes_the_lost_scan_marker(tmp_path):
     assert "partial findings were not preserved" in reminder_text
     # The marker must satisfy the resume-time lost-subagent resolution scan,
     # or a restart would misreport the killed task as lost.
-    from austere.app.runtime.rollback import _SUBAGENT_RESOLVED_RES
+    from austere.app.runtime.reminders import _SUBAGENT_RESOLVED_RES
 
     assert any(task_id in regex.findall(reminder_text) for regex in _SUBAGENT_RESOLVED_RES)
     [event] = _killed_events(runtime.run)
@@ -227,7 +227,7 @@ async def test_settling_subagent_kill_points_at_the_possible_answer(tmp_path, mo
         output_store=runtime.subagent_output_store,
         max_concurrent=4,
     )
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
     task_id = registry.spawn(
         SubagentRequest(task="map the code", expected_output="anchors"),
         owner_run_id=runtime.run.id,
@@ -407,7 +407,7 @@ async def test_subagent_kill_crossing_run_replacement_requires_surviving_spawn(
             raise
 
     registry = SubagentTaskRegistry(executor=executor, output_store=runtime.subagent_output_store, max_concurrent=4)
-    runtime.subagent_registry = registry
+    runtime.resources.subagent_registry = registry
     task_id = registry.spawn(
         SubagentRequest(task="map", expected_output="anchors"),
         owner_run_id=runtime.run.id,
@@ -473,8 +473,6 @@ async def test_subagent_kill_crossing_run_replacement_requires_surviving_spawn(
 async def test_shell_kill_crossing_rollback_checks_spawn_invocation(tmp_path, monkeypatch, retained_spawn, await_phase):
     import threading
 
-    from austere.app.runtime import task_control
-
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
     runtime.begin_turn("start")
@@ -510,7 +508,7 @@ async def test_shell_kill_crossing_rollback_checks_spawn_invocation(tmp_path, mo
             spawn_invocation_id="" if retained_spawn == "missing_identity" else "spawn-invocation",
         )
 
-    persist = task_control._persist_residual_output
+    persist = runtime.background._persist_residual_output
 
     def held_persist(*args):
         if await_phase == "persist":
@@ -518,7 +516,7 @@ async def test_shell_kill_crossing_rollback_checks_spawn_invocation(tmp_path, mo
         return persist(*args)
 
     monkeypatch.setattr(shell_background, "kill_task_for_user", kill)
-    monkeypatch.setattr(task_control, "_persist_residual_output", held_persist)
+    monkeypatch.setattr(runtime.background, "_persist_residual_output", held_persist)
     old_run = runtime.run
     pending = asyncio.create_task(runtime.kill_background_task("shell", TASK_ID))
     try:
@@ -584,12 +582,12 @@ async def test_wake_checkpoint_failure_keeps_the_kill_notice(tmp_path, monkeypat
     def broken_checkpoint(**kwargs):
         raise RuntimeError("store down")
 
-    runtime.create_run_checkpoint = broken_checkpoint
+    runtime.persistence.create_run_checkpoint = broken_checkpoint
     with pytest.raises(RuntimeError, match="store down"):
         runtime.begin_wake_turn()
 
     assert runtime.notices.user_kills
-    del runtime.create_run_checkpoint
+    del runtime.persistence.create_run_checkpoint
     runtime.begin_turn("hello")
     assert runtime.notices.user_kills == {}
 

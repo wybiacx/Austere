@@ -566,7 +566,7 @@ class AgentSession:
     def _pending_kill_task_ids(self) -> tuple[str, ...]:
         """Kill notices still waiting in the mailbox, newest last.
 
-        Read BEFORE a command that replaces the run: `_reset_turn_notices`
+        Read BEFORE a command that replaces the run: `TurnNotices.reset`
         drops the whole mailbox, so anything listed here is about to lose its
         `Killed by user` bubble.
         """

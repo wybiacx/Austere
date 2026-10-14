@@ -5,7 +5,6 @@ from dataclasses import replace
 
 import pytest
 
-from austere.app.runtime import rollback_recovery as recovery_module
 from austere.app.runtime.notices import UserKillNotice
 from austere.app.session import AgentSession
 from austere.core.persistence.rollback_operation import RollbackPendingError, RollbackRecoveryInfo
@@ -215,7 +214,7 @@ async def test_session_committed_rollback_with_stale_live_state_requires_reload(
         raise OSError("live installation failed")
 
     with monkeypatch.context() as patch:
-        patch.setattr(recovery_module, "_install", fail_install)
+        patch.setattr(runtime.rollbacks, "_install", fail_install)
         result = session.retry_rollback()
 
     assert result.status == "error"

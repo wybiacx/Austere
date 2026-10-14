@@ -1,4 +1,4 @@
-"""app 层 runtime 包：AgentRuntimeV2 facade 与其职责子模块。
+"""app 层 runtime 包：AgentRuntimeV2 门面与其服务子模块。
 
 薄 re-export 层，只做名字聚合，不放逻辑（issues/007：包 __init__ 过重会制造
 循环导入）。外部一律 `from austere.app.runtime import ...`，子模块路径是
@@ -6,11 +6,8 @@
 """
 
 from austere.app.runtime.core import AgentRuntimeV2
-from austere.app.runtime.shared import (
-    MANUAL_COMPACT_GRAPH,
-    REMOVED_PLAN_NODES,
-    RESUME_GRAPH_KEY,
-)
+from austere.app.runtime.run_keys import MANUAL_COMPACT_GRAPH, RESUME_GRAPH_KEY
+from austere.app.runtime.shared import REMOVED_PLAN_NODES
 
 # LLMFactory 的 re-export 是 load-bearing：测试以
 # "austere.app.runtime.LLMFactory.create_llm" 做类属性 patch，

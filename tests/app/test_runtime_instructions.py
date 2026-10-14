@@ -389,7 +389,7 @@ async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch
     def fail_refresh():
         raise AssertionError("runtime instructions must stay stable within a loaded run")
 
-    monkeypatch.setattr(runtime, "refresh_runtime_instructions", fail_refresh)
+    monkeypatch.setattr(runtime.workspace, "refresh", fail_refresh)
 
     await run_react_v2(runtime, "hello")
 

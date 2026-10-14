@@ -19,9 +19,11 @@ from austere.app.runtime.models import ModelService
 from austere.app.runtime.options import RuntimeOptions
 from austere.app.runtime.state import RunSlot, RuntimeResources
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import ToolProvider, closable_provider
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.implementations.plan_mode import PLAN_MODE_ONLY_TOOLS
+from austere.core.tools.implementations.shell.bash_prefix_approval import derive_bash_approval_pattern
 from austere.core.tools.implementations.web.query import DEFAULT_WEB_FETCH_TIMEOUT, WebFetchService
 from austere.core.tools.providers import FilteredToolProvider, MCPServerConfig, build_mcp_provider
 from austere.core.tools.providers.composite import CompositeToolProvider
@@ -168,6 +170,13 @@ class ToolingService:
         # Transfer ownership only after construction succeeds, without an await.
         self.provider = provider
         self.executor = executor
+
+    def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:
+        pattern = derive_bash_approval_pattern(invocation.arguments)
+        store = self._resources.bash_approval_prefix_store
+        saved = store.add(pattern)
+        store.install_into_policy(self._options.policy)
+        return saved
 
     async def close(self) -> None:
         resources = self._resources
