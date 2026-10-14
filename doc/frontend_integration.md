@@ -274,11 +274,13 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 以下约束由 `tests/integration/test_layer_boundaries.py` 覆盖，新增前端能力时不要绕开：
 
 - `austere.app.runners` 不 import `austere.tui` 模块。
-- `austere.app.session`、`austere.app.events`、`austere.app.interactions`、`austere.app.views` 和 `austere.app.frontend` 不 import `austere.tui` 模块（子进程验证传递依赖，本进程 `sys.modules` 会被别的测试污染）。
+- `austere.app.session`、`austere.app.events`、`austere.app.interactions`、`austere.app.views`、`austere.app.replay` 和 `austere.app.frontend` 不 import `austere.tui` 模块（子进程验证传递依赖，本进程 `sys.modules` 会被别的测试污染）。
 - fake 非终端 `RunEventSink` 和 `UserInteractionPort` 可以 headless 跑完整 turn。
 - 顶层 `import austere` 不加载 TUI 模块。
 - 各顶层包的 import 只能沿[分层](v2_architecture.md#layers)规定的方向（语法树扫描，含函数内延迟导入）。
   TUI 只 import `austere.app`，需要的 core 名称先加入 `austere.app.frontend` 再使用。
+- app 内部的结构约束（服务不引用门面、不访问他人私有属性、RunState 只经归属函数修改、只经 core 包入口导入），
+  见[app 内部结构](v2_architecture.md#app-internals)。
 
 TUI 消费 app 层数据仍应通过 typed event 与 view model，不直接读取 live runtime、history、
 provider 或持久化对象。这条由代码评审维护；不再扫描源码 token，也不维护被扫模块名单。
@@ -286,7 +288,7 @@ provider 或持久化对象。这条由代码评审维护；不再扫描源码 t
 
 ## 暂不做
 
-- 在另一个前端实际需要共享 command parsing 前，不重写 `repl.py`。
+- 命令名、帮助与参数解析已集中在 `app/commands.py`；在另一个前端实际需要共享交互流程前，不重写 `repl.py` 的命令处理流程。
 - 除非有明确需求，不把 `RunEventSink` 改成 async；同步 enqueue 边界更简单，也适用于终端、Web、GUI 和测试。
 - 不把 HTTP/WebSocket 概念引入 `austere.core`。
 - 不让 SDK 依赖 Web/GUI session driver。

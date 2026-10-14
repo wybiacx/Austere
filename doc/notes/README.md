@@ -25,7 +25,6 @@
 | [model_managed_context](proposed/2026-09-17-model_managed_context.md) | 模型管理上下文的讨论提案；context_inspect/context_edit 与 history URI 是提议，不能当作可用工具。写作时的压缩现状也已变化。 |
 | [resource_query](proposed/2026-09-19-resource_query.md) | 原始资源问答提议，后按缩小范围实现网页问答；没有通用 query_resource。见[网页问答](../agent_reference.md#web-page-questions-and-cache)。 |
 | [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | 驱动嵌入需求的 Trader 业务场景（2026-10-12 修订）：职责边界、MCP 工具能力、资产版本、作业通知与实盘确认。工具包归量化应用项目。 |
-| [app_core_import_surface](proposed/2026-10-15-app_core_import_surface.md) | 收窄 app 对 core 依赖面的提议（2026-10-15，未实施）：补齐 core 子包 `__all__`，app 经子包入口导入，深路径只留给装配模块；api→core 是否收窄待决。层级方向本身已由边界测试约束，见[架构](../v2_architecture.md#layers)。 |
 | [message_gateway](rejected/2026-10-10-message_gateway.md) | 已否决（2026-10-11）。把统一注入入口的需求扩展成了投递生命周期协议；其中仍有效的投递约束由 user_role_injection 继承。 |
 | [message_gateway 执行方案与交接](rejected/2026-10-10-message_gateway_execution_plan.md) | 已否决（2026-10-11）。持久消息账本、queue／steer 与强制持久存储方案，曾在 feat/message-gateway 分支上实施，未合入 master；重做见 user_role_injection。 |
 | [session_hosting_design](rejected/2026-10-10-session_hosting_design.md) | 已否决（2026-10-12）。以尚未开始的 Agent Team 驱动通用多会话托管，并在托管层排队输入、分 A/B 规划跨重启可靠性；改为一会话一进程、前端排队加 steer、只做进程内，见 SDK 与 Host 提案。 |
@@ -38,5 +37,6 @@
 | [austere_host_requirements](implemented/2026-10-08-austere_host_requirements.md) | 无终端 Host 与跨语言协议的需求与取舍（2026-10-12 修订，2026-10-13 实施）：stdio 上的 JSON-RPC、一会话一进程、协议带 session_id、自动唤醒、交互桥、回滚恢复、生成的 TS 类型，可靠性只做进程内。正文命令名是当时的示例，顶部记录了实施时的差异；当前协议见 [Host 协议](../host_protocol.md)。 |
 | [sdk_runtime_capabilities](implemented/2026-10-12-sdk_runtime_capabilities.md) | 把 runtime 已有能力开放给 SDK 的需求与取舍（2026-10-12 实施）：后台 explore 与后台任务列出/终止/事件、显式退出计划、定时提醒、会话中切换模型与强度；新开关默认关闭。顶部记录了现状差异与待定事项结论（含 llm_options 绑定启动模型）；当前接口见[SDK 契约](../agent_reference.md#sdk-api)。Host 协议见 austere_host_requirements（已实施）。 |
 | [user_role_injection](implemented/2026-10-11-user_role_injection.md) | 统一 user 角色历史注入入口与进程内 steer（`/steer`，继续同一回合）的设计与取舍，两个阶段均已实施；不含持久化或投递协议。当前注入规则见[上下文与压缩](../agent_reference.md#context-projection-and-compaction)，steer 见[steer 契约](../agent_reference.md#steer)。 |
+| [app_core_import_surface](implemented/2026-10-15-app_core_import_surface.md) | 收窄 app 对 core 依赖面的方案（2026-10-15 提议并实施）：app 的普通模块只经 core 包入口导入，深路径只留给装配模块，tools 入口只导出契约；api→core 不收窄。顶部记录了实施时的差异；当前规则见[app 内部结构](../v2_architecture.md#app-internals)。 |
 
 历史文件路径保留，避免破坏源码注释与旧引用；当前文档应自包含，不再反向要求读历史笔记才能理解现行契约。

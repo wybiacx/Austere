@@ -28,11 +28,32 @@ RunEventSink、UserInteractionPort。TUI 需要的 core 名称只经 `app/fronte
 SDK 复用 app 装配与 session，不要求用户自行拼装 core；回合结果的推导（最终回答、工具调用、
 结局）在 `app/turn_outcome.py`，SDK 只把它映射为公开类型。
 
+<a id="app-internals"></a>
+### app 内部结构
+
+- 运行时 `app/runtime/`：`AgentRuntimeV2`（`core.py`）只组合服务并委托，公共方法与只读属性是 session、
+  runners、views、SDK 与 CLI 的使用面。状态归各服务独占：`options`（构造参数）、`state`（当前 run 与共享
+  存储）、`notices`、`models`、`workspace`、`tooling`、`persistence`、`recovery`、`rollback`、
+  `reminders`、`task_control`、`turns`；清空、加载与回滚安装的有序步骤在 `lifecycle.py`。服务之间按构造
+  顺序显式传依赖，不持有门面。
+- app 自有的 RunState 键（恢复图、回滚放弃审计）只在 `app/runtime/run_keys.py` 写入；core 定义的字段与键
+  经 `austere.core.runtime` 的状态迁移函数修改（`interrupts`、`turn_state`、`compaction_state`、
+  `tool_recovery`、`human`、`plan`）。
+- CLI 与 headless 共用 `app/factory.py` 的 `resolve_model_setup` / `assemble_runtime`；斜杠命令表与参数
+  解析在 `app/commands.py`，REPL 与 TUI 的补全、帮助都取自它；回放视图在 `app/replay.py`。
+- app 的普通模块只从 core 的**包入口**导入，入口的 `__all__` 声明上层依赖的名称；只有装配模块
+  （`app/cli.py`、`app/factory.py`、`app/runtime/core.py`、`models.py`、`tooling.py`）可直接导入 core 的
+  叶子模块。`austere.core.tools` 入口只导出契约，具体工具在各自的 `tools.implementations.<tool>` 包入口。
+
+以上结构约束同样由 `tests/integration/test_layer_boundaries.py` 检查：服务模块不引用 `AgentRuntimeV2`；
+app 不访问其他对象的私有属性；app 与 api 不直接写 RunState 字段或 data 键（`run_keys.py` 除外）；
+装配模块之外不导入 core 叶子模块。
+
 | core 包 | 职责 | 不承担什么 |
 |---|---|---|
 | agents | 装配预置 graph | 不运行主循环 |
 | orchestration | Graph / Node / GraphEngine，执行和记录 Step | 不拥有 UI 或独立工具策略 |
-| runtime | Run / RunState / Event、中断、rollback | 不认识终端按键 |
+| runtime | Run / RunState / Event、中断、rollback、RunState 状态迁移函数 | 不认识终端按键 |
 | persistence | 快照、checkpoint、SQLite、journal 与存储 | 不序列化活的 LLM/工具实例或 callable |
 | prompts | 静态 catalog、profiles、组装 | 不读取工作区文件 |
 | instructions | 环境/项目/记忆指令归一化 | 不把外部指导升级成框架权限 |
@@ -43,7 +64,7 @@ SDK 复用 app 装配与 session，不要求用户自行拼装 core；回合结�
 | artifacts | 产物与引用 | 不等同于聊天展示状态 |
 | skills | 发现与按需加载技能 | 不扩大工具权限 |
 
-配置解析集中在 `app/config.py` / `settings_file.py`，headless 装配在 `app/factory.py`。
+配置解析集中在 `app/config.py` / `settings_file.py`，CLI 与 headless 的运行时装配在 `app/factory.py`。
 格式、优先级和模板见 [setting.json](setting_json/README.md)。
 
 ## Run 数据流

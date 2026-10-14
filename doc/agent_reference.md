@@ -404,7 +404,7 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
   401/403/429 与网络错误不误判为 effort 拒绝；不自动降档或重放工具。
 - 安全 reviewer 的 generate 不套重试；失败应迅速退回人工审批。
 
-定位：`core/llm/retry.py`、provider adapters、`app/runtime/model_switch.py`。
+定位：`core/llm/retry.py`、provider adapters、`app/runtime/models.py`。
 
 <a id="sdk-api"></a>
 ## 6. SDK 与会话接入
