@@ -19,7 +19,7 @@ def test_list_prompts_exits_without_runtime_or_credentials(monkeypatch, tmp_path
     def unexpected(*args, **kwargs):
         pytest.fail("listing must not load environment, credentials, TUI, or runtime")
 
-    for name in ("_load_env_file", "resolve_config", "TerminalAdapter", "AgentRuntimeV2", "_run", "_run_store"):
+    for name in ("_load_env_file", "resolve_model_setup", "TerminalAdapter", "assemble_runtime", "_run", "_run_store"):
         monkeypatch.setattr(cli, name, unexpected)
     before = set(tmp_path.rglob("*"))
     assert cli.main() is None

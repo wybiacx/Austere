@@ -154,7 +154,7 @@ def build_subagent_spawn_executor(
         # Deferred import: factory imports this module to wire the executor
         # into runtimes, so a top-level import would be a module cycle.
         from austere.app.config import resolve_subagent_selection
-        from austere.app.factory import HeadlessRuntimeConfig, _build_headless_runtime
+        from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime_from_settings
 
         selected_provider, selected_model = (
             parent_selection() if parent_selection is not None else (parent_provider, parent_model)
@@ -170,7 +170,7 @@ def build_subagent_spawn_executor(
         )
 
         started = time.monotonic()
-        runtime = _build_headless_runtime(
+        runtime = build_headless_runtime_from_settings(
             HeadlessRuntimeConfig(
                 provider=provider,
                 model=model,

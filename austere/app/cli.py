@@ -27,23 +27,18 @@ from dotenv import load_dotenv
 from austere.app.config import (
     SUPPORTED_PROVIDERS,
     list_prompt_presets,
-    resolve_config,
     resolve_prompt_profile,
-    resolve_provider_model_selection,
     resolve_reasoning_display,
-    resolve_runtime_settings,
-    resolve_safety_review_llm_config,
     resolve_sandbox_writable,
-    resolve_web_fetch_llm_config,
 )
+from austere.app.factory import assemble_runtime, build_run_store, resolve_model_setup
 from austere.app.model_selection import ModelSelection
 from austere.app.repl import repl_v2
-from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import Settings, load_settings
-from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
+from austere.app.subagent import build_subagent_spawn_executor
 from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
-from austere.core.persistence import InMemoryRunStore, RunStore, SQLiteRunStore
+from austere.core.persistence import RunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
@@ -294,34 +289,21 @@ async def _run(
 
 async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbox_writable) -> None:
     settings = load_settings()
-    # Selection precedence: --provider/--model > setting.json active > built-in deepseek.
-    provider, model = resolve_provider_model_selection(args.provider, args.model, settings)
-    # Runtime knobs precedence: CLI arg > setting.json (model > provider defaults) > default.
-    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
-        provider,
+    # Precedence: CLI arg > setting.json (model > provider defaults) > default.
+    setup = resolve_model_setup(
+        settings,
+        provider=args.provider,
+        model=args.model,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
         max_steps=args.max_steps,
-        settings=settings,
-        model=model,
     )
-    llm_config = resolve_config(provider, model, settings=settings)
     # Main-surface persona precedence: --prompt > setting.json prompts.active >
     # built-in react. Fail-closed: an unknown preset or a missing/empty preset
     # file errors at startup instead of silently using the built-in persona.
     custom_prompt_profile = resolve_prompt_profile(args.prompt, settings)
-
-    # Deferred: resolved inside the reviewer's lazy factory so a missing
-    # reviewer API key never blocks startup — it degrades to "safety review
-    # unavailable" when a command review actually runs.
-    def safety_review_llm_config() -> dict | None:
-        return resolve_safety_review_llm_config(settings)
-
-    safety_review_timeout = (
-        settings.safety_review.timeout_seconds if settings is not None and settings.safety_review is not None else None
-    )
-    model_name = llm_config["model_name"]
-    reasoning_display = resolve_reasoning_display(llm_config)
+    model_name = setup.llm_config["model_name"]
+    reasoning_display = resolve_reasoning_display(setup.llm_config)
     # Extra writable roots only mean something in sandbox mode: host mode is
     # writable everywhere, so warn (not error) and drop them — the same
     # setting.json stays usable across both modes.
@@ -332,35 +314,28 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
         resolved_sandbox_writable = []
     model_selection = ModelSelection(
         settings=settings,
-        provider=provider,
-        model=model,
+        provider=setup.provider,
+        model=setup.model,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
         max_steps=args.max_steps,
     )
     subagent_executor = build_subagent_spawn_executor(
         settings=settings,
-        parent_provider=provider,
-        parent_model=model,
+        parent_provider=setup.provider,
+        parent_model=setup.model,
         parent_selection=model_selection.parent_selection,
         workspaces=workspace,
     )
-    runtime = AgentRuntimeV2(
-        llm_config=llm_config,
-        model_provider_alias=provider,
+    runtime = assemble_runtime(
+        settings,
+        setup,
+        workspaces=workspace,
+        subagent_executor=subagent_executor,
         policy=policy,
-        safety_review_llm_config=safety_review_llm_config,
-        safety_review_timeout=safety_review_timeout,
-        web_fetch_llm_config=lambda: resolve_web_fetch_llm_config(settings),
-        web_fetch_timeout=(settings.web_fetch.timeout_seconds if settings and settings.web_fetch else None),
         tool_mode=tool_mode,
-        mcp_workspace=workspace,
         prompt_profile=custom_prompt_profile if custom_prompt_profile is not None else "react",
         plan_mode_tool=not args.no_auto_plan,
-        max_auto_steps=max_steps,
-        token_budget=token_budget,
-        compact_threshold=compact_threshold,
-        retry_delays=retry_delays,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
         sandbox_writable=resolved_sandbox_writable,
@@ -370,7 +345,6 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
         run_store=_run_store(args),
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
-        subagent_executor=subagent_executor,
         # The interactive (tty) REPL is the notification consumer (reminder
         # channels + wake doorbell), so backgrounding is honest there. Piped
         # stdin has no wake consumer and EOF-then-close would cancel any
@@ -378,7 +352,6 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
         # the results in the pipe output instead (headless discipline).
         subagent_background=adapter.interactive,
         reminder_tools=adapter.interactive and not args.no_auto_wake,
-        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
@@ -422,10 +395,7 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
 
 
 def _run_store(args: argparse.Namespace) -> RunStore | None:
-    if args.run_store == "memory":
-        return InMemoryRunStore()
-    path = Path(args.run_store_path).expanduser()
-    return SQLiteRunStore(path)
+    return build_run_store(args.run_store, Path(args.run_store_path).expanduser())
 
 
 def _resolve_tool_mode(requested: str | None, adapter) -> str:

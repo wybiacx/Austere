@@ -25,6 +25,7 @@ from austere.core.persistence import InMemoryRunStore, RunStore, SQLiteRunStore
 from austere.core.prompts.model import PromptProfile
 from austere.core.prompts.profiles import custom_profile
 from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
+from austere.core.tools.implementations.subagent import SubagentExecutor
 from austere.core.tools.providers import ToolSelection, load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]
@@ -150,7 +151,90 @@ def build_headless_runtime_with_selection(
     return _assemble_headless(config, settings=settings, model_switching=model_switching)
 
 
-def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings | None) -> AgentRuntimeV2:
+@dataclass(frozen=True)
+class ModelSetup:
+    """Provider, model, client config and runtime knobs resolved from one settings snapshot."""
+
+    provider: str
+    model: str
+    llm_config: dict
+    token_budget: int
+    compact_threshold: float
+    max_steps: int | None
+    retry_delays: tuple[float, ...] | None
+
+
+def resolve_model_setup(
+    settings: Settings | None,
+    *,
+    provider: str | None,
+    model: str | None,
+    token_budget: int | None = None,
+    compact_threshold: float | None = None,
+    max_steps: int | None = None,
+    retry_delays: Sequence[float] | None = None,
+    llm_options: dict[str, Any] | None = None,
+) -> ModelSetup:
+    # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
+    provider, model = resolve_provider_model_selection(provider, model, settings)
+    # Runtime knobs: explicit value > setting.json (model > provider defaults) > default.
+    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
+        provider,
+        token_budget=token_budget,
+        compact_threshold=compact_threshold,
+        max_steps=max_steps,
+        retry_delays=retry_delays,
+        settings=settings,
+        model=model,
+    )
+    llm_config = merge_llm_options(resolve_config(provider, model, settings=settings), llm_options)
+    return ModelSetup(provider, model, llm_config, token_budget, compact_threshold, max_steps, retry_delays)
+
+
+def assemble_runtime(
+    settings: Settings | None,
+    setup: ModelSetup,
+    *,
+    workspaces: Sequence[str],
+    subagent_executor: SubagentExecutor | None,
+    **options: Any,
+) -> AgentRuntimeV2:
+    """Construct the runtime with every settings-derived option filled in.
+
+    Shared by the CLI and headless assembly; callers pass only what differs
+    between their entry points (tool mode, persistence, prompt, frontend
+    capabilities) as runtime options.
+    """
+
+    # Deferred: resolved inside the reviewer's lazy factory so a missing
+    # reviewer API key never blocks startup — it degrades to "safety review
+    # unavailable" when a command review actually runs.
+    def safety_review_llm_config() -> dict | None:
+        return resolve_safety_review_llm_config(settings)
+
+    return AgentRuntimeV2(
+        llm_config=setup.llm_config,
+        model_provider_alias=setup.provider,
+        safety_review_llm_config=safety_review_llm_config,
+        safety_review_timeout=(
+            settings.safety_review.timeout_seconds
+            if settings is not None and settings.safety_review is not None
+            else None
+        ),
+        web_fetch_llm_config=lambda: resolve_web_fetch_llm_config(settings),
+        web_fetch_timeout=(settings.web_fetch.timeout_seconds if settings and settings.web_fetch else None),
+        mcp_workspace=list(workspaces),
+        max_auto_steps=setup.max_steps,
+        token_budget=setup.token_budget,
+        compact_threshold=setup.compact_threshold,
+        retry_delays=setup.retry_delays,
+        subagent_executor=subagent_executor,
+        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
+        **options,
+    )
+
+
+def build_headless_runtime_from_settings(config: HeadlessRuntimeConfig, *, settings: Settings | None) -> AgentRuntimeV2:
     """Assemble from an already-loaded snapshot; None means no settings, not reload."""
     runtime, _ = _assemble_headless(config, settings=settings, model_switching=False)
     return runtime
@@ -159,28 +243,24 @@ def _build_headless_runtime(config: HeadlessRuntimeConfig, *, settings: Settings
 def _assemble_headless(
     config: HeadlessRuntimeConfig, *, settings: Settings | None, model_switching: bool
 ) -> tuple[AgentRuntimeV2, ModelSelection | None]:
-    # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
-    provider, model = resolve_provider_model_selection(config.provider, config.model, settings)
-    # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
-    token_budget, compact_threshold, max_steps, retry_delays = resolve_runtime_settings(
-        provider,
+    setup = resolve_model_setup(
+        settings,
+        provider=config.provider,
+        model=config.model,
         token_budget=config.token_budget,
         compact_threshold=config.compact_threshold,
         max_steps=config.max_steps,
         retry_delays=config.retry_delays,
-        settings=settings,
-        model=model,
+        llm_options=config.llm_options,
     )
     workspaces = _normalize_workspaces(config.workspace)
-    llm_config = resolve_config(provider, model, settings=settings)
-    llm_config = merge_llm_options(llm_config, config.llm_options)
     selection: ModelSelection | None = None
     if model_switching:
         try:
             selection = ModelSelection(
                 settings=settings,
-                provider=provider,
-                model=model,
+                provider=setup.provider,
+                model=setup.model,
                 token_budget=config.token_budget,
                 compact_threshold=config.compact_threshold,
                 max_steps=config.max_steps,
@@ -219,16 +299,6 @@ def _assemble_headless(
     else:
         skill_roots = [home / "skills"]
 
-    # Deferred: resolved inside the reviewer's lazy factory so a missing
-    # reviewer API key never blocks headless builds — it degrades to "safety
-    # review unavailable" when a command review actually runs.
-    def safety_review_llm_config() -> dict | None:
-        return resolve_safety_review_llm_config(settings)
-
-    safety_review_timeout = (
-        settings.safety_review.timeout_seconds if settings is not None and settings.safety_review is not None else None
-    )
-
     sandbox_writable = resolve_sandbox_writable(
         list(config.sandbox_writable) if config.sandbox_writable is not None else None,
         settings,
@@ -239,8 +309,8 @@ def _assemble_headless(
     subagent_executor = (
         build_subagent_spawn_executor(
             settings=settings,
-            parent_provider=provider,
-            parent_model=model,
+            parent_provider=setup.provider,
+            parent_model=setup.model,
             workspaces=[str(path) for path in workspaces],
             # Inheriting subagents follow an in-session switch, like the CLI.
             parent_selection=selection.parent_selection if selection is not None else None,
@@ -250,21 +320,14 @@ def _assemble_headless(
         else None
     )
 
-    runtime = AgentRuntimeV2(
-        llm_config=llm_config,
-        model_provider_alias=provider,
+    runtime = assemble_runtime(
+        settings,
+        setup,
+        workspaces=[str(path) for path in workspaces],
+        subagent_executor=subagent_executor,
         policy=policy,
-        safety_review_llm_config=safety_review_llm_config,
-        safety_review_timeout=safety_review_timeout,
-        web_fetch_llm_config=lambda: resolve_web_fetch_llm_config(settings),
-        web_fetch_timeout=(settings.web_fetch.timeout_seconds if settings and settings.web_fetch else None),
         tool_mode=config.tool_mode,
-        mcp_workspace=[str(path) for path in workspaces],
         instruction_cwd=workspaces[0],
-        max_auto_steps=max_steps,
-        token_budget=token_budget,
-        compact_threshold=compact_threshold,
-        retry_delays=retry_delays,
         minimal_env=config.minimal_env,
         env_allow=list(config.env_allow or []),
         sandbox_writable=sandbox_writable,
@@ -274,15 +337,13 @@ def _assemble_headless(
         memory_root=memory_root,
         global_skill_roots=skill_roots,
         skills_enabled=config.skills_enabled,
-        run_store=_build_run_store(config.run_store, run_store_path),
+        run_store=build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
         prompt_profile=prompt_profile,
-        subagent_executor=subagent_executor,
         subagent_background=config.subagent_background,
         reminder_tools=config.reminder_tools,
-        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
         git_confine_to_workspace=config.git_confine_to_workspace,
         tool_vision=config.tool_vision,
     )
@@ -309,7 +370,7 @@ def _approval_mode(approval: ApprovalSetting) -> ApprovalMode:
         raise ValueError(f"unknown approval setting: {approval}") from None
 
 
-def _build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:
+def build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:
     if kind == "memory":
         return InMemoryRunStore()
     if kind == "sqlite":

@@ -459,13 +459,13 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
 
     import austere.app.factory as factory_module
 
-    real_build = factory_module._build_headless_runtime
+    real_build = factory_module.build_headless_runtime_from_settings
 
     def capturing_build(config, *, settings):
         captured_configs.append(config)
         return real_build(config, settings=settings)
 
-    monkeypatch.setattr(factory_module, "_build_headless_runtime", capturing_build)
+    monkeypatch.setattr(factory_module, "build_headless_runtime_from_settings", capturing_build)
 
     settings_path = tmp_path / "setting.json"
     settings_path.write_text(

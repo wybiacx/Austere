@@ -413,6 +413,7 @@ def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
     import json
 
     from austere.app import cli as cli_mod
+    from austere.app import factory as factory_mod
     from austere.app.settings_file import load_settings as real_load_settings
 
     settings_path = tmp_path / "setting.json"
@@ -427,7 +428,8 @@ def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setattr(cli_mod, "load_settings", lambda: real_load_settings(settings_path))
     monkeypatch.setattr(cli_mod, "TerminalAdapter", _NullAdapter)
-    monkeypatch.setattr(cli_mod, "AgentRuntimeV2", _capture_runtime)
+    # The CLI builds the runtime through the shared factory assembly.
+    monkeypatch.setattr(factory_mod, "AgentRuntimeV2", _capture_runtime)
 
 
 # The complete invalid-value matrix belongs to core/context/test_compaction_trigger.py.
@@ -443,6 +445,7 @@ async def test_run_rejects_invalid_compact_threshold_before_runtime(monkeypatch,
 @pytest.mark.parametrize("fixed", [False, True])
 async def test_run_keeps_cli_knobs_on_main_and_spawns_from_model_settings(monkeypatch, tmp_path, fixed):
     from austere.app import factory
+    from austere.app.runtime import AgentRuntimeV2
     from austere.core.llm import StreamChunk
     from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
     from austere.core.tools.implementations.subagent import SubagentRequest
@@ -495,8 +498,10 @@ async def test_run_keeps_cli_knobs_on_main_and_spawns_from_model_settings(monkey
         9,
     )
 
+    # Only the main runtime was captured; subagent runtimes build for real.
+    monkeypatch.setattr(factory, "AgentRuntimeV2", AgentRuntimeV2)
     children = []
-    assemble = factory._build_headless_runtime
+    assemble = factory.build_headless_runtime_from_settings
 
     def capture_child(config, *, settings):
         child = assemble(config, settings=settings)
@@ -507,7 +512,7 @@ async def test_run_keeps_cli_knobs_on_main_and_spawns_from_model_settings(monkey
         yield StreamChunk(delta_type="text", text="done")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
-    monkeypatch.setattr(factory, "_build_headless_runtime", capture_child)
+    monkeypatch.setattr(factory, "build_headless_runtime_from_settings", capture_child)
     monkeypatch.setattr(ChatCompletionsCompatibleLLM, "generate_stream", generate)
     result = await main_config["subagent_executor"](
         SubagentRequest(task="check configuration", expected_output="one sentence")
