@@ -24,13 +24,15 @@ from rich.console import Group, RenderableType
 from rich.rule import Rule
 from rich.text import Text
 
-from austere.core.tools.contracts.approval import ToolApprovalResult
-from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.contracts.provider import RiskReason, RiskResolution
-from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
-from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
-from austere.core.tools.implementations.shell.bash_prefix_approval import (
+from austere.app.frontend import (
     BASH_APPROVAL_CANCEL_REASON,
+    EXIT_PLAN_MODE_TOOL,
+    RiskReason,
+    RiskResolution,
+    SafetyReviewResult,
+    SafetyVerdict,
+    ToolApprovalResult,
+    ToolInvocation,
     derive_bash_approval_pattern,
 )
 from austere.tui import messages

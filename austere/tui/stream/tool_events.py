@@ -12,8 +12,7 @@ from urllib.parse import urlparse
 
 from rich.text import Text
 
-from austere.core.runtime.event import Event
-from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
+from austere.app.frontend import BASH_APPROVAL_CANCEL_REASON, Event
 from austere.tui import messages
 from austere.tui.blocks import block
 from austere.tui.console import get_console

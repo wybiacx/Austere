@@ -15,7 +15,7 @@ from typing import Any
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_CALL_MARKER
+from austere.app.frontend import SUBAGENT_TOOL_CALL_MARKER
 from austere.tui import messages
 from austere.tui.blocks.activity import ToolActivity
 from austere.tui.console import OutputMargin, get_console

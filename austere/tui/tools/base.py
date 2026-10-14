@@ -15,9 +15,8 @@ from typing import Any
 from rich.console import RenderableType
 from rich.text import Text
 
+from austere.app.frontend import RiskResolution, ToolPreview
 from austere.app.output_details import ToolOutputReference
-from austere.core.tools.contracts.preview import ToolPreview
-from austere.core.tools.contracts.provider import RiskResolution
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, key_value_lines

@@ -9,7 +9,7 @@ from __future__ import annotations
 from rich.console import Group
 from rich.text import Text
 
-from austere.core.runtime.event import Event
+from austere.app.frontend import Event
 from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display

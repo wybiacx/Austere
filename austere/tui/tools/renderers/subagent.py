@@ -10,12 +10,9 @@ from __future__ import annotations
 from rich.console import Group, RenderableType
 from rich.text import Text
 
+from austere.app.frontend import SUBAGENT_TOOL_CALL_MARKER, TASK_BRIEF_LIMIT
 from austere.app.output_details import ToolOutputReference
 from austere.app.views import SubagentNoticeTask
-from austere.core.tools.implementations.subagent import (
-    SUBAGENT_TOOL_CALL_MARKER,
-    TASK_BRIEF_LIMIT,
-)
 from austere.tui import messages
 from austere.tui.blocks import ClampedRenderable, block, branch_row
 from austere.tui.blocks.execution_details import ExecutionDetails

@@ -38,6 +38,7 @@ from pathlib import Path
 
 from austere.app.interactions import DENY_CONTINUE_USER_INTERACTION_PORT
 from austere.app.settings_file import Settings
+from austere.app.turn_outcome import summarize_turn
 from austere.core.context.compaction import compact_trigger_tokens
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.context.runtime_reminders import (
@@ -407,18 +408,13 @@ def _budget_finalize_reminder(trigger: str) -> RuntimeReminder:
 
 
 def _outcome_from_run(runtime, *, status: str, failure: str, started: float) -> SubagentOutcome:
-    # Deferred import: keeps the app→api edge out of module import time
-    # (austere.__init__ → api.client → app.factory → app.subagent would
-    # otherwise touch api.results during partial initialization).
-    from austere.api.results import ResultCursor, result_from_run
-
     run = runtime.run
-    sdk = result_from_run(run, cursor=ResultCursor())
-    if status == "completed" and (sdk.status != "completed" or not sdk.answer):
+    summary = summarize_turn(run)
+    if status == "completed" and (summary.status != "completed" or not summary.answer):
         # A run that stopped without a final answer (e.g. a denied call ended
         # the graph) must not flow back as an empty success.
         status = "partial"
-        failure = failure or f"run ended with status={sdk.status} and no final answer"
+        failure = failure or f"run ended with status={summary.status} and no final answer"
 
     steps = run.state.steps
     usage = Usage(
@@ -431,15 +427,15 @@ def _outcome_from_run(runtime, *, status: str, failure: str, started: float) -> 
     )
     return SubagentOutcome(
         status=status,  # type: ignore[arg-type]
-        answer=sdk.answer,
+        answer=summary.answer,
         run_id=run.id,
         model=str(runtime.llm_config.get("model_name", "")),
         steps=len(steps),
-        tool_call_count=len(sdk.tool_calls),
+        tool_call_count=len(summary.tool_calls),
         duration_ms=int((time.monotonic() - started) * 1000),
         usage=usage,
         failure_reason=failure,
-        explored=_explored_trail(sdk.tool_calls),
+        explored=_explored_trail(summary.tool_calls),
     )
 
 

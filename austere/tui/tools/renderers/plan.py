@@ -6,7 +6,7 @@ from pathlib import PurePath
 
 from rich.text import Text
 
-from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
+from austere.app.frontend import PLAN_URI_PREFIX
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
 from austere.tui.layout import LABEL_SEP, compact, display_tool_name, info_line, status_line

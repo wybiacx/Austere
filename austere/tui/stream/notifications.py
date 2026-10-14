@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from rich.text import Text
 
+from austere.app.frontend import Event, EventKind
 from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
-from austere.core.runtime.event import Event, EventKind
 from austere.tui import messages
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, display_tool_name

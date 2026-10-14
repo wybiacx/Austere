@@ -25,6 +25,7 @@
 | [model_managed_context](proposed/2026-09-17-model_managed_context.md) | 模型管理上下文的讨论提案；context_inspect/context_edit 与 history URI 是提议，不能当作可用工具。写作时的压缩现状也已变化。 |
 | [resource_query](proposed/2026-09-19-resource_query.md) | 原始资源问答提议，后按缩小范围实现网页问答；没有通用 query_resource。见[网页问答](../agent_reference.md#web-page-questions-and-cache)。 |
 | [quant_tools_requirements](proposed/2026-10-08-quant_tools_requirements.md) | 驱动嵌入需求的 Trader 业务场景（2026-10-12 修订）：职责边界、MCP 工具能力、资产版本、作业通知与实盘确认。工具包归量化应用项目。 |
+| [app_core_import_surface](proposed/2026-10-15-app_core_import_surface.md) | 收窄 app 对 core 依赖面的提议（2026-10-15，未实施）：补齐 core 子包 `__all__`，app 经子包入口导入，深路径只留给装配模块；api→core 是否收窄待决。层级方向本身已由边界测试约束，见[架构](../v2_architecture.md#layers)。 |
 | [message_gateway](rejected/2026-10-10-message_gateway.md) | 已否决（2026-10-11）。把统一注入入口的需求扩展成了投递生命周期协议；其中仍有效的投递约束由 user_role_injection 继承。 |
 | [message_gateway 执行方案与交接](rejected/2026-10-10-message_gateway_execution_plan.md) | 已否决（2026-10-11）。持久消息账本、queue／steer 与强制持久存储方案，曾在 feat/message-gateway 分支上实施，未合入 master；重做见 user_role_injection。 |
 | [session_hosting_design](rejected/2026-10-10-session_hosting_design.md) | 已否决（2026-10-12）。以尚未开始的 Agent Team 驱动通用多会话托管，并在托管层排队输入、分 A/B 规划跨重启可靠性；改为一会话一进程、前端排队加 steer、只做进程内，见 SDK 与 Host 提案。 |

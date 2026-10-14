@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from rich.text import Text
 
-from austere.core.runtime.event import Event, EventKind
+from austere.app.frontend import Event, EventKind
 from austere.tui import messages
 from austere.tui.blocks import block
 from austere.tui.console import get_console

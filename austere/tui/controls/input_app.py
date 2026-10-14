@@ -57,7 +57,7 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
 
 from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_attachment_spec
-from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+from austere.app.frontend import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.tui import messages
 from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
 from austere.tui.controls.chat_copy import ChatCopy, RemoteCopyResult

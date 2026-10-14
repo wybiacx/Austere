@@ -4,21 +4,29 @@
 修改某一机制时，再沿链接读取[开发与运行时参考](agent_reference.md)的对应章节。
 文件名保留 `v2_architecture.md` 以兼容已有引用，不表示只描述某个历史发行版。
 
+<a id="layers"></a>
 ## 分层
 
 ```text
-austere/api   公共 Python SDK：ClientConfig / ask / Client / 结果与事件
+austere/host  无终端 Host（JSON-RPC），只依赖公共 SDK
      │
+     ▼
+austere/api   公共 Python SDK：ClientConfig / ask / Client / 结果与事件
+     │        （也直接使用 core 类型）
      ▼
 austere/app   CLI、REPL、装配、AgentSession、ports、view models
      │                         ▲
-     ▼                         │ typed events / views / interactions
+     ▼                         │ typed events / views / interactions / app.frontend
 austere/core                 austere/tui（终端适配器）
 ```
 
-只有 `app/cli.py` 构造 TerminalAdapter。其余 app 依赖 RunEventSink、UserInteractionPort，
-不 import TUI；TUI 不直接读取 runtime/history/provider/store。
-SDK 复用 app 装配与 session，不要求用户自行拼装 core。
+依赖只沿图中箭头方向，由 `tests/integration/test_layer_boundaries.py` 按层检查（包括函数内延迟导入）：
+core 不导入其他顶层包；app 导入 core 与 `austere.logging`；api 导入 app 与 core；tui 只导入 app；
+host 只导入 api。只有 `app/cli.py` 构造 TerminalAdapter，是 app 中唯一导入 TUI 的模块；其余 app 依赖
+RunEventSink、UserInteractionPort。TUI 需要的 core 名称只经 `app/frontend.py` 转出，
+新增前先加到该模块；TUI 不直接读取 runtime/history/provider/store。
+SDK 复用 app 装配与 session，不要求用户自行拼装 core；回合结果的推导（最终回答、工具调用、
+结局）在 `app/turn_outcome.py`，SDK 只把它映射为公开类型。
 
 | core 包 | 职责 | 不承担什么 |
 |---|---|---|

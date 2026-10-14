@@ -8,7 +8,7 @@ from typing import Any
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
+from austere.app.frontend import TASK_TOOL_NAMES
 from austere.tui import messages
 from austere.tui.blocks import result_block
 from austere.tui.layout import LABEL_SEP, compact, count_phrase, info_line, omitted_more_note

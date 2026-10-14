@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from austere.core.tools.implementations.subagent import SUBAGENT_TOOL_NAME
+from austere.app.frontend import SUBAGENT_TOOL_NAME
 from austere.tui.blocks import ClampedCommand
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
 from austere.tui.display import ToolTail

@@ -27,7 +27,7 @@ from tests.helpers.runtime import FinalOnlyLLM
         # The whole platform contract a non-terminal frontend imports: if any of
         # these pulls in `austere.tui`, a Web or GUI adapter inherits
         # prompt_toolkit and Rich just by importing the protocol.
-        "austere.app.session, austere.app.events, austere.app.interactions, austere.app.views",
+        "austere.app.session, austere.app.events, austere.app.interactions, austere.app.views, austere.app.frontend",
         # Headless callers run turns through the runners.
         "austere.app.runners",
     ],
@@ -119,23 +119,51 @@ def test_import_austere_defers_provider_and_mcp_sdks():
     assert mcp_loaded
 
 
-def test_host_depends_only_on_the_public_sdk():
-    """austere.host is an adapter over austere.api; it must not reach into app/core internals."""
-    host_dir = Path(austere.__file__).parent / "host"
-    allowed_prefixes = ("austere.api", "austere.host")
-    offenders: list[str] = []
-    for path in sorted(host_dir.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                names = [node.module]
-            else:
+_PACKAGE_ROOT = Path(austere.__file__).parent
+
+# Layers each top-level package may import (besides itself). The direction is
+# documented in doc/v2_architecture.md; tui reaches core names only through
+# austere.app.frontend, and host is an adapter over the public SDK alone.
+_ALLOWED_LAYERS = {
+    "core": set(),
+    "app": {"core", "logging"},
+    "api": {"app", "core"},
+    "tui": {"app"},
+    "host": {"api"},
+}
+# Only the CLI constructs the terminal adapter.
+_ALLOWED_FILE_EDGES = {("app/cli.py", "tui")}
+
+
+def _imported_modules(path: Path):
+    """Yield (lineno, absolute module) for every import, including deferred ones."""
+    # The containing package of both `pkg/__init__.py` and `pkg/mod.py` is `pkg`.
+    package = path.relative_to(_PACKAGE_ROOT.parent).parts[:-1]
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield node.lineno, alias.name
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0:
+                yield node.lineno, node.module
                 continue
-            for name in names:
-                if name.split(".")[0] != "austere":
-                    continue
-                if name != "austere" and not name.startswith(allowed_prefixes):
-                    offenders.append(f"{path.name}: {name}")
+            base = package[: len(package) - (node.level - 1)]
+            yield node.lineno, ".".join([*base, node.module] if node.module else base)
+
+
+@pytest.mark.parametrize("layer", sorted(_ALLOWED_LAYERS))
+def test_layer_imports_follow_dependency_direction(layer):
+    allowed = _ALLOWED_LAYERS[layer] | {layer}
+    offenders: list[str] = []
+    for path in sorted((_PACKAGE_ROOT / layer).rglob("*.py")):
+        relative = path.relative_to(_PACKAGE_ROOT).as_posix()
+        for lineno, module in _imported_modules(path):
+            parts = module.split(".")
+            if parts[0] != "austere":
+                continue
+            target = parts[1] if len(parts) > 1 else "austere"
+            if target in allowed or (relative, target) in _ALLOWED_FILE_EDGES:
+                continue
+            offenders.append(f"{relative}:{lineno} {module}")
     assert offenders == []

@@ -15,10 +15,9 @@ from io import TextIOBase
 from rich.console import Group
 from rich.text import Text
 
+from austere.app.frontend import TASK_TOOL_NAMES, Event, EventKind
 from austere.app.session import SessionStatus
 from austere.app.views import ReplayView, ResumeHintView, TaskPanelRow
-from austere.core.runtime.event import Event, EventKind
-from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui import messages
 from austere.tui.blocks.session_status import TaskList, TurnActivity
 from austere.tui.console import OutputMargin, get_console, interactive_terminal, terminal_title
