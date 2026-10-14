@@ -94,7 +94,7 @@ class SubagentKillResult:
 
 @dataclass(frozen=True)
 class SubagentTaskRow:
-    """Display snapshot of one task for the frontend's SubAgent panel."""
+    """Display snapshot of one task for frontend subagent displays."""
 
     task_id: str
     status: SubagentTaskStatus
@@ -288,7 +288,7 @@ class SubagentTaskRegistry:
             # executor later converts the cancel into a completion, it must
             # not come back as a completion notification (bash kill_task's
             # discipline for unconfirmed terminations). The action line keeps
-            # the SubAgent panel honest while the task hangs in teardown.
+            # subagent displays honest while the task hangs in teardown.
             record.notified = True
             self._emit_progress(record, "killing", "kill requested; still terminating")
             return SubagentKillResult(

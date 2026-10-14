@@ -3,7 +3,7 @@
 A `SafetyReviewResult` is the structured verdict an LLM reviewer produces for
 an execution-tool command *before* the approval decision. Like `ToolPreview`,
 it is a plain view-model: attached transiently to the enriched invocation for
-the duration of the approval flow, rendered by the TUI without reaching into
+the duration of the approval flow, rendered by frontends without reaching into
 the runtime, and never serialized into snapshots.
 """
 

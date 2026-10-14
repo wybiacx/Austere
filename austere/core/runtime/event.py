@@ -35,11 +35,11 @@ class EventKind(StrEnum):
     PHASE_TRANSITION = "phase_transition"
     RUN_PAUSED = "run_paused"
     RUN_COMPLETED = "run_completed"
-    # 每个图 turn 结束时由 app 层发射一次（step_id=="", node_id==""）。
+    # 每个图 turn 结束时由上层发射一次（step_id=="", node_id==""）。
     # payload 约定: {"duration_ms": int, "outcome": "ok"|"stopped"|"canceled"|"error"}；
     # ts 用构造默认的 time.time()——回放按 ts 排序定位该标记。
     TURN_FINISHED = "turn_finished"
-    # /steer 输入在当前回合的安全边界写入 history 之后由注入方发射（run scope，
+    # steer 输入在当前回合的安全边界写入 history 之后由注入方发射（run scope，
     # step_id==""、node_id==""）。payload 约定: {"steer_id": str, "text": str}。
     # 持久化；回放从 history 中带 steer 标记的 user 消息渲染，忽略本事件以免重复。
     USER_STEERED = "user_steered"
@@ -47,8 +47,8 @@ class EventKind(StrEnum):
     # 两种 scope：begin_turn/begin_wake_turn 通道为 run scope（step_id==""、
     # node_id==""），工具批次通道经 engine 的 emit 闭包为 step scope。
     # payload 约定: {"tasks": [{"task_id": str, "command": str,
-    # "explanation": str, "exit_code": int}]}——与 austere.app.views.WakeTaskRow
-    # 同构；TUI live 与回放据此渲染气泡。explanation 是 UI-only 的人类可读
+    # "explanation": str, "exit_code": int}]}——前端的实时显示与回放据此渲染
+    # 气泡。explanation 是 UI-only 的人类可读
     # 说明，缺失（老任务）时消费方回落到 command。
     BACKGROUND_TASK_NOTIFIED = "background_task_notified"
     # 后台派生子代理的实时动作。live-only：绝不 append 进 run.events /

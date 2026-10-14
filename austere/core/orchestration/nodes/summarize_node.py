@@ -128,7 +128,7 @@ def _compliant_summary(content: str) -> str | None:
 
     An empty summary is non-compliance too: the engine's summary branch
     would skip it, leaving no summary in history and no completion flag —
-    a silent no-op for /compact and a retry loop for the auto-compact gate.
+    a silent no-op for a manual compaction and a retry loop for the auto-compact gate.
     """
     block = extract_summary_block(content)
     if block is None:

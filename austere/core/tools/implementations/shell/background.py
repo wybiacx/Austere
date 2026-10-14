@@ -48,7 +48,7 @@ class _BackgroundTask:
     proc: subprocess.Popen[str]
     log_path: str
     task_dir: str
-    # Why the model started this command, for user-facing surfaces (panel row,
+    # Why the model started this command, for user-facing surfaces (task row,
     # user-kill bubble) that outlive the call block where it was rendered. The
     # command stays the model-facing identity; this never replaces it.
     explanation: str = ""
@@ -105,7 +105,7 @@ class BackgroundTaskRow:
 
 @dataclass(frozen=True)
 class UserKillResult:
-    """Outcome of a user-initiated kill, for the app layer to act on.
+    """Outcome of a user-initiated kill, for the caller to act on.
 
     `log_text` is the full log snapshot (from offset 0) taken after the
     process was signalled: the kill reclaims the task dir, so this snapshot
@@ -155,7 +155,7 @@ def _task_exit_snapshot(task: _BackgroundTask, exit_code: int) -> BackgroundTask
 def watch_task_exit(task: _BackgroundTask) -> None:
     """Spawn a daemon waiter thread that fires the exit listener on task exit.
 
-    The waiter is a latency optimization for the app-layer wake doorbell; the
+    The waiter is a latency optimization for the caller's wake doorbell; the
     notification source of truth stays pending_exit_notifications (peek), so a
     missed or spurious fire is harmless. Popen.wait() is safe alongside the
     poll()/terminate calls elsewhere (CPython serializes waitpid internally).
@@ -402,7 +402,7 @@ def _wait_for_task_exit(task: _BackgroundTask, budget: float, offset: int) -> tu
 
     Returns the output read while waiting, the offset after it, and whether the
     wait timed out with the task still running. Output found during the wait is streamed live
-    through the same delta channel foreground bash uses, so the TUI tails the
+    through the same delta channel foreground bash uses, so a frontend tails the
     task while the call blocks; the returned text stays the single observation
     the model sees.
 
@@ -609,7 +609,7 @@ def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
             return UserKillResult(status="already_exited", command=task.command, exit_code=code)
         # Suppress BEFORE the signal (kill_task's discipline for unconfirmed
         # terminations): the exit watcher thread rings the wake doorbell the
-        # instant the process dies, and an idle REPL's wake peek can land in
+        # instant the process dies, and an idle session's wake peek can land in
         # the window between the SIGKILL and the pop below — a dead-but-still-
         # registered task would read as a normal exit and deliver a "killed by
         # signal 9" completion notification alongside the user-kill notice.

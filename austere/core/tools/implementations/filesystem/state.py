@@ -16,7 +16,7 @@ class _FilesystemState:
     readonly_roots_provider: Callable[[], list[str]] | None = None
     resource_resolver: AustereResourceResolver | None = None
     # None = read_file never attaches image content (fail-closed): the gate
-    # is only open when the app layer injects a closure that reports the
+    # is only open when the caller injects a closure that reports the
     # resolved model capability vision=True at call time.
     vision_capability: Callable[[], bool] | None = None
 

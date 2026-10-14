@@ -89,11 +89,11 @@ class PolicySet:
         self.default_decision = default_decision
         self.default_reason = default_reason
         # Keep exit_plan_mode on the human review path even in AUTO mode.
-        # Off for CLI/TUI/eval (auto approves the plan); the SDK turns it on.
+        # Off by default (auto approves the plan); embedders that review plans turn it on.
         self.review_plans_in_auto = review_plans_in_auto
         # Session-level approval mode. ToolExecutor consults this only after
         # a rule has returned REQUIRE_APPROVAL, so DENY rules still win.
-        # Sessions flip this in response to the user (e.g. Shift+Tab) so the
+        # Sessions flip this in response to the user (e.g. a key binding) so the
         # policy stays the single source of truth instead of a UI-layer global.
         if approval_mode is None:
             self.approval_mode = ApprovalMode.AUTO if auto_approve else ApprovalMode.MANUAL

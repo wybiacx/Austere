@@ -41,7 +41,7 @@ class FilesystemEffectKind(StrEnum):
     TRACKING_FAILED = "tracking_failed"
     # An out-of-scope (outside-workspace) write that deliberately records NO
     # content-based rollback: approving the write does not imply consent to
-    # persist the target's prior bytes into the run store. /rollback surfaces it
+    # persist the target's prior bytes into the run store. a rollback surfaces it
     # as a non-auto-reversible unknown side effect.
     UNTRACKED = "untracked"
 
@@ -91,7 +91,7 @@ class ToolResult:
     # display_diff, the LLM projection (tool_observation_to_llm_message)
     # deliberately drops it.
     display_metadata: dict[str, Any] = field(default_factory=dict)
-    # Human-facing diff of a mutating tool's change (unified diff), for TUI
+    # Human-facing diff of a mutating tool's change (unified diff), for display
     # rendering only. Deliberately kept OUT of the LLM projection (never read by
     # tool_observation_to_llm_message) — the diff is redundant noise for the
     # model, which authored the edit and does not need it echoed back — but IS

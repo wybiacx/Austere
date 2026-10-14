@@ -1,6 +1,6 @@
 """core↔app 边界契约:派生只读探索子 agent 的请求/结果/执行器协议。
 
-工具实现(core)只依赖这里的类型;真正构建并运行子 runtime 的执行器由 app 层
+工具实现(core)只依赖这里的类型;真正构建并运行子 runtime 的执行器由上层
 注入(core 不得 import app/api,见 AGENTS.md 包边界)。
 """
 
@@ -48,7 +48,7 @@ class SubagentOutcome:
 
 
 class SubagentExecutor(Protocol):
-    """app 层注入的派生执行器。
+    """上层注入的派生执行器。
 
     实现是一个普通可等待操作:必须及时响应取消(CancelledError 传播进子
     run,子 runtime 在 finally 中关闭);对 CancelledError/KeyboardInterrupt

@@ -134,7 +134,7 @@ class GraphEngine:
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
-        # Batch-closing runtime reminders (must not raise; the app layer
+        # Batch-closing runtime reminders (must not raise; the caller
         # passes a fail-safe collector). Called once per closed batch with
         # all of its observations; the result goes through inject_reminders
         # after the WHOLE batch landed, so a user-role reminder never sits
@@ -227,9 +227,7 @@ class GraphEngine:
                 self._input_boundary(run, "before_model")
             self._checkpoint(run, checkpoint)
         raise StepLimitExceeded(
-            f"graph exceeded max_auto_steps={self.max_auto_steps} before it paused, stopped, or completed. "
-            "Send a new prompt to redirect, or type /resume to keep running "
-            "from where it stopped."
+            f"graph exceeded max_auto_steps={self.max_auto_steps} before it paused, stopped, or completed."
         )
 
     def _input_boundary(self, run: Run, boundary: InputBoundary) -> bool:

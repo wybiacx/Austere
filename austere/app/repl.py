@@ -36,6 +36,7 @@ from austere.app.views import (
 )
 from austere.core.llm.errors import request_rejection
 from austere.core.llm.retry import LLMRetryExhaustedError
+from austere.core.orchestration.engine import StepLimitExceeded
 
 
 class ReplUI(Protocol):
@@ -522,6 +523,8 @@ def _format_repl_error(exc: Exception) -> str:
     message = str(exc)
     if isinstance(exc, LLMRetryExhaustedError):
         return f"{message}\nUse /resume to retry from the failed node."
+    if isinstance(exc, StepLimitExceeded):
+        return f"{message} Send a new prompt to redirect, or type /resume to keep running from where it stopped."
     return message
 
 

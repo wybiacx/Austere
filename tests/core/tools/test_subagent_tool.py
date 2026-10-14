@@ -180,7 +180,7 @@ async def test_spawn_error_outcome_maps_to_hint():
 
     assert result.status == "error"
     assert "API key not configured" in result.text
-    assert "setting.json" in result.text
+    assert "settings file" in result.text
 
 
 @pytest.mark.asyncio
@@ -639,7 +639,7 @@ async def test_sync_executor_exception_folds_to_error_outcome_and_persists(tmp_p
 
     assert result.status == "error"
     assert result.text.startswith("subagent failed before producing results: RuntimeError: provider exploded")
-    assert "setting.json" in result.text
+    assert "settings file" in result.text
     assert result.error == "RuntimeError: provider exploded"
     assert result.data["status"] == "error"
     [name] = store.list_names("run-sync")

@@ -120,7 +120,7 @@ class PlanModeToolset:
     is the mechanical guarantee: stale content can never be submitted or
     previewed before the current session performs a successful ``write_plan``.
     ``exit_plan_mode`` is the review gate: its approval flows through the
-    normal tool approval pipeline, and the approval panel shows the plan
+    normal tool approval pipeline, and the approval display shows the plan
     file's current content via the preview channel. A denied call (with user
     feedback) never clears the flag.
     """
@@ -316,8 +316,8 @@ class PlanModeToolset:
             # The approved plan document rides display_metadata (the UI-only
             # display channel): persisted with the observation, carried on the
             # completed event, and excluded from the LLM projection, so the
-            # TUI can show what was approved on the unreviewed (auto approval)
-            # path, where no review panel ever displayed it. display_diff is
+            # frontends can show what was approved on the unreviewed (auto approval)
+            # path, where no review ever displayed it. display_diff is
             # not used (its contract is a unified diff, which this is not) and
             # neither is provider_metadata (reserved for provider protocol
             # data, which IS projected).
@@ -332,12 +332,12 @@ class PlanModeToolset:
         )
 
     def preview_exit_plan_mode(self, **_ignored: Any) -> ToolPreview:
-        """Approval-panel content for the plan review: this session's plan file.
+        """Approval display content for the plan review: this session's plan file.
 
         The exit call carries no plan text, so the reviewer sees the file's
         current content through the read-only preview channel (transient,
         never persisted). An unset session pointer surfaces as an error
-        preview: approval happens BEFORE the tool function runs, so the panel
+        preview: approval happens BEFORE the tool function runs, so the display
         must warn about a stale/undrafted plan rather than display a previous
         session's file as if it were up for review."""
         state = _StateView(self._state_provider())

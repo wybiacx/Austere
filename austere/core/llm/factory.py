@@ -3,7 +3,7 @@ class LLMFactory:
     def create_llm(provider: str, model_name: str, api_key: str, **kwargs):
         # Adapters import their provider SDKs; load only the selected one.
         provider = provider.lower()
-        # Built-in provider presets (CLI --provider / no-file path).
+        # Built-in provider presets (selected by name, without a settings file).
         if provider == "deepseek":
             from austere.core.llm.deepseek import DeepSeekLLM
 
@@ -12,7 +12,7 @@ class LLMFactory:
             from austere.core.llm.openrouter import OpenRouterLLM
 
             return OpenRouterLLM(model_name=model_name, api_key=api_key, **kwargs)
-        # setting.json adapter kinds (API shapes).
+        # Settings-file adapter kinds (API shapes).
         elif provider == "chat_completions":
             from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
 

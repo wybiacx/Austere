@@ -321,7 +321,7 @@ class ToolExecutor:
         auto_approved = decision.decision == PolicyDecision.REQUIRE_APPROVAL and self.policy.should_auto_approve(
             enriched_invocation
         )
-        # Computed before the policy event so the TUI can render "reviewing"
+        # Computed before the policy event so frontends can render "reviewing"
         # instead of "review required" — a safe verdict auto-approves without
         # any human prompt, and the event must not promise one.
         pending_safety_review = (

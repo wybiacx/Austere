@@ -113,14 +113,14 @@ class TaskToolset:
         return container
 
     def _roster(self) -> list[dict[str, str]]:
-        """Compact snapshot of the full task list for the TUI panel."""
+        """Compact snapshot of the full task list for task-list displays."""
         return [
             {"id": task["id"], "status": task["status"], "subject": task["subject"]}
             for task in self._container()["items"].values()
         ]
 
     def _ok(self, text: str, data: Any) -> ToolResult:
-        """Successful result carrying the current task roster for the TUI panel."""
+        """Successful result carrying the current task roster for task-list displays."""
         return ToolResult(
             status="ok",
             text=text,

@@ -126,7 +126,7 @@ def test_read_file_image_with_closed_gate_hints_at_settings(tmp_path):
 
     assert isinstance(result, str)
     assert "vision disabled" in result
-    assert "setting.json" in result
+    assert "settings file" in result
     assert "tell the user" in result
 
 

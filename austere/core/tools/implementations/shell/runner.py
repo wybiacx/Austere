@@ -120,7 +120,7 @@ def decode_stream_chunk(data: bytes, *, flush_partial: bool) -> tuple[str, int]:
 
     Returns the text and how many bytes it consumed, with line endings
     normalized to `\\n` — the universal-newline translation these readers used
-    to get from text mode, kept because the TUI's live window normalizes too
+    to get from text mode, kept because live output displays normalize too
     and a bare `\\r` in a committed block overwrites the line in the terminal.
 
     Two kinds of tail are held back rather than decoded, because both are

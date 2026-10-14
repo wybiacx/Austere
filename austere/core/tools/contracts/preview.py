@@ -6,7 +6,7 @@ view of what the call will do (unified diff and actual match count) so the
 approval UI shows what will really happen instead of an isolated re-diff of the
 raw arguments.
 
-It is a plain view-model: TUI renderers consume it without reaching into the
+It is a plain view-model: frontends render it without reaching into the
 runtime or filesystem, and it never enters snapshots (it is transient, attached
 to the enriched invocation only for the duration of the approval prompt).
 """

@@ -6,10 +6,10 @@ frontend that returns the selected option ids without that field hands the
 model an empty summary: the user answered and the agent learns nothing.
 
 So the shape lives here, next to the tool, rather than in each adapter. The
-terminal wizard builds its answers through `build_question_answer`; any further
+terminal question flow builds its answers through `build_question_answer`; any further
 frontend gets the contract by calling it too.
 
-The joiner and the custom-answer prefix are **model-side** spellings (TUI
+The joiner and the custom-answer prefix are **model-side** spellings (design
 decision D24): the string they build is fed to the model as a tool result and
 persisted into the audit record, so it stays a fixed English constant and never
 enters a locale catalog.

@@ -180,7 +180,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         token_counter: TokenCounter | None = None,
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
         compact_threshold: float = 0.9,
-        # 触发 compact 的阈值比例（默认与 app 层 DEFAULT_COMPACT_THRESHOLD 一致）。
+        # 触发 compact 的阈值比例（默认值与上层配置的默认阈值一致）。
         # estimated_tokens 使用 context 成本计数：图片按封顶估算
         # （min(IMAGE_CONTEXT_TOKEN_CAP, payload 推算)）计入，而非 base64 体积；
         # 校准后超过 compact_trigger_tokens 的水位时报告 overflow；预留至少40k。

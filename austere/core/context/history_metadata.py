@@ -68,7 +68,7 @@ class HistoryMetadata:
     # projection (task snapshot, compaction notice): compaction must not
     # carry it past a summary — the engine regenerates a fresh one instead.
     runtime_reminder_no_carry: bool = False
-    # A real user message added to the still-running turn (/steer): it does
+    # A real user message added to the still-running turn (a steer): it does
     # not start a new turn, so turn-boundary scans (reminder carry, image
     # exemption) must not treat it as one. Absent on older history.
     steer: bool = False

@@ -34,7 +34,7 @@ from austere.core.tools.implementations.filesystem.state import _state_var
 def _untracked_write_result(text: str, display_path: str) -> ToolResult:
     """Result for an out-of-scope write that records no content-based rollback.
 
-    Surfaced as UNTRACKED so /rollback reports it as a non-auto-reversible
+    Surfaced as UNTRACKED so a rollback reports it as a non-auto-reversible
     unknown side effect, and the target's prior bytes are never persisted.
     """
     note = f"{text} (outside the workspace; not auto-reversible)"
@@ -157,7 +157,7 @@ def update_file(
     """Replace an exact string in an existing file and return a short summary of the change.
 
     The LLM-visible result is a diff-less summary (path + character-count delta);
-    the full unified diff travels on result.display_diff for TUI rendering only.
+    the full unified diff travels on result.display_diff for display only.
 
     Args:
         file_path: Absolute path, workspace-relative path, or supported austere:// resource URI.
@@ -296,7 +296,7 @@ def preflight_update(
 def preview_write(file_path: str, content: str, max_diff_chars: int = -1, encoding: str = "utf-8") -> ToolPreview:
     """Read-only preview of write_file: new file body, or diff against existing.
 
-    The diff is read from the target (even out-of-scope) so the approval panel
+    The diff is read from the target (even out-of-scope) so the approval display
     shows the human exactly what will change before they consent. The preview is
     transient and human-facing only: it never enters the audit event (which
     records model-supplied arguments, not the existing file) or the LLM context,

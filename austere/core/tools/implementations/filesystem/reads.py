@@ -120,19 +120,19 @@ def _maybe_read_image(safe_path: str, display_path: str, *, offset: int, limit: 
                     details = _image_details(mime_type, dimensions, size_bytes)
                     if gate is None:
                         # Structurally unwired (subagent runtimes, embedder
-                        # opt-out): no setting.json hint — no configuration
+                        # opt-out): no configuration hint — no configuration
                         # can open this gate, and a subagent would relay the
                         # false advice to the parent and user.
                         hint = "Image content is not available in this runtime, so the image cannot be shown."
                     else:
                         # Phrased as something to RELAY: this text is read by
-                        # the model, and an imperative "set ... in
-                        # setting.json" reads as an instruction to edit an
+                        # the model, and an imperative "set ... in the
+                        # settings file" reads as an instruction to edit an
                         # out-of-workspace file.
                         hint = (
                             "This model runtime has vision disabled, so the image cannot be shown. "
                             "If the active model supports images, tell the user they can enable it by setting "
-                            '"capabilities": {"vision": true} on the model entry in setting.json.'
+                            '"capabilities": {"vision": true} on the model entry in the settings file.'
                         )
                     return f"Image file: {display_path} ({details}). {hint}"
 
@@ -192,7 +192,7 @@ def _gate_reports_open(gate) -> bool:
         return bool(gate())
     except Exception:
         # But never silently: a crashed probe is otherwise indistinguishable
-        # from vision being configured off, and the setting.json advice would
+        # from vision being configured off, and the configuration advice would
         # send the user in circles with zero diagnostics.
         level = logging.DEBUG if _WARNED_PROBE_FAILURE else logging.WARNING
         _WARNED_PROBE_FAILURE = True

@@ -397,7 +397,7 @@ def _workspace_roots_block(workspace_roots: Sequence[str]) -> str:
             " Treat every absolute path and `~` as outside the workspace.\n"
         )
     # One quoted root per line: a directory name is only ever chosen by the
-    # human (CLI `--workspace` / cwd), but it is still free-form text that can
+    # human (configured workspace / cwd), but it is still free-form text that can
     # contain newlines and prompt-shaped prose. Quoting collapses each root to
     # a single unambiguous token so a crafted name cannot forge extra list
     # items or new prompt paragraphs in this system message.
@@ -525,7 +525,7 @@ def _demote_truncated(review: SafetyReviewResult) -> SafetyReviewResult:
     The prompt already tells the model a truncated command is never "safe";
     this clamp makes that guarantee mechanical instead of advisory: a SAFE
     verdict becomes UNCERTAIN (manual approval), everything else just carries
-    the `truncated` marker for the approval panel and the audit trail.
+    the `truncated` marker for the approval display and the audit trail.
     """
     if review.verdict != SafetyVerdict.SAFE:
         return replace(review, truncated=True)

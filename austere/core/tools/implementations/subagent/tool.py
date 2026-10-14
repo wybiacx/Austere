@@ -147,7 +147,7 @@ TASK_BRIEF_LIMIT = 120
 #
 # The full line grammar is `→ <tool name>(<arguments as JSON>)`, and the JSON is
 # always parseable — a frontend reads the arguments back out to render the call
-# in its own grammar (the TUI draws a sub-run's read-only calls exactly like the
+# in its own grammar (a frontend may draw a sub-run's read-only calls exactly like the
 # main agent's own reads instead of showing raw JSON). Keep both halves intact
 # when changing the wording.
 SUBAGENT_TOOL_CALL_MARKER = "→ "
@@ -156,11 +156,11 @@ SUBAGENT_TOOL_CALL_MARKER = "→ "
 def _task_brief(task_summary: str) -> str:
     """The label every human-facing surface uses for one spawn.
 
-    Whitespace collapses to a single line and the result is capped: the panel,
+    Whitespace collapses to a single line and the result is capped: displays,
     the completion notice, and the model-facing completion reminder all assume
     a bounded one-liner. The `task` argument is never a fallback here — it is
     required prose written for the subagent, and the schema requires the
-    summary — but the TUI keeps one for replays of runs saved before this
+    summary — but frontends keep one for replays of runs saved before this
     argument existed.
     """
     brief = " ".join(task_summary.split())
@@ -292,7 +292,7 @@ def build_subagent_provider(
 
 def outcome_cost_metadata(outcome: SubagentOutcome) -> dict:
     """成本/元数据结构:同步结果的 display_metadata 与后台完成通知的
-    display 事件 payload 共用,TUI 成本条两边渲染同一形状。"""
+    display 事件 payload 共用,前端成本显示两边渲染同一形状。"""
     return {
         "run_id": outcome.run_id,
         "status": outcome.status,
@@ -331,7 +331,7 @@ def _outcome_to_result(outcome: SubagentOutcome) -> ToolResult:
             status="error",
             text=(
                 f"subagent failed before producing results: {outcome.failure_reason}\n"
-                "Hint: check the 'subagent' section of setting.json "
+                "Hint: check the 'subagent' section of the settings file "
                 "(provider/model/API key), or retry with a narrower task."
             ),
             error=outcome.failure_reason,

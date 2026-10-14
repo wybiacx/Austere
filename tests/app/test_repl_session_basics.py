@@ -15,6 +15,7 @@ from austere.app.repl import (
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.retry import LLMRetryExhaustedError
+from austere.core.orchestration.engine import StepLimitExceeded
 from austere.core.runtime.step import Step, StepOutput
 from tests.helpers.repl_commands import (
     RecordingReplUI,
@@ -38,6 +39,18 @@ def test_format_repl_error_adds_resume_hint_for_llm_retry_exhaustion():
 
     assert "LLM request failed after 6 attempts." in message
     assert "Use /resume to retry from the failed node." in message
+
+
+def test_format_repl_error_adds_resume_hint_for_step_limit():
+    # Core reports only the limit; the slash-command hint belongs to the REPL.
+    message = _format_repl_error(
+        StepLimitExceeded("graph exceeded max_auto_steps=3 before it paused, stopped, or completed.")
+    )
+
+    assert message == (
+        "graph exceeded max_auto_steps=3 before it paused, stopped, or completed. "
+        "Send a new prompt to redirect, or type /resume to keep running from where it stopped."
+    )
 
 
 def test_format_repl_error_leaves_regular_errors_unchanged():
