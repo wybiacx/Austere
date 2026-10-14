@@ -6,9 +6,9 @@
 
 源码测试通过不能代替发布物验证；执行耗时取决于机器、依赖和测试规模，不在本文冻结秒数。
 
-真正的动机是**打包回归本地测不出来**：测试跑的是源码树，而发布物是 Cython 平台 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill 和角色 Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
+真正的动机是**源码测试发现不了所有打包回归**：测试跑的是源码树，而发布物是安装后的 wheel；默认发布纯 Python wheel，显式启用 Cython 时发布平台编译 wheel。`setup.py` 的 `COMPILED_PATTERNS`、`__init__.py` 保留规则、`[tool.setuptools.package-data]` 里的内置 skill 和角色 Markdown，任何一条坏掉，**测试会全绿而 wheel 已经损坏**。
 
-发布验证分为两层：`scripts/check_platform_wheel.py` 检查产物结构，包括 wheel 不是 `py3-none-any`、编译扩展存在且源码没有泄露、内置 skill 和角色数据文件完整、Host 的 Python 启动入口与 `protocol.ts` 完整、METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名；`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用编译模块，覆盖模型选择、工具输出标题、详情视口与惰性分页、恢复参数解码、历史元数据归一化、角色加载及内置技能。Host 检查通过真实 stdio 子进程和本地模拟模型服务，验证会话打开、回合启动与结束、暂停后续跑、关闭与进程退出。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线和本地默认构建。
+发布验证分为两层：`scripts/check_platform_wheel.py` 按模式检查产物结构：传 `--pure-python` 时要求文件名与 WHEEL 元数据均为 `py3-none-any`、`Root-Is-Purelib: true`、关键 `.py` 模块存在且不含原生二进制；不传时要求平台编译 wheel、扩展存在且主要编译源码不随包分发。两种模式都检查内置 skill 和角色数据文件、Host 的 Python 启动入口与 `protocol.ts` 完整，METADATA 恰好一份且不超过 6000 字节、没有混入内部术语和 key 名。`scripts/check_wheel_runtime.py` 在安装 wheel 的干净环境中实际调用对应模式的模块，覆盖模型选择、工具输出标题、详情视口与惰性分页、恢复参数解码、历史元数据归一化、角色加载及内置技能。Host 检查通过真实 stdio 子进程和本地模拟模型服务，验证会话打开、回合启动与结束、暂停后续跑、关闭与进程退出。后者用于捕获源码测试发现不了的 Cython 注解类型检查/转换差异，不能用 import 或 `--help` 冒烟替代。两层都进入发布流水线和本地默认构建。
 
 编译与隔离安装比源码检查更昂贵，`build:wheel` **只在 tag 上自动跑**，MR 上手动触发。
 因此**修改 setup.py、package-data 或随包技能/角色的 MR 必须手动运行 build:wheel**，否则回归可能到发布时才暴露。
@@ -16,7 +16,9 @@
 
 ## 覆盖范围
 
-CI 只产出 **Linux x86_64** wheel。macOS 与 Windows wheel 仍由本地 `uv run python scripts/build_wheel.py` 产出 —— 这是 runner 平台决定的，不是设计取舍。
+CI 默认产出 **`py3-none-any` 纯 Python wheel**，不绑定构建 runner 的操作系统或 CPU 架构，仍要求 Python >=3.12。显式设置 CI/CD 变量 `AUSTERE_BUILD_CYTHON=1` 时，改为产出 **Linux x86_64 / CPython 3.12** 编译 wheel；macOS 与 Windows 编译 wheel 由对应平台上的 `uv run python scripts/build_wheel.py --cython` 产出。一次构建只发布所选模式的一份 wheel。
+
+纯 Python wheel 包含 `.py` 实现源码。平台无关仅指 Austere 自身的 wheel，第三方依赖与部分运行功能仍有平台条件。当前保留 manylinux 构建镜像；纯 Python 分支不执行 `auditwheel repair`。
 
 ## 流水线结构
 
@@ -27,7 +29,7 @@ CI 只产出 **Linux x86_64** wheel。macOS 与 Windows wheel 仍由本地 `uv r
 | verify | `verify:static` | 全部 | 版本格式与日期校验 + `ruff check` + `ruff format --check` + `uv lock --check` |
 | verify | `verify:test` | 全部 | 全量 `pytest` |
 | verify | `verify:version` | 仅 tag | tag 与 `[project].version` 一致性 |
-| build | `build:wheel` | tag 自动；MR 手动 | Cython wheel + 产物门禁 + 安装冒烟 |
+| build | `build:wheel` | tag 自动；MR 手动 | 默认纯 Python、可选 Cython wheel + 产物门禁 + 安装运行验证 |
 | release | `release:upload` | 仅 tag | wheel 上传 generic package registry |
 | release | `release:create` | 仅 tag | 建 GitLab Release 并挂下载链接 |
 
@@ -263,11 +265,14 @@ CI 使用 `python scripts/project_version.py check` 检查格式和日历日期�
 `austere --version` 继续读取安装包元数据；源码版本更新后，使用 `uv run austere --version`
 同步可编辑安装并查看新版本。
 
-## build job 里三条不能改的约束
+<a id="build-job-里三条不能改的约束"></a>
+## build job 里的约束
 
-**一、必须锁死镜像自带的解释器。** job 里设了 `UV_PYTHON=/opt/python/cp312-cp312/bin/python` 并传 `--no-python-downloads`。不这么做的话 uv 会下载自己托管的可移植 Python，编译出的扩展将失去 manylinux 兼容性，装到 Ubuntu 22.04 上会因 glibc 不匹配而失败。manylinux_2_28 镜像的 glibc 是 2.28，Ubuntu 22.04 是 2.35，向下兼容成立。
+前两条适用于 Cython 编译分支；默认纯 Python 构建不需要平台标签修复。两种模式都保留动态产物文件名。
 
-**二、`auditwheel repair` 不能省。** `uv build` 产出的 wheel 标签是 `linux_x86_64`，pip 不会从索引安装这种标签的 wheel。repair 会把它重写成 manylinux 标签。
+**一、编译时必须锁死镜像自带的解释器。** job 里设了 `UV_PYTHON=/opt/python/cp312-cp312/bin/python` 并传 `--no-python-downloads`。不这么做的话 uv 会下载自己托管的可移植 Python，编译出的扩展将失去 manylinux 兼容性，装到 Ubuntu 22.04 上会因 glibc 不匹配而失败。manylinux_2_28 镜像的 glibc 是 2.28，Ubuntu 22.04 是 2.35，向下兼容成立。
+
+**二、编译分支的 `auditwheel repair` 不能省，纯 Python 分支不执行它。** `uv build` 产出的 wheel 标签是 `linux_x86_64`，pip 不会从索引安装这种标签的 wheel。repair 会把它重写成 manylinux 标签。
 
 **三、wheel 文件名不可硬编码。** repair 可产出多标签文件名，例如下面的历史形状（不是当前版本承诺）：
 
@@ -277,11 +282,24 @@ austere-0.6.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2
 
 所以 `release:upload` 用 `basename` 动态取名，再通过 dotenv 把 `WHEEL_NAME` / `WHEEL_URL` 传给 `release:create` —— `release:` 关键字读不到 script 里的 shell 变量，这是必须拆成两个 job 的原因。
 
-## 本地验证编译后的运行行为
+<a id="本地验证编译后的运行行为"></a>
+## 本地构建与安装后运行验证
 
-`uv run python scripts/build_wheel.py` 默认在独立临时目录构建本次 wheel，检查内容后，用相同 Python 创建干净临时环境，安装该 wheel 及运行依赖，再以 `-I` 执行运行检查。全部通过才将产物放入 `dist` 或 `--out-dir`；任一步失败则命令失败并清理临时环境，不替换开发环境或现有 `uv tool` 安装。依赖安装可能需要联网并增加构建时间。`--skip-check` 只跳过包内容检查，运行时检查仍会执行。
+```bash
+# 默认生成 py3-none-any wheel，并执行内容和安装后运行检查
+uv run python scripts/build_wheel.py
 
-也可以单独复查已有产物。例如在 Linux/macOS 上，`WHEEL_PATH` 应指向待检查的 wheel，`SMOKE_DIR` 应为新建的临时环境目录，并使用与 wheel ABI 匹配的 Python：
+# 显式启用 Cython，生成当前平台及 Python ABI 对应的编译 wheel
+uv run python scripts/build_wheel.py --cython
+```
+
+本地 helper 以 `--cython` 为准：不传时明确设置构建子进程的 `AUSTERE_BUILD_CYTHON=0`，传入时设为 `1`，不受父环境残留开关影响。底层仍支持 `AUSTERE_BUILD_CYTHON=1 uv build --wheel`；不设置该环境变量时，裸 `uv build --wheel` 不编译，但裸命令不执行项目的内容及安装后运行检查。
+
+当前仍保留 `Cython>=3,<3.3` 构建依赖：纯 Python 模式不执行 Cython/C 编译，不要求 C 编译器，但隔离构建环境仍安装 Cython。默认模式会分发 `.py` 源码。
+
+`uv run python scripts/build_wheel.py` 在独立临时目录构建本次 wheel，按模式检查内容后，用相同 Python 创建干净临时环境，安装该 wheel 及运行依赖，再以 `-I` 执行对应模式的运行检查（默认附加 `--pure-python`）。全部通过才将产物放入 `dist` 或 `--out-dir`；任一步失败则命令失败并清理临时环境，不替换开发环境或现有 `uv tool` 安装。依赖安装可能需要联网并增加构建时间。`--skip-check` 只跳过包内容检查，运行时检查仍会执行。
+
+也可以单独复查已有编译产物。例如在 Linux/macOS 上，`WHEEL_PATH` 应指向待检查的编译 wheel，`SMOKE_DIR` 应为新建的临时环境目录，并使用与 wheel ABI 匹配的 Python（纯 Python 产物需在下面的运行检查命令末尾追加 `--pure-python`）：
 
 ```bash
 python -m venv "$SMOKE_DIR"
@@ -306,7 +324,7 @@ AUSTERE_BUILD_CYTHON=0 uv build --wheel --out-dir dist/pure
 "$SMOKE_DIR/bin/python" -I "$PWD/scripts/check_wheel_runtime.py" --pure-python
 ```
 
-角色检查还会从安装包读取 `security`、`intelligence` 正文并验证 framework contract，解析只含内置 `prompts.active` 的临时配置，以及调用编译后的 CLI `--list-prompts`。CLI 检查注入临时配置，不读取真实用户配置或 `.env`，不初始化模型或会话。
+角色检查还会从安装包读取 `security`、`intelligence` 正文并验证 framework contract，解析只含内置 `prompts.active` 的临时配置，以及调用安装包的 CLI `--list-prompts`。CLI 检查注入临时配置，不读取真实用户配置或 `.env`，不初始化模型或会话。
 
 研究图检查通过 ToolExecutor 验证技能 URI 读取，再复制技能到临时目录，以隔离且不加载 site-packages
 的 Python 执行独立脚本，覆盖建图、字段修改、校验和 JSON/Markdown/Mermaid/HTML 渲染。

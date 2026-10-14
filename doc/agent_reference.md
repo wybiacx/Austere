@@ -1314,11 +1314,12 @@ memory 不覆盖用户当前请求、安全、secret、审批和工具策略。�
 <a id="build-and-release"></a>
 ## 12. 构建、发布与验证入口
 
-发布是 Cython 平台 wheel；构建过程、runner 操作与 CI 故障排查统一在 [GitLab CI/CD](gitlab_ci.md)。
+默认发布纯 Python wheel，可显式选择 Cython 平台 wheel；构建过程、模式规则、runner 操作与 CI 故障排查统一在 [GitLab CI/CD](gitlab_ci.md)。
 这里保留跨层不能误改的约束：
 
-- 推荐 `uv run python scripts/build_wheel.py`：隔离构建、内容校验、临时 venv 安装、`-I` runtime smoke，
-  全部成功才发布到 dist/out-dir。不会替换开发环境或 uv tool 安装；依赖安装可能联网。
+- 推荐 `uv run python scripts/build_wheel.py` 默认构建 `py3-none-any`，追加 `--cython` 才编译：
+  隔离构建、按模式内容校验、临时 venv 安装、`-I` runtime smoke，全部成功才发布到 dist/out-dir。
+  不会替换开发环境或 uv tool 安装；依赖安装可能联网。
   --skip-check 只跳内容校验，不跳已安装 wheel smoke。
 - 裸 `uv build --wheel` 不触发 Cython；手工编译需 AUSTERE_BUILD_CYTHON=1 并运行产物校验。
 - `__init__.py`、顶层入口、`austere/host/__main__.py`（`python -m` 需要 code object）及随包 skill 脚本按 setup.py 规则保持纯 Python；
@@ -1327,8 +1328,9 @@ memory 不覆盖用户当前请求、安全、secret、审批和工具策略。�
   升级需重新验证，不凭过往的上游状态推断已修复；函数局部变量避免重复注解声明。
 - clean_build 清 build/egg-info/可编辑扩展，dist 只有 --include-dist 才删。
   清理不是日常文档检查步骤，不为验证随意删除构建产物。
-- CI 只产 Linux x86_64；tag 自动构建，MR 手动构建，不运行就没有产物门禁覆盖。
-  manylinux 解释器固定、auditwheel repair、tag/version 对齐必须保留；其他平台需本地验证。
+- CI 默认产纯 Python wheel；显式开启 Cython 时产 Linux x86_64 编译包。tag 自动构建，
+  MR 手动构建，不运行就没有产物门禁覆盖。编译分支保留 manylinux 解释器固定与 auditwheel repair，
+  两种模式都保留 tag/version 对齐；其他平台编译包需本地验证。
 
 代码改动的验证规模与测试归属见 [AGENTS.md](../AGENTS.md#verification-policy) 和
 [测试布局](test_suite_layout.md)。Prompt/项目指令改动用 `scripts/prompt_inventory.py` 现测，

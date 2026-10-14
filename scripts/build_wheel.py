@@ -13,7 +13,8 @@ DEFAULT_OUT_DIR = Path("dist")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build and validate Austere platform wheels.")
+    parser = argparse.ArgumentParser(description="Build and validate Austere wheels (pure Python by default).")
+    parser.add_argument("--cython", action="store_true", help="Compile a platform-specific wheel with Cython.")
     parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="Wheel output directory.")
     parser.add_argument("--skip-clean", action="store_true", help="Do not clean build artifacts before building.")
     parser.add_argument(
@@ -35,14 +36,18 @@ def main() -> int:
     with TemporaryDirectory(prefix="austere-wheel-") as directory:
         staging = Path(directory)
         wheel_dir = staging / "wheel"
-        _run(["uv", "build", "--wheel", "--python", sys.executable, "--out-dir", str(wheel_dir)])
+        _run(
+            ["uv", "build", "--wheel", "--python", sys.executable, "--out-dir", str(wheel_dir)],
+            cython=args.cython,
+        )
         wheels = sorted(wheel_dir.glob("*.whl"))
         if len(wheels) != 1:
             raise RuntimeError(f"expected one built wheel, found {len(wheels)}")
         wheel = wheels[0]
+        mode_args = [] if args.cython else ["--pure-python"]
         if not args.skip_check:
-            _run([sys.executable, "scripts/check_platform_wheel.py", str(wheel)])
-        _check_runtime(wheel, staging / "venv")
+            _run([sys.executable, "scripts/check_platform_wheel.py", str(wheel), *mode_args])
+        _check_runtime(wheel, staging / "venv", pure_python=not args.cython)
         destination = ROOT / out_dir
         destination.mkdir(parents=True, exist_ok=True)
         shutil.copy2(wheel, destination / wheel.name)
@@ -50,17 +55,18 @@ def main() -> int:
     return 0
 
 
-def _check_runtime(wheel: Path, environment: Path) -> None:
+def _check_runtime(wheel: Path, environment: Path, *, pure_python: bool) -> None:
     _run(["uv", "venv", "--no-project", "--python", sys.executable, str(environment)])
     python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     _run(["uv", "pip", "install", "--python", str(python), str(wheel)])
-    _run([str(python), "-I", str(ROOT / "scripts/check_wheel_runtime.py")])
+    mode_args = ["--pure-python"] if pure_python else []
+    _run([str(python), "-I", str(ROOT / "scripts/check_wheel_runtime.py"), *mode_args])
 
 
-def _run(command: list[str]) -> None:
+def _run(command: list[str], *, cython: bool = False) -> None:
     env = os.environ.copy()
     env.setdefault("UV_CACHE_DIR", ".cache/uv")
-    env["AUSTERE_BUILD_CYTHON"] = "1"
+    env["AUSTERE_BUILD_CYTHON"] = "1" if cython else "0"
     print("+ " + " ".join(command), flush=True)
     subprocess.run(command, cwd=ROOT, env=env, check=True)
 

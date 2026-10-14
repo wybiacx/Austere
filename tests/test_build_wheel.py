@@ -18,9 +18,10 @@ def build_commands(monkeypatch, tmp_path):
     monkeypatch.setattr(build_wheel, "ROOT", tmp_path)
     commands = []
 
-    def run(command):
+    def run(command, **kwargs):
         commands.append(command)
         if command[:2] == ["uv", "build"]:
+            assert kwargs == {"cython": "--cython" in sys.argv}
             output = Path(command[-1])
             output.mkdir()
             (output / WHEEL_NAME).write_bytes(b"new wheel")
@@ -29,21 +30,23 @@ def build_commands(monkeypatch, tmp_path):
     return commands
 
 
+@pytest.mark.parametrize("cython", [False, True])
 @pytest.mark.parametrize("platform, python_path", [("darwin", "bin/python"), ("win32", "Scripts/python.exe")])
 def test_build_validates_only_new_wheel_before_publication(
-    monkeypatch, tmp_path, build_commands, platform, python_path
+    monkeypatch, tmp_path, build_commands, platform, python_path, cython
 ):
     output = tmp_path / "dist"
     output.mkdir()
     old_wheel = output / "old.whl"
     old_wheel.write_bytes(b"old wheel")
     monkeypatch.setattr(sys, "platform", platform)
-    monkeypatch.setattr(sys, "argv", ["build_wheel.py", "--skip-clean"])
+    args = ["build_wheel.py", "--skip-clean", *(["--cython"] if cython else [])]
+    monkeypatch.setattr(sys, "argv", args)
     run = build_wheel._run
 
-    def check_publication(command):
+    def check_publication(command, **kwargs):
         assert not (output / WHEEL_NAME).exists()
-        run(command)
+        run(command, **kwargs)
 
     monkeypatch.setattr(build_wheel, "_run", check_publication)
     assert build_wheel.main() == 0
@@ -54,10 +57,11 @@ def test_build_validates_only_new_wheel_before_publication(
     environment = wheel_dir.parent / "venv"
     python = str(environment / python_path)
     assert build == ["uv", "build", "--wheel", "--python", sys.executable, "--out-dir", str(wheel_dir)]
-    assert structure == [sys.executable, "scripts/check_platform_wheel.py", str(wheel)]
+    mode_args = [] if cython else ["--pure-python"]
+    assert structure == [sys.executable, "scripts/check_platform_wheel.py", str(wheel), *mode_args]
     assert venv == ["uv", "venv", "--no-project", "--python", sys.executable, str(environment)]
     assert install == ["uv", "pip", "install", "--python", python, str(wheel)]
-    assert runtime == [python, "-I", str(tmp_path / "scripts/check_wheel_runtime.py")]
+    assert runtime == [python, "-I", str(tmp_path / "scripts/check_wheel_runtime.py"), *mode_args]
     assert (output / WHEEL_NAME).read_bytes() == b"new wheel"
     assert old_wheel.read_bytes() == b"old wheel"
     assert not wheel_dir.parent.exists()
@@ -68,8 +72,8 @@ def test_build_failure_propagates_without_publishing(monkeypatch, tmp_path, buil
     monkeypatch.setattr(sys, "argv", ["build_wheel.py", "--skip-clean", "--out-dir", "checked"])
     run = build_wheel._run
 
-    def fail(command):
-        run(command)
+    def fail(command, **kwargs):
+        run(command, **kwargs)
         if len(build_commands) - 1 == failure_index:
             raise subprocess.CalledProcessError(7, command)
 
@@ -86,7 +90,7 @@ def test_build_failure_propagates_without_publishing(monkeypatch, tmp_path, buil
 def test_build_rejects_ambiguous_artifacts(monkeypatch, tmp_path, build_commands, wheel_count):
     monkeypatch.setattr(sys, "argv", ["build_wheel.py", "--skip-clean"])
 
-    def run(command):
+    def run(command, **kwargs):
         build_commands.append(command)
         output = Path(command[-1])
         output.mkdir()
@@ -101,11 +105,16 @@ def test_build_rejects_ambiguous_artifacts(monkeypatch, tmp_path, build_commands
     assert not Path(build_commands[0][-1]).parent.exists()
 
 
-def test_skip_content_check_still_checks_installed_runtime(monkeypatch, tmp_path, build_commands):
-    monkeypatch.setattr(sys, "argv", ["build_wheel.py", "--skip-clean", "--skip-check", "--out-dir", "checked"])
+@pytest.mark.parametrize("cython", [False, True])
+def test_skip_content_check_still_checks_installed_runtime(monkeypatch, tmp_path, build_commands, cython):
+    args = ["build_wheel.py", "--skip-clean", "--skip-check", "--out-dir", "checked"]
+    if cython:
+        args.append("--cython")
+    monkeypatch.setattr(sys, "argv", args)
     assert build_wheel.main() == 0
     assert len(build_commands) == 4
     assert build_commands[-1][1] == "-I"
+    assert ("--pure-python" in build_commands[-1]) is not cython
     assert (tmp_path / "checked" / WHEEL_NAME).is_file()
 
 
@@ -185,10 +194,15 @@ async def test_dependency_runtime_checks_with_real_sdks(check):
     await check()
 
 
-def test_subprocesses_fail_closed_and_keep_build_environment(monkeypatch, tmp_path):
+@pytest.mark.parametrize("cython", [False, True])
+@pytest.mark.parametrize("parent_mode", [None, "0", "1"])
+def test_subprocesses_fail_closed_and_keep_build_environment(monkeypatch, tmp_path, cython, parent_mode):
     monkeypatch.setattr(build_wheel, "ROOT", tmp_path)
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
-    monkeypatch.setenv("AUSTERE_BUILD_CYTHON", "0")
+    if parent_mode is None:
+        monkeypatch.delenv("AUSTERE_BUILD_CYTHON", raising=False)
+    else:
+        monkeypatch.setenv("AUSTERE_BUILD_CYTHON", parent_mode)
     calls = []
 
     def run(command, **kwargs):
@@ -197,10 +211,10 @@ def test_subprocesses_fail_closed_and_keep_build_environment(monkeypatch, tmp_pa
 
     monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(subprocess.CalledProcessError):
-        build_wheel._run(["uv", "build"])
+        build_wheel._run(["uv", "build"], cython=cython)
     command, options = calls[0]
     assert command == ["uv", "build"]
     assert options["check"] is True
     assert options["cwd"] == tmp_path
-    assert options["env"]["AUSTERE_BUILD_CYTHON"] == "1"
+    assert options["env"]["AUSTERE_BUILD_CYTHON"] == ("1" if cython else "0")
     assert options["env"]["UV_CACHE_DIR"] == ".cache/uv"

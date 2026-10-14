@@ -3,17 +3,18 @@
 # verify -> build -> release
 #
 #   verify   ruff + 全量 pytest + uv.lock 一致性
-#   build    仅 tag 自动触发（MR 上是手动 job）：Cython 平台 wheel + 产物校验 + 干净环境安装冒烟
+#   build    仅 tag 自动触发（MR 上是手动 job）：默认纯 Python wheel，可选 Cython + 产物校验 + 安装冒烟
 #   release  仅 tag 触发：wheel 上传到 generic package registry 并挂到 GitLab Release
 #
-# 为什么 build 阶段必须存在：测试跑的是源码树，而发布物是编译 wheel。setup.py 的
+# 为什么 build 阶段必须存在：测试跑的是源码树，而发布物是安装后的 wheel。setup.py 的
 # COMPILED_PATTERNS、__init__.py 保留规则、package-data 里的内置 skill Markdown 任何一条
-# 坏掉，测试都会全绿而 wheel 已损坏。check_platform_wheel.py 检查产物结构，
-# check_wheel_runtime.py 在干净环境中执行编译模块，检查源码测试捕获不到的运行时差异。
+# 坏掉，测试都会全绿而 wheel 已损坏。check_platform_wheel.py 按模式检查产物结构，
+# check_wheel_runtime.py 在干净环境中执行安装包，编译模式还检查 Cython 的运行时差异。
 # 它不再每个 MR 自动跑，所以改打包相关文件（setup.py / pyproject.toml 的 package-data /
 # 新增内置 skill 数据）的 MR，请手动点一次 build:wheel，否则回归要到发 tag 时才暴露。
 #
-# 覆盖范围：只出 Linux x86_64 wheel。macOS / Windows wheel 仍由本地 scripts/build_wheel.py 产出。
+# 默认产出 py3-none-any wheel；AUSTERE_BUILD_CYTHON=1 时产出 Linux x86_64 编译 wheel。
+# macOS / Windows 编译 wheel 由本地 scripts/build_wheel.py --cython 产出。
 
 stages:
   - verify
@@ -111,7 +112,8 @@ build:wheel:
       when: manual
       allow_failure: true
   variables:
-    AUSTERE_BUILD_CYTHON: "1"
+    # 显式 CI/CD 变量设为 1 才编译，默认发布平台无关的纯 Python wheel。
+    AUSTERE_BUILD_CYTHON: "0"
     # 必须锁死容器自带的 cp312：否则 uv 会下载自己托管的可移植 Python，
     # 编译出的扩展将失去 manylinux 兼容性。
     UV_PYTHON: "$MANYLINUX_PYTHON"
@@ -129,16 +131,23 @@ build:wheel:
     - pip install --quiet uv
   script:
     - uv build --wheel --no-python-downloads --out-dir build/wheel-raw
-    # uv build 产出的 tag 是 linux_x86_64，pip 不会从索引安装这种 tag；
-    # repair 把它重写成 manylinux_2_28_x86_64。
-    - auditwheel repair build/wheel-raw/*.whl --wheel-dir dist
-    - python scripts/check_platform_wheel.py dist
-    # 干净环境冒烟：安装、导入、CLI 入口以及编译模块的关键运行路径。
+    - |
+      if [ "$AUSTERE_BUILD_CYTHON" = "1" ]; then
+        # 编译 wheel 的 linux_x86_64 标签必须修复为可分发的 manylinux 标签。
+        auditwheel repair build/wheel-raw/*.whl --wheel-dir dist
+        WHEEL_CHECK_MODE=""
+      else
+        mkdir -p dist
+        cp build/wheel-raw/*.whl dist/
+        WHEEL_CHECK_MODE="--pure-python"
+      fi
+      python scripts/check_platform_wheel.py dist $WHEEL_CHECK_MODE
+    # 干净环境冒烟：安装、导入、CLI 入口以及对应模式的关键运行路径。
     - python -m venv /tmp/smoke
     - /tmp/smoke/bin/pip install --quiet dist/*.whl
     - /tmp/smoke/bin/python -c "import austere; import austere.app.factory"
     - /tmp/smoke/bin/austere --help > /dev/null
-    - /tmp/smoke/bin/python -I "$CI_PROJECT_DIR/scripts/check_wheel_runtime.py"
+    - /tmp/smoke/bin/python -I "$CI_PROJECT_DIR/scripts/check_wheel_runtime.py" $WHEEL_CHECK_MODE
   artifacts:
     name: "austere-wheel-$CI_COMMIT_SHORT_SHA"
     paths:
@@ -187,9 +196,11 @@ release:create:
     tag_name: $CI_COMMIT_TAG
     name: "Austere $CI_COMMIT_TAG"
     description: |
-      Linux x86_64 平台 wheel（CPython 3.12 / manylinux_2_28）。
+      默认提供平台无关的纯 Python wheel（py3-none-any，Python >=3.12）。
+      若本次构建显式设置 AUSTERE_BUILD_CYTHON=1，则提供 Linux x86_64 编译 wheel
+      （CPython 3.12 / manylinux_2_28）；实际类型以附件文件名为准。
 
-      macOS 与 Windows wheel 仍由本地 `uv run python scripts/build_wheel.py` 产出。
+      本地默认构建：`uv run python scripts/build_wheel.py`；编译构建追加 `--cython`。
     assets:
       links:
         - name: $WHEEL_NAME
