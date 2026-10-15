@@ -192,4 +192,11 @@ GLYPHS = {
     # 提示条目以 `{warning}` 占位符引用（同 `{ellipsis}` 的既有模式）：字形是
     # 排版原语不进目录，否则每个 locale 都要抄一遍同一个字符。
     "warning": "⚠",
+    # 停靠交互面板的圆角边框（D47），只由 `controls/frame.py` 绘制；transcript
+    # 与工具渲染不加框（layout 的「no boxed panels」）。横边沿用 section_rule。
+    "frame_top_left": "╭",
+    "frame_top_right": "╮",
+    "frame_bottom_left": "╰",
+    "frame_bottom_right": "╯",
+    "frame_side": "│",
 }

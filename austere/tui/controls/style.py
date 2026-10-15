@@ -90,6 +90,18 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.tool.line": PALETTE["muted"],
         # Horizontal rules bracketing the persistent input box.
         "rule": f"{PALETTE['subtle']} noreverse noinherit",
+        # Rounded frame around docked interactive surfaces (controls/frame.py,
+        # D47): the border recedes like `rule`, the title reads like a menu
+        # title, and the legend's key names read brighter than their actions.
+        # `danger` marks a risky approval through the border, the way the old
+        # top rule did with `left_rule.danger`.
+        "frame.border": f"{PALETTE['subtle']} noreverse noinherit",
+        "frame.border.danger": f"{PALETTE['danger']} noreverse noinherit",
+        "frame.title": _CONTROL_FOCUS,
+        "frame.title.detail": _CONTROL_QUIET,
+        "frame.legend": _CONTROL_QUIET,
+        "frame.legend.key": f"{PALETTE['control_bright']} {_CONTROL_FLAT}",
+        "frame.note": _CONTROL_QUIET,
         # Queued type-ahead lines shown above the input box.
         "pending.marker": f"{PALETTE['accent']} noreverse noinherit",
         "pending": f"{PALETTE['muted']} noreverse noinherit",
