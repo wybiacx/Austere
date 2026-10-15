@@ -53,10 +53,13 @@ def test_semantic_replay_merges_turn_finished_events_in_ts_order():
     assert view.entries[-1].event.payload == {"duration_ms": 87000, "outcome": "ok"}
 
 
-def test_replay_view_with_only_turn_finished_falls_back_to_history_replay():
-    # 只剩 turn 标记、语义分支合成不出任何事件时，仍应回退纯 history 回放。
+def test_replay_view_with_only_a_prompt_and_turn_finished_keeps_both():
+    # D51: no fallback to a projection of its own — a run that synthesizes no
+    # tool or text events still replays as its prompt and its turn marker,
+    # the way it read live.
     history = HistoryStore()
-    history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    history.get(user_id).ts = 1.0
     run = Run(id="run_1", history=history)
     run.events.append(
         Event(
@@ -71,8 +74,9 @@ def test_replay_view_with_only_turn_finished_falls_back_to_history_replay():
 
     view = build_replay_view(run)
 
-    assert view.event_backed is False
-    assert all(type(entry).__name__ != "ReplayEvent" for entry in view.entries)
+    assert view.event_backed is True
+    assert [type(entry).__name__ for entry in view.entries] == ["ReplayUserPrompt", "ReplayEvent"]
+    assert view.entries[1].event.kind == EventKind.TURN_FINISHED
 
 
 def test_semantic_replay_merges_background_notified_events_both_scopes():

@@ -354,7 +354,6 @@ MESSAGES: dict[str, str] = {
     "screens.title.help": "commands",
     "screens.title.history": "history",
     "screens.title.keys": "keys",
-    "screens.title.replay": "replay",
     "screens.title.runs": "runs",
     "screens.title.stats": "stats",
     "screens.title.summary": "summary",
@@ -389,7 +388,6 @@ MESSAGES: dict[str, str] = {
     # 安全审查与审计记录的也是它），屏上加一行说明把这件事讲明白。
     "screens.listing.raw_tool_names": "tool names on this screen are the registered names, not display labels",
     "screens.notice.error_prefix": "error",
-    "screens.replay.tool_calls": "tool calls: {names}",
     "screens.runs.empty": "no saved runs.",
     "screens.summary.empty": "no summary yet.",
     "screens.wake.finished": "background task finished",

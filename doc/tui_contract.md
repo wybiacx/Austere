@@ -389,7 +389,7 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   历史前缀及最多两个末尾块，不能因为新块插在 Todo 前面就改变复制的身份或顺序。
 - `ctrl+o` 全局切换摘要／详情，无需选中块；正常输入期间可用，审批／问答模态和后台
   展开面板期间不触发。草稿、附件与排队输入不变，切换取消拖选但保留阅读锚点；恢复
-  会话、回滚和清空回到摘要。模式只属于当前前端，不进入配置、运行快照或模型上下文。
+  会话与回滚替换历史但保留当前模式（D51），清空回到摘要。模式只属于当前前端，不进入配置、运行快照或模型上下文。
 - 宽度改变后的重新索引可以临时回退摘要，但不能用摘要高度覆盖原详情锚点；原块 ID
   和行偏移单独保留，只有当前宽度的详情可用后才按其高度合法夹取，并在真正呈现后
   结束恢复。连续缩放以最新宽度为准；用户滚动、跳转、移动选区、切换模式或更换历史
@@ -411,7 +411,8 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   `display_metadata.diff_output.persisted`，不进模型投影。`AgentSession.read_tool_output`
   只允许本运行的 `tool-output` / `subagent` 命名空间，并校验最终路径范围；TUI 不直接
   读文件、不从结果文本解析路径、不消费通知或推进后台 read offset，不改变模型侧上限。
-  恢复时两种回放投影均透传引用，后台答案的运行身份取通知事件而非子运行的计量字段。
+  恢复时回放的录制事件与由历史合成的事件均透传引用（合成事件缺运行身份时取 journal 记录的 run），
+  后台答案的运行身份取通知事件而非子运行的计量字段。
   缺文件、保存失败、源头截断或旧记录缺数据时保留可用内容并明确说明。
 - 详情进入视口才加载；文件按 64 KiB 分段读取，UTF-8 边界完整，索引与布局测量在线程中
   完成。读取只由实际绘制帧触发，布局测量不启动 IO。纯文本仍按逻辑换行分块；格式化
@@ -601,7 +602,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D5 | 默认 locale = `en`（2026-08-14）。wizard 原有的中文条目先逐字节进默认目录（让搬迁阶段的快照零差异成立），再由后续的外观阶段归位到 `zh_CN/` 并给 `en` 补英文 |
 | D6 | `/messages` 与 `/tools` **保留原始工具名** + 屏级标记（2026-08-14）。两屏在 section rule 之后各加一行 muted 说明。理由：`/tools` 列的是注册表，原始名就是工具身份——MCP 配置、模型看到的名字、审批标题与审计记录用的都是它，curated 表只是终端显示层的转换 |
 | D7 | 列表导航越界**统一钳位**（2026-08-14）。审批菜单的首尾常是「批准」与「取消」，环绕过去正是最危险的相邻；面板本来就钳位，理由是任务完成时行会自己漂移，边缘按键会跳到远端。落在四个表面：select 页内、wizard 的行与题步、面板的行与分组、状态栏芯片 |
-| D8 | turn 完成词与流式状态词的**随机轮换保留**（2026-08-14），登记为有意设计；两处避重复的实现收敛为 `layout/text.rotate_word` 一份 |
+| D8 | turn 完成词与流式状态词的**随机轮换保留**（2026-08-14），登记为有意设计；两处避重复的实现收敛为 `layout/text.rotate_word` 一份。**完成词的选取已由 D50 改为按 turn 确定**，流式状态词仍随机 |
 | D9 | accent 橙**禁止用作数据高亮**（2026-08-14）。收紧为「人类视角 + 非交互静态标记」（横幅、`/help` key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body。**装饰色范围已由 D37 收紧**：仅横幅品牌与交互状态保留橙，`/help` 和角色标签改中性。 |
 | D10 | slash 屏**不并入** transcript 块语法（2026-08-14）。transcript 是事件流（一块 = 一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同。落地形态：`/messages` 的元数据并轨 `key=value`（`assistant → tools ['read_file']` 改为 `assistant  tools=read_file`，去 Python repr），序号前缀 `[i]` 作为列表语法保留 |
 | D11 | 文案目录承载形式 = **模块内常量表**（2026-08-14），文案条目与词形数据同形。不换 JSON 资源或 gettext：本仓发 Cython wheel，JSON 要走 package-data、gettext 要编 `.mo`，两者都与既有构建链路相冲 |
@@ -659,6 +660,10 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D48 | 后台任务面板改为带框停靠面板（2026-10-15），修订「后台任务面板」一节的图例位置与行文法。图例从状态栏移到面板底边：原先挤在状态栏尾部、不参与降级，80 列下 `esc close` 会被裁掉；状态栏只在 chip 聚焦时提示 `enter open`。组名与运行数写在框顶边，行内不再重复工具名，task id 退出列表行（详情页承载）；选中行整行高亮，元信息右对齐，kill 确认以 warning 色占据元信息位。subagent 的 `⎿` 改挂在标签列下，与 transcript 块的挂法一致，块间不再空行。视口按任务块滚动，选中块完整可见，挤出的块数写在底边（`↑ N more` / `↓ N more`），不再依赖 Window 跟随光标首行。面板不进 live region，轮次结束标记照常保留自己的尾部空行。Enter 从「关闭面板」改为「打开所选任务的详情页」（命令全文、task id、shell 日志末尾或 subagent 最近动作），这是列表行的主操作；关闭改由 Esc 承担。详情数据来自新增的纯 peek（`peek_task_output_tail`、有界 `recent_actions`），不推进模型的读取进度；任务结束后详情页冻结在最后快照而不自动关闭。由 `test_background_panel.py`、`test_panel_detail.py`、`test_status_chips.py`、`test_task_panel.py`、core 的 peek 测试与 `fullscreen/background-*` 快照覆盖。 |
 
 | D49 | 聊天记录中两处原始数据上屏改为块语法（2026-10-15）。Read 批次的 Ctrl+O 详情此前把每次调用打印成 `Read · {"file_path": …} · ok`，且展开后丢失摘要行；改为摘要行加 `⎿` 清单：工具名对齐，完整目标（展开详情要的是全量信息，不沿用实时浮层为分组而做的「根目录 · 文件名」拆分），计划草稿正文与修订仍保留在详情中（D35 只约束摘要）。后台完成通知 `Background task '<id>' · <命令> · exit N` 改为工具头语法 `Bash · <explanation 或命令> · exit N`，task id 以最淡样式附在行尾、宽度不足时最先省去，多任务行同形。另扫描到 `tools/base.preview_value` 与 `renderers/utility._json_value_summary` 仍会把 `<list len=3>`、`None`、`True` 之类写法带到通用／MCP 工具的参数预览，未在本条处理。由 `test_events_read_only_batch.py`、`test_approval_read_only.py`、`test_renderer_wake_notice.py` 与 `fullscreen/history-read-expanded`、`screens/wake-notice-*` 快照覆盖。 |
+
+| D50 | turn 完成词按 turn 确定（2026-10-15），修订 D8 的实现而保留轮换。完成词由 TURN_FINISHED 事件自身的 `run_id + ts` 哈希选取（`turn.done_word_key`），live（`_end_turn` 取拦截到的同一事件）与 resume/rollback 回放为同一 turn 选同一个词；仅当选中词与上一个标记相同时顺延一个，保留「不连续重复」。不沿用逐 turn 的链式轮换：live 在唤醒在即时整条跳过标记而回放照打，链式选词会让之后每一个词错位，按 turn 独立选取只影响撞词那一处。没有事件可依（无 payload 的兜底路径）时仍用原随机轮换。回放开始时清空「上一个词」。由 `test_done_word.py` 覆盖。 |
+
+| D51 | 回放只走一条渲染路径（2026-10-15）。退役纯 history 回放投影（`ReplayMessage` / `ReplayToolResult` / `print_memory_replay`）：它有自己的样子（`replay ───` 标题、`assistant` 标签、`tool calls:` 行、`provider=… risk=…` 状态行），只在 run 合成不出事件时出现，与正常使用不一致。现在没有录制事件的 run 与裸 history 都合成为事件，经同一套 `on_event_v2` 绘制；什么都合成不出时视图为空。`ReplayView.event_backed` 恒为真，仅为调用方保留。合成事件的运行身份缺失时取 journal 记录的 run，保证超长结果引用仍可展开。Ctrl+O 摘要／详情是读者的模式：resume 与 rollback 替换历史时保留，`/clear` 开始新对话时回到摘要。统一路径暴露出 `urlparse` 遇非法 URL 抛错会中断事件流（live 同样会发生），WebFetch 的域名一律经 `tools.url_domain` 安全解析。由 `test_views_replay_*`、`test_renderer_replay_history.py`、`test_output_details.py`、`test_transcript_session.py`、`test_events_tool_blocks.py` 与 `replay/parity-live-vs-restored`、`replay/memory-replay*` 快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

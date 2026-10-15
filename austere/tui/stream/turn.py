@@ -1,10 +1,13 @@
 """turn 完成标记：`✓ <轮换词> · Xs` / `✕ stopped|canceled|error · Xs`。
 
 live（`TerminalAdapter._end_turn`）与回放（`_on_turn_finished`）共用一个渲染函数，
-所以 ✓/✕ 与耗时在回放中与当时一致。
+所以 ✓/✕ 与耗时在回放中与当时一致；轮换词按 TURN_FINISHED 事件本身选取（D50），
+回放与当时也一致。
 """
 
 from __future__ import annotations
+
+import zlib
 
 from rich.console import Group
 from rich.text import Text
@@ -37,10 +40,31 @@ def _done_words() -> tuple[str, ...]:
     return tuple(messages.text(key) for key in _DONE_WORD_KEYS)
 
 
-def _choose_done_word() -> str:
-    """Pick a completion word, avoiding an immediate repeat."""
+def done_word_key(event: Event) -> str:
+    """The identity a turn's completion word is chosen from: the run and the
+    TURN_FINISHED event's own timestamp, which the run store keeps — so the
+    same turn reads the same live and after a resume or rollback (D50)."""
+    return f"{event.run_id}:{event.ts:.6f}"
+
+
+def _choose_done_word(key: str | None = None) -> str:
+    """Pick a completion word, avoiding an immediate repeat.
+
+    With a turn `key` the pick is a pure function of the turn — one hash, no
+    chain through earlier turns, so a marker that one side prints and the
+    other skips (a wake-bound live turn) cannot shift every word after it.
+    Only a collision with the word just shown moves on by one. Without a key
+    (no event to name the turn) the old random rotation stands.
+    """
     state = get_event_stream_state()
-    state.last_done_word = rotate_word(_done_words(), state.last_done_word)
+    words = _done_words()
+    if key is None:
+        state.last_done_word = rotate_word(words, state.last_done_word)
+        return state.last_done_word
+    index = zlib.crc32(key.encode()) % len(words)
+    if words[index] == state.last_done_word and len(words) > 1:
+        index = (index + 1) % len(words)
+    state.last_done_word = words[index]
     return state.last_done_word
 
 
@@ -60,6 +84,7 @@ def print_turn_finished(
     trailing_blank: bool = True,
     background_explorations: int = 0,
     background_commands: int = 0,
+    word_key: str | None = None,
 ) -> None:
     """turn 完成标记：`✓ <轮换词> · Xs` / `✕ stopped|canceled|error · Xs`。
 
@@ -92,7 +117,7 @@ def print_turn_finished(
         line.append(f"{GLYPHS['running']} ", style="tool")
     else:
         line.append(f"{GLYPHS['done']} ", style="success")
-        line.append(_choose_done_word(), style="muted")
+        line.append(_choose_done_word(word_key), style="muted")
         line.append(LABEL_SEP, style="muted")
     # turn 级表面按整秒喂入（D16）：不足 1s 的 turn 也显示 `0s` 而非毫秒。
     line.append(format_turn_duration(duration_ms / 1000), style="muted")
@@ -125,4 +150,5 @@ def _on_turn_finished(event: Event) -> None:
         int(duration_ms) if isinstance(duration_ms, (int, float)) else 0,
         str(event.payload.get("outcome") or "ok"),
         trailing_blank=False,
+        word_key=done_word_key(event),
     )

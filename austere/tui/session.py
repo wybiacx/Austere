@@ -211,6 +211,10 @@ class TerminalPresentation:
         finally:
             console.transcript = original
         original.replace(replacement)
+        if view is None:
+            # A new conversation starts in summaries; a resumed or rolled-back
+            # one keeps the reader's mode (D51).
+            original.set_expanded(False)
         self._tasks = None
         self._status_label = ""
 

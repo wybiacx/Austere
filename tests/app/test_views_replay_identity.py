@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from austere.app.replay import ReplayEvent, ReplayToolResult, build_replay_view
+from austere.app.replay import ReplayEvent, build_replay_view
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
@@ -90,9 +90,9 @@ def test_ambiguous_legacy_unknown_event_does_not_hide_journal_records():
     assert {event.payload.get("invocation_id") for event in events} >= {old.invocation_id, new.invocation_id}
 
 
-@pytest.mark.parametrize("event_backed", [False, True])
+@pytest.mark.parametrize("source_kind", ["history", "run"])
 @pytest.mark.parametrize("identity", ["valid", "missing", "unknown"])
-def test_history_replay_uses_invocation_identity_without_guessing_same_step_call(event_backed, identity):
+def test_history_replay_uses_invocation_identity_without_guessing_same_step_call(source_kind, identity):
     first = _record("same_step")
     second = replace(first, invocation_id="second-invocation", batch_index=1, provider="second")
     history = HistoryStore()
@@ -106,27 +106,22 @@ def test_history_replay_uses_invocation_identity_without_guessing_same_step_call
         ),
         metadata=HistoryMetadata(run_id=first.run_id, step_id=first.step_id, node_id=first.node_id),
     )
-    source = Run(id=first.run_id, history=history) if event_backed else history
+    # A bare history is synthesized into the same events as a run (D51).
+    source = Run(id=first.run_id, history=history) if source_kind == "run" else history
 
     entries = build_replay_view(source, tool_records=[first, second]).entries
 
     expected = 2 if identity == "valid" else 3
-    if event_backed:
-        terminals = [
-            entry.event
-            for entry in entries
-            if isinstance(entry, ReplayEvent) and entry.event.kind == EventKind.TOOL_CALL_COMPLETED
-        ]
-        assert len(terminals) == expected
-        assert {event.payload.get("invocation_id") for event in terminals} >= {
-            first.invocation_id,
-            second.invocation_id,
-        }
-    else:
-        tools = [entry for entry in entries if isinstance(entry, ReplayToolResult)]
-        assert len(tools) == expected
-        observation = next(entry for entry in tools if entry.text == "history result")
-        assert observation.provider == (first.provider if identity == "valid" else "")
+    terminals = [
+        entry.event
+        for entry in entries
+        if isinstance(entry, ReplayEvent) and entry.event.kind == EventKind.TOOL_CALL_COMPLETED
+    ]
+    assert len(terminals) == expected
+    assert {event.payload.get("invocation_id") for event in terminals} >= {
+        first.invocation_id,
+        second.invocation_id,
+    }
 
 
 def test_unknown_invocation_id_never_falls_back_to_matching_call_id():

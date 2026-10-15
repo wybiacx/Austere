@@ -131,6 +131,20 @@ def _runtime(root: Path, responses: list[list[StreamChunk]]) -> AgentRuntimeV2:
 
 
 @contextmanager
+def _stable_done_word_keys():
+    """The completion word is keyed on the event's run id and ts (D50) —
+    a random uuid and wall time in a real session. Key both sides on the
+    event's own (stepped, deterministic) payload instead: live and replay
+    still key the same event the same way, which is what parity checks."""
+
+    def key(event):
+        return f"{event.payload.get('duration_ms')}:{event.payload.get('outcome')}"
+
+    with mock.patch("austere.tui.adapter.done_word_key", key), mock.patch("austere.tui.stream.turn.done_word_key", key):
+        yield
+
+
+@contextmanager
 def _stepping_clocks():
     # Rebind the modules' `time` name, never `time.monotonic` itself: the
     # global function also feeds asyncio, whose call count is not stable.
@@ -162,7 +176,7 @@ def render_parity(
     `between()`, then the rendering of the same run after a cross-process
     restore. One run feeds both, so every difference is display drift."""
     responses = responses if responses is not None else _RESPONSES
-    with tempfile.TemporaryDirectory() as root, _stepping_clocks():
+    with tempfile.TemporaryDirectory() as root, _stepping_clocks(), _stable_done_word_keys():
         runtime = _runtime(Path(root), list(responses))
         asyncio.run(_run_live(runtime, prompts, TerminalAdapter()))
         between()

@@ -90,7 +90,7 @@ class WebSearchRenderer(ToolRenderer):
         for index, (title, url) in enumerate(results[:5], start=1):
             if body.plain:
                 body.append("\n")
-            domain = urlparse(url).netloc or url
+            domain = url_domain(url)
             body.append(f"{index}. ", style="subtle")
             body.append(compact(title, 80), style="body")
             if domain:
@@ -101,6 +101,16 @@ class WebSearchRenderer(ToolRenderer):
         if body.plain:
             return block(head, body)
         return head
+
+
+def url_domain(url: str) -> str:
+    """The host to show for `url`, or `url` itself when it has none or does
+    not parse. A model-supplied URL can be malformed (`https://[broken`
+    raises in `urlparse`), and naming the call must never be what fails."""
+    try:
+        return urlparse(url).netloc or url
+    except ValueError:
+        return url
 
 
 class WebFetchRenderer(ToolRenderer):
@@ -116,7 +126,7 @@ class WebFetchRenderer(ToolRenderer):
 
     def approval_title_suffix(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
-        domain = urlparse(url).netloc or url
+        domain = url_domain(url)
         return compact(domain, 80) if domain else ""
 
     def render_approval_detail(self, ctx):
@@ -125,7 +135,7 @@ class WebFetchRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
-        domain = urlparse(url).netloc or url
+        domain = url_domain(url)
         extra = compact(domain, 80)
         max_chars = ctx.arguments.get("max_chars")
         if max_chars is not None:
@@ -152,7 +162,7 @@ class WebFetchRenderer(ToolRenderer):
         content_truncated = summary.get("Content-Truncated", "").lower() == "true"
         final_url = summary.get("Final URL", "")
         requested = str(ctx.arguments.get("url", "") or "")
-        domain = urlparse(final_url or requested).netloc or (final_url or requested)
+        domain = url_domain(final_url or requested)
         # Domain lives in the head now (no duplicate "source" body line).
         extra_parts = [part for part in (compact(domain, 80) if domain else "", status) if part]
         if characters:
@@ -204,11 +214,8 @@ class WebFetchRenderer(ToolRenderer):
 
     def _render_answer(self, ctx, metadata):
         source = str(metadata.get("final_url") or metadata.get("url") or ctx.arguments.get("url") or "")
-        try:
-            domain = urlparse(source).netloc or source
-        except ValueError:
-            # Validation errors retain the invalid URL as their display source.
-            domain = source
+        # Validation errors retain the invalid URL as their display source.
+        domain = url_domain(source)
         head = info_line("web_fetch", extra=compact(domain, 70))
         failed = is_error_result(ctx)
         status_key = "tools.web.fetch.completed"

@@ -156,7 +156,9 @@ class TranscriptStore:
         self._next_id += len(blocks)
         self.blocks = blocks
         self.positions = {block.id: index for index, block in enumerate(blocks)}
-        self.expanded = False
+        # Summary/detail is the reader's mode, not the history's: a resume or a
+        # rollback swaps the history under it and keeps the mode (D51). Only
+        # `clear()` — a new conversation — returns to summaries.
         self.destructive_revision += 1
         self._changed()
 

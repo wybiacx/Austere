@@ -80,6 +80,7 @@ from austere.tui.live import (
 from austere.tui.rollback import request_rollback_scope
 from austere.tui.screens.adapter import TerminalScreens
 from austere.tui.stream import (
+    done_word_key,
     flush_event_stream_v2,
     on_event_v2,
     print_run_replay,
@@ -166,6 +167,8 @@ class TerminalAdapter(TerminalScreens):
         # 本 turn 收到的 TURN_FINISHED 事件 payload（duration_ms/outcome），
         # live 拦截后由 _end_turn 渲染；None 表示本 turn 没有事件（REPL 命令）。
         self._turn_finished_payload: dict[str, Any] | None = None
+        # 同一事件的选词键（D50）：live 与回放据此为同一 turn 选同一个完成词。
+        self._turn_finished_word_key: str | None = None
 
     # ── RunEventSink ───────────────────────────────────────────────────────
 
@@ -176,6 +179,7 @@ class TerminalAdapter(TerminalScreens):
             # task panel 的间距处理。回放路径绕过本方法直调 on_event_v2，
             # 由 _on_turn_finished 渲染——结构上保证不双打。
             self._turn_finished_payload = dict(event.payload)
+            self._turn_finished_word_key = done_word_key(event)
             return
         tasks = self.presentation.update_task_event(event)
         if tasks is not None:
@@ -522,6 +526,7 @@ class TerminalAdapter(TerminalScreens):
         self._turn_outcome = None
         self._turn_executed = False
         self._turn_finished_payload = None
+        self._turn_finished_word_key = None
         # Discard any Esc pressed while idle at the prompt. Clearing here (the real
         # turn boundary) rather than in wait_for_stop_signal() means an Esc pressed
         # AFTER the turn begins but before wait_for_stop_signal() starts is kept.
@@ -607,6 +612,7 @@ class TerminalAdapter(TerminalScreens):
                     trailing_blank=not self._status.get("task_panel"),
                     background_explorations=len(self._running_subagent_rows()),
                     background_commands=len(self._running_shell_rows()),
+                    word_key=self._turn_finished_word_key,
                 )
         self._turn_active = False
         self.presentation.update_turn_status(active=False, elapsed=0)

@@ -1,8 +1,8 @@
-"""replay 族 — `print_run_replay` 的两条分支。
+"""replay 族 — `print_run_replay`。
 
-event-backed 分支与现场共用 `on_event_v2`（含 TURN_FINISHED 的回放渲染——
-现场被 adapter 拦截，两形态刻意不同，各自如实快照）；memory 分支渲染
-ReplayMessage / ReplayToolResult 投影。
+回放与现场共用 `on_event_v2`（含 TURN_FINISHED 的回放渲染——现场被 adapter
+拦截，由 `_end_turn` 渲染）。没有录制事件的历史也合成为同一套事件（D51），
+`memory-replay*` 场景名为对照基线保留。
 """
 
 from __future__ import annotations
@@ -10,27 +10,33 @@ from __future__ import annotations
 from austere.app.replay import (
     ReplayApprovedPlan,
     ReplayEvent,
-    ReplayMessage,
     ReplaySummary,
-    ReplayToolResult,
     ReplayUserPrompt,
     ReplayView,
+    build_replay_view,
 )
+from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
 from austere.tui.console import get_console
 from austere.tui.stream import print_run_replay
+from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.tui_events import _event
 from tests.helpers.tui_replay_parity import render_parity
 from tests.helpers.tui_snapshot.registry import scenario
 
 
-def _turn_finished(duration_ms: int, outcome: str = "ok") -> Event:
+def _turn_finished(duration_ms: int, outcome: str = "ok", *, ts: float) -> Event:
+    # A pinned ts: the completion word is chosen from the event itself (D50),
+    # and a persisted run always carries the ts it was recorded with.
     return Event(
         run_id="run-1",
         step_id="",
         node_id="",
         kind=EventKind.TURN_FINISHED,
         payload={"duration_ms": duration_ms, "outcome": outcome},
+        ts=ts,
     )
 
 
@@ -66,11 +72,11 @@ def _event_backed_full_turn():
         ),
         ReplayEvent(_event(EventKind.TEXT_DELTA, text="问题在超时配置，已经确认修复。\n\n")),
         ReplayEvent(_event(EventKind.RUN_PAUSED, node_id="llm")),
-        ReplayEvent(_turn_finished(87000)),
+        ReplayEvent(_turn_finished(87000, ts=1_700_000_100.0)),
         ReplayUserPrompt(text="下一轮：把配置改成 60 秒"),
         ReplayEvent(_event(EventKind.TEXT_DELTA, text="好的，这就改。\n\n")),
         ReplayEvent(_event(EventKind.RUN_PAUSED, node_id="llm")),
-        ReplayEvent(_turn_finished(12000)),
+        ReplayEvent(_turn_finished(12000, ts=1_700_000_200.0)),
     )
     print_run_replay(ReplayView(entries=entries, event_backed=True))
 
@@ -109,43 +115,47 @@ def _event_backed_notice_and_plan():
 
 @scenario("memory-replay", "replay")
 def _memory_replay():
-    entries = (
-        ReplayMessage(role="user", text="帮我看看这个报错"),
-        ReplayMessage(role="assistant", text="先读一下相关文件。", tool_names=("read_file", "bash")),
-        ReplayToolResult(
+    # A bare history (no recorded events) — since D51 it is synthesized into
+    # the same events the live stream draws, not a projection of its own.
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "帮我看看这个报错"}))
+    history.append_message(llm_from_dict({"role": "assistant", "content": "先读一下相关文件。"}))
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
             tool_name="read_file",
             arguments={"file_path": "src/main.py"},
-            display_arguments={"file_path": "src/main.py"},
-            status="ok",
-            text="def main(): ...",
-        ),
-        ReplayToolResult(
+            result=ToolResult(status="ok", text="def main(): ..."),
+        )
+    )
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_2",
             tool_name="bash",
             arguments={"command": "uv run pytest -q"},
-            display_arguments={"command": "uv run pytest -q"},
-            status="error",
-            text="3 failed\n[exit code: 1]",
-            provider="execution",
-            risk="EXECUTES_CODE",
-            status_detail="failed",
-        ),
-        ReplayToolResult(
+            result=ToolResult(status="error", text="3 failed\n[exit code: 1]"),
+        )
+    )
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_3",
             tool_name="update_file",
             arguments={"file_path": "src/config.py", "old_string": "30", "new_string": "60"},
-            display_arguments={"file_path": "src/config.py"},
-            status="ok",
-            text="updated src/config.py",
-            display_diff=("--- src/config.py\n+++ src/config.py\n@@ -1,1 +1,1 @@\n-TIMEOUT = 30\n+TIMEOUT = 60\n"),
-        ),
-        ReplayMessage(role="assistant", text="改完了，超时已调到 60 秒。"),
-        ReplaySummary(text="上一段对话的摘要。"),
+            result=ToolResult(
+                status="ok",
+                text="updated src/config.py",
+                display_diff="--- src/config.py\n+++ src/config.py\n@@ -1,1 +1,1 @@\n-TIMEOUT = 30\n+TIMEOUT = 60\n",
+            ),
+        )
     )
-    print_run_replay(ReplayView(entries=entries, event_backed=False))
+    history.append_message(llm_from_dict({"role": "assistant", "content": "改完了，超时已调到 60 秒。"}))
+    history.append_summary("上一段对话的摘要。")
+    print_run_replay(build_replay_view(history))
 
 
 @scenario("memory-replay-empty", "replay")
 def _memory_replay_empty():
-    print_run_replay(ReplayView(entries=(), event_backed=False))
+    print_run_replay(build_replay_view(HistoryStore()))
 
 
 # One scripted conversation, rendered live and again after a cross-process

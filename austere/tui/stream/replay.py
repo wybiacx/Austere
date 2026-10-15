@@ -1,4 +1,4 @@
-"""回放的编排：把录制事件喂回 live 事件流，非事件条目交给 screens 的打印器。
+"""回放的编排：把录制或合成的事件喂回 live 事件流，非事件条目交给 screens 的打印器。
 
 层级上它在 `events` / `display` / `screens` 之上——三者都是它的依赖。回放不是
 一块屏，而是一次编排：事件条目走的是 live 那条完全相同的分发路径（同一批
@@ -16,7 +16,6 @@ from __future__ import annotations
 from austere.app.replay import ReplayApprovedPlan, ReplayEvent, ReplaySummary, ReplayUserPrompt, ReplayView
 from austere.tui.display import get_display
 from austere.tui.screens import (
-    print_memory_replay,
     print_replayed_approved_plan,
     print_replayed_summary,
     print_replayed_user_prompt,
@@ -27,17 +26,20 @@ from austere.tui.stream.dispatch import (
     on_event_v2,
     reset_event_stream_v2,
 )
+from austere.tui.stream.state import get_event_stream_state
 
 
 def print_run_replay(view: ReplayView) -> None:
-    if view.event_backed:
-        _print_event_replay(view)
-        return
-    print_memory_replay(view)
+    """Redraw a run through the live event stream (D51): one rendering path,
+    so a resumed or rolled-back conversation reads the way it did live."""
+    _print_event_replay(view)
 
 
 def _print_event_replay(view: ReplayView) -> None:
     reset_event_stream_v2()
+    # A replay redraws the run from its first turn: the word the last marker
+    # on screen happened to use says nothing about the run's own first turn.
+    get_event_stream_state().last_done_word = None
 
     for entry in view.entries:
         if not isinstance(entry, ReplayEvent):

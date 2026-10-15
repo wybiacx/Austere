@@ -160,6 +160,16 @@ def test_web_fetch_live_shimmer_shows_domain(recording_console):
     assert v2_display.get_display().web_activity_view() is None
 
 
+def test_web_fetch_with_a_malformed_url_still_starts_its_shimmer(recording_console):
+    # `urlparse` raises on `https://[broken`; naming an in-flight call must
+    # not be what takes the event stream down, live or in a replay.
+    import austere.tui.display as v2_display
+
+    args = {"url": "https://[broken"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_fetch", arguments=args))
+    assert v2_display.get_display().web_activity_view().label == "Fetching · https://[broken"
+
+
 def test_web_fetch_live_shimmer_shows_question(recording_console):
     import austere.tui.display as v2_display
 

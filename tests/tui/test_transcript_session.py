@@ -12,7 +12,7 @@ from prompt_toolkit.output import DummyOutput
 
 from austere.app.attachments import AttachmentSpec, PromptSubmission
 from austere.app.repl import _handle_command, _load_for_resume
-from austere.app.replay import ReplayMessage, ReplayView
+from austere.app.replay import ReplayUserPrompt, ReplayView
 from austere.app.session import AgentSession, SessionCommandResult
 from austere.app.views import ResumeHintView
 from austere.tui.adapter import TerminalAdapter
@@ -62,13 +62,25 @@ def test_replace_and_clear_use_presentation_not_append_only_scrollback(recording
     presentation = TerminalPresentation()
     recording_console.transcript = presentation.store
     recording_console.print("obsolete")
-    view = ReplayView((ReplayMessage("user", "restored"),))
+    view = ReplayView((ReplayUserPrompt("restored"),))
     presentation.replace(view)
     presentation.replace(view)
     assert "obsolete" not in _text(presentation.store)
     assert _text(presentation.store).count("restored") == 1
     presentation.replace(None)
     assert presentation.store.blocks == []
+
+
+def test_resume_and_rollback_keep_the_details_mode_and_clear_drops_it(recording_console):
+    # D51: summary/detail is the reader's mode. Swapping in a resumed or
+    # rolled-back history keeps it; a new conversation starts in summaries.
+    presentation = TerminalPresentation()
+    recording_console.transcript = presentation.store
+    presentation.store.set_expanded(True)
+    presentation.replace(ReplayView((ReplayUserPrompt("restored"),)))
+    assert presentation.store.expanded
+    presentation.replace(None)
+    assert not presentation.store.expanded
 
 
 @pytest.mark.asyncio
@@ -200,7 +212,7 @@ async def test_bootstrap_notices_survive_initial_resume_but_not_later_replacemen
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("TERM", "xterm-256color")
-    view = ReplayView((ReplayMessage("user", "restored history"),))
+    view = ReplayView((ReplayUserPrompt("restored history"),))
     session = SimpleNamespace(
         load_run=AsyncMock(return_value=SessionCommandResult("ok", "loaded run")),
         replay_view=lambda: view,
@@ -242,7 +254,7 @@ async def test_clear_before_first_render_discards_bootstrap_notices(recording_co
             frontend.print_info("startup warning")
             async with frontend.interactive_session():
                 frontend.replace_transcript(None)
-                frontend.replace_transcript(ReplayView((ReplayMessage("user", "new history"),)))
+                frontend.replace_transcript(ReplayView((ReplayUserPrompt("new history"),)))
                 text = _text(frontend.presentation.store)
                 assert "new history" in text
                 assert "startup warning" not in text
@@ -250,7 +262,7 @@ async def test_clear_before_first_render_discards_bootstrap_notices(recording_co
 
 def test_text_fallback_still_prints_replay_and_clear_emits_no_control_codes(recording_console):
     presentation = TerminalPresentation()
-    presentation.replace(ReplayView((ReplayMessage("user", "restored"),)))
+    presentation.replace(ReplayView((ReplayUserPrompt("restored"),)))
     before = recording_console.file.getvalue()
     presentation.replace(None)
     assert recording_console.file.getvalue() == before

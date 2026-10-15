@@ -5,7 +5,7 @@ tool records and history for frontends that redraw a conversation.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from austere.core.context import HistoryItemKind, HistoryMetadata, HistoryStore
@@ -16,7 +16,6 @@ from austere.core.tools.flow import ToolInvocationRecord, ToolInvocationStatus
 
 if TYPE_CHECKING:
     pass
-from austere.app.views import tool_call_names
 
 _REPLAY_EVENT_KINDS = {
     EventKind.THINKING_DELTA,
@@ -51,42 +50,19 @@ class ReplayEvent:
 
 
 @dataclass(frozen=True)
-class ReplayMessage:
-    role: str
-    text: str = ""
-    tool_names: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class ReplayToolResult:
-    tool_name: str
-    arguments: dict[str, Any]
-    display_arguments: dict[str, Any]
-    status: str
-    text: str
-    provider: str = ""
-    risk: str = ""
-    status_detail: str = ""
-    display_diff: str = ""
-    # Tool-specific UI display payload (mirrors ToolResult.display_metadata),
-    # e.g. exit_plan_mode's approved plan under "plan_document".
-    display_metadata: dict[str, Any] = field(default_factory=dict)
-    run_id: str = ""
-    output: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
 class ReplaySummary:
     text: str
 
 
-ReplayEntry = ReplayUserPrompt | ReplayApprovedPlan | ReplayEvent | ReplayMessage | ReplayToolResult | ReplaySummary
+ReplayEntry = ReplayUserPrompt | ReplayApprovedPlan | ReplayEvent | ReplaySummary
 
 
 @dataclass(frozen=True)
 class ReplayView:
     entries: tuple[ReplayEntry, ...]
-    event_backed: bool = False
+    # Every view is event-backed since D51 (one rendering path, the live one);
+    # the flag stays for callers that still check it.
+    event_backed: bool = True
 
 
 def build_replay_view(
@@ -94,9 +70,16 @@ def build_replay_view(
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView:
+    """The run as the live event stream would draw it.
+
+    Recorded display events when the run still has them; otherwise events
+    synthesized from history, tool records and the durable markers — never a
+    separate projection with a look of its own (D51). A bare history has no
+    run around it and is synthesized the same way.
+    """
     if isinstance(run_or_history, Run):
         return _build_run_replay_view(run_or_history, tool_records=tool_records)
-    return _build_history_replay_view(run_or_history, tool_records=tool_records)
+    return _build_semantic_event_replay_view(Run(id="", history=run_or_history), tool_records=tool_records)
 
 
 def _drop_discarded_stream_deltas(events: list[Event]) -> list[Event]:
@@ -139,10 +122,7 @@ def _build_run_replay_view(
 ) -> ReplayView:
     events = _drop_discarded_stream_deltas(_events_for_replay(run))
     if not has_display_replay_events(events):
-        semantic_view = _build_semantic_event_replay_view(run, tool_records=tool_records)
-        if semantic_view is not None:
-            return semantic_view
-        return _build_history_replay_view(run.history, tool_records=tool_records, run_id=run.id)
+        return _build_semantic_event_replay_view(run, tool_records=tool_records)
 
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
@@ -192,12 +172,11 @@ def _build_semantic_event_replay_view(
     run: Run,
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
-) -> ReplayView | None:
+) -> ReplayView:
     record_index = _ToolRecordIndex(tool_records or ())
     seen_record_ids: set[str] = set()
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
-    synthetic_events = 0
 
     for item in run.history.items():
         if item.kind == HistoryItemKind.MESSAGE:
@@ -214,7 +193,6 @@ def _build_semantic_event_replay_view(
                     event = _synthetic_text_event(run, item.metadata, text, item.ts)
                     entries.append((item.ts, sequence, ReplayEvent(event)))
                     sequence += 1
-                    synthetic_events += 1
         elif item.kind == HistoryItemKind.TOOL_RESULT:
             observation = item.content
             record = record_index.for_observation(item.metadata, observation, run_id=run.id)
@@ -223,7 +201,6 @@ def _build_semantic_event_replay_view(
             for event in _synthetic_tool_events(run, item.metadata, observation, item.ts, record=record):
                 entries.append((event.ts, sequence, ReplayEvent(event)))
                 sequence += 1
-                synthetic_events += 1
         elif item.kind == HistoryItemKind.SUMMARY:
             entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
             sequence += 1
@@ -234,18 +211,12 @@ def _build_semantic_event_replay_view(
         for event in _synthetic_tool_record_events(run, record):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
-            synthetic_events += 1
 
     # SQLite 恢复的 run 只剩 durable 事件，走不到 event-backed 分支；持久化的
-    # turn 完成标记与后台任务退出通知在这里合并进语义回放。TURN_FINISHED 刻意
-    # 不计入 synthetic_events：✓ 标记纯装饰，只剩它的 run 仍应回退到纯 history
-    # 回放。BACKGROUND_TASK_NOTIFIED 是用户可见内容（气泡），自身即足以保住
-    # 语义分支——否则整个 run 无 assistant/工具合成条目时（rollback 剪掉
-    # journal 后后台进程幸存、退出通知注入后又在输出前中止的角落）气泡会随
-    # 回退被丢弃。后台通知不看 step_id——工具批次通道发射的是 step-scoped
-    # 事件（restore_run 已把 step 事件并回 run.events），begin_turn/
-    # begin_wake_turn 通道是 run scope。
-    display_markers = 0
+    # turn 完成标记与后台任务退出通知在这里合并进语义回放。后台通知不看
+    # step_id——工具批次通道发射的是 step-scoped 事件（restore_run 已把 step
+    # 事件并回 run.events），begin_turn/begin_wake_turn 通道是 run scope。
+    # 没有任何条目时视图为空，不回退到另一套样子的投影（D51）。
     for event in _events_for_replay(run):
         if event.kind is EventKind.TURN_FINISHED and not event.step_id:
             entries.append((event.ts, sequence, ReplayEvent(event)))
@@ -259,84 +230,9 @@ def _build_semantic_event_replay_view(
         ):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
-            display_markers += 1
 
-    if synthetic_events == 0 and display_markers == 0:
-        return None
     sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
     return ReplayView(entries=sorted_entries, event_backed=True)
-
-
-def _build_history_replay_view(
-    history: HistoryStore,
-    *,
-    tool_records: Sequence[ToolInvocationRecord] | None = None,
-    run_id: str = "",
-) -> ReplayView:
-    record_index = _ToolRecordIndex(tool_records or ())
-    seen_record_ids: set[str] = set()
-    entries: list[tuple[float, int, ReplayEntry]] = []
-    sequence = 0
-    for item in history.items():
-        if item.kind == HistoryItemKind.MESSAGE:
-            if item.metadata.runtime_reminder:
-                continue
-            message = item.content
-            role = message.role
-            if role == "user" and item.metadata.plan_approved:
-                entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
-            else:
-                entries.append(
-                    (
-                        item.ts,
-                        sequence,
-                        ReplayMessage(
-                            role=role,
-                            text=llm_message_text(message),
-                            tool_names=tool_call_names(message),
-                        ),
-                    )
-                )
-            sequence += 1
-        elif item.kind == HistoryItemKind.TOOL_RESULT:
-            observation = item.content
-            record = record_index.for_observation(item.metadata, observation, run_id=run_id)
-            if record is not None:
-                seen_record_ids.add(record.invocation_id)
-            entries.append(
-                (
-                    item.ts,
-                    sequence,
-                    ReplayToolResult(
-                        tool_name=observation.tool_name,
-                        arguments=dict(observation.arguments),
-                        display_arguments=_display_arguments_from_result(
-                            dict(observation.arguments),
-                            observation.result,
-                        ),
-                        status=observation.result.status,
-                        text=observation.result.text or observation.result.error or "",
-                        provider=record.provider if record is not None else "",
-                        risk=record.risk.value if record is not None and record.risk is not None else "",
-                        status_detail=record.status.value if record is not None else "",
-                        display_diff=observation.result.display_diff,
-                        display_metadata=dict(observation.result.display_metadata),
-                        run_id=run_id or (record.run_id if record is not None else ""),
-                        output=_tool_result_payload(observation.result).get("output", {}),
-                    ),
-                )
-            )
-            sequence += 1
-        elif item.kind == HistoryItemKind.SUMMARY:
-            entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
-            sequence += 1
-    for record in tool_records or ():
-        if record.invocation_id in seen_record_ids:
-            continue
-        entries.append((_record_replay_ts(record), sequence, _replay_tool_entry_from_record(record)))
-        sequence += 1
-    sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
-    return ReplayView(entries=sorted_entries, event_backed=False)
 
 
 def has_display_replay_events(events: Sequence[Event]) -> bool:
@@ -498,7 +394,9 @@ def _synthetic_tool_events(
         or (record.invocation_id if record is not None else ""),
     }
     started = Event(
-        run_id=metadata.run_id or run.id,
+        # The run owns the call's saved full output; a bare history (no run
+        # around it) learns it from the journal record.
+        run_id=metadata.run_id or run.id or (record.run_id if record is not None else ""),
         step_id=metadata.step_id or (record.step_id if record is not None else ""),
         node_id=metadata.node_id or (record.node_id if record is not None else "tools"),
         kind=EventKind.TOOL_CALL_STARTED,
@@ -664,30 +562,6 @@ def _synthetic_unknown_tool_event(run: Run, record: ToolInvocationRecord) -> Eve
             "reason": _tool_record_status_text(record),
         },
         ts=_record_replay_ts(record),
-    )
-
-
-def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolResult:
-    result = record.result
-    if result is not None:
-        status = result.status
-        text = result.text or result.error or ""
-    else:
-        status = record.status.value
-        text = _tool_record_status_text(record)
-    return ReplayToolResult(
-        tool_name=record.tool_name,
-        arguments=dict(record.arguments),
-        display_arguments=_display_arguments_from_result(dict(record.arguments), result),
-        status=status,
-        text=text,
-        provider=record.provider,
-        risk=record.risk.value if record.risk is not None else "",
-        status_detail=record.status.value,
-        display_diff=result.display_diff if result is not None else "",
-        display_metadata=dict(result.display_metadata) if result is not None else {},
-        run_id=record.run_id,
-        output=_tool_result_payload(result).get("output", {}) if result is not None else {},
     )
 
 

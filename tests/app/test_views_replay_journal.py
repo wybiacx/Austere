@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.app.replay import build_replay_view
+from austere.app.replay import ReplayEvent, ReplayUserPrompt, build_replay_view
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import EventKind
@@ -12,7 +12,13 @@ from austere.core.tools.providers import RiskLevel
 from tests.helpers.llm_messages import llm_from_dict
 
 
-def test_replay_view_enriches_memory_tool_results_from_journal():
+def _events(view):
+    return [entry.event for entry in view.entries if isinstance(entry, ReplayEvent)]
+
+
+def test_history_replay_matches_tool_results_to_journal_records():
+    # A bare history is synthesized into live events (D51); the journal record
+    # lends the call its identity, while the text stays what history recorded.
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
     history.append_tool_observation(
@@ -43,19 +49,18 @@ def test_replay_view_enriches_memory_tool_results_from_journal():
 
     view = build_replay_view(history, tool_records=[record])
 
-    assert view.event_backed is False
-    tool_entry = view.entries[1]
-    assert type(tool_entry).__name__ == "ReplayToolResult"
-    assert tool_entry.text == "hi"
-    assert tool_entry.provider == "first_party"
-    assert tool_entry.risk == "runs_code"
-    assert tool_entry.status_detail == "completed"
+    assert view.event_backed is True
+    assert isinstance(view.entries[0], ReplayUserPrompt)
+    started, completed = _events(view)
+    assert (started.kind, completed.kind) == (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED)
+    assert completed.payload["invocation_id"] == record.invocation_id
+    assert completed.payload["text"] == "hi"
 
 
 def test_replay_view_carries_tool_display_payloads():
     # display_diff (unified diff) and display_metadata (tool-specific display
-    # payload, e.g. exit_plan_mode's approved plan) round-trip into the replay
-    # view so history-backed replay renders the same detail as live events.
+    # payload, e.g. exit_plan_mode's approved plan) ride the synthesized
+    # completion so history-backed replay renders the same detail as live.
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "plan it"}))
     history.append_tool_observation(
@@ -73,10 +78,9 @@ def test_replay_view_carries_tool_display_payloads():
 
     view = build_replay_view(history, tool_records=[])
 
-    tool_entry = view.entries[1]
-    assert type(tool_entry).__name__ == "ReplayToolResult"
-    assert tool_entry.display_metadata == {"plan_document": "# Plan\n1. Do it\n"}
-    assert tool_entry.display_diff == ""
+    completed = _events(view)[-1]
+    assert completed.kind == EventKind.TOOL_CALL_COMPLETED
+    assert completed.payload["display_metadata"] == {"plan_document": "# Plan\n1. Do it\n"}
 
 
 def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journal():
@@ -190,13 +194,13 @@ def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
 
     view = build_replay_view(history, tool_records=[old_record, new_record])
 
-    old_entry, new_entry = view.entries
-    assert old_entry.provider == "old_provider"
-    assert old_entry.risk == "reads_fs"
-    assert old_entry.status_detail == "completed"
-    assert new_entry.provider == "new_provider"
-    assert new_entry.risk == "runs_code"
-    assert new_entry.status_detail == "unknown_after_crash"
+    by_invocation = {}
+    for event in _events(view):
+        by_invocation.setdefault(event.payload["invocation_id"], []).append(event.kind)
+    assert by_invocation[old_record.invocation_id] == [EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_COMPLETED]
+    assert by_invocation[new_record.invocation_id] == [EventKind.TOOL_INVOCATION_UNKNOWN]
+    unknown = next(event for event in _events(view) if event.kind == EventKind.TOOL_INVOCATION_UNKNOWN)
+    assert unknown.payload["risk"] == "runs_code"
 
 
 def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
@@ -231,12 +235,10 @@ def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
 
     view = build_replay_view(history, tool_records=records)
 
-    memory_entry = view.entries[-1]
-    assert memory_entry.text == "old"
-    assert memory_entry.provider == ""
-    assert memory_entry.risk == ""
-    assert memory_entry.status_detail == ""
-    assert [entry.provider for entry in view.entries[:2]] == ["provider_1", "provider_2"]
+    # Without a step to pin it, the result is not attributed to either record.
+    started, completed = _events(view)
+    assert completed.payload["text"] == "old"
+    assert completed.payload["invocation_id"] == ""
 
 
 def test_replay_view_includes_journal_only_unknown_tool_records():
@@ -262,8 +264,8 @@ def test_replay_view_includes_journal_only_unknown_tool_records():
 
     view = build_replay_view(history, tool_records=[record])
 
-    assert [type(entry).__name__ for entry in view.entries] == ["ReplayMessage", "ReplayToolResult"]
-    tool_entry = view.entries[1]
-    assert tool_entry.status == "unknown_after_crash"
-    assert tool_entry.status_detail == "unknown_after_crash"
-    assert "crashed" in tool_entry.text
+    assert isinstance(view.entries[0], ReplayUserPrompt)
+    (unknown,) = _events(view)
+    assert unknown.kind == EventKind.TOOL_INVOCATION_UNKNOWN
+    assert unknown.payload["name"] == "write_file"
+    assert unknown.payload["risk"] == "writes_fs"

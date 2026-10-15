@@ -1,4 +1,4 @@
-"""回放条目的块打印器与内存回放，以及现场/回放共用的用户消息回显。
+"""回放条目的块打印器，以及现场/回放共用的用户消息回显。
 
 事件回放的驱动不在这里：它要把录制事件喂回事件流，而事件流又要打这里的
 通知/回显块，两边互为依赖。驱动住在 `austere/tui/replay.py`（编排层），
@@ -12,14 +12,12 @@ from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.app.replay import ReplayApprovedPlan, ReplayMessage, ReplaySummary, ReplayToolResult, ReplayView
 from austere.tui import messages
 from austere.tui.console import get_console
 from austere.tui.display import get_display
-from austere.tui.layout import LABEL_SEP, display_tool_name, section_rule
+from austere.tui.layout import section_rule
 from austere.tui.markdown import CJKText, CompactMarkdown
 from austere.tui.theme import GLYPHS
-from austere.tui.tools import ToolRenderContext, get_renderer
 
 
 class _UserMessageLine:
@@ -97,96 +95,3 @@ def print_replayed_summary(summary_text: str) -> None:
     console.print(Text("summary", style="muted"))
     console.print(Padding(CompactMarkdown(summary_text), (0, 0, 0, 2)))
     get_display().end_screen()
-
-
-def print_memory_replay(view: ReplayView) -> None:
-    console = get_console()
-    if not view.entries:
-        return
-    get_display().begin_screen()
-    console.print(section_rule(messages.text("screens.title.replay")))
-    for entry in view.entries:
-        if isinstance(entry, ReplayMessage):
-            if entry.role == "user" and entry.text:
-                print_replayed_user_prompt(entry.text)
-            elif entry.role == "assistant":
-                if entry.text or entry.tool_names:
-                    get_display().begin_screen()
-                    console.print(Text("assistant", style="body"))
-                if entry.text:
-                    console.print(Padding(CompactMarkdown(entry.text), (0, 0, 0, 2)))
-                if entry.tool_names:
-                    console.print(
-                        Padding(
-                            Text(
-                                messages.text(
-                                    "screens.replay.tool_calls",
-                                    names=", ".join(display_tool_name(n) for n in entry.tool_names),
-                                ),
-                                style="muted",
-                            ),
-                            (0, 0, 0, 2),
-                        )
-                    )
-                if entry.text or entry.tool_names:
-                    get_display().end_screen()
-        elif isinstance(entry, ReplayApprovedPlan):
-            print_replayed_approved_plan(entry.text)
-        elif isinstance(entry, ReplayToolResult):
-            status_line = _replay_tool_status_line(entry)
-            renderer = get_renderer(entry.tool_name)
-            ctx = ToolRenderContext(
-                name=entry.tool_name,
-                arguments=entry.arguments,
-                display_arguments=entry.display_arguments,
-                status=entry.status,
-                result_text=entry.text,
-                display_diff=entry.display_diff,
-                display_metadata=entry.display_metadata,
-                run_id=entry.run_id,
-                output=entry.output,
-            )
-            result = renderer.render_result(ctx)
-            # Render first, open the entry only if it has something to show: a
-            # quiet success (read_file & co. return None) must not book a
-            # separating blank for a block that never prints.
-            if status_line or result is not None:
-                get_display().begin_screen()
-                if status_line:
-                    console.print(Padding(status_line, (0, 0, 0, 2)))
-                if result is not None:
-                    console.print(Padding(result, (0, 0, 0, 2)), details=renderer.render_details(ctx))
-                get_display().end_screen()
-        elif isinstance(entry, ReplaySummary):
-            print_replayed_summary(entry.text)
-    get_display().begin_screen()
-    console.print(section_rule())
-    get_display().end_screen()
-
-
-def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
-    if not (entry.status_detail or entry.provider or entry.risk):
-        return None
-    meta: list[str] = []
-    status = entry.status_detail or entry.status
-    # Success stays silent of the status word (Unix philosophy): the journal
-    # marks a successful call "completed" and the result "ok" — hide both, and
-    # surface only a genuine problem (error/failed/denied/canceled/
-    # unknown_after_crash). provider/risk meta still print when present.
-    if status and status not in ("ok", "completed"):
-        meta.append(status)
-    if entry.provider:
-        meta.append(f"provider={entry.provider}")
-    if entry.risk:
-        meta.append(f"risk={entry.risk}")
-    if not meta:
-        return None
-    # Mirror the live tool-line grammar so replay matches: the tool name carries
-    # the lighter neutral `label.tool`, separators and metadata stay muted.
-    sep = LABEL_SEP
-    line = Text()
-    line.append(display_tool_name(entry.tool_name), style="label.tool")
-    for item in meta:
-        line.append(sep, style="muted")
-        line.append(item, style="muted")
-    return line

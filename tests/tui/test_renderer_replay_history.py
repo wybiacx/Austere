@@ -92,7 +92,8 @@ def test_replay_keeps_compact_explore_and_web_fetch_results(recording_console, n
     )
     print_run_replay(build_replay_view(history))
     out = recording_console.export_text()
-    lines = [line.strip() for line in out.splitlines()]
+    # The head carries its ● like the live block (D51); compare past it.
+    lines = [line.strip().removeprefix("● ") for line in out.splitlines()]
     head = lines.index(expected)
     label = {"ok": "completed", "error": "partial", "timeout": "timed out"}[status]
     assert lines[head + 1].startswith(f"⎿ {label}")
@@ -120,7 +121,7 @@ def test_replay_continues_after_web_fetch_invalid_url_error(recording_console, w
     history.append_message(llm_from_dict({"role": "assistant", "content": "Replay continues after the error."}))
     print_run_replay(build_replay_view(history))
     out = recording_console.export_text()
-    lines = [line.strip() for line in out.splitlines()]
+    lines = [line.strip().removeprefix("● ") for line in out.splitlines()]
     head = lines.index(f"WebFetch · {url}")
     assert lines[head + 1].startswith("⎿ failed · ")
     assert "Invalid IPv6 URL" in out
@@ -193,7 +194,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     assert "hi" in output
 
 
-def test_replay_labels_assistant_tool_call_only_messages(recording_console):
+def test_replay_leaves_no_placeholder_for_tool_call_only_messages(recording_console):
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "explore"}))
     history.append_message(
@@ -215,8 +216,10 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
     print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
+    # Live draws nothing for a call that never produced a result; neither
+    # does replay any more (D51) — no `assistant` / `tool calls:` stand-in.
     assert "› explore" in output
-    assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: List" in output
+    assert "tool calls" not in output and "assistant" not in output
 
 
 def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(recording_console):
@@ -388,7 +391,7 @@ def test_semantic_run_replay_does_not_duplicate_update_head(recording_console):
     assert output.count("Update · app.py") == 1
 
 
-def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
+def test_journal_only_unknown_call_replays_like_live(recording_console):
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     record = ToolInvocationRecord(
@@ -412,14 +415,15 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
 
     output = recording_console.export_text()
     assert "› run command" in output
-    assert "Bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
-    assert "tool · bash" not in output  # replay matches the live prefix-less format
+    assert "Bash · echo hi · unknown after crash" in output
     assert "crashed before the result was persisted" in output
+    # Journal bookkeeping the live block never shows stays out (D51).
+    assert "provider=" not in output and "tool · bash" not in output
 
 
-def test_memory_replay_success_hides_completed_status_word(recording_console):
+def test_journal_only_success_replays_like_live(recording_console):
     # A successful call is "completed" in the journal and "ok" in the result;
-    # neither status word reaches the replay line. provider/risk still show.
+    # neither status word reaches the replay, which draws the live block.
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     record = ToolInvocationRecord(
@@ -443,8 +447,8 @@ def test_memory_replay_success_hides_completed_status_word(recording_console):
     print_run_replay(build_replay_view(history, tool_records=[record]))
 
     output = recording_console.export_text()
-    assert "Bash · provider=first_party · risk=runs_code" in output
-    assert "tool · bash" not in output  # replay matches the live prefix-less format
+    assert "● Bash · exit 0" in output
+    assert "provider=" not in output and "tool · bash" not in output
     assert "completed" not in output
     assert "· ok" not in output
 
@@ -461,30 +465,3 @@ def test_replayed_summary_heading_is_muted_not_warning(recording_console):
     summary_line = next(line for line in ansi.splitlines() if "summary" in line)
     assert fg_sgr("muted") + "summary" in summary_line
     assert fg_sgr("warning") not in summary_line
-
-
-def test_replay_tool_status_line_styles_tool_name_with_label_tool():
-    # The replay audit line must match the live tool-line grammar: the tool name
-    # carries the lighter neutral `label.tool`, separators/metadata stay muted.
-    # Assert the style spans, not just plain text.
-    from austere.app.replay import ReplayToolResult
-    from austere.tui.screens.replay import _replay_tool_status_line
-
-    line = _replay_tool_status_line(
-        ReplayToolResult(
-            tool_name="bash",
-            arguments={},
-            display_arguments={},
-            status="",
-            text="",
-            provider="first_party",
-            risk="runs_code",
-            status_detail="unknown_after_crash",
-        )
-    )
-    assert line is not None
-    assert line.plain == "Bash · unknown_after_crash · provider=first_party · risk=runs_code"
-    spans = {(line.plain[s.start : s.end], str(s.style)) for s in line.spans}
-    assert ("Bash", "label.tool") in spans
-    # Everything except the tool name keeps the quieter metadata style.
-    assert all(str(s.style) == "muted" for s in line.spans if line.plain[s.start : s.end] != "Bash")

@@ -39,6 +39,7 @@ from austere.tui.tools.renderers.subagent import (
     render_subagent_notice_details,
     subagent_cost_summary,
 )
+from austere.tui.tools.renderers.web import url_domain
 
 __all__ = [
     "ToolRenderContext",
@@ -52,4 +53,5 @@ __all__ = [
     "render_subagent_notice_details",
     "strip_exit_code",
     "subagent_cost_summary",
+    "url_domain",
 ]

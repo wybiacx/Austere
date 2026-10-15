@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
 
 from rich.text import Text
 
@@ -63,6 +62,7 @@ from austere.tui.tools import (
     get_renderer,
     is_explore_background_spawn,
     render_explore_spawn_batch,
+    url_domain,
 )
 
 _WEB_ACTIVITY_TOOLS = frozenset({"web_search", "web_fetch"})
@@ -86,7 +86,7 @@ def _web_activity_label(ctx: ToolRenderContext) -> str:
 
     if ctx.name == "web_fetch":
         url = str(ctx.arguments.get("url", "") or "")
-        label = f"{_web_activity_verb('fetch')}{sep}{compact(urlparse(url).netloc or url, 70)}"
+        label = f"{_web_activity_verb('fetch')}{sep}{compact(url_domain(url), 70)}"
         query = str(ctx.arguments.get("query", "") or "")
         return f'{label}{sep}"{compact(query, 70)}"' if query else label
     query = str(ctx.arguments.get("query", "") or "")

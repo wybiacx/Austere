@@ -4,7 +4,7 @@
 模块直接 import。
 
 事件回放的驱动不在本包：它归 `austere/tui/replay.py`，本包只提供回放条目的
-块打印器（`print_memory_replay` 与 `print_replayed_*`）。
+块打印器（`print_replayed_*`）。
 """
 
 from austere.tui.screens.banner import print_banner, print_help
@@ -22,7 +22,6 @@ from austere.tui.screens.notices import (
     print_wake_notice,
 )
 from austere.tui.screens.replay import (
-    print_memory_replay,
     print_replayed_approved_plan,
     print_replayed_summary,
     print_replayed_user_prompt,
@@ -35,7 +34,6 @@ __all__ = [
     "print_error",
     "print_help",
     "print_info",
-    "print_memory_replay",
     "print_messages",
     "print_replayed_approved_plan",
     "print_replayed_summary",

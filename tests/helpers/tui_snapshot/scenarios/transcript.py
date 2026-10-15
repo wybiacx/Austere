@@ -670,6 +670,8 @@ def _turn_finished_replay_event():
             node_id="",
             kind=EventKind.TURN_FINISHED,
             payload={"duration_ms": 87000, "outcome": "ok"},
+            # Pinned: the completion word is chosen from the event (D50).
+            ts=1_700_000_100.0,
         )
     )
 
@@ -699,6 +701,8 @@ def _turn_marker_adapter_task_panel():
             node_id="",
             kind=EventKind.TURN_FINISHED,
             payload={"duration_ms": 87000, "outcome": "ok"},
+            # Pinned: the completion word is chosen from the event (D50).
+            ts=1_700_000_100.0,
         )
     )
     # 钉住的任务面板让 done 标记贴底（blank-less 结尾），间距由 live region 供给。
