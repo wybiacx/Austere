@@ -1,42 +1,175 @@
-"""三块面板行：展开的 shell 分组、展开的 subagent 分组、常驻任务列表。
+"""后台分组面板的视图与常驻任务清单。
 
-前两块是**模态**的（同一时刻最多展开一个分组，输入框把行让给它），第三块是
-常驻的任务清单。三者都由 `LiveRegionView` 一帧的快照喂入，渲染是纯函数。
+展开的 shell / subagent 分组是带边框的停靠面板（D47/D48）：这里只把一帧的任务
+快照组装成 `controls.panel.PanelView`——标题、图例和「给定宽度下的行」；怎么
+放、怎么滚由 `controls/panel.py` 决定。常驻任务清单仍在 live region 里，紧贴
+输入框。两者都由 `LiveRegionView` 一帧的快照喂入，组装是纯函数。
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.utils import get_cwidth
 from rich.cells import cell_len
 
 from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.tui import messages
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
-from austere.tui.layout import LABEL_SEP, display_tool_name, format_turn_duration, truncate
+from austere.tui.controls.frame import LegendItem, split_key_hint
+from austere.tui.controls.panel import PanelBlock, PanelView
+from austere.tui.layout import LABEL_SEP, format_turn_duration, truncate
 from austere.tui.layout.tasks import TASK_PANEL_MAX_ROWS, visible_task_rows
 from austere.tui.live.animation import _pulse_bullet_fragment
-from austere.tui.live.head import _live_head, _tool_count_segments
+from austere.tui.live.head import _tool_count_segments
 from austere.tui.live.view import LiveRegionView
 from austere.tui.stream import format_subagent_action
 from austere.tui.theme import GLYPHS
 
-# Modal task panel affordances: the armed-kill hint rides the selected row,
-# the key legend takes the status row's tail while the panel replaces the
-# input box.
-_PANEL_KEY_HINT_KEYS = ("select", "kill", "switch", "close")
+# Columns before a row's label: the selection cursor slot, the pulse and a
+# space. The subagent's `⎿` line hangs at the same column, under the label,
+# the way a transcript block hangs its output under the head.
+_LABEL_COLUMN = 4
+# Gap kept between a clipped label and the right-aligned meta.
+_META_GAP = 2
+_SELECTED = " class:panel.row.selected"
 
 
-def _kill_confirm_hint() -> str:
-    return f"{LABEL_SEP}{messages.hint('live.panel.kill_hint')}"
+def _panel_legend(view: LiveRegionView) -> tuple[LegendItem, ...]:
+    """Shortest path first; `esc close` last so it is the one that survives a
+    narrow frame (controls/frame drops from the second-to-last backwards)."""
+    names = ["select", "kill"]
+    if view.shell_rows and view.subagent_rows:
+        names.append("switch")
+    names.append("close")
+    return tuple(split_key_hint(messages.hint(f"live.panel.keys.{name}")) for name in names)
 
 
-def _panel_keys_hint() -> str:
-    """状态栏尾部的面板键位图例。不做模块级常量：那会把 locale 固化在 import
-    期，D12 的来源接线一落地就失效。
+def _panel_title(key: str, count: int) -> StyleAndTextTuples:
+    return [
+        ("class:frame.title", messages.text(f"live.panel.title.{key}")),
+        ("class:frame.title.detail", LABEL_SEP + messages.text("live.panel.title.running", count=count)),
+    ]
 
-    只列方向键与 `x`——图例挤在 context 量表旁边，列的是最短路径而不是全部
-    绑定。共享导航约定的 hjkl 与 1-9 在 `/help` 的键位节里（D23）。
+
+def _row(
+    width: int,
+    *,
+    selected: bool,
+    elapsed: float,
+    label: str,
+    meta: str,
+    armed: bool,
+) -> StyleAndTextTuples:
+    """`› ● label ……… meta`. The selected row is highlighted edge to edge; an
+    armed kill takes the meta slot in the warning color."""
+    highlight = _SELECTED if selected else ""
+    plain = highlight.strip()
+    right = messages.hint("live.panel.kill_hint") if armed else meta
+    right_style = "class:panel.row.armed" if armed else "class:panel.row.meta"
+    right_cells = get_cwidth(right) + 1
+    label_room = max(1, width - _LABEL_COLUMN - right_cells - _META_GAP)
+    clipped = truncate(" ".join(label.split()), label_room)
+    pulse_style, pulse = _pulse_bullet_fragment(elapsed)
+    cursor = ("class:toolbar.cursor" + highlight, f"{GLYPHS['menu_cursor']} ") if selected else (plain, "  ")
+    fill = width - _LABEL_COLUMN - get_cwidth(clipped) - right_cells
+    return [
+        cursor,
+        (f"{pulse_style}{highlight}", pulse),
+        (plain, " "),
+        (f"class:panel.row.label{highlight}" + (" class:panel.row.focus" if selected else ""), clipped),
+        (plain, " " * max(1, fill)),
+        (f"{right_style}{highlight}", right),
+        (plain, " "),
+    ]
+
+
+def _action_row(width: int, action: str, *, selected: bool) -> StyleAndTextTuples:
+    highlight = _SELECTED if selected else ""
+    text = truncate(f"{GLYPHS['sub_item']} {format_subagent_action(action)}", max(1, width - _LABEL_COLUMN))
+    return [
+        (highlight.strip(), " " * _LABEL_COLUMN),
+        (f"class:panel.row.action{highlight}", text),
+        (highlight.strip(), " " * max(0, width - _LABEL_COLUMN - get_cwidth(text))),
+    ]
+
+
+def _shell_blocks(rows: Sequence[ShellTaskRow], selected: int, armed: str | None, width: int) -> list[PanelBlock]:
+    """One row per running command: why it was started (the command when no
+    explanation was given) and how long it has been up. The command itself and
+    the task id belong to the detail page."""
+    return [
+        PanelBlock(
+            (
+                _row(
+                    width,
+                    selected=index == selected,
+                    elapsed=row.elapsed_seconds,
+                    label=row.explanation or row.command,
+                    meta=format_turn_duration(row.elapsed_seconds),
+                    armed=armed == row.task_id,
+                ),
+            )
+        )
+        for index, row in enumerate(rows)
+    ]
+
+
+def _subagent_blocks(
+    rows: Sequence[SubagentPanelRow], selected: int, armed: str | None, width: int
+) -> list[PanelBlock]:
+    """A head row (brief, `N tools · elapsed`) plus the latest action under a
+    `⎿`. The tool count is the calls the subagent has STARTED so far; the
+    completion block counts the calls its model emitted, so a run cut off
+    mid-batch can end above the number that stops here."""
+    blocks = []
+    for index, row in enumerate(rows):
+        is_selected = index == selected
+        meta = LABEL_SEP.join([*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)])
+        block = [
+            _row(
+                width,
+                selected=is_selected,
+                elapsed=row.elapsed_seconds,
+                label=row.task_brief,
+                meta=meta,
+                armed=armed == row.task_id,
+            )
+        ]
+        if row.latest_action:
+            block.append(_action_row(width, row.latest_action, selected=is_selected))
+        blocks.append(PanelBlock(tuple(block)))
+    return blocks
+
+
+def background_panel_view(view: LiveRegionView) -> PanelView | None:
+    """The open group as a framed panel; `None` when no group is open.
+
+    The panel is opt-in: chips are the always-on summary, and pinning minutes
+    of background work unprompted is what made the old always-on subagent
+    panel crowd the prompt.
     """
-    return LABEL_SEP.join(messages.hint(f"live.panel.keys.{name}") for name in _PANEL_KEY_HINT_KEYS)
+    key = view.panel.expanded_chip
+    armed = view.panel.kill_confirm_task_id
+    selected = view.panel.selected_index
+    if key == "shell" and view.shell_rows:
+        shells = view.shell_rows
+        return PanelView(
+            title=_panel_title(key, len(shells)),
+            legend=_panel_legend(view),
+            blocks=lambda width: _shell_blocks(shells, selected, armed, width),
+            selected=selected,
+        )
+    if key == "subagent" and view.subagent_rows:
+        subagents = view.subagent_rows
+        return PanelView(
+            title=_panel_title(key, len(subagents)),
+            legend=_panel_legend(view),
+            blocks=lambda width: _subagent_blocks(subagents, selected, armed, width),
+            selected=selected,
+        )
+    return None
 
 
 _TASK_PANEL_MAX_ROWS = TASK_PANEL_MAX_ROWS
@@ -52,130 +185,6 @@ _TASK_PANEL_GLYPHS = {
 # 三个状态字形同宽（1 cell）才能让主体列对齐；取 max 让换 token 时对不齐
 # 立刻可见（宽度不一时最宽者决定主体列）。
 _TASK_PANEL_GLYPH_CELLS = max(cell_len(glyph) for _, glyph in _TASK_PANEL_GLYPHS.values())
-
-
-def chip_panel_rows(view: LiveRegionView) -> list[list[tuple[str, str]]]:
-    """The one expanded background group; nothing when none is open.
-
-    The panel is MODAL: at most one group is expanded, and while it is
-    the input box yields its rows to it (the layout filter in controls/input_app
-    reads the same state). The chips themselves are the always-on
-    summary; expansion is deliberately opt-in, since a session can hold
-    background work for minutes and pinning it unprompted is what made
-    the old always-on subagent panel crowd the prompt.
-    """
-    expanded = view.panel.expanded_chip
-    if expanded is None:
-        return []
-    if expanded == "shell":
-        return _shell_panel_rows(view.shell_rows, view.panel.selected_index, view.panel.kill_confirm_task_id)
-    if expanded == "subagent":
-        return _subagent_panel_rows(view.subagent_rows, view.panel.selected_index, view.panel.kill_confirm_task_id)
-    return []
-
-
-def _shell_panel_rows(
-    panel: tuple[ShellTaskRow, ...],
-    selected_index: int = -1,
-    confirm_task_id: str | None = None,
-) -> list[list[tuple[str, str]]]:
-    """Expanded `shell` group: one pulsing row per running background command.
-
-    Deliberately one row (not the subagent panel's two): a background command
-    has no action stream to hang under a ⎿ — why it was started and how long
-    it has been up is the whole of what the user can know without reading its
-    output, and reading output is the model's channel (`bash_output`), not a
-    side effect of glancing at a status panel. The row shows the call's
-    explanation (the command as fallback): the command itself is already in
-    the call block, and a row is one line wide. The › marker carries the
-    panel's row selection; the selected row grows the kill-confirm hint
-    while one is armed. The task id rides the trailing segments so a row
-    can be matched against the model's own messages about the task.
-    """
-    if not panel:
-        return []
-    name = display_tool_name("bash")
-    avail = max(1, get_console().width - OUTPUT_MARGIN_COLUMNS)
-    rows: list[list[tuple[str, str]]] = []
-    for index, row in enumerate(panel):
-        selected = index == selected_index
-        hint = _kill_confirm_hint() if selected and confirm_task_id == row.task_id else ""
-        head_avail = max(1, avail - 2 - len(hint))
-        head = _live_head(
-            name,
-            row.explanation or row.command,
-            [row.task_id, format_turn_duration(row.elapsed_seconds)],
-            head_avail,
-        )
-        fragments: list[tuple[str, str]] = [
-            ("class:toolbar.cursor", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
-            # Each command breathes on its own clock, like the subagent
-            # blocks below and the live tool tail.
-            _pulse_bullet_fragment(row.elapsed_seconds),
-            ("", " "),
-            ("class:toolbar.tool.line", head),
-        ]
-        if hint:
-            fragments.append(("class:toolbar.hint", hint))
-        rows.append(fragments)
-    return rows
-
-
-def _subagent_panel_rows(
-    panel: tuple[SubagentPanelRow, ...],
-    selected_index: int = -1,
-    confirm_task_id: str | None = None,
-) -> list[list[tuple[str, str]]]:
-    """Expanded `subagent` group: one block per running background subagent,
-    shaped exactly like the live tool tail — a pulsing ● head carrying the
-    elapsed and the task brief, the latest action hung under a ⎿. Lives
-    across turns — the tasks outlive the turn that spawned them — so it
-    renders whether or not a turn is active; blocks leave when the registry
-    snapshot no longer lists them as running (finished/killed). Rendering
-    is pure and unconditional; whether it is on screen at all is the
-    expanded-chip decision in `chip_panel_rows`.
-
-    Each block self-labels, so there is no group header; the 12-hex task id
-    stays off the row too — the panel's row selection (and the kill it
-    arms) addresses a task positionally, the completion notice carries the
-    id alongside the austere:// URI, and on the row it was crowding out
-    the label, which is what tells two of them apart. Selection marks the
-    ● head row; the ⎿ action line belongs to it visually and needs no
-    marker of its own.
-
-    The tool count is the calls the subagent has STARTED so far. The
-    completion block's cost line counts the calls its model emitted, so a
-    run cut off mid-batch (timeout, kill) can end above the number that
-    stops here — the two are the same measure of progress, not an identity.
-    """
-    if not panel:
-        return []
-    name = display_tool_name("explore")
-    width = get_console().width
-    avail = max(1, width - OUTPUT_MARGIN_COLUMNS)
-    rows: list[list[tuple[str, str]]] = []
-    for index, row in enumerate(panel):
-        if index:
-            rows.append([])  # concurrent subagents read as separate blocks
-        selected = index == selected_index
-        hint = _kill_confirm_hint() if selected and confirm_task_id == row.task_id else ""
-        trailing = [*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)]
-        head = _live_head(name, row.task_brief, trailing, max(1, avail - 2 - len(hint)))
-        fragments: list[tuple[str, str]] = [
-            ("class:toolbar.cursor", f"{GLYPHS['menu_cursor']} ") if selected else ("", "  "),
-            # Each subagent breathes on its own clock, so the pulse says
-            # how long THIS one has been running, like the tool tail's.
-            _pulse_bullet_fragment(row.elapsed_seconds),
-            ("", " "),
-            ("class:toolbar.tool.line", head),
-        ]
-        if hint:
-            fragments.append(("class:toolbar.hint", hint))
-        rows.append(fragments)
-        if row.latest_action:
-            action = f"{GLYPHS['sub_item']} {format_subagent_action(row.latest_action)}"
-            rows.append([("", "      "), ("class:toolbar.tool.line", truncate(action, max(1, width - 6)))])
-    return rows
 
 
 def task_panel_rows(panel: tuple[TaskPanelRow, ...]) -> list[list[tuple[str, str]]]:

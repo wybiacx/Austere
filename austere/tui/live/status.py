@@ -17,7 +17,6 @@ from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
 from austere.tui.layout import LABEL_SEP, count_phrase
-from austere.tui.live.panels import _panel_keys_hint
 from austere.tui.live.view import StatusRowView
 from austere.tui.theme import GLYPHS
 
@@ -64,10 +63,10 @@ def status_row(view: StatusRowView) -> list[tuple[str, str]]:
     for key, count in view.chips:
         style = "class:toolbar.chip.focused" if key == view.panel.focused_chip else "class:toolbar.chip"
         toolbar += [sep, (style, count_phrase(count, key))]
-    if view.panel.expanded_chip is not None:
-        # The modal panel replaced the input box, so the status row is the
-        # one place left to say how to drive it.
-        toolbar += [sep, ("class:toolbar.hint", _panel_keys_hint())]
+    if view.panel.focused_chip is not None and view.panel.expanded_chip is None:
+        # A focused chip is the one moment nothing else says what Enter does.
+        # An open panel carries its own legend on its frame (D48).
+        toolbar += [sep, ("class:toolbar.hint", messages.hint("live.panel.keys.open"))]
     status = view.context
     # No budget to measure against (headless, or before the first step):
     # bail out before the terminal-size ioctl, there is nothing to place.

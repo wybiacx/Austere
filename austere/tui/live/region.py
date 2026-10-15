@@ -1,8 +1,9 @@
 """live region 的行序装配与惰性空行协议。
 
 区域自上而下：瞬态执行块（工具尾巴 / 只读浮层 / web 浮层，然后 spinner 行）浮在
-最上面；展开的后台分组与常驻任务面板贴着输入框坐在最下面。哪些行存在由
-`LiveRegionView` 决定，块与块之间的空行由这里决定。
+最上面；常驻任务面板贴着输入框坐在最下面。展开的后台分组不在这里——它是取代
+输入框的带框面板（`controls/panel.py`，D48）。哪些行存在由 `LiveRegionView`
+决定，块与块之间的空行由这里决定。
 
 「惰性空行协议」的这一端：区域是 scrollback 之后的**下一个渲染方**，所以当
 scrollback 以非空行结尾（工具行 / 正文 / 用户回显）时，它自己补上那个前导空行。
@@ -13,13 +14,15 @@ from __future__ import annotations
 from austere.tui.display import get_display
 from austere.tui.live.animation import _execution_row
 from austere.tui.live.overlays import _read_batch_rows, _web_activity_rows
-from austere.tui.live.panels import chip_panel_rows, task_panel_rows
+from austere.tui.live.panels import task_panel_rows
 from austere.tui.live.tool_tail import _tool_tail_rows
 from austere.tui.live.view import LiveRegionView
 
 
 def exec_region(view: LiveRegionView, *, retained: bool = False) -> list[tuple[str, str]]:
-    """Retained sessions keep only the explicitly opened background panel here.
+    """Retained sessions draw nothing here: the transcript owns the tool
+    history and turn status, and the background panel is its own framed
+    container.
 
     Standalone controls retain the legacy tool-tail/spinner/task presentation.
 
@@ -30,8 +33,7 @@ def exec_region(view: LiveRegionView, *, retained: bool = False) -> list[tuple[s
     scrollback by TerminalAdapter._end_turn().
     """
     if retained:
-        rows = chip_panel_rows(view)
-        return [fragment for index, row in enumerate(rows) for fragment in ([("", "\n")] if index else []) + row]
+        return []
     rows: list[list[tuple[str, str]]] = []
     if view.turn_active:
         status = get_display().status_line()
@@ -71,21 +73,7 @@ def exec_region(view: LiveRegionView, *, retained: bool = False) -> list[tuple[s
         force_spinner_blank = not has_overlay and kind in ("thinking", "streaming")
         if force_spinner_blank or get_display().owes_transcript_gap():
             rows.insert(0, [])
-    chip_rows = chip_panel_rows(view)
-    if chip_rows:
-        if rows or get_display().owes_transcript_gap():
-            # The panel is its own block, like the overlays above the
-            # spinner. With no rows above it, it is "the next renderer" in
-            # the lazy-gap protocol: the turn marker ends blank-less right
-            # above it, and gluing the panel onto it would read as part of
-            # the marker.
-            rows.append([])
-        rows.extend(chip_rows)
-    task_rows = task_panel_rows(view.task_panel)
-    if task_rows:
-        if chip_rows:
-            rows.append([])
-        rows.extend(task_rows)
+    rows.extend(task_panel_rows(view.task_panel))
     if not rows:
         # Nothing to show, but the input box below is still "the next
         # renderer" in the lazy-gap protocol: when scrollback ends

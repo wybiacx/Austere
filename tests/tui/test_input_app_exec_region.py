@@ -310,10 +310,10 @@ async def test_ticker_keeps_repainting_for_background_subagents_after_the_turn()
     frontend._stop_live_ticker()
 
 
-def test_expanded_chip_panel_opens_with_a_blank_after_the_turn_marker(recording_console):
-    # The marker ends blank-less so a completion block can own the spacing
-    # later; the expanded panel is the next renderer meanwhile and supplies the
-    # gap itself, otherwise the running blocks glue onto the marker line.
+def test_expanded_chip_panel_leaves_the_turn_marker_its_own_blank(recording_console):
+    # The expanded group is a framed panel in place of the input box (D48),
+    # not part of the live region under the marker, so the marker keeps its
+    # trailing gap exactly as with collapsed chips.
     from austere.app.views import SubagentPanelRow
 
     frontend = TerminalAdapter(PolicySet())
@@ -323,8 +323,9 @@ def test_expanded_chip_panel_opens_with_a_blank_after_the_turn_marker(recording_
     frontend.reset_run_events()
     frontend._end_turn()
 
-    assert v2_display.get_display().owes_transcript_gap()
-    assert frontend._exec_region()[0] == ("", "\n")
+    assert not v2_display.get_display().owes_transcript_gap()
+    assert frontend._exec_region() == []
+    assert frontend._background_panel() is not None
 
 
 def test_collapsed_chips_let_the_turn_marker_keep_its_own_blank(recording_console):

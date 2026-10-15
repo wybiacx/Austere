@@ -164,6 +164,7 @@ GLYPHS = {
     "prompt_prefix": "›",
     "menu_cursor": "›",
     "arrow_down": "↓",
+    "arrow_up": "↑",
     "response_prefix": "●",
     "label_sep": "·",
     "ellipsis": "…",

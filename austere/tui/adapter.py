@@ -62,13 +62,14 @@ from austere.tui.controls import (
     run_question_wizard_fallback,
 )
 from austere.tui.controls.modal import ModalPresentation, input_panel
+from austere.tui.controls.panel import PanelView
 from austere.tui.controls.select import ChoiceLabel, build_select_panel, run_select_fallback
 from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.display import get_display
 from austere.tui.live import (
     LiveRegionView,
     StatusRowView,
-    chip_panel_rows,
+    background_panel_view,
     coerce_nonnegative_int,
     exec_region,
     status_row,
@@ -591,13 +592,10 @@ class TerminalAdapter(TerminalScreens):
                 # Pinned task panel renders directly below in the live region: keep
                 # the marker hugging it (blank-less end) instead of pushing a blank
                 # between; the next turn still gets its leading gap via the mark.
-                # The SubAgent panel is blank-less too, but for the opposite reason:
-                # it wants a blank, and supplies its own (_exec_region) rather than
-                # committing one that a completion block would then double.
                 print_turn_finished(
                     duration_ms,
                     outcome,
-                    trailing_blank=not (self._status.get("task_panel") or self._chip_panel_rows()),
+                    trailing_blank=not self._status.get("task_panel"),
                     background_explorations=len(self._running_subagent_rows()),
                     background_commands=len(self._running_shell_rows()),
                 )
@@ -776,9 +774,9 @@ class TerminalAdapter(TerminalScreens):
         """
         return bool(self._background_chips())
 
-    def _chip_panel_rows(self) -> list[list[tuple[str, str]]]:
-        """展开的那一个后台分组的行；`_end_turn` 靠它判 turn 标记后要不要留空行。"""
-        return chip_panel_rows(self._live_region_view())
+    def _background_panel(self) -> PanelView | None:
+        """展开的那一个后台分组（带框面板的视图）；没有打开的分组时为 None。"""
+        return background_panel_view(self._live_region_view())
 
     def _bottom_toolbar(self):
         """常驻状态栏：装配视图结构体，渲染交给 `live/`。"""

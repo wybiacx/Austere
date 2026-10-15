@@ -12,9 +12,9 @@ Layout::
     manual   deepseek-v4-pro · max      ━━──────── 18%   ← persistent status row
 
 While a background-task panel is expanded (Enter on a focused status-row
-chip) the rules and input box hide and the panel is modal: ↑↓ (or k/j) select
-a task, ←→ (or h/l) switch groups, 1-9 jump to a row, `x` twice kills,
-Esc/Enter closes — one function at a time.
+chip) the rules and input box give way to a framed panel (controls/panel.py)
+and the panel is modal: ↑↓ (or k/j) select a task, ←→ (or h/l) switch groups,
+1-9 jump to a row, `x` twice kills, Esc/Enter closes — one function at a time.
 
 Lifecycle
 =========
@@ -68,6 +68,7 @@ from austere.tui.controls.history import create_input_history
 from austere.tui.controls.input_keys import build_input_key_bindings
 from austere.tui.controls.input_terminal import terminal_input
 from austere.tui.controls.modal import ModalHost, ModalPanel
+from austere.tui.controls.panel import PanelView, background_panel
 from austere.tui.controls.style import PROMPT_STYLE
 from austere.tui.controls.transcript import TranscriptControl, execution_cursor
 from austere.tui.layout import count_phrase
@@ -131,6 +132,7 @@ class ReplInputController:
         nav_chips: Callable[[], tuple[str, ...]] | None = None,
         panel_task_ids: Callable[[str], tuple[str, ...]] | None = None,
         request_kill: Callable[[str, str], None] | None = None,
+        background_panel: Callable[[], PanelView | None] | None = None,
         transcript: TranscriptStore | None = None,
         on_first_render: Callable[[], None] | None = None,
         read_tool_output: OutputReader | None = None,
@@ -191,9 +193,12 @@ class ReplInputController:
         # cursor. `panel_task_ids` maps a group key to its ordered task ids
         # (same source the panel renders from); `request_kill` fires the actual
         # kill (fire-and-forget — the panel never blocks on the outcome).
+        # `background_panel` is the open group's framed view (D48), rendered in
+        # place of the input sandwich.
         self._nav_chips = nav_chips or (lambda: ())
         self._panel_task_ids = panel_task_ids or (lambda key: ())
         self._request_kill = request_kill or (lambda key, task_id: None)
+        self._background_panel = background_panel or (lambda: None)
         self._focused_chip: str | None = None
         self._expanded_chip: str | None = None
         self._panel_selected = 0
@@ -728,6 +733,10 @@ class ReplInputController:
             HSplit([rule, input_window, rule]),
             filter=Condition(lambda: not self._panel_open()),
         )
+        panel_section = ConditionalContainer(
+            background_panel(self._background_panel),
+            filter=Condition(lambda: self._panel_open() and self._background_panel() is not None),
+        )
         status_window = Window(
             FormattedTextControl(self._status_fragments),
             height=1,
@@ -757,7 +766,7 @@ class ReplInputController:
                 ),
             ]
         )
-        input_body = HSplit([exec_window, exec_spacer, pending_window, input_section])
+        input_body = HSplit([exec_window, exec_spacer, pending_window, panel_section, input_section])
         body = HSplit(
             [
                 ConditionalContainer(chat_section, Condition(lambda: not self.modal.fullscreen)),

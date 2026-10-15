@@ -5,7 +5,7 @@ from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
-from austere.tui.live.panels import _subagent_panel_rows, task_panel_rows
+from austere.tui.live.panels import _subagent_blocks, task_panel_rows
 from austere.tui.theme import GLYPHS
 from tests.helpers.tui_input_app import _expand_chip
 
@@ -364,7 +364,16 @@ def _subagent_row(**overrides):
     return SubagentPanelRow(**defaults)
 
 
-def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
+def _subagent_text(frontend, *, width: int = 60, selected: int = -1) -> list[str]:
+    rows = frontend._live_region_view().subagent_rows
+    return [
+        "".join(text for _style, text in row).rstrip()
+        for block in _subagent_blocks(rows, selected, None, width)
+        for row in block.rows
+    ]
+
+
+def test_subagent_panel_renders_one_block_per_subagent():
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(),
@@ -376,47 +385,38 @@ def test_subagent_panel_renders_a_tool_tail_shaped_block_per_subagent():
         ),
     )
 
-    rows = _subagent_panel_rows(frontend._live_region_view().subagent_rows)
-    text_rows = ["".join(fragment for _style, fragment in row) for row in rows]
+    text_rows = _subagent_text(frontend)
 
-    # 每个子代理一个自带标签的块,与 live tool tail 同构,外加 2 列选择槽
-    # (模态面板的行选择标记落在这里;直接调用不带选中行,槽位留空):● 头带
-    # task_summary、已开始的工具调用数与耗时,最新 action 挂 ⎿;块之间空一行。
-    # 12 位 task_id 不再出现——运行期靠标签与行选择区分,id 由完成通知块携带。
-    # 一次调用都还没开始时(第二块)整段不出现。
-    assert text_rows[0] == "  ● Explore · map path handling · 3 tools · 12s"
-    # 只读调用取主 agent 的文法,而不是子 run 进度流的原始 `→ name({json})`。
-    assert text_rows[1] == "      ⎿ Reading · paths.py"
-    assert text_rows[2] == ""
-    assert text_rows[3] == "  ● Explore · find callers · 12s"
-    assert text_rows[4] == "      ⎿ ✗ denied: write_file"
+    # 每个子代理一块（D48）：头行是 brief 加右对齐的「已开始的工具调用数 · 耗时」，
+    # 最新 action 挂在标签列下的 ⎿；块之间不再空行——面板有框，分组靠缩进。
+    # 组名已在框标题里，行内不重复工具名；12 位 task_id 留给详情页。
+    # 一次调用都还没开始时（第二块）计数整段不出现。
+    assert text_rows[0].startswith("  ● map path handling")
+    assert text_rows[0].endswith("3 tools · 12s")
+    # 只读调用取主 agent 的文法，而不是子 run 进度流的原始 `→ name({json})`。
+    assert text_rows[1] == "    ⎿ Reading · paths.py"
+    assert text_rows[2].startswith("  ● find callers")
+    assert text_rows[2].endswith(" 12s")
+    assert text_rows[3] == "    ⎿ ✗ denied: write_file"
+    assert len(text_rows) == 4
     assert not any("ab12cd34ef56" in row for row in text_rows)
     assert frontend._has_background_tasks() is True
 
 
-def test_subagent_panel_columns_match_the_live_tool_tail():
-    from austere.tui.display import ToolTail
-    from austere.tui.live.tool_tail import _tool_tail_rows
-
+def test_subagent_panel_hangs_the_action_under_the_label():
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (_subagent_row(),)
 
-    panel = [
-        "".join(text for _style, text in row)
-        for row in _subagent_panel_rows(frontend._live_region_view().subagent_rows)
-    ]
-    tail = ["".join(text for _style, text in row) for row in _tool_tail_rows(ToolTail("bash", ("x",)), 0.0)]
-    # 同一套列位,面板整体右移 2 列的选择槽(› 标记落位):● 头与 ⎿ 的相对
-    # 缩进与 live tool tail 完全一致。
-    assert tail[0].index("●") == 0 and tail[1].index("⎿") == 4
-    assert panel[0].index("●") == 2
-    assert panel[1].index("⎿") == 6
+    head, action = _subagent_text(frontend)
+    # 与 transcript 块同一种挂法：⎿ 落在头行标签的起始列（● 右边两列）。
+    assert head.index("●") == 2
+    assert action.index("⎿") == head.index("map path handling") == 4
 
 
 def test_running_explore_reads_the_same_either_side_of_the_background_flag():
-    # 同一次探索,同步跑与后台跑必须逐字节同形:后台的数从 registry 拉,同步的
-    # 数由 TUI 从输出流点出来,两条路都过同一个 trailing 构造;动作行同理,两
-    # 条路过同一个 format_subagent_action。
+    # 同一次探索，同步跑与后台跑的计数措辞和动作文法必须一致：后台的数从
+    # registry 拉，同步的数由 TUI 从输出流点出来，两条路都过同一个
+    # `_tool_count_segments`；动作行两条路过同一个 format_subagent_action。
     from austere.tui.display import ToolTail
     from austere.tui.live.tool_tail import _tool_tail_rows
 
@@ -425,10 +425,7 @@ def test_running_explore_reads_the_same_either_side_of_the_background_flag():
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(task_brief="摸清路径处理", latest_action=action, tool_calls=3),
     )
-    panel = [
-        "".join(text for _style, text in row)
-        for row in _subagent_panel_rows(frontend._live_region_view().subagent_rows)
-    ]
+    panel = _subagent_text(frontend)
 
     tail_rows = _tool_tail_rows(
         ToolTail("explore", (action,), head_suffix="摸清路径处理", tool_calls=3),
@@ -436,18 +433,15 @@ def test_running_explore_reads_the_same_either_side_of_the_background_flag():
     )
     tail = ["".join(text for _style, text in row) for row in tail_rows]
 
-    # 面板行剥掉 2 列选择槽后与 live tail 逐字节同形——trailing 构造与动作
-    # 文法两条路仍是同一套;槽位本身是模态面板的行选择标记,tail 没有。
-    assert [row[2:] for row in panel] == tail
-    assert panel[0] == "  ● Explore · 摸清路径处理 · 3 tools · 12s"
-    assert panel[1] == "      ⎿ Reading · paths.py"
+    assert tail[0].endswith("3 tools · 12s") and panel[0].endswith("3 tools · 12s")
+    assert tail[1].strip() == panel[1].strip() == "⎿ Reading · paths.py"
 
 
 def _exec_region_lines(frontend) -> list[str]:
     return "".join(fragment for _style, fragment in frontend._exec_region()).split("\n")
 
 
-def test_exec_region_separates_the_subagent_panel_from_spinner_and_tasks(recording_console):
+def test_expanded_group_is_its_own_framed_panel_not_part_of_the_exec_region(recording_console):
     from austere.tui import display as v2_display
 
     frontend = TerminalAdapter(PolicySet())
@@ -461,13 +455,11 @@ def test_exec_region_separates_the_subagent_panel_from_spinner_and_tasks(recordi
     try:
         lines = _exec_region_lines(frontend)
         spinner = next(i for i, line in enumerate(lines) if "esc stop" in line)
-        panel = next(i for i, line in enumerate(lines) if "map paths" in line)
-        task = next(i for i, line in enumerate(lines) if "Alpha" in line)
-        # 三段各自成块:spinner ↔ SubAgent 面板 ↔ task 面板之间各空一行。
-        assert lines[panel - 1] == ""
-        assert lines[task - 1] == ""
-        assert panel == spinner + 2
-        assert task == panel + 2
+        # 展开的分组取代输入框成为带框面板（D48），执行区里不再有它：task 面板
+        # 照旧紧贴 spinner。
+        assert not any("map paths" in line for line in lines)
+        assert "Alpha" in lines[spinner + 1]
+        assert frontend._background_panel() is not None
     finally:
         display.hide()
 
@@ -500,41 +492,41 @@ def test_task_panel_subject_clips_at_the_terminal_edge(recording_console):
     assert row.endswith("…")
 
 
-def test_subagent_panel_clips_overlong_brief_and_action(recording_console):
-    recording_console.width = 40
+def test_subagent_panel_clips_overlong_brief_and_action():
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(task_brief="b" * 200, latest_action="→ read_file(" + "a" * 200 + ")"),
     )
-    rows = [
-        "".join(text for _style, text in row)
-        for row in _subagent_panel_rows(frontend._live_region_view().subagent_rows)
-    ]
-    # exec region 的 Window 不换行:超宽必须自己收成 …,否则被终端边缘硬切。
+    rows = _subagent_text(frontend, width=40)
+    # 面板主体不换行：超宽必须自己收成 …，否则被框边硬切。
     assert all(len(row) <= 40 for row in rows)
-    # 头行让位的是标签,不是步数与时钟——它们才是这一行存在的理由,而标签是
-    # 模型写的、长度不设上限的散文(与 live tail 同一条纪律)。
-    assert rows[0].endswith("… · 3 tools · 12s")
+    # 头行让位的是标签，不是步数与时钟——它们才是这一行存在的理由，而标签是
+    # 模型写的、长度不设上限的散文（与 live tail 同一条纪律）。
+    assert "…" in rows[0]
+    assert rows[0].endswith("3 tools · 12s")
     assert rows[1].endswith("…")
 
 
 def test_subagent_panel_hides_finished_rows_and_survives_provider_bugs():
     frontend = TerminalAdapter(PolicySet())
+    _expand_chip(frontend, "subagent")
     frontend.subagent_rows_provider = lambda: (
         _subagent_row(status="completed", latest_action="finished: completed"),
         _subagent_row(task_id="ddddeeeeffff", status="killed", latest_action="killed"),
     )
-    assert _subagent_panel_rows(frontend._live_region_view().subagent_rows) == []
+    assert _subagent_text(frontend) == []
+    assert frontend._background_panel() is None
     assert frontend._has_background_tasks() is False
 
     def _broken():
         raise RuntimeError("registry gone")
 
     frontend.subagent_rows_provider = _broken
-    assert _subagent_panel_rows(frontend._live_region_view().subagent_rows) == []
+    assert _subagent_text(frontend) == []
+    assert frontend._background_panel() is None
 
     frontend.subagent_rows_provider = None
-    assert _subagent_panel_rows(frontend._live_region_view().subagent_rows) == []
+    assert _subagent_text(frontend) == []
 
 
 def test_on_subagent_progress_only_invalidates():

@@ -337,8 +337,13 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   `running_task_rows` / `rows_for_display` 是纯 peek，不推进 read_offset 或通知标记。
 - 输入无草稿且位于最新历史时，向下进入首个 chip；已有 chip 焦点时不重新触发交接。
   chip 左右循环切换，Enter 打开组，向上/Esc 返回输入；不因一次向下把草稿的下一次 Enter 改成开面板。
-- 展开组在同一 Application 内隐藏输入区域，同时仅开一组。上下选行钳位不环绕，左右换组，
-  Enter/Esc 关闭。面板保留自己的状态栏图例，不与 ModalHost 的隐藏状态栏规则混淆。
+  chip 聚焦且面板未开时，状态栏在 chip 后提示 `enter open`。
+- 展开组在同一 Application 内取代输入区域，同时仅开一组（D48）。面板是 `controls/panel.py`
+  的带框容器：顶边写组名与运行数，底边放图例（`esc close` 最后）及溢出说明；状态栏保留完整
+  状态但不再承载图例，与 ModalHost 的隐藏状态栏规则无关。行内不重复工具名与 task id，
+  选中行整行高亮，耗时（subagent 另有已开始的工具数）右对齐；subagent 的最近动作以 `⎿`
+  挂在标签列下。主体最多占终端三分之一（至少 3 行），按任务块滚动，选中块始终完整可见。
+  上下选行钳位不环绕，左右换组，Enter/Esc 关闭。
 - x 两次确认以 task_id 而非行号绑定；移动、换组、Esc 或两秒过期撤销。
   动态列表变化时重新校准焦点、选择与 armed kill，不能杀掉滑入同一行的新任务。
 - 面板吞掉向隐藏 buffer 的文字输入、括号粘贴和 yank；Esc 每次撤销一层（确认、面板、chip），
@@ -477,7 +482,7 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   模态内 `Shift+Tab` 不改变审批模式、不自动批准；普通输入仍可切换，计划审批中的显式
   `approve + auto edits` 选项保留。无常驻 controller 的带 label 子输入也遵循此规则。
   关闭后按最新状态恢复完整栏；不清除复制／退出确认提示状态或计时器。
-  后台任务展开面板不属于 `ModalHost`，无其他模态覆盖时保留完整状态栏与操作提示；非 TTY 不变。
+  后台任务展开面板不属于 `ModalHost`，无其他模态覆盖时保留完整状态栏，操作提示在面板自己的边框上；非 TTY 不变。
 - **模态隐藏 Working 与 Todo，授权选项采用紧凑动作行**（D45）：末尾可见性由
   `ModalHost.active` 驱动，布局、滚动和复制快照共用同一可见前缀；不删除再重建块，
   不暂停计时，不因隐藏/恢复制造未读，不覆盖模态内的用户滚动。所有用户模态适用，
@@ -636,6 +641,8 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D46 | SSH 文本复制（2026-10-01）：修订 D42“不实现远程 OSC 52”的边界。本机仍用系统工具，SSH 复用选区与串行复制队列，经主 Application 原始输出发送有界 OSC 52；不写服务器剪贴板、不查询客户端、不启动第二个输入读取者。支持直接连接及显式 tmux/screen 嵌套链，客户端能力和权限由用户配置；不支持时保留终端原生复制。远端仅提示请求已发送，不谎报已复制；失败不泄露内容，退出后不再发送。协议、真实复用器 PTY、拖选、生命周期与消息目录测试共同覆盖。 |
 
 | D47 | 停靠交互面板统一圆角边框（2026-10-15），修订 D31 的「边界线封满整行」与 layout 的「no boxed panels」适用范围。后台任务面板、审批、`/model`/`/effort` 等选择器、问答向导与子输入改由 `controls/frame.py` 的 `framed()` 包框：顶边写标题，底边放图例与状态说明，取代各自手画的通栏顶线和菜单内提示行；全屏计划审批只保留通栏标题线（`title` 模式）。小于 40 列或 10 行时自动退为 `title` 模式，保证操作区可见。聊天记录与工具渲染不加框——多个框在事件流中争夺注意力、吃掉留白，框只用于同一时刻只有一个、需要用户操作的界面。字形 `frame_*` 只住 `GLYPHS`，样式 `frame.*` 只住 `controls/style.py`。由 `test_frame.py` 与各面板的成对快照覆盖。 |
+
+| D48 | 后台任务面板改为带框停靠面板（2026-10-15），修订「后台任务面板」一节的图例位置与行文法。图例从状态栏移到面板底边：原先挤在状态栏尾部、不参与降级，80 列下 `esc close` 会被裁掉；状态栏只在 chip 聚焦时提示 `enter open`。组名与运行数写在框顶边，行内不再重复工具名，task id 退出列表行（详情页承载）；选中行整行高亮，元信息右对齐，kill 确认以 warning 色占据元信息位。subagent 的 `⎿` 改挂在标签列下，与 transcript 块的挂法一致，块间不再空行。视口按任务块滚动，选中块完整可见，挤出的块数写在底边（`↑ N more` / `↓ N more`），不再依赖 Window 跟随光标首行。面板不进 live region，轮次结束标记照常保留自己的尾部空行。由 `test_background_panel.py`、`test_status_chips.py`、`test_task_panel.py` 与 `fullscreen/background-*` 快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

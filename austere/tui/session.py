@@ -298,6 +298,7 @@ async def interactive_session(ui, session=None):
             nav_chips=ui._nav_chips,
             panel_task_ids=ui._panel_task_ids,
             request_kill=ui._request_kill,
+            background_panel=ui._background_panel,
             read_tool_output=getattr(session, "read_tool_output", None),
             steer=getattr(session, "accept_steer", None),
         )

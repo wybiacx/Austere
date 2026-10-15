@@ -16,7 +16,7 @@ from austere.tui.adapter import TerminalAdapter
 from austere.tui.approval import _menu_row
 from austere.tui.controls import build_question_wizard_app, build_select_app
 from austere.tui.display import ReadBatchView, WebActivityView, get_display
-from tests.helpers.tui_input_app import _expand_chip
+from tests.helpers.tui_input_app import _ChipNavController, _expand_chip
 from tests.helpers.tui_snapshot.harness import FIXED_MONOTONIC, SizedDummyOutput, render_app_grid
 from tests.helpers.tui_snapshot.registry import scenario
 
@@ -112,12 +112,20 @@ def _exec_web_activity():
     return _frontend(1.0)._exec_region()
 
 
+def _panel_fragments(frontend, width: int = 96):
+    """The open group's rows, joined like a region, for style-level review.
+    The frame around them is covered by the `fullscreen/background-*` grids."""
+    view = frontend._background_panel()
+    rows = [row for block in view.blocks(width) for row in block.rows]
+    return [fragment for index, row in enumerate(rows) for fragment in ([("", "\n")] if index else []) + row]
+
+
 @scenario("chip-shell-panel", "live", kind="fragments")
 def _chip_shell_panel():
     frontend = _frontend(turn_active=False)
     frontend.shell_rows_provider = lambda: _SHELL_ROWS
     _expand_chip(frontend, "shell", selected=0, confirm="b8bb766dc4b2")
-    return frontend._exec_region()
+    return _panel_fragments(frontend)
 
 
 @scenario("chip-subagent-panel", "live", kind="fragments")
@@ -125,7 +133,7 @@ def _chip_subagent_panel():
     frontend = _frontend(turn_active=False)
     frontend.subagent_rows_provider = lambda: _SUBAGENT_ROWS
     _expand_chip(frontend, "subagent", selected=1)
-    return frontend._exec_region()
+    return _panel_fragments(frontend)
 
 
 @scenario("task-panel-rows", "live", kind="fragments")
@@ -178,7 +186,9 @@ def _toolbar_chips_panel_hint():
     frontend._status.update({"model": "deepseek-chat", "context_tokens": 12000, "context_limit_tokens": 96000})
     frontend.shell_rows_provider = lambda: _SHELL_ROWS
     frontend.subagent_rows_provider = lambda: _SUBAGENT_ROWS[:1]
-    _expand_chip(frontend, "shell", selected=0)
+    # A focused chip says what Enter does; an open panel's legend is on its
+    # own frame now (D48), not on this row.
+    frontend._controller = _ChipNavController(focused="shell")
     return frontend._bottom_toolbar()
 
 

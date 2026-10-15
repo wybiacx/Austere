@@ -552,6 +552,7 @@ async def _background_panel_grid(chip, columns, rows, *, expanded=True, selected
         nav_chips=frontend._nav_chips,
         panel_task_ids=frontend._panel_task_ids,
         request_kill=lambda key, task_id: None,
+        background_panel=frontend._background_panel,
     )
     frontend._controller = controller
     controller._app.output = SizedDummyOutput(columns, rows)

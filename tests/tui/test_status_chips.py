@@ -59,8 +59,11 @@ def _ChipNav(frontend, *, focused=None, expanded=None, selected=0, confirm=None)
     return frontend._controller
 
 
-def _panel(frontend) -> list[str]:
-    return ["".join(text for _style, text in row) for row in frontend._chip_panel_rows()]
+def _panel(frontend, width: int = 60) -> list[str]:
+    view = frontend._background_panel()
+    if view is None:
+        return []
+    return ["".join(text for _style, text in row).rstrip() for block in view.blocks(width) for row in block.rows]
 
 
 def _nav(controller) -> tuple[str | None, str | None]:
@@ -106,17 +109,32 @@ def test_focused_chip_takes_the_highlight_style():
     assert styles["1 subagent"] == "class:toolbar.chip.focused"
 
 
-def test_open_panel_puts_the_key_legend_on_the_status_row():
-    # The modal panel replaced the input box, so the status row is the one
-    # place left to say how to drive it; a closed panel shows no legend.
+def test_focused_chip_says_what_enter_does_and_the_open_panel_carries_its_legend():
+    # A focused chip is the one moment nothing else says what Enter does, so
+    # the status row says it. An open panel carries its legend on its frame
+    # (D48); the status row keeps only the state.
     frontend = _frontend(shells=1)
     _ChipNav(frontend, focused="shell")
+    assert "enter open" in _row_text(frontend)
     assert "x kill" not in _row_text(frontend)
 
     _ChipNav(frontend, focused="shell", expanded="shell")
-    legend = _row_text(frontend)
-    # 键位名按 D22 统一为 Title case，图例与菜单/横幅同一套写法。
-    assert "x kill" in legend and "esc close" in legend
+    assert "enter open" not in _row_text(frontend)
+    assert "x kill" not in _row_text(frontend)
+    legend = frontend._background_panel().legend
+    assert ("x", "kill") in legend
+    # Esc is last: the frame drops legend items from the second-to-last back.
+    assert legend[-1] == ("esc", "close")
+
+
+def test_switch_is_only_advertised_when_there_is_another_group():
+    frontend = _frontend(shells=1)
+    _ChipNav(frontend, focused="shell", expanded="shell")
+    assert ("←→", "switch") not in frontend._background_panel().legend
+
+    frontend = _frontend(shells=1, subagents=1)
+    _ChipNav(frontend, focused="shell", expanded="shell")
+    assert ("←→", "switch") in frontend._background_panel().legend
 
 
 def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):
@@ -143,31 +161,47 @@ def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):
 # ── expanded panel ───────────────────────────────────────────────────────────
 
 
-def test_only_the_open_group_renders(recording_console):
+def test_only_the_open_group_renders():
     frontend = _frontend(shells=1, subagents=1)
 
     _ChipNav(frontend, focused="shell")  # focused but closed
-    assert frontend._chip_panel_rows() == []
+    assert frontend._background_panel() is None
 
-    # The selected row carries the › marker; the task id rides the trailing
-    # segments so the row can be matched against the model's own messages.
+    # The frame title names the group, so the row does not repeat the tool;
+    # the elapsed time sits right-aligned and the task id is left to the
+    # detail page.
     _ChipNav(frontend, focused="shell", expanded="shell")
-    assert _panel(frontend) == ["› ● Bash · npm run dev 0 · s0 · 30s"]
+    title = "".join(text for _style, text in frontend._background_panel().title)
+    assert title == "Background commands · 1 running"
+    (row,) = _panel(frontend)
+    assert row.startswith("› ● npm run dev 0 ") and row.endswith(" 30s")
+    assert "s0" not in row and "Bash" not in row
 
     _ChipNav(frontend, focused="subagent", expanded="subagent")
-    assert _panel(frontend)[0].startswith("› ● Explore · brief 0")
+    assert "".join(text for _style, text in frontend._background_panel().title) == "Subagents · 1 running"
+    assert _panel(frontend)[0].startswith("› ● brief 0")
 
 
-def test_unselected_rows_keep_a_blank_gutter(recording_console):
+def test_selected_row_is_highlighted_edge_to_edge():
+    frontend = _frontend(shells=2)
+    _ChipNav(frontend, focused="shell", expanded="shell", selected=1)
+
+    rows = frontend._background_panel().blocks(60)
+    assert all("class:panel.row.selected" in style for style, _text in rows[1].rows[0])
+    assert not any("class:panel.row.selected" in style for style, _text in rows[0].rows[0])
+    assert sum(len(text) for _style, text in rows[1].rows[0]) == 60
+
+
+def test_unselected_rows_keep_a_blank_gutter():
     frontend = _frontend(shells=2)
     _ChipNav(frontend, focused="shell", expanded="shell", selected=1)
 
     rows = _panel(frontend)
-    assert rows[0].startswith("  ● Bash · npm run dev 0")
-    assert rows[1].startswith("› ● Bash · npm run dev 1")
+    assert rows[0].startswith("  ● npm run dev 0")
+    assert rows[1].startswith("› ● npm run dev 1")
 
 
-def test_armed_kill_grows_the_confirm_hint_on_the_selected_row(recording_console):
+def test_armed_kill_takes_the_meta_slot_on_the_selected_row():
     frontend = _frontend(shells=2)
     _ChipNav(frontend, focused="shell", expanded="shell", selected=1, confirm="s1")
 
@@ -175,15 +209,19 @@ def test_armed_kill_grows_the_confirm_hint_on_the_selected_row(recording_console
     assert rows[1].endswith("press x again to kill")
     # Only the armed row carries it; the confirmation is per task, not per panel.
     assert "press x again" not in rows[0]
+    armed_style = next(
+        style for style, text in frontend._background_panel().blocks(60)[1].rows[0] if text == "press x again to kill"
+    )
+    assert "class:panel.row.armed" in armed_style
 
 
-def test_no_controller_means_no_panel(recording_console):
+def test_no_controller_means_no_panel():
     # Headless / pre-prompt: expansion is keyboard state, and without a prompt
     # there is none.
-    assert _frontend(shells=1, subagents=1)._chip_panel_rows() == []
+    assert _frontend(shells=1, subagents=1)._background_panel() is None
 
 
-def test_shell_panel_row_prefers_the_explanation(recording_console):
+def test_shell_panel_row_prefers_the_explanation():
     # The command is already in the call block; a one-line row says why the
     # task is up. Without an explanation the command is still the fallback.
     frontend = _frontend()
@@ -199,19 +237,17 @@ def test_shell_panel_row_prefers_the_explanation(recording_console):
     assert "pytest -q" in rows[1]
 
 
-def test_shell_panel_clips_an_overlong_command(recording_console):
-    recording_console.width = 40
+def test_shell_panel_clips_an_overlong_command():
     frontend = _frontend()
     frontend.shell_rows_provider = lambda: (ShellTaskRow("s1", "c" * 200, 30.0),)
     _ChipNav(frontend, focused="shell", expanded="shell")
 
-    row = _panel(frontend)[0]
-    # The exec region does not wrap: over-wide rows must clip themselves.
+    row = _panel(frontend, width=40)[0]
+    # The panel body does not wrap: over-wide rows must clip themselves.
     assert len(row) <= 40
-    # The clock and the task id survive; the command is what yields, like the
-    # live tool tail.
-    assert row.endswith("· 30s")
-    assert " · s1 · " in row
+    # The clock survives; the command is what yields, like the live tool tail.
+    assert row.endswith(" 30s")
+    assert "…" in row
 
 
 # ── liveness ─────────────────────────────────────────────────────────────────

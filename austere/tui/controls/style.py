@@ -102,6 +102,17 @@ PROMPT_STYLE = Style.from_dict(
         "frame.legend": _CONTROL_QUIET,
         "frame.legend.key": f"{PALETTE['control_bright']} {_CONTROL_FLAT}",
         "frame.note": _CONTROL_QUIET,
+        # Rows of an expanded background group (live/panels.py, D48). The
+        # selected row is highlighted edge to edge with the same low-key
+        # background as a focused chip; an armed kill reads in the warning
+        # color in the meta slot it replaces.
+        "panel.row.label": PALETTE["tool_text"],
+        "panel.row.meta": PALETTE["muted"],
+        "panel.row.action": PALETTE["muted"],
+        "panel.row.armed": f"{PALETTE['warning']} bold",
+        # Background only: a foreground here would override the armed warning.
+        "panel.row.selected": f"bg:{PALETTE['highlight_bg']} noreverse",
+        "panel.row.focus": PALETTE["control_bright"],
         # Queued type-ahead lines shown above the input box.
         "pending.marker": f"{PALETTE['accent']} noreverse noinherit",
         "pending": f"{PALETTE['muted']} noreverse noinherit",

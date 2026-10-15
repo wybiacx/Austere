@@ -1,7 +1,7 @@
-"""live region 的头行原语，工具尾巴与展开的后台分组共用。
+"""live region 的头行原语。
 
-两处显示的是同样三个字段（名字、标签、尾部读数），必须以同样的方式显示——
-这份「一样」正是它们共享形状的全部意义，所以原语只有一份。
+`_live_head` 是运行中工具尾巴的头行；`_tool_count_segments` 另由展开的后台
+subagent 分组（`live/panels.py`）复用——两处的运行中工具数必须用同一种措辞。
 """
 
 from __future__ import annotations
@@ -22,9 +22,6 @@ def _live_head(name: str, label: str, trailing: Sequence[str], avail: int) -> st
     would drop the clock exactly when the head is crowded, and the label is
     always model-authored prose of no bounded length (a bash explanation, a
     subagent's task summary).
-
-    Shared by the live tool tail and the expanded background groups: they show
-    the same three fields and must show them the same way.
     """
     sep = LABEL_SEP
     head = sep.join([name, *trailing])

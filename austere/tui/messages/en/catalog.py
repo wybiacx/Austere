@@ -273,9 +273,15 @@ MESSAGES: dict[str, str] = {
     "screens.help.key.tool_details": "toggle tool summaries / complete details",
     "live.panel.keys.close": "{esc} close",
     "live.panel.keys.kill": "{kill} kill",
+    "live.panel.keys.open": "{enter} open",
     "live.panel.keys.select": "{up_down} select",
     "live.panel.keys.switch": "{left_right} switch",
     "live.panel.kill_hint": "press {kill} again to kill",
+    "live.panel.more_above": "{arrow} {count} more",
+    "live.panel.more_below": "{arrow} {count} more",
+    "live.panel.title.running": "{count} running",
+    "live.panel.title.shell": "Background commands",
+    "live.panel.title.subagent": "Subagents",
     "live.status.plan": "plan",
     # ── screens / banner + help 命令节 ─────────────────────────────────
     # 横幅的常驻提示与 /help 命令节的说明列。命令写法（`/exit, /quit`）是标识

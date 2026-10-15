@@ -71,8 +71,11 @@ def test_background_panel_keeps_full_status(mode, style, monkeypatch):
     _expand_chip(frontend, "shell")
     normal = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in normal)
-    for segment in ("deepseek-v4-pro", "high", "plan", "1 shell", "1 subagent", "x kill", "50%"):
+    for segment in ("deepseek-v4-pro", "high", "plan", "1 shell", "1 subagent", "50%"):
         assert segment in text
+    # The open panel carries its legend on its own frame (D48), so the status
+    # row no longer spends its width on it.
+    assert "x kill" not in text
 
     assert normal[:2] == [("", "  "), (style, approval_mode_label(mode))]
 
