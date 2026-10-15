@@ -180,11 +180,10 @@ def test_run_replay_renders_background_notified_bubble_between_turns(recording_c
     print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
-    assert "Background task 'f83'" in output
-    assert "uv run pytest" in output
-    assert "exit 0" in output
+    notice = "Bash · uv run pytest · exit 0 · f83"
+    assert notice in output
     # ts 顺序:✓ 标记 → 气泡 → 唤醒 turn 的正文。
-    assert output.index("19s") < output.index("Background task 'f83'") < output.index("all tests passed")
+    assert output.index("19s") < output.index(notice) < output.index("all tests passed")
 
 
 def test_run_replay_turn_marker_followed_by_prompt_has_single_blank(recording_console):

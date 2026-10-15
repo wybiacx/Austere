@@ -251,7 +251,10 @@ def test_background_notice_separates_following_tool(recording_console, monkeypat
         lines = recording_console.export_text().splitlines()
     read = next(i for i, line in enumerate(lines) if "Read 1 file" in line)
     assert not lines[read + 1].strip()
-    assert "background" in lines[read + 2].lower()
+    # One task reads as a tool head (D49), several get a count head, none the
+    # plain fallback line.
+    expected_notice = {0: "background task finished", 1: "Bash · pytest · exit 0", 2: "2 background tasks finished"}
+    assert expected_notice[task_count] in lines[read + 2]
     label = "BashOutput" if next_tool == "bash_output" else "Listed 1 dir"
     following = next(i for i, line in enumerate(lines) if label in line)
     assert not lines[following - 1].strip()

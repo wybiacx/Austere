@@ -20,9 +20,8 @@ def test_background_task_notified_renders_wake_bubble(recording_console):
     on_event_v2(_background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]}))
     out = recording_console.export_text()
     assert out.startswith("●")
-    assert "Background task 'abc'" in out
-    assert "sleep 5" in out
-    assert "exit 0" in out
+    # Tool-head grammar (D49): the tool, why it ran, how it ended, its id.
+    assert "Bash · sleep 5 · exit 0 · abc" in out
 
 
 def test_background_task_notified_supplies_leading_gap_after_text_tail(recording_console):

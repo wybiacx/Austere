@@ -396,7 +396,9 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   覆盖旧恢复意图。视口与复制共用实际展示选择，复制按冻结的块版本、帧宽度和展开
   状态判断；回退帧上新建选区复制的是摘要，不能从隐藏详情借用同一行号。
 - Read 详情保留批次全部操作的展示目标、参数与状态，不展开文件正文、技能手册或 Git
-  返回正文。Bash 详情展示完整命令与可用结果；运行中只能展开现有缓冲，省略明确提示。
+  返回正文（D49）：首行仍是摘要，其下每次调用一行挂在 `⎿` 下，工具名按显示宽度对齐，
+  后跟完整目标（文件路径、`pattern · 路径`、目录与通配、Git 仓库与参数），未成功的调用
+  标出状态词；计划草稿在其行下列出正文，修订以 `-`／`+` 行列出前后文本。不输出原始 JSON。Bash 详情展示完整命令与可用结果；运行中只能展开现有缓冲，省略明确提示。
   `bash_output`／`shell_output` 详情表示该次读取的片段，不冒充后台命令从启动至今的完整日志；
   持久化正文须与该次读取的 `background_status` 组合展示，保留运行状态及退出码，且不随后续任务进展更新。
   详情正文只规范化一次：inline／错误回退正文已经处理完毕，前台原始落盘结果首次
@@ -655,6 +657,8 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D47 | 停靠交互面板统一圆角边框（2026-10-15），修订 D31 的「边界线封满整行」与 layout 的「no boxed panels」适用范围。后台任务面板、审批、`/model`/`/effort` 等选择器、问答向导与子输入改由 `controls/frame.py` 的 `framed()` 包框：顶边写标题，底边放图例与状态说明，取代各自手画的通栏顶线和菜单内提示行；全屏计划审批只保留通栏标题线（`title` 模式）。小于 40 列或 10 行时自动退为 `title` 模式，矮于 4 行时整体让位，保证操作区可见；加框菜单为当前页每个选项保留一行，图例不挤占选项。聊天记录与工具渲染不加框——多个框在事件流中争夺注意力、吃掉留白，框只用于同一时刻只有一个、需要用户操作的界面。字形 `frame_*` 只住 `GLYPHS`，样式 `frame.*` 只住 `controls/style.py`。由 `test_frame.py` 与各面板的成对快照覆盖。 |
 
 | D48 | 后台任务面板改为带框停靠面板（2026-10-15），修订「后台任务面板」一节的图例位置与行文法。图例从状态栏移到面板底边：原先挤在状态栏尾部、不参与降级，80 列下 `esc close` 会被裁掉；状态栏只在 chip 聚焦时提示 `enter open`。组名与运行数写在框顶边，行内不再重复工具名，task id 退出列表行（详情页承载）；选中行整行高亮，元信息右对齐，kill 确认以 warning 色占据元信息位。subagent 的 `⎿` 改挂在标签列下，与 transcript 块的挂法一致，块间不再空行。视口按任务块滚动，选中块完整可见，挤出的块数写在底边（`↑ N more` / `↓ N more`），不再依赖 Window 跟随光标首行。面板不进 live region，轮次结束标记照常保留自己的尾部空行。Enter 从「关闭面板」改为「打开所选任务的详情页」（命令全文、task id、shell 日志末尾或 subagent 最近动作），这是列表行的主操作；关闭改由 Esc 承担。详情数据来自新增的纯 peek（`peek_task_output_tail`、有界 `recent_actions`），不推进模型的读取进度；任务结束后详情页冻结在最后快照而不自动关闭。由 `test_background_panel.py`、`test_panel_detail.py`、`test_status_chips.py`、`test_task_panel.py`、core 的 peek 测试与 `fullscreen/background-*` 快照覆盖。 |
+
+| D49 | 聊天记录中两处原始数据上屏改为块语法（2026-10-15）。Read 批次的 Ctrl+O 详情此前把每次调用打印成 `Read · {"file_path": …} · ok`，且展开后丢失摘要行；改为摘要行加 `⎿` 清单：工具名对齐，完整目标（展开详情要的是全量信息，不沿用实时浮层为分组而做的「根目录 · 文件名」拆分），计划草稿正文与修订仍保留在详情中（D35 只约束摘要）。后台完成通知 `Background task '<id>' · <命令> · exit N` 改为工具头语法 `Bash · <explanation 或命令> · exit N`，task id 以最淡样式附在行尾、宽度不足时最先省去，多任务行同形。另扫描到 `tools/base.preview_value` 与 `renderers/utility._json_value_summary` 仍会把 `<list len=3>`、`None`、`True` 之类写法带到通用／MCP 工具的参数预览，未在本条处理。由 `test_events_read_only_batch.py`、`test_approval_read_only.py`、`test_renderer_wake_notice.py` 与 `fullscreen/history-read-expanded`、`screens/wake-notice-*` 快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

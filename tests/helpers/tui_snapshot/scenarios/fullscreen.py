@@ -435,6 +435,11 @@ def _history_read_active():
     return asyncio.run(_activity_grid("read"))
 
 
+@scenario("history-read-expanded", "fullscreen", kind="grid", width=80, height=24)
+def _history_read_expanded():
+    return asyncio.run(_activity_grid("read", expanded=True))
+
+
 @scenario("history-bash-active", "fullscreen", kind="grid", width=80, height=24)
 def _history_bash_active():
     return asyncio.run(_activity_grid())

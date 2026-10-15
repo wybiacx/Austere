@@ -15,9 +15,10 @@ def test_wake_notice_single_task_is_one_bulleted_line(recording_console):
     print_wake_notice(WakeNoticeView(tasks=(task,)))
 
     # The separating blank is owed, not printed (D21): the notice ends
-    # blank-less and the next renderer settles it.
+    # blank-less and the next renderer settles it. The line reads like a tool
+    # head (D49); the task id trails while there is room for it.
     assert recording_console.export_text() == (
-        f"{GLYPHS['response_prefix']} Background task 'b8bb766dc4b2' · uv run pytest · exit 0\n"
+        f"{GLYPHS['response_prefix']} Bash · uv run pytest · exit 0 · b8bb766dc4b2\n"
     )
     assert get_display().owes_transcript_gap()
 
@@ -44,9 +45,9 @@ def test_wake_notice_multiple_tasks_expand_one_branch_row_each(recording_console
     lines = recording_console.export_text().splitlines()
     assert lines[0] == f"{GLYPHS['response_prefix']} 3 background tasks finished"
     assert [line.strip() for line in lines[1:]] == [
-        f"{GLYPHS['sub_item']} task 'aaa' · uv run pytest · exit 0",
-        f"{GLYPHS['sub_item']} task 'bbb' · npm run dev · killed by signal 9",
-        f"{GLYPHS['sub_item']} task 'ccc' · make build · exit 3",
+        f"{GLYPHS['sub_item']} Bash · uv run pytest · exit 0 · aaa",
+        f"{GLYPHS['sub_item']} Bash · npm run dev · killed by signal 9 · bbb",
+        f"{GLYPHS['sub_item']} Bash · make build · exit 3 · ccc",
     ]
     # Rows hang two cells in like every other ⎿ branch (D20) — after the
     # margin the bullet line occupies.
@@ -62,7 +63,8 @@ def test_wake_notice_keeps_exit_status_when_the_command_is_too_long(recording_co
 
     lines = recording_console.export_text().splitlines()
     assert lines[1:] == []
-    assert "'abc'" in lines[0]
+    # The id is the first thing to give way; the exit status never does.
+    assert "abc" not in lines[0]
     assert lines[0].endswith("exit 0")
     assert all(cell_len(line) <= recording_console.width for line in lines)
 

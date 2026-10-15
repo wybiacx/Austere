@@ -395,8 +395,6 @@ MESSAGES: dict[str, str] = {
     "screens.wake.finished": "background task finished",
     "screens.wake.finished_count": "{tasks} finished",
     "screens.wake.killed_by_signal": "killed by signal {signal}",
-    "screens.wake.prefix.row": "task",
-    "screens.wake.prefix.single": "Background task",
     # ── stream / llm 生命周期 ──────────────────────────────────────────
     "stream.steer.label": "steer",
     "stream.steer.pending": "steer",

@@ -560,3 +560,30 @@ def test_image_read_result_leaves_batch_and_prints_info_line(recording_console):
     assert "image/png" in out
     assert "1024x768" in out
     assert "2.0 MB" in out
+
+
+def test_expanded_read_batch_lists_each_call_under_its_summary(recording_console):
+    # D49: Ctrl+O shows the summary line, then one row per call hung under a
+    # ⎿ with its full target, never the raw argument JSON.
+    from austere.tui.transcript.model import TranscriptStore
+    from austere.tui.transcript.render import render_block
+
+    store = recording_console.transcript = TranscriptStore()
+    calls = [
+        ("read_file", {"file_path": "src/api/handler.py"}),
+        ("rg", {"path": "src", "pattern": "timeout"}),
+        ("git_log", {"repo_path": "/work/repo", "ref": "main"}),
+    ]
+    for name, arguments in calls:
+        _started(name, arguments)
+        _completed(name, arguments, "ok")
+    on_event_v2(_event(EventKind.RUN_PAUSED))
+
+    rows = [
+        "".join(text for _style, text in row).rstrip() for row in render_block(store.blocks[0].for_display(True), 100)
+    ]
+    assert rows[0].strip().startswith("Read 1 file")
+    assert rows[1] == "    ⎿ Read    src/api/handler.py"
+    assert rows[2] == "      Search  timeout · src"
+    assert rows[3] == "      GitLog  /work/repo · main"
+    assert not any("{" in row or "· ok" in row for row in rows)

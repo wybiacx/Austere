@@ -11,7 +11,7 @@ from austere.tui import messages
 from austere.tui.blocks import branch_row
 from austere.tui.console import get_console
 from austere.tui.display import get_display
-from austere.tui.layout import LABEL_SEP, count_phrase, truncate
+from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, truncate
 from austere.tui.theme import GLYPHS
 
 
@@ -68,15 +68,10 @@ def print_wake_notice(view: WakeNoticeView) -> None:
 
     if len(view.tasks) == 1:
         task = view.tasks[0]
-        body: RenderableType = _WakeLine(task, prefix=messages.text("screens.wake.prefix.single"))
+        body: RenderableType = _WakeLine(task)
         marker_style = _wake_style(task.exit_code)
     else:
-        rows = [
-            branch_row(
-                _WakeLine(task, prefix=messages.text("screens.wake.prefix.row")), rule_style=_wake_style(task.exit_code)
-            )
-            for task in view.tasks
-        ]
+        rows = [branch_row(_WakeLine(task), rule_style=_wake_style(task.exit_code)) for task in view.tasks]
         tasks = count_phrase(len(view.tasks), "background task")
         head_text = messages.text("screens.wake.finished_count", tasks=tasks)
         head = Text(head_text, style="muted", no_wrap=True, overflow="ellipsis")
@@ -88,36 +83,47 @@ def print_wake_notice(view: WakeNoticeView) -> None:
 
 
 class _WakeLine:
-    """One task's status line, always exactly one row.
+    """One task's status line, always exactly one row, in the tool-head
+    grammar (D49): `Bash · <label> · exit N`.
 
-    The task's label — the call's explanation, or its command when none was
-    recorded — is the only elastic part: it shrinks to whatever the terminal
-    leaves after the task id and the exit status, and is dropped entirely
-    before the status is touched. Task id and status are fixed, so below
-    roughly 52 columns the row still ends in the line-level ellipsis and the
-    status is cropped with it — the ● colour stays the width-proof signal.
+    The label — the call's explanation, or its command when none was recorded
+    — is the elastic part: it shrinks to whatever the terminal leaves after
+    the tool name and the exit status, and is dropped before the status is
+    touched. The task id trails in the quietest style while there is room, so
+    the line can still be matched against the model's own messages; it is the
+    first thing to go. Below roughly 30 columns the row ends in the line-level
+    ellipsis — the ● colour stays the width-proof signal.
     """
 
-    def __init__(self, task: WakeTaskRow, *, prefix: str) -> None:
+    def __init__(self, task: WakeTaskRow) -> None:
         self.task = task
-        self.prefix = prefix
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         sep = LABEL_SEP
-        head = f"{self.prefix} '{self.task.task_id}'"
+        name = display_tool_name("bash")
         status = _wake_status_text(self.task.exit_code)
-        budget = options.max_width - cell_len(head) - cell_len(status) - 2 * cell_len(sep)
+        budget = options.max_width - cell_len(name) - cell_len(status) - 2 * cell_len(sep)
+        task_id = f"{sep}{self.task.task_id}" if self.task.task_id else ""
+        label_source = self.task.explanation or self.task.command
+        # The id only rides along when the label keeps its full (capped) width.
+        label_want = min(_WAKE_COMMAND_LIMIT, cell_len(" ".join(label_source.split())))
+        if task_id and budget - cell_len(task_id) >= label_want:
+            budget -= cell_len(task_id)
+        else:
+            task_id = ""
 
         line = Text(no_wrap=True, overflow="ellipsis")
-        line.append(head, style="muted")
+        line.append(name, style="label.tool")
         # Same identity as the kill bubble and the panel row: why the task was
         # started outlives the call block that showed the command.
-        command = _fit_command(self.task.explanation or self.task.command, budget)
+        command = _fit_command(label_source, budget)
         if command:
             line.append(sep, style="muted")
             line.append(command, style="muted")
         line.append(sep, style="muted")
         line.append(status, style=_wake_style(self.task.exit_code))
+        if task_id:
+            line.append(task_id, style="subtle")
         yield line
 
 

@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from rich.cells import cell_len
 from rich.console import Group, RenderableType
 from rich.text import Text
 
@@ -32,6 +33,7 @@ from austere.tui.layout.animation import pulse_bullet_fragment
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.paths import _split_display_path, _tree_root
 from austere.tui.stream.state import _ReadOnlyToolCall, get_event_stream_state
+from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 
 _READ_ONLY_BATCH_TOOLS = frozenset(
@@ -86,9 +88,8 @@ def _flush_read_only_batch() -> None:
     pending_entries = [entry for entry in entries if entry.status != "ok"]
 
     if ok_entries:
-        print_tool_renderable(
-            _render_read_only_batch(ok_entries), block_id=block_id, details=_read_batch_details(entries)
-        )
+        summary = _render_read_only_batch(ok_entries)
+        print_tool_renderable(summary, block_id=block_id, details=Group(summary, _read_batch_details(entries)))
         block_id = None
     for entry in pending_entries:
         ctx = ToolRenderContext(
@@ -96,9 +97,8 @@ def _flush_read_only_batch() -> None:
             arguments=entry.arguments,
             display_arguments=entry.display_arguments,
         )
-        print_tool_renderable(
-            get_renderer(entry.name).render_call(ctx), block_id=block_id, details=_read_batch_details([entry])
-        )
+        call = get_renderer(entry.name).render_call(ctx)
+        print_tool_renderable(call, block_id=block_id, details=Group(call, _read_batch_details([entry])))
         block_id = None
 
 
@@ -109,9 +109,11 @@ def finish_single_read(ctx: ToolRenderContext, *, include_call=False) -> bool:
         return False
     renderer = get_renderer(ctx.name)
     result = renderer.render_result(ctx)
-    parts = ([renderer.render_call(ctx)] if include_call else []) + ([result] if result is not None else [])
+    call = [renderer.render_call(ctx)] if include_call else []
+    shown = [result] if result is not None else []
+    parts = call + shown
     batch[0].status = ctx.status or "ok"
-    details = Group(_read_batch_details(batch), *([result] if result is not None else []))
+    details = Group(*call, _read_batch_details(batch), *shown)
     print_tool_renderable(Group(*parts), block_id=state.read_batch_block_id, details=details)
     batch.clear()
     state.read_batch_block_id = None
@@ -136,25 +138,75 @@ def _finish_read_only_batch_call(
         renderable,
         block_id=block_id,
         bullet_style=bullet_style,
-        details=Group(_read_batch_details([entry]), renderable),
+        details=Group(renderable, _read_batch_details([entry])),
     )
     return True
 
 
+# Statuses that need no word in the expanded list: the call worked, or is
+# still in flight.
+_QUIET_STATUSES = frozenset({"ok", "started", ""})
+
+
 def _read_batch_details(entries: list[_ReadOnlyToolCall]) -> Text:
-    return Text(
-        "\n".join(
-            LABEL_SEP.join(
-                (
-                    display_tool_name(entry.name),
-                    json.dumps(entry.display_arguments or entry.arguments, ensure_ascii=False, default=str),
-                    entry.status,
-                )
-            )
-            for entry in entries
-        ),
-        style="body",
-    )
+    """The calls behind a read summary, for the expanded (Ctrl+O) view (D49).
+
+    Hung under a `⎿` like any block output: one call per row, tool labels
+    aligned, then the call's full target (`_expanded_target`). A plan draft
+    lists its text under its row; a call that did not succeed names its
+    status. Callers put the block's own summary line above this list, since
+    expanded details replace the block.
+    """
+    labels = [display_tool_name(entry.name) for entry in entries]
+    width = max((cell_len(label) for label in labels), default=0)
+    body_indent = " " * (6 + width)
+    text = Text()
+    for index, (entry, label) in enumerate(zip(entries, labels, strict=True)):
+        if index:
+            text.append("\n")
+        text.append(f"  {GLYPHS['sub_item']} " if index == 0 else "    ", style="tool_text")
+        text.append(label + " " * (width - cell_len(label)), style="muted")
+        target = _expanded_target(entry)
+        if target:
+            text.append(f"  {target}", style="tool_text")
+        if entry.status not in _QUIET_STATUSES:
+            text.append(LABEL_SEP + entry.status, style="danger")
+        for marker, line, style in _draft_lines(entry):
+            text.append(f"\n{body_indent}{marker}{line}", style=style)
+    return text
+
+
+def _expanded_target(entry: _ReadOnlyToolCall) -> str:
+    """Everything a call was aimed at, unabbreviated: the expanded view is where
+    the full path, repository and pattern belong (the live overlay splits a
+    path into root and leaf only to group a burst on one line)."""
+    arguments = entry.display_arguments or entry.arguments
+    path = str(arguments.get("file_path") or arguments.get("path") or "")
+    item = _read_only_tree_item(entry)
+    if entry.name in _PATH_GROUP_TOOLS:
+        return path or item.detail
+    if entry.name in ("grep", "rg"):
+        return LABEL_SEP.join(part for part in (item.detail, path) if part)
+    if entry.name in ("list_directory", "find_files"):
+        return LABEL_SEP.join(part for part in (path or ".", item.detail) if part)
+    if entry.name.startswith("git_"):
+        repo = str(arguments.get("repo_path") or "")
+        return LABEL_SEP.join(part for part in (repo if repo not in ("", ".") else "", item.detail) if part)
+    return _read_only_target(item)
+
+
+def _draft_lines(entry: _ReadOnlyToolCall) -> list[tuple[str, str, str]]:
+    """A plan draft's text under its row, as `(marker, line, style)`: the
+    written plan as is, an edit as its removed and added lines. The summary
+    never shows it (D35); the expanded view is where it is kept."""
+    arguments = entry.arguments
+    if entry.name == "write_plan":
+        return [("", line, "muted") for line in str(arguments.get("content") or "").splitlines()]
+    if entry.name == "update_plan":
+        removed = [("- ", line, "diff.remove") for line in str(arguments.get("old_string") or "").splitlines()]
+        added = [("+ ", line, "diff.add") for line in str(arguments.get("new_string") or "").splitlines()]
+        return removed + added
+    return []
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
@@ -194,14 +246,16 @@ def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:
     The verb is present participle (`Reading · src · foo.py`) to match the live
     tally — the op is in flight while this line shows.
     """
-    item = _read_only_tree_item(entry)
-    sep = LABEL_SEP
-    parts = [read_only_tally_verb(display_tool_name(entry.name), past=False)]
-    if item.root not in ("", ".", "git"):
-        parts.append(item.root)
-    if item.detail:
-        parts.append(item.detail)
-    return sep.join(parts)
+    verb = read_only_tally_verb(display_tool_name(entry.name), past=False)
+    target = _read_only_target(_read_only_tree_item(entry))
+    return LABEL_SEP.join((verb, target)) if target else verb
+
+
+def _read_only_target(item: _ReadOnlyTreeItem) -> str:
+    """`root · detail` for one read-only call; a trivial root is left out.
+    Shared by the live overlay and the expanded list so both name a call alike."""
+    root = item.root if item.root not in ("", ".", "git") else ""
+    return LABEL_SEP.join(part for part in (root, item.detail) if part)
 
 
 def format_subagent_action(action: str) -> str:
@@ -295,19 +349,16 @@ def refresh_read_batch_history(*, content=False) -> None:
     lines = view.recent + ((messages.text("live.more", count=view.overflow),) if view.overflow else ())
     body = ToolActivity(heading, elapsed, lines=lines, shimmer=True)
     style, glyph = pulse_bullet_fragment(elapsed)
+    details = Group(Text(heading, style="muted"), _read_batch_details(state.read_only_batch))
     if state.read_batch_block_id is None:
-        state.read_batch_block_id = print_tool_renderable(
-            body, bullet_style=style.removeprefix("fg:"), details=_read_batch_details(state.read_only_batch)
-        )
+        state.read_batch_block_id = print_tool_renderable(body, bullet_style=style.removeprefix("fg:"), details=details)
     else:
         wrapped = OutputMargin(
             body, get_console().output_margin_columns, marker=glyph, marker_style=style.removeprefix("fg:")
         )
         updates = {}
         if content:
-            updates["details"] = (
-                OutputMargin(_read_batch_details(state.read_only_batch), get_console().output_margin_columns),
-            )
+            updates["details"] = (OutputMargin(details, get_console().output_margin_columns),)
         store.update(state.read_batch_block_id, (wrapped,), {}, content=content, **updates)
 
 
