@@ -7,12 +7,14 @@ from dataclasses import dataclass
 from typing import Literal
 
 from rich.console import Group, RenderableType
+from rich.constrain import Constrain
 from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
 
 from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
 from austere.tui.blocks.diff import render_review_diff
 from austere.tui.blocks.result import branch_row
 from austere.tui.layout.ansi import OutputDecoder
@@ -37,9 +39,10 @@ class ExecutionDetails:
     ansi_output: bool = False
 
     def parts(self, *, check: Callable[[], None] | None = None) -> tuple[RenderableType, ...]:
-        header = (
-            Group(self.head, Padding(Text(self.command, style="body"), (0, 0, 0, 2))) if self.command else self.head
-        )
+        # The full command wraps at the same cap as its folded two-line form
+        # (D54), so toggling Ctrl+O only adds lines, never moves the right edge.
+        command = Constrain(Text(self.command, style="body"), COMMAND_MAX_WIDTH)
+        header = Group(self.head, Padding(command, (0, 0, 0, 2))) if self.command else self.head
         if not self.ready:
             return header, branch_row(Text(messages.text("transcript.details.loading"), style="muted"))
         result: list[RenderableType] = [header]

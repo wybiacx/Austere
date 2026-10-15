@@ -198,6 +198,32 @@ def test_live_and_committed_command_wrap_identically(recording_console):
     assert len(live) == 2  # the narrow width forces the two-line clamp in both
 
 
+def test_live_and_committed_command_share_the_width_cap_on_a_wide_terminal(recording_console):
+    # D54: on a terminal wider than the cap both faces wrap at COMMAND_MAX_WIDTH,
+    # so the handoff still never reflows.
+    from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
+    from austere.tui.live.tool_tail import _clamped_command_lines
+    from austere.tui.tools import ToolRenderContext, get_renderer
+
+    recording_console.width = 220
+    command = "uv run pytest " + "tests/tui/test_events_invocation_labels.py " * 6
+
+    renderer = get_renderer("bash")
+    live = [line.strip() for line in _clamped_command_lines(command, renderer.live_context_max_lines)]
+
+    ctx = ToolRenderContext(name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command})
+    recording_console.print(renderer.render_merged_result(ctx))
+    rows = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    head_i = next(i for i, line in enumerate(rows) if "Bash" in line)
+    branch_i = next(i for i, line in enumerate(rows) if "⎿" in line)
+    committed = [line.strip() for line in rows[head_i + 1 : branch_i] if line.strip()]
+
+    assert live == committed
+    assert len(live) == 2
+    assert all(len(line) <= COMMAND_MAX_WIDTH for line in live)
+    assert live[-1].endswith("…")
+
+
 def test_explore_has_no_identifier_line_live_or_committed(recording_console):
     # The subagent satisfies the same invariant by having nothing to reflow: its
     # summary rides the head and the task has no display slot. Completion hides

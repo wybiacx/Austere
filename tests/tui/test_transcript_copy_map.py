@@ -6,7 +6,9 @@ from rich.rule import Rule
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.tui.blocks.clamp import ClampedOutput
+from austere.tui.blocks.activity import ToolActivity
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH, ClampedOutput
+from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.console import OutputMargin
 from austere.tui.layout.rules import left_ruled
 from austere.tui.markdown import CompactMarkdown
@@ -170,3 +172,25 @@ def test_source_mapping_checks_cancellation_inside_a_large_text(monkeypatch):
 def test_partial_selection_keeps_only_selected_characters():
     layout = _layout(Text("alpha beta gamma"), 10)
     assert layout.extract((0, 2), (1, 3)) == "pha beta gam"
+
+
+_LONG_COMMAND = "uv run pytest " + " ".join(f"tests/tui/test_module_{index:02d}.py" for index in range(12))
+
+
+@pytest.mark.parametrize(
+    "expanded",
+    [
+        ExecutionDetails(Text("Bash · run"), _LONG_COMMAND, "", ready=True),
+        ToolActivity("Bash · run", 0.0, command=_LONG_COMMAND, command_lines=None),
+    ],
+    ids=["ctrl-o-details", "running-expanded"],
+)
+def test_expanded_command_wraps_at_the_cap_and_copies_whole(expanded):
+    # D54: Ctrl+O shows the whole command at the folded form's width cap; the
+    # extra wrap points are soft, so copying returns the command unbroken.
+    layout = _layout(OutputMargin(expanded, 2), 200)
+    rows = ["".join(value for _, value in row).rstrip() for row in layout.rows]
+    command_rows = [row for row in rows if "tests/tui/test_module_" in row]
+    assert len(command_rows) >= 2
+    assert all(len(row.strip()) <= COMMAND_MAX_WIDTH for row in command_rows)
+    assert _LONG_COMMAND in _all(layout)

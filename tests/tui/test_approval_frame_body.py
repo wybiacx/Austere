@@ -48,9 +48,11 @@ async def test_framed_write_body_opens_with_its_label_and_has_no_rail(recording_
     captured = await _framed(recording_console, monkeypatch, _write())
     assert captured["frame_title"] == [("class:frame.title", "Write"), ("class:frame.title.detail", " · src/demo.py")]
     lines = _lines(captured["header"], 76)
-    assert lines[0] == "new file"
+    # One blank row under the titled top border (D54), then the label.
+    assert lines[0] == ""
+    assert lines[1] == "new file"
     # The label sits right on the code: no blank between them.
-    assert lines[1].startswith("1 ") and "print('hi')" in lines[1]
+    assert lines[2].startswith("1 ") and "print('hi')" in lines[2]
     assert not any(line.startswith(GLYPHS["left_rule"]) for line in lines)
     assert not any("Write ·" in line for line in lines)
 
@@ -62,7 +64,8 @@ async def test_framed_outside_update_moves_the_scope_onto_the_title(recording_co
     assert title[0] == ("class:frame.title", "Update")
     assert title[1][1].endswith(" · outside workspace")
     lines = _lines(captured["header"], 76)
-    assert lines[0] == "1 occurrence"
+    assert lines[0] == ""
+    assert lines[1] == "1 occurrence"
     assert not any(line.startswith(GLYPHS["left_rule"]) for line in lines)
     assert "outside workspace" not in "\n".join(lines)
 
@@ -73,11 +76,21 @@ async def test_an_over_wide_title_reopens_the_body_with_the_full_head(recording_
     invocation = _write(path)
     captured = await _framed(recording_console, monkeypatch, invocation)
     narrow = _lines(captured["header"], 40)
-    full = " ".join(narrow[: narrow.index("")])
+    # Blank row under the border, the full head, a blank, then the body.
+    assert narrow[0] == ""
+    head = narrow[1 : narrow.index("", 1)]
+    full = " ".join(head)
     assert full.startswith("Write ·") and "config.toml" in full.replace(" ", "")
     assert "new file" in narrow
     wide = _lines(captured["header"], 400)
-    assert wide[0] == "new file"
+    assert wide[:2] == ["", "new file"]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_framed_body_stays_empty(recording_console, monkeypatch):
+    # An outside read with only hidden arguments has no body: no lone blank row.
+    captured = await _framed(recording_console, monkeypatch, outside_approval_cases()["read"])
+    assert _lines(captured["header"], 76) == []
 
 
 def _outside_read(requested: str, target: str) -> ToolInvocation:

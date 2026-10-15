@@ -34,7 +34,8 @@ def _clamped_command_lines(command: str, max_lines: int) -> list[str]:
     # the SAME line budget and via the SAME console — so it wraps and truncates
     # identically, even on a narrow terminal or with wide characters. Extracting
     # the rendered text guarantees the live→committed handoff is byte-for-byte,
-    # no reflow.
+    # no reflow. The width cap (COMMAND_MAX_WIDTH, D54) applies inside the
+    # primitive, so it holds here too.
     console = get_console()
     inner = max(1, console.width - _COMMITTED_COMMAND_INSET)
     options = console.options.update(width=inner, max_width=inner)

@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from rich.console import Group
+from rich.constrain import Constrain
 from rich.padding import Padding
 from rich.text import Text
 
-from austere.tui.blocks.clamp import ClampedCommand, ClampedOutput
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH, ClampedCommand, ClampedOutput
 from austere.tui.blocks.result import block, branch_row
 from austere.tui.layout.animation import shimmer_fragments
 
@@ -32,8 +33,10 @@ class ToolActivity:
                 *((text, style.removeprefix("fg:")) for style, text in shimmer_fragments(self.heading, self.elapsed))
             )
         if self.command:
+            # Expanded (Ctrl+O) shows the whole command at the folded form's
+            # width cap (D54): more lines, same right edge.
             command = (
-                Text(self.command, style="body")
+                Constrain(Text(self.command, style="body"), COMMAND_MAX_WIDTH)
                 if self.command_lines is None
                 else ClampedCommand(self.command, max_lines=self.command_lines)
             )

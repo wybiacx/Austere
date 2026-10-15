@@ -494,10 +494,17 @@ def _framed_panel_header(
     at the width actually given, the full head opens the body instead, so the
     target is never only seen truncated. The check is conservative (the `box`
     and `title` frame modes differ by a few cells) — a near-fit costs one
-    redundant head line, never a hidden path."""
+    redundant head line, never a hidden path.
+
+    Whatever the body shows keeps one blank row below the titled top border
+    (D54); an empty body stays empty rather than a lone blank row."""
 
     def render(console: AustereConsole) -> None:
-        if title_cells > console.width - FRAME_INSET:
+        overflow = title_cells > console.width - FRAME_INSET
+        if body is None and not overflow:
+            return
+        console.print(Text())
+        if overflow:
             console.print(full_head)
             if body is not None:
                 console.print(Text())

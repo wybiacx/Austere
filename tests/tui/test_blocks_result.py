@@ -87,6 +87,22 @@ def test_flush_form_has_neither_blank_nor_rail(recording_console):
     assert _lines(recording_console) == [f"{_MARGIN}new file", f"{_MARGIN}content"]
 
 
+@pytest.mark.parametrize(("width", "expected_width"), [(160, 100), (60, 60)])
+def test_clamped_command_wraps_at_the_width_cap_or_less(recording_console, width, expected_width):
+    from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH, ClampedCommand
+
+    assert COMMAND_MAX_WIDTH == 100
+    command = " ".join(f"arg_{index:03d}" for index in range(60))
+    options = recording_console.options.update_width(width)
+    lines = recording_console.render_lines(ClampedCommand(command, max_lines=2), options, pad=False)
+    texts = ["".join(segment.text for segment in line).rstrip() for line in lines]
+    assert len(texts) == 2
+    assert all(len(text) <= expected_width for text in texts)
+    # The first line fills up to the cap (or the narrower width), not beyond.
+    assert len(texts[0]) > expected_width - len("arg_000 ")
+    assert texts[-1].endswith("…") and len(texts[-1]) <= expected_width
+
+
 def test_block_without_a_body_is_just_the_head():
     head = Text("Read · a.py")
     assert block(head) is head

@@ -794,9 +794,18 @@ class ReplInputController:
             ]
         )
         input_body = HSplit([exec_window, exec_spacer, pending_window, panel_section, input_section])
+        # One blank row between the chat and a docked modal (D54): the last
+        # chat block — often a tool's pending placeholder naming the same call —
+        # never butts against the frame. Full-screen modals have no chat above;
+        # short terminals keep the row for the actions.
+        modal_spacer = ConditionalContainer(
+            Window(height=1),
+            filter=Condition(lambda: self.modal.active and not self.modal.fullscreen) & roomy,
+        )
         body = HSplit(
             [
                 ConditionalContainer(chat_section, Condition(lambda: not self.modal.fullscreen)),
+                modal_spacer,
                 DynamicContainer(lambda: self.modal.display if self.modal.active else input_body),
                 ConditionalContainer(status_window, normal_input),
                 ConditionalContainer(bottom_spacer, normal_input),

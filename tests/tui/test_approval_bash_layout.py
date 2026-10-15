@@ -65,16 +65,22 @@ async def test_bash_approval_height_tracks_rendered_content(recording_console, m
             controller._app.output._size = Size(rows=rows, columns=80)
             lines = render_app_grid(controller._app, columns=80, rows=rows)
             grid = "\n".join(lines)
-            # Frame top border (carrying the title, D53), command padding, gap,
-            # two-action menu and the frame bottom border carrying the legend.
-            required = command_lines + 7
-            chat_height = max(0, rows - required)
-            assert _frame_top(lines) == chat_height
+            # Frame: top border (carrying the title, D53), the blank row under
+            # it (D54), command padding, gap, two-action menu and the bottom
+            # border carrying the legend. A docked frame keeps one spacer row
+            # between it and the chat (D54); a full-screen one has no chat.
+            frame_height = command_lines + 8
+            fullscreen = frame_height >= rows
+            spacer = 0 if fullscreen or rows < 10 else 1
+            chat_height = max(0, rows - frame_height - spacer)
+            assert _frame_top(lines) == chat_height + spacer
+            if spacer:
+                assert lines[chat_height].strip() == ""
             assert ("CHAT_CONTEXT" in grid) is (chat_height > 0)
-            assert controller.modal.fullscreen is (required >= rows)
+            assert controller.modal.fullscreen is fullscreen
             assert "1. accept" in grid and "2. cancel" in grid
             assert "Window too small" not in grid
-            if required <= rows:
+            if frame_height <= rows:
                 assert f"echo item_{command_lines - 1}" in grid
 
 

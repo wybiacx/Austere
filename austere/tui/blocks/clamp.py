@@ -37,12 +37,19 @@ def _preview_window(text: str, cells: int, *, tail: bool) -> tuple[str, bool]:
     return "".join(reversed(kept) if tail else kept), False
 
 
+COMMAND_MAX_WIDTH = 100
+
+
 class ClampedCommand:
     """Plain-text command body wrapped and clamped to at most `max_lines`
     visual lines; an over-long command is cropped with a trailing …. The live
     toolbar renders the running command through this same primitive at the same
-    width (`adapter._clamped_command_lines`), so the live→committed handoff
-    never reflows.
+    width (`live.tool_tail._clamped_command_lines`), so the live→committed
+    handoff never reflows.
+
+    The wrap width is capped at `COMMAND_MAX_WIDTH` columns (D54): on a wide
+    terminal a command otherwise runs edge to edge. The cap lives here, in the
+    one primitive both faces render through, so they cannot disagree.
 
     Embedded newlines and whitespace runs collapse to single spaces *before*
     wrapping, so a multi-line command flows as one logical line and the two-line
@@ -55,6 +62,7 @@ class ClampedCommand:
         self.max_lines = max_lines
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        options = options.update_width(min(options.max_width, COMMAND_MAX_WIDTH))
         lines = console.render_lines(Text(self.command), options, pad=False)
         if len(lines) <= self.max_lines:
             for line in lines:

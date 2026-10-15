@@ -499,9 +499,12 @@ async def test_auto_modal_height_tracks_content_and_available_rows(preview_lines
                 output._size = Size(rows=rows, columns=80)
                 lines = render_app_grid(controller._app, columns=80, rows=rows)
                 grid = "\n".join(lines)
-                # Two choices and their trailing line accompany the preview.
-                chat_height = max(0, rows - (preview_lines + 3))
-                assert next(i for i, line in enumerate(lines) if "preview 0" in line) == chat_height
+                # Two choices and their trailing line accompany the preview; a
+                # docked modal keeps one spacer row below the chat (D54).
+                modal_height = preview_lines + 3
+                spacer = 0 if modal_height >= rows or rows < 10 else 1
+                chat_height = max(0, rows - modal_height - spacer)
+                assert next(i for i, line in enumerate(lines) if "preview 0" in line) == chat_height + spacer
                 assert ("CHAT_CONTEXT" in grid) is (chat_height > 0)
                 assert "Approve" in grid and "Deny" in grid
                 assert "Window too small" not in grid
@@ -536,6 +539,42 @@ async def test_docked_menu_pages_without_resetting_detached_chat():
             render_app_grid(controller._app, columns=60, rows=12)
             assert controller.viewport.anchor == anchor
             assert not controller.viewport.following
+        finally:
+            await controller.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rows", "presentation", "spaced"),
+    [(24, "docked", True), (9, "docked", False), (24, "fullscreen", False)],
+    ids=["docked", "short-terminal", "fullscreen"],
+)
+async def test_a_docked_modal_keeps_one_blank_row_below_the_chat(rows, presentation, spaced):
+    # D54: the last chat block (often the same call's pending placeholder) never
+    # butts against a docked frame. A chat full to the bottom tells the spacer
+    # row apart from the chat's own blank filler.
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(60, rows)):
+        controller = _controller()
+        for index in range(100):
+            controller.transcript.append((f"history {index}",), {})
+        await _start(controller)
+        panel = build_select_panel(
+            "", [("approve", "Approve"), ("deny", "Deny")], header="PREVIEW_TOP", presentation=presentation
+        )
+        task = asyncio.create_task(controller.show_modal(panel))
+        await asyncio.sleep(0)
+        try:
+            lines = render_app_grid(controller._app, columns=60, rows=rows)
+            top = next(index for index, line in enumerate(lines) if "PREVIEW_TOP" in line)
+            if presentation == "fullscreen":
+                assert not any("history" in line for line in lines)
+            elif spaced:
+                assert lines[top - 1].strip() == ""
+                assert "history 99" in lines[top - 2]
+            else:
+                assert "history 99" in lines[top - 1]
+            pipe.send_text("\x1b")
+            assert await asyncio.wait_for(task, 2) is None
         finally:
             await controller.stop()
 
@@ -613,7 +652,9 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
                 recording_console.width = columns
                 grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
                 assert "1. approve" in grid and "2. cancel" in grid
-                expected_fullscreen = case == "update-long" or (case == "write-create" and rows == 8)
+                # write-create's twelve rows (the blank under the title, D54,
+                # included) fill a 12-row terminal: auto goes full screen.
+                expected_fullscreen = case == "update-long" or (case == "write-create" and rows in (8, 12))
                 assert controller.modal.fullscreen is expected_fullscreen
                 assert ("CHAT_CONTEXT" in grid) is not expected_fullscreen
                 assert len(_frame_tops(grid.splitlines())) == 1
