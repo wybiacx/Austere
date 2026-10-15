@@ -50,7 +50,8 @@ def test_modal_status_snapshots_use_real_toolbar():
         name = f"status-modal-{presentation}"
         modal = snapshots[f"fullscreen/{name}"][f"{name}.txt"]
         assert len(modal.splitlines()) == 24
-        assert modal.splitlines()[-1].endswith("esc cancel")
+        # The legend sits on the panel's bottom border (D47).
+        assert "esc cancel" in modal.splitlines()[-1]
         assert "manual" not in modal
         assert "shift+tab" not in modal
         for value in ("demo-model", "high", "plan", "1 shell", "1 subagent", "50%"):
@@ -72,10 +73,18 @@ def test_active_approval_snapshots_hide_tail_and_show_numbered_actions():
             assert "Window too small" not in text
 
 
+def _unframe(line: str) -> str:
+    """A docked panel row without its frame's side borders and padding."""
+    from austere.tui.theme import GLYPHS
+
+    side = GLYPHS["frame_side"]
+    return line.removeprefix(f"{side} ").rstrip().removesuffix(side).rstrip()
+
+
 def test_auto_approval_over_half_screen_keeps_remaining_chat():
     snapshots = run_all(only="approval-auto-over-half")
     text = snapshots["fullscreen/approval-auto-over-half"]["approval-auto-over-half.txt"]
-    lines = text.splitlines()
+    lines = [_unframe(line) for line in text.splitlines()]
     assert "CHAT_CONTEXT" in text
     assert lines[11] == "preview 0"
     assert lines[20] == "preview 9"
@@ -90,7 +99,8 @@ def test_bash_approval_snapshots_use_available_space_without_hiding_chat(name):
     text = snapshots[f"fullscreen/{name}"][f"{name}.txt"]
     lines = text.splitlines()
     assert "Review the operation before continuing." in text
-    assert 0 < lines.index(GLYPHS["section_rule"] * 60) < 12
+    top = next(index for index, line in enumerate(lines) if line.startswith(GLYPHS["frame_top_left"]))
+    assert 0 < top < 12
     assert "1. accept" in text and "2. remember" in text and "3. cancel" in text
     if name == "approval-bash-over-half":
         assert "echo item_0" in text and "echo item_5" in text

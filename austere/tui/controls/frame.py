@@ -15,6 +15,7 @@
 - `mode="title"`：只画一条通栏标题线，主体不加两侧边框，底边退为一行无边框
   图例。全屏计划审批固定用它；终端窄于 `_MIN_BOX_COLUMNS` 或矮于
   `_MIN_BOX_ROWS` 时 `box` 自动降为它——小屏先保证操作区可见（同 D43/D45）。
+  矮于 `_MIN_TITLE_ROWS` 时连标题线与图例行也让出来（`none`），只留主体。
 - 图例按条目降级：始终保留最后一条（调用方约定把 Esc 那条放在最后），从倒数
   第二条往前丢；仍放不下才截断。
 
@@ -37,7 +38,7 @@ from prompt_toolkit.utils import get_cwidth
 from austere.tui.layout import LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
-FrameMode = Literal["box", "title"]
+FrameMode = Literal["box", "title", "none"]
 # A legend item is either plain text (all quiet) or `(keys, action)`, whose key
 # names read brighter than the action they trigger.
 LegendItem = str | tuple[str, str]
@@ -47,6 +48,12 @@ TitleSource = str | StyleAndTextTuples | Callable[[], str | StyleAndTextTuples]
 # taken from a surface that is already fighting for its action rows.
 _MIN_BOX_COLUMNS = 40
 _MIN_BOX_ROWS = 10
+# Below this even the title rule and the legend row would leave no room for
+# the actions themselves: the frame steps aside entirely.
+_MIN_TITLE_ROWS = 4
+#: Columns a `box` frame takes from its body: a border and a padding cell on
+#: each side. Bodies that prefold text (the wizard) fold at width minus this.
+FRAME_INSET = 4
 _H = GLYPHS["section_rule"]
 
 
@@ -106,15 +113,6 @@ def fit_legend(items: Sequence[LegendItem], width: int) -> StyleAndTextTuples:
     if _fragments_width(fragments) > width:
         fragments = _clip_fragments(fragments, width)
     return fragments
-
-
-def split_key_hint(text: str) -> tuple[str, str]:
-    """`"↑↓ select"` → `("↑↓", "select")`, for catalog hint entries that lead
-    with their key token (the `{keys} action` shape of `live.panel.keys.*`,
-    `controls.select.hint.*` and the wizard hints). Callers only pass entries
-    of that shape; an entry with no space is all key."""
-    keys, _sep, action = text.partition(" ")
-    return keys, action
 
 
 def top_border(width: int, title: str | StyleAndTextTuples, *, mode: FrameMode, border: str) -> StyleAndTextTuples:
@@ -191,14 +189,15 @@ class _BorderLine(UIControl):
 
 def frame_mode(requested: FrameMode | Callable[[], FrameMode] = "box") -> FrameMode:
     """The mode a frame actually draws in: `box` steps down to `title` on a
-    terminal too small to spare the border."""
+    terminal too small to spare the border, and any frame steps aside
+    (`none`) on one too short to spare even the title and legend rows."""
     mode = _resolve(requested)
-    if mode != "box":
-        return mode
     size = get_app().output.get_size()
-    if size.columns < _MIN_BOX_COLUMNS or size.rows < _MIN_BOX_ROWS:
+    if size.rows < _MIN_TITLE_ROWS:
+        return "none"
+    if mode == "box" and (size.columns < _MIN_BOX_COLUMNS or size.rows < _MIN_BOX_ROWS):
         return "title"
-    return "box"
+    return mode
 
 
 def framed(
@@ -226,7 +225,12 @@ def framed(
         )
 
     boxed = Condition(lambda: current_mode() == "box")
-    has_bottom = Condition(lambda: current_mode() == "box" or bool(_resolve(legend)) or bool(_resolve(note)))
+    has_top = Condition(lambda: current_mode() != "none")
+    has_bottom = Condition(
+        lambda: (
+            current_mode() == "box" or (current_mode() == "title" and (bool(_resolve(legend)) or bool(_resolve(note))))
+        )
+    )
 
     def side() -> Window:
         return Window(
@@ -246,7 +250,7 @@ def framed(
     )
     return HSplit(
         [
-            Window(_BorderLine(top), height=1, dont_extend_height=True),
+            ConditionalContainer(Window(_BorderLine(top), height=1, dont_extend_height=True), has_top),
             middle,
             ConditionalContainer(Window(_BorderLine(bottom), height=1, dont_extend_height=True), has_bottom),
         ]
@@ -254,6 +258,7 @@ def framed(
 
 
 __all__ = [
+    "FRAME_INSET",
     "FrameMode",
     "LegendItem",
     "bottom_border",
@@ -261,6 +266,5 @@ __all__ = [
     "frame_mode",
     "framed",
     "legend_fragments",
-    "split_key_hint",
     "top_border",
 ]

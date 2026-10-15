@@ -779,3 +779,69 @@ async def test_fallback_returns_none_when_the_user_interrupts():
         raise KeyboardInterrupt
 
     assert await run_question_wizard_fallback(spec, read_prompt) is None
+
+
+# ── framed in the persistent app (D47) ─────────────────────────────────────
+
+
+def _render_framed_wizard(view, *, columns: int, rows: int = 24) -> list[str]:
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.layout import Layout
+
+    from austere.tui.controls.wizard import build_question_wizard_panel
+
+    panel = build_question_wizard_panel(view, framed=True)
+    app = Application(
+        layout=Layout(panel.container, focused_element=panel.focus),
+        input=DummyInput(),
+        output=_SizedDummyOutput(columns, rows),
+    )
+    lines = _render_wizard_app(app, columns=columns, rows=rows)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+_FRAMED_VIEW = [
+    {
+        "title": "核心模块采用哪种数据流方案？",
+        "why": "",
+        "multiple": True,
+        "options": [
+            ("event", "事件溯源 · 每次变更追加事件，回放得到当前状态，长标签折行后挂在文本列下"),
+            ("crud", "直接读写"),
+        ],
+    },
+    {"title": "Risk?", "why": "", "multiple": False, "options": [("low", "Low")]},
+]
+
+
+def test_framed_wizard_takes_its_boundary_and_legend_from_the_frame():
+    lines = _render_framed_wizard(_FRAMED_VIEW, columns=60)
+    assert lines[0].startswith(f"{GLYPHS['frame_top_left']}{GLYPHS['section_rule']} questions ")
+    # The frame's top border is the boundary: no full-width rule inside it.
+    assert not any(GLYPHS["section_rule"] * 20 in line for line in lines[1:-1])
+    assert lines[-1].startswith(GLYPHS["frame_bottom_left"])
+    assert "esc cancel" in lines[-1] and "↑↓ options" in lines[-1]
+    # The legend is not repeated inside the body.
+    assert not any("esc cancel" in line for line in lines[1:-1])
+
+
+def test_framed_wizard_prefolds_at_the_width_between_the_borders():
+    columns = 60
+    lines = _render_framed_wizard(_FRAMED_VIEW, columns=columns)
+    side = GLYPHS["frame_side"]
+    body = [line for line in lines[1:-1] if line.startswith(side)]
+    # Every body row closes with the right border at the last column: the
+    # prefolded option text never runs into it.
+    assert all(line.endswith(side) and len(line) <= columns for line in body if line.strip(f" {side}"))
+    first = next(index for index, line in enumerate(body) if "事件溯源" in line)
+    # D32: the continuation hangs under the option text, not under the marker.
+    assert body[first + 1].index(body[first + 1].strip(f" {side}")[0]) == body[first].index("事件溯源")
+
+
+def test_framed_wizard_legend_sheds_conveniences_before_actions():
+    lines = _render_framed_wizard(_FRAMED_VIEW, columns=48)
+    legend = lines[-1]
+    assert "options" in legend and "esc cancel" in legend
+    assert "read options" not in legend

@@ -16,6 +16,7 @@ locale 的**来源**已由 D12 裁决为 `~/.austere/setting.json` 的运行期 
 
 from __future__ import annotations
 
+import re
 from types import ModuleType
 
 from austere.tui.keys import hint_tokens
@@ -131,13 +132,18 @@ def text(key: str, /, *, locale: str | None = None, **params: object) -> str:
 
     条目里的字面花括号必须在目录里转义成 `{{` / `}}`——本函数走 `format_map`。
     """
+    template = _template(key, locale)
+    if template is None:
+        return key
+    return template.format_map(_LenientParams(params))
+
+
+def _template(key: str, locale: str | None) -> str | None:
     resolved = resolve_locale(locale)
     template = _table(resolved, "MESSAGES").get(key)
     if template is None and resolved != DEFAULT_LOCALE:
         template = en.MESSAGES.get(key)
-    if template is None:
-        return key
-    return template.format_map(_LenientParams(params))
+    return template
 
 
 def hint(key: str, /, *, locale: str | None = None, **params: object) -> str:
@@ -154,9 +160,33 @@ def hint(key: str, /, *, locale: str | None = None, **params: object) -> str:
     return text(key, locale=locale, **{**hint_tokens(), **params})
 
 
+# The run of placeholders a hint entry opens with: `{keys}`, `{esc}`,
+# `{alt_v}{key_alt_sep}{ctrl_v}`.
+_LEADING_PLACEHOLDERS = re.compile(r"^(?:\{[a-z_]+\})+")
+
+
+def hint_item(key: str, /, *, locale: str | None = None, **params: object) -> str | tuple[str, str]:
+    """A hint entry split into `(keys, action)` for a legend that styles the
+    two apart; the plain hint text when the entry does not open with keys.
+
+    The split follows the entry's own template — the leading run of
+    placeholders is the key part — so it holds for whatever keys a locale
+    writes and however many spaces the key names contain (`1-9 / enter`).
+    """
+    template = _template(key, locale)
+    if template is None:
+        return key
+    values = _LenientParams({**hint_tokens(), **params})
+    match = _LEADING_PLACEHOLDERS.match(template)
+    if match is None:
+        return template.format_map(values)
+    return match.group(0).format_map(values), template[match.end() :].lstrip(" ").format_map(values)
+
+
 __all__ = [
     "DEFAULT_LOCALE",
     "hint",
+    "hint_item",
     "plural_category",
     "plural_forms",
     "resolve_locale",

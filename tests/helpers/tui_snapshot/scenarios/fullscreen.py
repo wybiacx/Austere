@@ -15,7 +15,9 @@ from austere.core.tools.contracts.provider import RiskLevel, RiskReason, RiskRes
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.approval import _menu_row, _print_approval_decision
 from austere.tui.console import get_console
+from austere.tui.controls.modal import input_panel
 from austere.tui.controls.select import build_select_panel
+from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_approval import _TtyStdin, outside_approval_cases
@@ -44,6 +46,7 @@ async def _grid(columns, rows, *, browsing=False, modal=False, selecting=False):
                 "Review",
                 [("approve", "Approve"), ("deny", "Deny")],
                 header="\n".join(f"preview line {index}" for index in range(80)),
+                framed=True,
             )
             controller.modal.panel = panel
             controller._app.layout.focus(panel.focus)
@@ -99,6 +102,7 @@ async def _adaptive_approval_grid():
         header="\n".join(f"preview {index}" for index in range(10)),
         show_hint=False,
         presentation="auto",
+        framed=True,
     )
     task = asyncio.create_task(controller.show_modal(panel))
     await asyncio.sleep(0)
@@ -142,6 +146,8 @@ async def _status_grid(presentation=None):
             [("approve", _menu_row("accept")), ("cancel", _menu_row("cancel"))],
             header="Bash · output a test line · in sandbox\n\nprintf 'hello\\n'",
             presentation=presentation,
+            framed=True,
+            frame_title="approval",
         )
         controller.modal.panel = panel
         controller._app.layout.focus(panel.focus)
@@ -668,3 +674,50 @@ def _background_shell_detail_narrow():
 @scenario("background-subagent-detail", "fullscreen", kind="grid", width=80, height=24)
 def _background_subagent_detail():
     return asyncio.run(_background_panel_grid("subagent", 80, 24, detail="a1"))
+
+
+_FRAMED_WIZARD = [
+    {
+        "title": "核心模块采用哪种数据流方案？标题很长时在框内按可用宽度折行",
+        "why": "选择会影响扩展性、维护成本与团队上手速度。",
+        "multiple": True,
+        "options": [
+            ("event", "事件溯源 · 每次变更追加事件，回放得到当前状态，长标签折行后挂在文本列下"),
+            ("crud", "直接读写 · 简单直接"),
+        ],
+    },
+    {"title": "Risk?", "why": "", "multiple": False, "options": [("low", "Low"), ("fast", "Fast")]},
+]
+
+
+async def _docked_modal_grid(panel, columns, rows):
+    """A docked modal in the real controller, over a page of chat."""
+    controller = _controller(status_row=lambda: [("class:muted", "manual")])
+    controller._app.output = SizedDummyOutput(columns, rows)
+    console = get_console()
+    previous, console.transcript = console.transcript, controller.transcript
+    try:
+        for index in range(16):
+            console.print(CompactMarkdown(f"Message {index}: 中文与 English 混排。"))
+        controller.modal.panel = panel
+        controller._app.layout.focus(panel.focus)
+        return render_app_grid(controller._app, columns=columns, rows=rows)
+    finally:
+        await controller.stop()
+        console.transcript = previous
+
+
+for _columns, _rows in ((80, 24), (48, 16), (36, 8)):
+
+    @scenario(f"wizard-framed-{_columns}x{_rows}", "fullscreen", kind="grid", width=_columns, height=_rows)
+    def _wizard_framed(columns=_columns, rows=_rows):
+        panel = build_question_wizard_panel(_FRAMED_WIZARD, framed=True)
+        return asyncio.run(_docked_modal_grid(panel, columns, rows))
+
+
+@scenario("feedback-input-framed", "fullscreen", kind="grid", width=80, height=24)
+def _feedback_input_framed():
+    hint = "ctrl+j newline · enter submit · empty to go back"
+    panel = input_panel("feedback ", allow_rollback_shortcut=False, framed=True, hint=hint)
+    panel.focus.buffer.text = "add retry logic before calling the API"
+    return asyncio.run(_docked_modal_grid(panel, 80, 24))

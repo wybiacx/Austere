@@ -167,3 +167,16 @@ def test_key_is_positional_only():
         key=2,
     )
     assert rendered == "1/2 t [1]a [2]your own answer"
+
+
+def test_hint_item_splits_the_leading_key_run_from_the_action():
+    # A legend styles the keys apart from what they do; the split follows the
+    # entry's own template, so key names with spaces in them stay whole.
+    assert messages.hint_item("live.panel.keys.close") == ("esc", "close")
+    assert messages.hint_item("controls.select.hint.confirm", keys="1-3 / enter") == ("1-3 / enter", "confirm")
+    assert messages.hint_item("controls.wizard.hint.paste") == ("alt+v / ctrl+v", "paste")
+
+
+def test_hint_item_keeps_an_entry_without_leading_keys_whole():
+    assert messages.hint_item("controls.wizard.hint.next") == "next row advances"
+    assert messages.hint_item("zz.missing") == "zz.missing"

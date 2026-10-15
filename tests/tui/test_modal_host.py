@@ -371,9 +371,9 @@ async def test_long_preview_scrolls_without_hiding_approval_choices(presentation
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (60, 12), (36, 8), (24, 4), (24, 2)])
-@pytest.mark.parametrize("fixed_header", [None, GLYPHS["section_rule"]])
+@pytest.mark.parametrize("framed", [False, True])
 @pytest.mark.parametrize("presentation", ["docked", "auto"])
-async def test_action_menu_gap_yields_to_selected_action_in_small_windows(columns, rows, fixed_header, presentation):
+async def test_action_menu_gap_yields_to_selected_action_in_small_windows(columns, rows, framed, presentation):
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedDummyOutput(columns, rows)):
         controller = _controller()
         await _start(controller)
@@ -384,8 +384,8 @@ async def test_action_menu_gap_yields_to_selected_action_in_small_windows(column
                 ("cancel", ChoiceLabel("cancel", "return to user")),
             ],
             header="SHORT_PREVIEW",
-            fixed_header=fixed_header * columns if fixed_header else None,
             presentation=presentation,
+            framed=framed,
         )
         task = asyncio.create_task(controller.show_modal(panel))
         await asyncio.sleep(0)
@@ -398,7 +398,8 @@ async def test_action_menu_gap_yields_to_selected_action_in_small_windows(column
                 preview_row = next(i for i, line in enumerate(lines) if "SHORT_PREVIEW" in line)
                 action_row = next(i for i, line in enumerate(lines) if "1. approve" in line)
                 assert action_row == preview_row + 2
-                assert not lines[preview_row + 1].strip()
+                # The gap is blank between the frame's side borders.
+                assert not lines[preview_row + 1].strip(f" {GLYPHS['frame_side']}")
             await _send(controller, pipe, "\x1b[B")
             assert "2. cancel" in "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
             pipe.send_text("\r")
@@ -579,6 +580,15 @@ async def _approval_frontend(recording_console, monkeypatch):
             recording_console.transcript = None
 
 
+def _frame_tops(lines: list[str]) -> list[int]:
+    """Rows that are a docked frame's top border: the boundary that replaced
+    the full-width top rule (D47). A box frame opens with its corner, the
+    title-only frame with a short rule and its title."""
+    corner = GLYPHS["frame_top_left"]
+    rule = GLYPHS["section_rule"] * 2 + " "
+    return [index for index, line in enumerate(lines) if line.startswith(corner) or line.startswith(rule)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["read", "write-create", "update-long"])
 @pytest.mark.parametrize("approved", [True, False])
@@ -591,9 +601,8 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
             grid = "\n".join(render_app_grid(controller._app, columns=80, rows=40))
             assert "outside workspace" in grid
             grid_lines = grid.splitlines()
-            rule = GLYPHS["section_rule"] * 80
-            assert grid_lines.count(rule) == 1
-            assert "outside workspace" in grid_lines[grid_lines.index(rule) + 1]
+            (top,) = _frame_tops(grid_lines)
+            assert "outside workspace" in grid_lines[top + 1]
             assert "offset:" not in grid and "limit:" not in grid
             fullscreen = case == "update-long"
             assert controller.modal.fullscreen is fullscreen
@@ -605,19 +614,18 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
                 expected_fullscreen = case == "update-long" or (case == "write-create" and rows == 8)
                 assert controller.modal.fullscreen is expected_fullscreen
                 assert ("CHAT_CONTEXT" in grid) is not expected_fullscreen
-                assert grid.splitlines().count(GLYPHS["section_rule"] * columns) == 1
+                assert len(_frame_tops(grid.splitlines())) == 1
                 if case == "update-long":
                     preview = next(
                         window.content
                         for window in walk(controller.modal.panel.container)
                         if isinstance(window, Window) and isinstance(window.content, ScrollableTextControl)
                     )
-                    rule_row = grid.splitlines().index(GLYPHS["section_rule"] * columns)
+                    (rule_row,) = _frame_tops(grid.splitlines())
                     await _send(controller, pipe, "\x1b[6~" * preview.line_count, key_count=preview.line_count)
                     grid = "\n".join(render_app_grid(controller._app, columns=columns, rows=rows))
                     assert "port_79" in grid
-                    assert grid.splitlines().count(GLYPHS["section_rule"] * columns) == 1
-                    assert grid.splitlines()[rule_row] == GLYPHS["section_rule"] * columns
+                    assert _frame_tops(grid.splitlines()) == [rule_row]
                     await _send(controller, pipe, "\x1b[5~" * preview.line_count, key_count=preview.line_count)
             pipe.send_text("\r" if approved else "2")
             result = await asyncio.wait_for(task, 2)
@@ -645,18 +653,19 @@ async def test_bash_approval_rule_yields_to_actions_and_returns_after_resize(rec
                 return render_app_grid(controller._app, columns=columns, rows=rows)
 
             assert not controller.modal.fullscreen
-            assert resize(80, 24).count(GLYPHS["section_rule"] * 80) == 1
-            lines = resize(24, 2)
-            assert "1. accept" in "\n".join(lines)
-            assert lines.count(GLYPHS["section_rule"] * 24) == 1
-            lines = resize(24, 1)
-            assert "1. accept" in "\n".join(lines)
-            assert "Window too small" not in "\n".join(lines)
-            assert GLYPHS["section_rule"] * 24 not in lines
+            assert len(_frame_tops(resize(80, 24))) == 1
+            # A short terminal keeps the title rule while it can; too short for
+            # even that, the frame steps aside and the actions keep the rows.
+            assert len(_frame_tops(resize(24, 6))) == 1
+            for rows in (2, 1):
+                lines = resize(24, rows)
+                assert "1. accept" in "\n".join(lines)
+                assert "Window too small" not in "\n".join(lines)
+                assert _frame_tops(lines) == []
             await _send(controller, pipe, "\x1b[B")
             assert "2. cancel" in "\n".join(resize(24, 1))
             lines = resize(80, 24)
-            assert lines.count(GLYPHS["section_rule"] * 80) == 1
+            assert len(_frame_tops(lines)) == 1
             assert f"{GLYPHS['menu_cursor']} 2. cancel" in "\n".join(lines)
             pipe.send_text("\r")
             assert not (await asyncio.wait_for(task, 2)).approved
@@ -695,16 +704,15 @@ async def test_approval_top_rule_stays_fixed_while_scrolling(recording_console, 
                 else:
                     controller._app._redraw()
                     screen = controller._app.renderer._last_screen
-                    y = screen.visible_windows_to_write_positions[preview_window].ypos
-                    sequence = f"\x1b[<{65 if down else 64};1;{y + 1}M"
+                    position = screen.visible_windows_to_write_positions[preview_window]
+                    # Over the preview itself: inside a frame column 1 is the border.
+                    sequence = f"\x1b[<{65 if down else 64};{position.xpos + 1};{position.ypos + 1}M"
                 count = preview.line_count if to_end else 1
                 await _send(controller, pipe, sequence * count, key_count=count)
 
             def assert_rule(columns, rows, expected_row=None):
                 grid = render_app_grid(controller._app, columns=columns, rows=rows)
-                rule = GLYPHS["section_rule"] * columns
-                assert grid.count(rule) == 1
-                row = grid.index(rule)
+                (row,) = _frame_tops(grid)
                 if expected_row is not None:
                     assert row == expected_row
                 assert "1. " in "\n".join(grid) and "2. cancel" in "\n".join(grid)
@@ -899,9 +907,9 @@ async def test_model_commands_leave_only_updated_status(recording_console, monke
                 grid = "\n".join(render_app_grid(controller._app, columns=80, rows=30))
                 assert title in grid
                 lines = grid.splitlines()
-                rule = GLYPHS["section_rule"] * 80
-                assert lines.count(rule) == 1
-                assert lines.index(rule) < next(i for i, line in enumerate(lines) if title in line)
+                # The menu title sits on the frame's top border (D47).
+                (top,) = _frame_tops(lines)
+                assert title in lines[top]
                 assert tuple(controller.transcript.blocks) == before
                 await _send(controller, pipe, "\x1b" if stage == cancel_at else answer)
                 if stage == cancel_at:
@@ -947,15 +955,18 @@ async def test_effort_panel_wraps_and_scrolls_without_transcript_fallback(record
             controller._app.output = controller._app.renderer.output = SizedDummyOutput(width, height)
             grid = "\n".join(render_app_grid(controller._app, columns=width, rows=height))
             assert "high" in grid
-            assert grid.splitlines().count(GLYPHS["section_rule"] * width) == 1
+            assert len(_frame_tops(grid.splitlines())) == 1
             if height == 30:
-                assert "".join(messages.text("adapter.model.protocol_effort").split()) in "".join(grid.split())
+                # Wrapped across rows, so compare without whitespace and the
+                # frame's side borders between them.
+                unframed = "".join(grid.replace(GLYPHS["frame_side"], "").split())
+                assert "".join(messages.text("adapter.model.protocol_effort").split()) in unframed
                 # The fixed boundary consumes a row; long context remains scrollable below it.
-                rule_row = grid.splitlines().index(GLYPHS["section_rule"] * width)
+                (rule_row,) = _frame_tops(grid.splitlines())
                 await _send(controller, pipe, "\x1b[6~")
                 scrolled = "\n".join(render_app_grid(controller._app, columns=width, rows=height))
                 assert "/effort <value>" in scrolled
-                assert scrolled.splitlines()[rule_row] == GLYPHS["section_rule"] * width
+                assert _frame_tops(scrolled.splitlines()) == [rule_row]
                 await _send(controller, pipe, "\x1b[5~")
             assert tuple(controller.transcript.blocks) == before
         await _send(controller, pipe, "\x1b[C")

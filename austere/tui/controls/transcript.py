@@ -114,11 +114,19 @@ class ScrollableTextControl(UIControl):
         self.height = 1
         self.line_count = 0
 
+    def _rows(self, width: int | None) -> list:
+        # A captured header can re-render at the width this control was
+        # given (`menu_header.capture_menu_header` attaches `at_width`);
+        # anything else is fixed text.
+        at_width = getattr(self.text, "at_width", None)
+        text = at_width(width) if at_width is not None and width else self.text
+        return list(split_lines(to_formatted_text(text)))
+
     def preferred_height(self, width, max_available_height, wrap_lines, get_line_prefix) -> int:
-        return sum(1 for _ in split_lines(to_formatted_text(self.text)))
+        return len(self._rows(width))
 
     def create_content(self, width: int, height: int) -> UIContent:
-        rows = list(split_lines(to_formatted_text(self.text)))
+        rows = self._rows(width)
         self.height, self.line_count = max(1, height), len(rows)
         self.scroll(0)
         visible = rows[self.offset : self.offset + self.height]

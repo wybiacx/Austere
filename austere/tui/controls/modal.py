@@ -16,7 +16,9 @@ from prompt_toolkit.layout.containers import Container, DynamicContainer, HSplit
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 
+from austere.tui.controls.frame import framed as framed_container
 from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.theme import GLYPHS
 
 ModalPresentation = Literal["docked", "fullscreen", "auto"]
 
@@ -134,20 +136,36 @@ class ModalHost:
             self.future.cancel()
 
 
-def input_panel(label: str, *, allow_rollback_shortcut: bool) -> ModalPanel:
+def input_panel(label: str, *, allow_rollback_shortcut: bool, framed: bool = False, hint: str = "") -> ModalPanel:
+    """A one-shot labelled text prompt (plan feedback and the like).
+
+    `framed` puts it in the docked-panel frame (D47): the label becomes the
+    frame title, the input row gets the prompt glyph, and `hint` sits on the
+    bottom border. Unframed it keeps the label row above the input.
+    """
     keys = KeyBindings()
     buffer = Buffer(multiline=False, accept_handler=lambda _buffer: True)
     control = BufferControl(buffer=buffer)
-    panel = ModalPanel(
-        HSplit(
+    if framed:
+
+        def prefix(line_number: int, wrap_count: int):
+            if line_number == 0 and wrap_count == 0:
+                return [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
+            return [("", "  ")]
+
+        container = framed_container(
+            Window(control, wrap_lines=True, get_line_prefix=prefix, height=Dimension(min=1), dont_extend_height=True),
+            title=label.strip(),
+            legend=[hint] if hint else [],
+        )
+    else:
+        container = HSplit(
             [
                 Window(FormattedTextControl(label), dont_extend_height=True, wrap_lines=True),
                 Window(control, wrap_lines=True, height=Dimension(min=1), dont_extend_height=True),
             ]
-        ),
-        control,
-        keys,
-    )
+        )
+    panel = ModalPanel(container, control, keys)
 
     @keys.add("enter")
     def accept(event):

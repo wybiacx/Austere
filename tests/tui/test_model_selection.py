@@ -72,10 +72,10 @@ async def test_model_menu_uses_numbered_values_and_provider_identity(recording_c
 @pytest.mark.asyncio
 @pytest.mark.parametrize("panel", ["model", "reasoning", "confirm"])
 @pytest.mark.parametrize("interactive", [False, True])
-async def test_model_panels_share_approval_top_rule(recording_console, monkeypatch, panel, interactive):
-    from prompt_toolkit.formatted_text import to_formatted_text, to_plain_text
+async def test_model_panels_take_their_boundary_from_the_frame(recording_console, monkeypatch, panel, interactive):
+    from prompt_toolkit.formatted_text import to_plain_text
 
-    from austere.tui.theme import GLYPHS, PALETTE
+    from austere.tui.theme import GLYPHS
 
     monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: interactive))
     monkeypatch.setattr("sys.stdout.isatty", lambda: interactive)
@@ -96,16 +96,15 @@ async def test_model_panels_share_approval_top_rule(recording_console, monkeypat
         await ui.select_reasoning(ReasoningOptionsView(model=_models().models[0], options=("default", "high")))
     else:
         await ui.confirm_model(ModelSwitchView(model="example", reasoning="high"))
+    # The docked frame is the boundary these panels share with approvals
+    # (D47); none of them draws a rule of its own any more.
+    assert "fixed_header" not in captured
     if interactive:
         for width in (80, 36, 100):
             recording_console.width = width
-            assert to_plain_text(captured["fixed_header"]) == GLYPHS["section_rule"] * width
-            styles = [style for style, text in to_formatted_text(captured["fixed_header"]) if text]
-            assert styles and all(PALETTE["subtle"] in style for style in styles)
             assert GLYPHS["section_rule"] not in to_plain_text(captured["header"])
         assert ui.presentation.store.blocks == []
     else:
-        assert captured.get("fixed_header") is None
         assert GLYPHS["section_rule"] not in recording_console.export_text()
 
 

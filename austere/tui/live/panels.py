@@ -18,7 +18,7 @@ from rich.text import Text
 from austere.app.views import ShellTaskDetail, ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.tui import messages
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
-from austere.tui.controls.frame import LegendItem, split_key_hint
+from austere.tui.controls.frame import LegendItem
 from austere.tui.controls.panel import PanelBlock, PanelView
 from austere.tui.layout import LABEL_SEP, format_turn_duration, truncate
 from austere.tui.layout.ansi import clip_output_line, output_lines
@@ -47,7 +47,7 @@ def _panel_legend(view: LiveRegionView) -> tuple[LegendItem, ...]:
     if view.shell_rows and view.subagent_rows:
         names.append("switch")
     names.append("close")
-    return tuple(split_key_hint(messages.hint(f"live.panel.keys.{name}")) for name in names)
+    return tuple(messages.hint_item(f"live.panel.keys.{name}") for name in names)
 
 
 def _panel_title(key: str, count: int) -> StyleAndTextTuples:
@@ -244,7 +244,7 @@ def _detail_title(label: str, parts: Sequence[str]) -> StyleAndTextTuples:
 
 def _detail_legend(*, running: bool) -> tuple[LegendItem, ...]:
     names = ["kill", "back"] if running else ["back"]
-    return tuple(split_key_hint(messages.hint(f"live.panel.keys.{name}")) for name in names)
+    return tuple(messages.hint_item(f"live.panel.keys.{name}") for name in names)
 
 
 def shell_detail_view(detail: ShellTaskDetail, *, gone: bool, armed: bool) -> PanelView:

@@ -23,6 +23,8 @@ from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
 from austere.tui.clipboard import empty_clipboard_hint, read_clipboard
+from austere.tui.controls.frame import FRAME_INSET, frame_mode
+from austere.tui.controls.frame import framed as framed_container
 from austere.tui.controls.inline_editor import InlineEditor
 from austere.tui.controls.modal import ModalPanel
 from austere.tui.controls.transcript import ScrollableChoiceControl, ScrollableTextControl
@@ -138,6 +140,33 @@ async def run_question_wizard_fallback(
     return results
 
 
+# A frame legend is one row, and it sheds items from the second-to-last
+# backwards. These are the conveniences a user can do without (reading long
+# options, caret motion, paste); ordered just before the closing item, they go
+# first and the actions that answer the question stay.
+_FRAME_LEGEND_SHED_FIRST = ("paste", "move", "read_options")
+
+
+def _frame_order(names: tuple[str, ...]) -> tuple[str, ...]:
+    *body, last = names
+    keep = [name for name in body if name not in _FRAME_LEGEND_SHED_FIRST]
+    shed = [name for name in _FRAME_LEGEND_SHED_FIRST if name in body]
+    return (*keep, *shed, last)
+
+
+def _strip_trailing_newlines(frags: list[tuple[str, str]]) -> None:
+    """Drop the blank rows a body ends with, in place: inside a frame the
+    border closes the body, and a trailing newline would leave an empty row
+    above it."""
+    while frags and frags[-1][1].endswith("\n"):
+        style, text = frags[-1]
+        text = text.rstrip("\n")
+        if text:
+            frags[-1] = (style, text)
+            return
+        frags.pop()
+
+
 def _hint(names: tuple[str, ...]) -> str:
     """底部键位图例：每个片段一条目录条目，`LABEL_SEP` 是排版原语不进目录。
 
@@ -146,7 +175,9 @@ def _hint(names: tuple[str, ...]) -> str:
     return LABEL_SEP.join(messages.hint(f"controls.wizard.hint.{name}") for name in names)
 
 
-def build_question_wizard_panel(questions: list[dict], *, separate_header: bool = True) -> ModalPanel:
+def build_question_wizard_panel(
+    questions: list[dict], *, separate_header: bool = True, framed: bool = False
+) -> ModalPanel:
     """A single live wizard spanning every ask_user_question question.
 
     ``questions`` are presentational view structs, one per question::
@@ -346,10 +377,13 @@ def build_question_wizard_panel(questions: list[dict], *, separate_header: bool 
         return [("class:wizard.item", " " * wrap_indents.get(line_number, _ROW_MARKER_WIDTH))]
 
     def _width() -> int:
+        # Inside a frame the text has the columns between the borders: D32's
+        # prefolding must fold at the width the rows actually get.
         try:
-            return get_app().output.get_size().columns
+            columns = get_app().output.get_size().columns
         except Exception:
             return 80
+        return columns - FRAME_INSET if framed and frame_mode() == "box" else columns
 
     def _progress_row() -> list[tuple[str, str]]:
         # Question dots on the left; the Submit step pinned to the far right.
@@ -375,9 +409,11 @@ def build_question_wizard_panel(questions: list[dict], *, separate_header: bool 
         return frags
 
     def get_header() -> AnyFormattedText:
-        # The full-width rule belongs to the interaction boundary, not the text gutter.
-        dashes = GLYPHS["section_rule"] * max(0, _width())
-        frags: list[tuple[str, str]] = [("class:rule", f"{dashes}\n")]
+        # The full-width rule belongs to the interaction boundary, not the text
+        # gutter; inside a frame the frame's top border is that boundary.
+        frags: list[tuple[str, str]] = []
+        if not framed:
+            frags.append(("class:rule", f"{GLYPHS['section_rule'] * max(0, _width())}\n"))
         frags.extend(_progress_row())
         if st["q"] == submit_step:
             return frags
@@ -430,7 +466,10 @@ def build_question_wizard_panel(questions: list[dict], *, separate_header: bool 
                 goto = messages.hint("controls.wizard.goto_gap")
                 frags.append(("class:wizard.active", f"  {unanswered}{LABEL_SEP}{goto}"))
                 return frags
-            frags.append(("class:wizard.hint", "  " + _hint(("submit", "back", "cancel"))))
+            if framed:
+                _strip_trailing_newlines(frags)
+            else:
+                frags.append(("class:wizard.hint", "  " + _hint(legend_names())))
             return frags
 
         qi = st["q"]
@@ -495,17 +534,25 @@ def build_question_wizard_panel(questions: list[dict], *, separate_header: bool 
             # key：写入点各自 `messages.text("字面量")`，目录守卫因此看得见它们。
             frags.append(("class:wizard.active", "  " + str(st["notice"])))
             return frags
+        if framed:
+            # The legend lives on the frame: no blank row waiting for it.
+            _strip_trailing_newlines(frags)
+        else:
+            frags.append(("class:wizard.hint", "  " + _hint(legend_names())))
+        return frags
+
+    def legend_names() -> tuple[str, ...]:
+        """The legend for the current step, in-menu row and frame alike."""
+        if st["q"] == submit_step:
+            return ("submit", "back", "cancel")
         if st["editing"]:
             # 只广告粘贴一条。Home/End、词移动、词删除、行删除是通用编辑器约定，
             # 图例行本来就在跟宽度抢地方；粘贴不同——它是本仓自己绑的键（Alt+V 在
             # Windows Terminal 下是 Ctrl+V 的替身），横幅上也是这么广告的。
-            hint = _hint(("move", "confirm_input", "paste", "discard"))
-        elif question["multiple"]:
-            hint = _hint(("read_options", "options", "toggle", "next", "switch", "cancel"))
-        else:
-            hint = _hint(("read_options", "options", "pick_next", "switch", "cancel"))
-        frags.append(("class:wizard.hint", "  " + hint))
-        return frags
+            return ("move", "confirm_input", "paste", "discard")
+        if questions[st["q"]]["multiple"]:
+            return ("read_options", "options", "toggle", "next", "switch", "cancel")
+        return ("read_options", "options", "pick_next", "switch", "cancel")
 
     not_editing = Condition(lambda: not st["editing"])
     is_editing = Condition(lambda: st["editing"])
@@ -766,6 +813,12 @@ def build_question_wizard_panel(questions: list[dict], *, separate_header: bool 
             preview.scroll(max(1, preview.height - 1))
             event.app.invalidate()
 
+    if framed:
+
+        def frame_legend():
+            return [messages.hint_item(f"controls.wizard.hint.{name}") for name in _frame_order(legend_names())]
+
+        container = framed_container(container, title=messages.text("controls.wizard.frame_title"), legend=frame_legend)
     panel = ModalPanel(container, control, kb, on_close=close_editor)
     return panel
 

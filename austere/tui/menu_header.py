@@ -58,6 +58,10 @@ def capture_menu_header(render: Callable[[AustereConsole], None]) -> AnyFormatte
             width = app.output.get_size().columns if app is not None else console.width
             return at_width(width)
 
+        # A control that knows the width it was actually given (the preview
+        # inside a framed panel is narrower than the terminal by the frame)
+        # asks for exactly that width instead.
+        fragments.at_width = at_width
         return fragments
     with console.capture() as capture:
         render(console)

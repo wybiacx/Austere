@@ -163,6 +163,8 @@ MESSAGES: dict[str, str] = {
     "approval.menu.remember.hint": "allow `{pattern} {ellipsis}` without asking",
     "approval.menu.remember.label": "remember",
     "approval.menu.title": "select an action",
+    "approval.frame.plan": "plan review",
+    "approval.frame.title": "approval",
     "approval.note.canceled": "canceled",
     "approval.scope.outside_workspace": "outside workspace",
     "approval.scope.git_metadata": "The target is Git metadata and requires approval to modify.",
@@ -214,6 +216,7 @@ MESSAGES: dict[str, str] = {
     # 英文。`custom_prefix` 不在此列——它拼进工具结果喂模型，按 D24 成了
     # `controls/wizard.py` 里的固定英文常量。
     "controls.wizard.confirm_title": "review and submit",
+    "controls.wizard.frame_title": "questions",
     "controls.wizard.custom_row": "your own answer",
     "controls.wizard.custom_row.editing": "your own answer: ",
     "controls.wizard.fallback.custom_prompt": "your own answer",
@@ -289,8 +292,8 @@ MESSAGES: dict[str, str] = {
     "live.panel.title.state.ended": "ended",
     "live.panel.title.state.killed": "killed",
     "live.panel.title.state.running": "running",
-    "live.panel.title.shell": "Background commands",
-    "live.panel.title.subagent": "Subagents",
+    "live.panel.title.shell": "background commands",
+    "live.panel.title.subagent": "subagents",
     "live.status.plan": "plan",
     # ── screens / banner + help 命令节 ─────────────────────────────────
     # 横幅的常驻提示与 /help 命令节的说明列。命令写法（`/exit, /quit`）是标识

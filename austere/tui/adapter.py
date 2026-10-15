@@ -265,7 +265,7 @@ class TerminalAdapter(TerminalScreens):
             return (await self.read_submission(allow_rollback_shortcut=allow_rollback_shortcut)).text
 
         if self._controller is not None:
-            panel = input_panel(label, allow_rollback_shortcut=allow_rollback_shortcut)
+            panel = input_panel(label, allow_rollback_shortcut=allow_rollback_shortcut, framed=True, hint=hint)
             text = await self._controller.show_modal(panel)
             if text is None:
                 raise EOFError
@@ -399,7 +399,7 @@ class TerminalAdapter(TerminalScreens):
         """Drive every question in one live wizard; nothing reaches scrollback."""
         view = question_wizard_view(specs)
         if self._controller is not None:
-            return await self._controller.show_modal(build_question_wizard_panel(view))
+            return await self._controller.show_modal(build_question_wizard_panel(view, framed=True))
         return await build_question_wizard_app(view).run_async()
 
     def _switch_approval_mode_to_auto_edits(self) -> None:
@@ -872,9 +872,10 @@ class TerminalAdapter(TerminalScreens):
         cancel_hint: str | None = None,
         leading_blank: bool = False,
         header: AnyFormattedText | None = None,
-        fixed_header: AnyFormattedText | None = None,
         page_size: int | None = None,
         presentation: ModalPresentation = "docked",
+        frame_title: str | None = None,
+        danger: bool = False,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -887,12 +888,16 @@ class TerminalAdapter(TerminalScreens):
             cancel_hint=cancel_hint,
             leading_blank=leading_blank,
             header=header,
-            fixed_header=fixed_header,
             page_size=page_size,
             presentation=presentation,
         )
         if self._controller is not None:
-            return await self._controller.show_modal(build_select_panel(title, choices, default_index, **options))
+            # Docked in the persistent app: the frame is the panel boundary
+            # (D47) — title on the top border, legend on the bottom one.
+            panel = build_select_panel(
+                title, choices, default_index, framed=True, frame_title=frame_title, danger=danger, **options
+            )
+            return await self._controller.show_modal(panel)
         app = build_select_app(title, choices, default_index, erase_when_done=erase_when_done, **options)
         return await app.run_async()
 

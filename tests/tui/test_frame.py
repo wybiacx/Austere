@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from prompt_toolkit.application import Application
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.layout import Layout
@@ -13,7 +14,6 @@ from austere.tui.controls.frame import (
     bottom_border,
     fit_legend,
     framed,
-    split_key_hint,
     top_border,
 )
 from austere.tui.controls.style import PROMPT_STYLE
@@ -74,11 +74,6 @@ def test_legend_keys_and_actions_carry_their_own_styles():
     assert {"class:frame.legend.key", "class:frame.legend"} <= styles
 
 
-def test_split_key_hint_separates_the_leading_key_token():
-    assert split_key_hint("↑↓ select") == ("↑↓", "select")
-    assert split_key_hint("esc") == ("esc", "")
-
-
 def test_bottom_border_puts_note_left_and_legend_right():
     line = _text(bottom_border(40, [("esc", "close")], "↓ 2 more", mode="box", border=""))
     assert get_cwidth(line) == 40
@@ -119,3 +114,33 @@ def test_framed_reads_callables_at_render_time():
     assert " first " in _grid(container, 40, 12)[0]
     state["title"] = "second"
     assert " second " in _grid(container, 40, 12)[0]
+
+
+def test_framed_steps_aside_entirely_when_even_the_rules_do_not_fit():
+    grid = _grid(framed(_body("row one"), title="Title", legend=[("esc", "close")]), 40, 3)
+    assert grid == ["row one"]
+
+
+def test_framed_select_panel_moves_title_and_legend_onto_the_frame():
+    from austere.tui.controls.select import build_select_panel
+
+    panel = build_select_panel("select model", [("a", "alpha"), ("b", "beta")], framed=True)
+    grid = _grid(panel.container, 60, 20)
+    assert grid[0].startswith(f"{GLYPHS['frame_top_left']}{GLYPHS['section_rule']} select model ")
+    assert "1-2 / enter confirm · esc cancel" in grid[-1]
+    body = "\n".join(grid[1:-1])
+    # Neither the title nor the hint is repeated inside the menu.
+    assert "select model" not in body and "esc cancel" not in body
+    assert grid[-2].strip(f" {GLYPHS['frame_side']}").endswith("beta")
+
+
+@pytest.mark.asyncio
+async def test_framed_input_panel_titles_the_frame_with_its_label():
+    from austere.tui.controls.modal import input_panel
+
+    panel = input_panel("feedback ", allow_rollback_shortcut=False, framed=True, hint="enter submit")
+    panel.focus.buffer.text = "more retries"
+    grid = _grid(panel.container, 60, 20)
+    assert " feedback " in grid[0]
+    assert grid[1].startswith(f"{GLYPHS['frame_side']} {GLYPHS['prompt_prefix']} more retries")
+    assert "enter submit" in grid[2]

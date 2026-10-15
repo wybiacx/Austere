@@ -172,13 +172,13 @@ def test_only_the_open_group_renders():
     # detail page.
     _ChipNav(frontend, focused="shell", expanded="shell")
     title = "".join(text for _style, text in frontend._background_panel().title)
-    assert title == "Background commands · 1 running"
+    assert title == "background commands · 1 running"
     (row,) = _panel(frontend)
     assert row.startswith("› ● npm run dev 0 ") and row.endswith(" 30s")
     assert "s0" not in row and "Bash" not in row
 
     _ChipNav(frontend, focused="subagent", expanded="subagent")
-    assert "".join(text for _style, text in frontend._background_panel().title) == "Subagents · 1 running"
+    assert "".join(text for _style, text in frontend._background_panel().title) == "subagents · 1 running"
     assert _panel(frontend)[0].startswith("› ● brief 0")
 
 

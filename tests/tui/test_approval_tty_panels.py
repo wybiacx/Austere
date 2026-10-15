@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 
 import pytest
@@ -10,6 +11,17 @@ from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdic
 from austere.tui import adapter as v2_adapter
 from austere.tui.theme import GLYPHS, PALETTE
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
+from tests.helpers.tui_snapshot.harness import SizedDummyOutput
+
+
+@contextmanager
+def _sized_app(columns: int, rows: int):
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.application.current import set_app
+    from prompt_toolkit.input import DummyInput
+
+    with set_app(Application(input=DummyInput(), output=SizedDummyOutput(columns, rows))):
+        yield
 
 
 @pytest.mark.asyncio
@@ -26,7 +38,7 @@ from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
     ],
 )
 @pytest.mark.parametrize("active_transcript", [False, True])
-async def test_other_approval_top_rules_unchanged(
+async def test_approval_boundary_is_the_frame_in_fullscreen_and_the_rule_otherwise(
     recording_console, monkeypatch, name, arguments, has_rule, active_transcript
 ):
     captured = {}
@@ -44,11 +56,15 @@ async def test_other_approval_top_rules_unchanged(
     await frontend.request_tool_approval(_invocation(name, arguments))
     lines = to_plain_text(captured["header"]).splitlines()
     rule = GLYPHS["section_rule"] * recording_console.width
+    # Every approval names its frame; plan review is its own surface.
+    assert captured["frame_title"] == ("plan review" if name == "exit_plan_mode" else "approval")
+    assert captured["danger"] is False
     if active_transcript:
+        # The docked frame is the boundary (D47): no hand-drawn rule at all.
         assert rule not in lines
-        assert to_plain_text(captured["fixed_header"]) == (rule if has_rule else "")
+        assert "fixed_header" not in captured
     else:
-        assert captured["fixed_header"] is None
+        # The legacy standalone menu keeps the rule with the panel.
         assert lines.count(rule) == int(has_rule)
         if has_rule:
             assert lines[0] == rule
@@ -57,11 +73,7 @@ async def test_other_approval_top_rules_unchanged(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dangerous", [False, True])
-async def test_fixed_approval_rule_preserves_style_on_resize(recording_console, monkeypatch, dangerous):
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("COLORTERM", "truecolor")
-    # The fixture's console has already read NO_COLOR during initialization.
-    monkeypatch.setattr(recording_console, "no_color", False)
+async def test_a_dangerous_review_colors_the_approval_frame(recording_console, monkeypatch, dangerous):
     captured = {}
 
     async def select(self, title, choices, **kw):
@@ -79,12 +91,31 @@ async def test_fixed_approval_rule_preserves_style_on_resize(recording_console, 
             invocation, safety_review=SafetyReviewResult(verdict=SafetyVerdict.DANGEROUS, reason="risk")
         )
     await frontend.request_tool_approval(invocation)
+    assert captured["danger"] is dangerous
     for width in (80, 36, 100):
         recording_console.width = width
-        assert to_plain_text(captured["fixed_header"]) == GLYPHS["section_rule"] * width
-        styles = [style for style, text in to_formatted_text(captured["fixed_header"]) if text]
-        assert styles and all(PALETTE["danger" if dangerous else "subtle"] in style for style in styles)
         assert GLYPHS["section_rule"] not in to_plain_text(captured["header"])
+
+
+@pytest.mark.parametrize("danger", [False, True])
+def test_the_danger_flag_reaches_the_frame_border(danger):
+    from prompt_toolkit.layout import walk
+    from prompt_toolkit.layout.containers import Window
+
+    from austere.tui.controls.frame import _BorderLine
+    from austere.tui.controls.select import build_select_panel
+
+    panel = build_select_panel("", [("approve", "approve")], framed=True, frame_title="approval", danger=danger)
+    borders = [
+        window.content
+        for window in walk(panel.container, skip_hidden=False)
+        if isinstance(window, Window) and isinstance(window.content, _BorderLine)
+    ]
+    expected = "class:frame.border.danger" if danger else "class:frame.border"
+    with _sized_app(80, 24):
+        top = borders[0].create_content(40, 1).get_line(0)
+    assert top[0][0] == expected
+    assert "approval" in "".join(text for _style, text in top)
 
 
 @pytest.mark.parametrize("no_color", [False, True])

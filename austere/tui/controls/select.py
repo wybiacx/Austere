@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from prompt_toolkit.application.current import get_app
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.key_binding import KeyBindings
@@ -18,7 +19,9 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
-from austere.tui.controls.modal import ModalPanel, ModalPresentation
+from austere.tui.controls.frame import LegendItem
+from austere.tui.controls.frame import framed as framed_container
+from austere.tui.controls.modal import ModalPanel, ModalPresentation, docked_modal_height
 from austere.tui.controls.transcript import ScrollableTextControl
 from austere.tui.keys import KEY_ALTERNATIVE_SEP, digit_range, key
 from austere.tui.layout import LABEL_SEP
@@ -45,18 +48,25 @@ def build_select_panel(
     show_hint: bool = True,
     leading_blank: bool = False,
     header: AnyFormattedText | None = None,
-    fixed_header: AnyFormattedText | None = None,
     page_size: int | None = None,
     separate_header: bool = True,
     presentation: ModalPresentation = "docked",
+    framed: bool = False,
+    frame_title: str | None = None,
+    danger: bool = False,
 ) -> ModalPanel:
     """Build an arrow-key select menu.
 
     `header` is transient context rendered above the menu inside the same
     dynamic region (e.g. an approval panel), erased together with the menu on
-    exit. `fixed_header` is a single boundary row outside that scroll region.
-    Pass prompt_toolkit formatted text — Rich content goes through `ANSI(...)`
-    first.
+    exit. Pass prompt_toolkit formatted text — Rich content goes through
+    `ANSI(...)` first.
+
+    `framed` wraps the panel in the docked-panel frame (D47): the title moves
+    to the top border (`frame_title`, defaulting to `title`), the key legend to
+    the bottom border, and `danger` colors the border for a risky approval. A
+    full-screen panel keeps only the title rule. Unframed menus (standalone
+    apps) keep their title and hint rows inside the menu.
     """
     action_menu = any(isinstance(label, ChoiceLabel) for _, label in choices)
     selected = max(0, min(default_index, len(choices) - 1))
@@ -84,6 +94,29 @@ def build_select_panel(
         start, end = _visible_range()
         return list(enumerate(choices[start:end], start=start))
 
+    menu_title = "" if framed else title
+
+    def hint_keys() -> tuple[str, tuple[int, int] | None, str]:
+        """(confirm keys, (page, pages) or None, cancel wording): one source for
+        the in-menu hint row and the frame legend."""
+        digit_count = min(len(_visible_choices()), 9)
+        enter = key("enter")
+        # 数字范围的写法与「任选其一」的连接符都取自 `keys.py`：这一行与
+        # /help 键位节写的是同一套排版，不能各拼各的。
+        confirm_keys = f"{digit_range(digit_count)}{KEY_ALTERNATIVE_SEP}{enter}" if digit_count > 1 else enter
+        page = (_page_index() + 1, _page_count()) if effective_page_size is not None else None
+        return confirm_keys, page, cancel_hint or messages.text("controls.select.cancel")
+
+    def legend() -> list[LegendItem]:
+        if not show_hint:
+            return []
+        confirm_keys, page, cancel = hint_keys()
+        items: list[LegendItem] = [messages.hint_item("controls.select.hint.confirm", keys=confirm_keys)]
+        if page is not None:
+            items.append(messages.hint_item("controls.select.hint.page", current=page[0], total=page[1]))
+        items.append(messages.hint_item("controls.select.hint.cancel", hint=cancel))
+        return items
+
     def get_fragments() -> AnyFormattedText:
         fragments: list[tuple[str, str]] = []
         if leading_blank:
@@ -92,12 +125,12 @@ def build_select_panel(
             fragments.append(("", "\n"))
             fragments.extend(to_formatted_text(header))
             fragments.append(("", "\n\n"))
-        if title:
+        if menu_title:
             # An empty title packs the options right under the header — the
             # header already tells the user a decision is being asked for.
             fragments.extend(
                 [
-                    ("class:menu.title", f"  {title}\n"),
+                    ("class:menu.title", f"  {menu_title}\n"),
                     ("", "\n"),
                 ]
             )
@@ -129,25 +162,23 @@ def build_select_panel(
             else:
                 fragments.append((style, f" {label} "))
             fragments.append(("", "\n"))
-        if show_hint:
+        if show_hint and not framed:
             fragments.append(("", "\n"))
-            digit_count = min(len(visible_choices), 9)
-            enter = key("enter")
-            # 数字范围的写法与「任选其一」的连接符都取自 `keys.py`：这一行与
-            # /help 键位节写的是同一套排版，不能各拼各的。
-            confirm_keys = f"{digit_range(digit_count)}{KEY_ALTERNATIVE_SEP}{enter}" if digit_count > 1 else enter
+            confirm_keys, page, cancel = hint_keys()
             parts = [messages.hint("controls.select.hint.confirm", keys=confirm_keys)]
-            if effective_page_size is not None:
-                parts.append(messages.hint("controls.select.hint.page", current=_page_index() + 1, total=_page_count()))
-            hint = cancel_hint or messages.text("controls.select.cancel")
-            parts.append(messages.hint("controls.select.hint.cancel", hint=hint))
+            if page is not None:
+                parts.append(messages.hint("controls.select.hint.page", current=page[0], total=page[1]))
+            parts.append(messages.hint("controls.select.hint.cancel", hint=cancel))
             fragments.append(("class:menu.hint", "  " + LABEL_SEP.join(parts)))
+        elif framed and fragments and fragments[-1] == ("", "\n"):
+            # The legend lives on the frame: no trailing blank row in the menu.
+            fragments.pop()
         return fragments
 
     control = FormattedTextControl(
         get_fragments,
         focusable=True,
-        get_cursor_position=lambda: Point(x=0, y=selected - _visible_range()[0] + (2 if title else 0)),
+        get_cursor_position=lambda: Point(x=0, y=selected - _visible_range()[0] + (2 if menu_title else 0)),
     )
 
     # 共享导航约定（D7）：hjkl 与方向键等价，越界一律钳位。
@@ -209,18 +240,28 @@ def build_select_panel(
                 return
             panel.complete(event, visible[index][1][0])
 
-    # Favor actions over the preview when the boundary consumes a row,
-    # so it does not crowd out the cancel row.
+    def menu_height() -> Dimension:
+        # Favor actions over the preview when the frame consumes rows, so it
+        # does not crowd out the cancel row. Framed, the legend is no longer
+        # part of the menu's own height, so a long preview could otherwise
+        # take the rows of the last actions: every visible action keeps a row
+        # while the terminal can spare one beside the frame's own two.
+        if not framed:
+            return Dimension(min=1, weight=1)
+        rows = get_app().output.get_size().rows
+        # The modal's own ceiling, less the frame's top and bottom rows; past
+        # that the menu scrolls with its cursor rather than overflow the panel.
+        ceiling = docked_modal_height(rows) if presentation == "docked" else rows
+        return Dimension(min=max(1, min(len(_visible_choices()), ceiling - 2)), weight=2)
+
     menu = Window(
         content=control,
         always_hide_cursor=True,
         style="class:menu",
         dont_extend_height=True,
-        height=Dimension(min=1, weight=2 if fixed_header is not None else 1),
+        height=menu_height,
     )
     sections = []
-    if fixed_header is not None:
-        sections.append(Window(FormattedTextControl(fixed_header), height=Dimension(min=0, preferred=1, max=1)))
     if separate_header and header is not None:
         preview = ScrollableTextControl(header)
         sections.append(Window(preview, height=None))
@@ -238,6 +279,14 @@ def build_select_panel(
             event.app.invalidate()
 
     container = HSplit([*sections, menu]) if sections else menu
+    if framed:
+        container = framed_container(
+            container,
+            title=frame_title if frame_title is not None else title,
+            legend=legend,
+            border_style="class:frame.border.danger" if danger else "class:frame.border",
+            mode="title" if presentation == "fullscreen" else "box",
+        )
     panel = ModalPanel(container, control, kb, presentation=presentation)
     return panel
 

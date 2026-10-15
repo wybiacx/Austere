@@ -10,11 +10,23 @@ from prompt_toolkit.layout import walk
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.output.base import Size
 
+from austere.tui.controls.frame import FRAME_INSET, frame_mode
 from austere.tui.controls.transcript import ScrollableTextControl
 from austere.tui.theme import GLYPHS
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
 from tests.helpers.tui_input_app import _controller
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput, render_app_grid
+
+
+def _frame_top(lines: list[str]) -> int:
+    """The row of the docked frame's top border (the panel boundary, D47)."""
+    corner, rule = GLYPHS["frame_top_left"], GLYPHS["section_rule"] * 2 + " "
+    return next(index for index, line in enumerate(lines) if line.startswith(corner) or line.startswith(rule))
+
+
+def _unframe(line: str, boxed: bool) -> str:
+    """A body row without the box frame's border and padding columns."""
+    return line[2:].rstrip().removesuffix(GLYPHS["frame_side"]).rstrip() if boxed else line
 
 
 @asynccontextmanager
@@ -53,10 +65,11 @@ async def test_bash_approval_height_tracks_rendered_content(recording_console, m
             controller._app.output._size = Size(rows=rows, columns=80)
             lines = render_app_grid(controller._app, columns=80, rows=rows)
             grid = "\n".join(lines)
-            # Title, blank, command padding, fixed rule, gap and two-action menu.
-            required = command_lines + 10
+            # Frame top border, title, blank, command padding, gap, two-action
+            # menu and the frame bottom border carrying the legend.
+            required = command_lines + 9
             chat_height = max(0, rows - required)
-            assert lines.index(GLYPHS["section_rule"] * 80) == chat_height
+            assert _frame_top(lines) == chat_height
             assert ("CHAT_CONTEXT" in grid) is (chat_height > 0)
             assert controller.modal.fullscreen is (required >= rows)
             assert "1. accept" in grid and "2. cancel" in grid
@@ -94,14 +107,17 @@ async def test_bash_command_reflows_without_losing_content(
             preview.offset = 0
             grid = render_app_grid(controller._app, columns=columns, rows=rows)
             with set_app(controller._app):
-                expected = to_plain_text(preview.text).splitlines()
+                # The preview renders at the width between the frame's borders.
+                boxed = frame_mode() == "box"
+                inner = columns - FRAME_INSET if boxed else columns
+                expected = to_plain_text(preview.text.at_width(inner)).splitlines()
             # The first two rows are the title and its separator, not command data.
             assert "".join("".join(expected[2:]).split()) == "".join(command.split())
             for offset in range(0, len(expected), preview.height):
                 preview.scroll(offset - preview.offset)
                 grid = render_app_grid(controller._app, columns=columns, rows=rows)
-                start = grid.index(GLYPHS["section_rule"] * columns) + 1
-                visible = grid[start : start + preview.height]
+                start = _frame_top(grid) + 1
+                visible = [_unframe(line, boxed) for line in grid[start : start + preview.height]]
                 assert visible == [line.rstrip() for line in expected[preview.offset : preview.offset + preview.height]]
                 assert "1. accept" in "\n".join(grid) and "2. cancel" in "\n".join(grid)
                 assert controller._app.layout.current_control is panel.focus

@@ -8,7 +8,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from prompt_toolkit.formatted_text import AnyFormattedText
-from rich.rule import Rule
 from rich.text import Text
 
 from austere.app.views import (
@@ -24,15 +23,6 @@ from austere.tui import messages
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP
 from austere.tui.menu_header import capture_menu_header
-from austere.tui.theme import GLYPHS
-
-
-def _selection_rule(ui) -> AnyFormattedText | None:
-    if not ui.interactive:
-        return None
-    return capture_menu_header(
-        lambda console: console.print(Rule(style="left_rule.tool", characters=GLYPHS["section_rule"]), margin=False)
-    )
 
 
 def _selection_header(ui, lines: list[str]) -> AnyFormattedText | None:
@@ -81,7 +71,6 @@ async def select_model(ui, view: ModelsView) -> ModelRow | None:
         default_index=next((i for i, row in enumerate(view.models) if row.current), 0),
         page_size=7,
         header=_selection_header(ui, lines),
-        fixed_header=_selection_rule(ui),
     )
     return dict(zip((value for value, _ in choices), view.models, strict=True)).get(selected)
 
@@ -112,7 +101,6 @@ async def select_reasoning(ui, view: ReasoningOptionsView) -> str | None:
         default_index=view.options.index(view.selected) if view.selected in view.options else 0,
         page_size=7,
         header=_selection_header(ui, lines),
-        fixed_header=_selection_rule(ui),
     )
     return dict(zip((value for value, _ in choices), view.options, strict=True)).get(selected)
 
@@ -121,7 +109,6 @@ async def confirm_model(ui, view: ModelSwitchView) -> bool:
     selected = await ui._select_prompt(
         messages.text("adapter.model.confirm"),
         [("apply", messages.text("adapter.model.apply")), ("cancel", messages.text("controls.select.cancel"))],
-        fixed_header=_selection_rule(ui),
         header=_selection_header(
             ui,
             [
