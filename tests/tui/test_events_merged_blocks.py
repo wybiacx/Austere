@@ -84,9 +84,8 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
     )
     out = recording_console.export_text()
     head_line = next(line for line in out.splitlines() if "Bash" in line)
-    assert "safe · mini-model" in head_line
-    assert "exit 0" in head_line
-    assert head_line.index("safe · mini-model") < head_line.index("exit 0")
+    assert "safe · exit 0" in head_line
+    assert "mini-model" not in out
     assert "auto approved" not in head_line
     assert "safety · Bash" not in out
     assert "uv run pytest -q" in out

@@ -566,9 +566,9 @@ class AgentSession:
             return SessionCommandResult("error", f"saved run could not be loaded: {exc}")
 
         self._effort_repair = None
-        status = _snapshot_status(self.runtime, snapshot)
-        node = snapshot.state.get("current_node") or "-"
-        messages = [f"loaded run: {snapshot.run_id} ({status}, node={node})"]
+        # 恢复后的 transcript 回放、输入框和自动续跑已经表明 run 的状态，
+        # 这里只留状态本身说不出的信息：丢失的 kill 通知、回退、警告、已完成。
+        messages: list[str] = []
         note = self._dropped_kill_notice_note(dropped)
         if note:
             messages.append(note)
@@ -578,11 +578,7 @@ class AgentSession:
         if recovery := self.rollback_recovery():
             if recovery.pending:
                 return SessionCommandResult("ok", "\n".join(messages), self.runtime.run)
-        if is_waiting_for_human(self.runtime.run.state):
-            messages.append("run is waiting for user input; type your next message to continue.")
-            return SessionCommandResult("ok", "\n".join(messages), self.runtime.run)
-        if self.runtime.can_resume():
-            messages.append("run is resumable; use /resume to continue.")
+        if is_waiting_for_human(self.runtime.run.state) or self.runtime.can_resume():
             return SessionCommandResult("ok", "\n".join(messages), self.runtime.run)
         messages.append("run is already complete; nothing to resume.")
         return SessionCommandResult("noop", "\n".join(messages), self.runtime.run)
@@ -817,7 +813,7 @@ class AgentSession:
                 state = "rollback abandonment was saved"
             else:
                 state = "rollback outcome is uncertain"
-            return f"{state}; reload the current run with /load {self.runtime.run.id} before continuing."
+            return f"{state}; reload the current run with /resume {self.runtime.run.id} before continuing."
         return ""
 
     def _rollback_command_result(self, result: RollbackResult, dropped: tuple[str, ...]) -> SessionCommandResult:
@@ -1160,14 +1156,3 @@ class AgentSession:
             return ["tool provider unavailable"]
         available = {definition.name for definition in definitions}
         return sorted({call.name for call in self.runtime.run.state.pending_tool_calls if call.name not in available})
-
-
-def _snapshot_status(runtime: AgentRuntimeV2, snapshot) -> str:
-    recovery = runtime.rollback_recovery()
-    if recovery is not None and recovery.pending:
-        return "incomplete"
-    if snapshot.state.get("done"):
-        return "done"
-    if is_waiting_for_human(runtime.run.state):
-        return "waiting"
-    return "incomplete"

@@ -170,7 +170,8 @@ def test_safe_by_review_event_sequence_never_prints_review_required(recording_co
         )
     )
     out = recording_console.export_text()
-    assert "safety · Bash · safe · mini-model" in out
+    assert "safety · Bash · safe" in out
+    assert "mini-model" not in out
     assert "review required" not in out
     # Verdict clears the transient spinner status.
     assert v2_display.get_display().status_line() is None
@@ -188,7 +189,8 @@ def test_safety_reviewed_safe_renders_safe_line(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "safety · Bash · safe · mini-model" in out
+    assert "safety · Bash · safe" in out
+    assert "mini-model" not in out
 
 
 def test_safety_verdict_line_packs_against_tool_head(recording_console):

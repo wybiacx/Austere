@@ -219,7 +219,7 @@ async def test_session_committed_rollback_with_stale_live_state_requires_reload(
 
     assert result.status == "error"
     assert "rollback committed" in result.message
-    assert f"/load {runtime.run.id}" in result.message
+    assert f"/resume {runtime.run.id}" in result.message
     assert _message_texts(runtime.history) == ["before", "after"]
     assert (await session.submit_message("must not land")).status == "blocked"
     assert (await session.resume_current()).status == "blocked"
@@ -293,7 +293,7 @@ async def test_session_abandon_lost_acknowledgement_requires_reload(tmp_path, mo
 
     assert result.status == "error"
     assert "rollback abandonment was saved" in result.message
-    assert f"/load {runtime.run.id}" in result.message
+    assert f"/resume {runtime.run.id}" in result.message
     assert session.rollback_recovery().phase == "abandoned"
     with pytest.raises(RollbackPendingError):
         runtime.require_recovery_resolved()

@@ -75,7 +75,26 @@ async def test_resume_command_with_run_id_continues_resumable_run(tmp_path, monk
 
     assert runtime.run.id == snapshot.run_id
     assert resumed is True
-    assert "resumed" in frontend.info_messages
+    assert frontend.info_messages == ["resumed"]
+
+
+@pytest.mark.asyncio
+async def test_resume_command_waiting_run_prints_no_status_lines(tmp_path):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.run.state.current_node = "human"
+    saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": "saved"}))
+    snapshot = saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+    frontend = RecordingReplUI()
+
+    await _handle_command(f"/resume {snapshot.run_id}", runtime, frontend)
+
+    assert runtime.run.id == snapshot.run_id
+    assert is_waiting_for_human(runtime.run.state) is True
+    assert frontend.info_messages == []
+    assert frontend.error_messages == []
 
 
 @pytest.mark.asyncio

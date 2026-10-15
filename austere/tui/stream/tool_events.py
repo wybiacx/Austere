@@ -581,16 +581,14 @@ def _on_safety_reviewed(event: Event) -> None:
     get_display().hide()
     _flush_read_only_batch()
     name = str(event.payload.get("name", "") or "tool")
-    model = str(event.payload.get("model", "") or "")
     sep = LABEL_SEP
-    # The reviewer actually judged this command, so surface `safe · <model>` —
-    # that verdict is information, not ceremony. The "auto approved" word is
-    # dropped (auto-approval under the user's mode needs no per-call label).
+    # The reviewer actually judged this command, so surface the `safe`
+    # verdict — that is information, not ceremony. The reviewer model stays in
+    # the durable event for audit but is kept off the transcript, and the
+    # "auto approved" word is dropped (auto-approval under the user's mode
+    # needs no per-call label).
     note = Text()
     note.append("safe", style="success")
-    if model:
-        note.append(sep, style="muted")
-        note.append(model, style="muted")
     if hold_execution_call(note):
         # Merged-execution tool: the verdict rides the merged completion head.
         return

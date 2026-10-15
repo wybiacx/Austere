@@ -700,8 +700,9 @@ async def _load_for_resume(session: AgentSession, run_id: str, repl_ui: ReplUI) 
         repl_ui.print_error(result.message)
         return result
     _replace_transcript(session.replay_view(), repl_ui)
-    _print_lines(result.message, repl_ui)
-    repl_ui.print_blank()
+    if result.message:
+        _print_lines(result.message, repl_ui)
+        repl_ui.print_blank()
     return result
 
 
