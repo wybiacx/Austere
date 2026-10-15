@@ -189,6 +189,25 @@ def test_sqlite_run_store_round_trips_subagent_notified_events(tmp_path):
     assert all(event.payload == payload for event in notified)
 
 
+def test_sqlite_run_store_round_trips_safety_reviewed_events(tmp_path):
+    # 安全审查结论只在这个事件里：resume/rollback 后被审查过的调用仍要带着
+    # `· dangerous`，回放按 invocation_id 把它挂回那次调用（D51）。
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("safety_reviewed_sqlite")
+    payload = {"tool_call_id": "call-1", "invocation_id": "inv-1", "name": "bash", "verdict": "dangerous"}
+    event = Event(
+        run_id=run.id, step_id="step_1", node_id="tools", kind=EventKind.SAFETY_REVIEWED, payload=payload, ts=305.0
+    )
+    run.state.steps[0].events.append(event)
+    run.events.append(event)
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
+
+    restored = restore_run(store.load(run.id))
+
+    [reviewed] = [event for event in restored.events if event.kind is EventKind.SAFETY_REVIEWED]
+    assert reviewed.payload == payload
+
+
 def test_snapshot_paths_keep_step_scoped_durable_events_and_replay_branch(tmp_path):
     # save(snapshot) 与 save_run_checkpoint(快照路径,服务手动 /save 与
     # rollback)必须与 run-based autosave 路径持久化同一组 step-scope

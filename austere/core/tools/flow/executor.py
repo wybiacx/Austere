@@ -420,6 +420,7 @@ class ToolExecutor:
                         enriched_invocation,
                         safety_review,
                         approval_mode=self.policy.approval_mode.value,
+                        invocation_id=invocation_id,
                     ),
                 )
                 if not safety_review.unavailable and safety_review.verdict == SafetyVerdict.SAFE:

@@ -25,6 +25,12 @@ from austere.tui.layout import (
     info_line,
     status_line,
 )
+from austere.tui.stream.approval_record import (
+    apply_approval_decision,
+    is_denial_recorded,
+    remember_safety_verdict,
+    take_safety_verdict,
+)
 from austere.tui.stream.call_blocks import (
     _consume_suppressed_denied_trace,
     _consume_suppressed_write_result_detail,
@@ -140,6 +146,18 @@ def _on_approval_required(event: Event) -> None:
 def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload({**event.payload, "run_id": event.run_id})
+    verdict = take_safety_verdict(ctx.name, ctx.arguments, ctx.tool_call_id)
+    if verdict is not None:
+        # The loud verdict was never claimed by an approval panel (a replay
+        # has none): the call ran, so the human approved it over the verdict.
+        apply_approval_decision(
+            ctx.name,
+            dict(ctx.arguments),
+            approved=True,
+            verdict=verdict,
+            tool_call_id=ctx.tool_call_id,
+            run_id=event.run_id,
+        )
 
     # The dispatcher lets every explore event through to keep a batch of spawns
     # open; a sync explore (or a failed spawn) is where that has to end — its
@@ -356,6 +374,16 @@ def _print_tool_result(ctx: ToolRenderContext) -> None:
     )
 
 
+def _has_call_on_screen(ctx: ToolRenderContext) -> bool:
+    """Whether this call's STARTED left a block an approval note can ride."""
+    held = get_event_stream_state().deferred_call_block
+    return (
+        (held is not None and held.name == ctx.name)
+        or _find_read_only_batch_call(ctx) is not None
+        or retained_tool(ctx) is not None
+    )
+
+
 def _on_tool_denied(event: Event) -> None:
     get_display().hide()
     payload = event.payload
@@ -375,9 +403,33 @@ def _on_tool_denied(event: Event) -> None:
             note.append(LABEL_SEP + (reason or text or messages.text("stream.tool.no_reason")), style="muted")
         record_read_only_approval(ctx, approved=False, note=note)
         return
-    if is_read_only_batch_tool(name) and finish_single_read(
-        ToolRenderContext.from_payload({**payload, "status": "denied"}),
-        include_call=True,
+    text = " ".join(str(payload.get("text", "") or "").split())
+    arguments = payload.get("arguments", {})
+    recorded_here = (
+        text.rpartition("Reason: ")[2] == BASH_APPROVAL_CANCEL_REASON
+        and not is_denial_recorded(name, arguments)
+        and _has_call_on_screen(ctx)
+    )
+    if recorded_here:
+        # An approval cancel no panel recorded (replay): write the same record
+        # the panel writes, then retire the denial exactly as live does below.
+        # The record is a note on the call's own block, so a denial with no
+        # call before it keeps the plain denial line instead.
+        apply_approval_decision(
+            name,
+            arguments if isinstance(arguments, dict) else {},
+            approved=False,
+            verdict=take_safety_verdict(name, arguments, str(payload.get("tool_call_id", "") or "")),
+            tool_call_id=str(payload.get("tool_call_id", "") or ""),
+            run_id=event.run_id,
+        )
+    if (
+        not recorded_here
+        and is_read_only_batch_tool(name)
+        and finish_single_read(
+            ToolRenderContext.from_payload({**payload, "status": "denied"}),
+            include_call=True,
+        )
     ):
         return
     _remove_read_only_batch_call(name, payload.get("arguments", {}))
@@ -524,6 +576,7 @@ def _on_safety_reviewed(event: Event) -> None:
     # approval panel that follows.
     get_display().clear_safety_review()
     if str(event.payload.get("verdict", "")) != "safe":
+        remember_safety_verdict(event.payload)
         return
     get_display().hide()
     _flush_read_only_batch()

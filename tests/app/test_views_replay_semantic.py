@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from austere.app.replay import build_replay_view
-from austere.core.context.history_metadata import node_metadata
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
 from tests.helpers.llm_messages import llm_from_dict
 
 
@@ -241,3 +243,74 @@ def test_semantic_replay_merges_subagent_notified_events():
         entry.event.kind if type(entry).__name__ == "ReplayEvent" else type(entry).__name__ for entry in view.entries
     ]
     assert kinds == ["ReplayUserPrompt", EventKind.SUBAGENT_TASK_NOTIFIED]
+
+
+def _reviewed(invocation_id: str, verdict: str, *, ts: float) -> Event:
+    return Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="tools",
+        kind=EventKind.SAFETY_REVIEWED,
+        payload={"tool_call_id": "", "invocation_id": invocation_id, "name": "bash", "verdict": verdict},
+        ts=ts,
+    )
+
+
+def test_semantic_replay_weaves_safety_verdict_between_call_and_outcome():
+    # A synthesized call's STARTED and outcome share the history item's ts,
+    # and the verdict was recorded earlier than both. Live order is started →
+    # reviewed → outcome; sorting by the verdict's own ts would put it ahead
+    # of the call it judged. A verdict with no call to land on is dropped.
+    history = HistoryStore()
+    item_id = history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "rm -rf build"},
+            result=ToolResult(status="ok", text="done"),
+            invocation_id="inv_1",
+        ),
+        metadata=HistoryMetadata(run_id="run_1", step_id="step_1", node_id="tools"),
+    )
+    history.get(item_id).ts = 10.0
+    run = Run(id="run_1", history=history)
+    run.events.append(_reviewed("inv_1", "dangerous", ts=5.0))
+    run.events.append(_reviewed("inv_gone", "uncertain", ts=6.0))
+
+    kinds = [entry.event.kind for entry in build_replay_view(run).entries]
+
+    assert kinds == [EventKind.TOOL_CALL_STARTED, EventKind.SAFETY_REVIEWED, EventKind.TOOL_CALL_COMPLETED]
+    reviewed = build_replay_view(run).entries[1].event
+    assert reviewed.payload["verdict"] == "dangerous"
+    assert reviewed.ts == 10.0
+
+
+def test_semantic_replay_keeps_llm_retry_notices_in_ts_order():
+    # LLM_RETRYING is durable and printed live; a restored run shows it ahead
+    # of the reply that was retried.
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "hi"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "hello"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 3.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="step_1",
+            node_id="llm",
+            kind=EventKind.LLM_RETRYING,
+            payload={"attempt": 1, "max_retries": 3, "delay_seconds": 2},
+            ts=2.0,
+        )
+    )
+
+    entries = build_replay_view(run).entries
+
+    assert [getattr(entry, "event", None) and entry.event.kind for entry in entries[1:]] == [
+        EventKind.LLM_RETRYING,
+        EventKind.TEXT_DELTA,
+    ]

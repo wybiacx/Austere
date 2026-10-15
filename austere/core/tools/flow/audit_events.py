@@ -44,10 +44,15 @@ class ToolAuditEventFactory:
         review: SafetyReviewResult,
         *,
         approval_mode: str,
+        invocation_id: str | None = None,
     ) -> ToolAuditEvent:
         return ToolAuditEvent(
             ToolAuditKind.SAFETY_REVIEWED,
             {
+                # The call identity lets a replay put the verdict back on the
+                # call it judged (the event is durable for that).
+                "tool_call_id": invocation.tool_call_id,
+                "invocation_id": invocation_id,
                 "name": invocation.tool_name,
                 "command": str(invocation.arguments.get("command", "")),
                 "verdict": review.verdict.value if review.verdict is not None else "",

@@ -93,6 +93,11 @@ class EventStreamState:
     deferred_call_block: ToolRenderContext | None = None
     deferred_call_note: Text | None = None
     suppressed_denied_traces: set[str] = field(default_factory=set)
+    # A loud safety verdict (dangerous / uncertain / unavailable) per call,
+    # held from SAFETY_REVIEWED until the approval decision records it. Live,
+    # the approval panel takes it; a replay has no panel, so the call's own
+    # outcome event records it instead (stream/approval_record.py).
+    pending_safety_verdicts: dict[str, str] = field(default_factory=dict)
     tool_output_windows: dict[str, _ToolOutputWindow] = field(default_factory=dict)
     suppressed_write_result_details: set[str] = field(default_factory=set)
     # Rotation memory for the turn-done word. Deliberately NOT cleared by
@@ -112,6 +117,7 @@ class EventStreamState:
         self.deferred_call_block = None
         self.deferred_call_note = None
         self.suppressed_denied_traces.clear()
+        self.pending_safety_verdicts.clear()
 
 
 _STATE = EventStreamState()

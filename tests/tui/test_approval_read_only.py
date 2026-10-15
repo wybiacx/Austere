@@ -275,6 +275,26 @@ def test_event_replay_denial_keeps_one_target_and_real_reason(recording_console,
         assert "· denied ·" in out
 
 
+def test_semantic_replay_cancel_without_approval_request_reads_like_live(recording_console):
+    # A restored run keeps no APPROVAL_REQUIRED: the cancel reason on the
+    # denial alone rebuilds the live record — one target, one `canceled`, no
+    # separate denial line (D51).
+    from austere.app.replay import ReplayEvent, ReplayView
+    from austere.tui.stream import print_run_replay
+
+    args = {"file_path": "/outside/file.txt"}
+    text = "User denied execution. Reason: user canceled tool approval"
+    entries = tuple(
+        ReplayEvent(_event(kind, node_id="tools", name="read_file", arguments=args, **payload))
+        for kind, payload in ((EventKind.TOOL_CALL_STARTED, {}), (EventKind.TOOL_DENIED, {"text": text}))
+    )
+    print_run_replay(ReplayView(entries=entries, event_backed=True))
+    out = recording_console.export_text()
+    assert out.count("/outside/file.txt") == 1
+    assert out.count("canceled") == 1
+    assert "denied" not in out
+
+
 def test_repeated_approval_request_is_idempotent_and_image_replaces_call(recording_console):
     args = {"file_path": "/outside/shot.png"}
     for _ in range(2):

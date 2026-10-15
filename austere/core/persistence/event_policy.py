@@ -14,6 +14,9 @@ _DURABLE_EVENT_KINDS = {
     EventKind.REMINDER_DUE.value,
     EventKind.REMINDER_INVALIDATED.value,
     EventKind.RUN_COMPLETED.value,
+    # Kept so a resumed run can still show the verdict a reviewed call carried
+    # (`· dangerous`) — it is in no tool result or journal record.
+    EventKind.SAFETY_REVIEWED.value,
     EventKind.SUBAGENT_TASK_NOTIFIED.value,
     EventKind.TOOL_INVOCATION_UNKNOWN.value,
     EventKind.TURN_FINISHED.value,

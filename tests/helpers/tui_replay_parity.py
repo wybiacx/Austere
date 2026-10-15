@@ -19,8 +19,8 @@ import asyncio
 import itertools
 import json
 import tempfile
-from collections.abc import Callable
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -31,9 +31,10 @@ from austere.app.session import AgentSession
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.persistence import restore_run
-from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
+from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.executor import ToolExecutor
-from austere.core.tools.flow.policy import build_default_tool_policy
+from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.screens import print_user_message
@@ -88,7 +89,7 @@ def _bash(command: str, explanation: str = "") -> str:
     return "42 passed in 3.21s\n[exit code: 0]"
 
 
-def _provider() -> LocalToolProvider:
+def _provider(*, gated_bash: bool = False) -> LocalToolProvider:
     provider = LocalToolProvider()
     provider.register(
         "read_file",
@@ -106,12 +107,33 @@ def _provider() -> LocalToolProvider:
             "required": ["command"],
         },
         _bash,
-        risk=RiskLevel.READS_FS,
+        # Gated: a real command tool that needs approval (and, under
+        # auto_edits, a safety review first).
+        risk=RiskLevel.RUNS_CODE if gated_bash else RiskLevel.READS_FS,
+        category=ToolCategory.EXECUTION if gated_bash else None,
     )
     return provider
 
 
-def _runtime(root: Path, responses: list[list[StreamChunk]]) -> AgentRuntimeV2:
+class _ScriptedSafetyReviewer:
+    """Returns a fixed verdict per command (no model behind it)."""
+
+    def __init__(self, verdicts: dict[str, SafetyVerdict]):
+        self._verdicts = verdicts
+
+    async def review(self, invocation, *, profile=None) -> SafetyReviewResult:
+        verdict = self._verdicts.get(str(invocation.arguments.get("command", "")), SafetyVerdict.UNCERTAIN)
+        return SafetyReviewResult(verdict=verdict, reason="scripted verdict", model="reviewer")
+
+
+def _runtime(
+    root: Path,
+    responses: list[list[StreamChunk]],
+    *,
+    adapter: TerminalAdapter,
+    gated: bool = False,
+    safety_verdicts: dict[str, SafetyVerdict] | None = None,
+) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={
             "provider": "chat_completions",
@@ -126,8 +148,33 @@ def _runtime(root: Path, responses: list[list[StreamChunk]]) -> AgentRuntimeV2:
     # and there is no cross-process restore to compare against.
     runtime.options.autosave = True
     runtime.models.router = SingleModelRouter(_ScriptedLLM(responses))
-    runtime.tooling.executor = ToolExecutor(_provider(), policy=build_default_tool_policy())
+    policy = build_default_tool_policy()
+    if safety_verdicts is not None:
+        policy.approval_mode = ApprovalMode.AUTO_EDITS
+    runtime.tooling.executor = ToolExecutor(
+        _provider(gated_bash=gated),
+        policy=policy,
+        approval_callback=adapter.request_tool_approval if gated else None,
+        safety_reviewer=_ScriptedSafetyReviewer(safety_verdicts) if safety_verdicts is not None else None,
+    )
     return runtime
+
+
+@contextmanager
+def _scripted_approvals(choices: Sequence[str]):
+    """Answer approval menus in order, as the persistent full-screen app
+    shows them: the panel lives in the transient docked region (a captured
+    header), never in scrollback — only the decision record is committed."""
+    answers = iter(choices)
+
+    async def select(self, *args, **kwargs):
+        return next(answers)
+
+    with (
+        mock.patch.object(TerminalAdapter, "_select_prompt", select),
+        mock.patch("austere.tui.approval._approval_panel_header", lambda *args, **kwargs: ""),
+    ):
+        yield
 
 
 @contextmanager
@@ -171,14 +218,28 @@ def render_parity(
     prompts: tuple[str, ...] = PARITY_PROMPTS,
     responses: list[list[StreamChunk]] | None = None,
     between: Callable[[], None] = lambda: None,
+    approvals: Sequence[str] | None = None,
+    safety_verdicts: dict[str, SafetyVerdict] | None = None,
 ) -> None:
     """Run the scripted conversation once, printing its live rendering, then
     `between()`, then the rendering of the same run after a cross-process
-    restore. One run feeds both, so every difference is display drift."""
+    restore. One run feeds both, so every difference is display drift.
+
+    `approvals` gates the bash tool behind the approval menu and answers it
+    in order (`approve` / `cancel_to_human`); `safety_verdicts` additionally
+    runs each command past a scripted safety reviewer (auto_edits mode).
+    """
     responses = responses if responses is not None else _RESPONSES
-    with tempfile.TemporaryDirectory() as root, _stepping_clocks(), _stable_done_word_keys():
-        runtime = _runtime(Path(root), list(responses))
-        asyncio.run(_run_live(runtime, prompts, TerminalAdapter()))
+    gated = approvals is not None
+    with ExitStack() as stack:
+        root = stack.enter_context(tempfile.TemporaryDirectory())
+        stack.enter_context(_stepping_clocks())
+        stack.enter_context(_stable_done_word_keys())
+        if gated:
+            stack.enter_context(_scripted_approvals(approvals))
+        adapter = TerminalAdapter()
+        runtime = _runtime(Path(root), list(responses), adapter=adapter, gated=gated, safety_verdicts=safety_verdicts)
+        asyncio.run(_run_live(runtime, prompts, adapter))
         between()
         restored = restore_run(runtime.run_store.load(runtime.run.id))
         records = runtime.tool_journal.records_for_run(restored.id)

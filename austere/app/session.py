@@ -1062,8 +1062,29 @@ class AgentSession:
             return "canceled"
         return "ok"
 
+    def _running_background_counts(self) -> tuple[int, int]:
+        """(explorations, commands) still running as the turn ends.
+
+        The same pure peeks the frontend's chips read — never a drain, never
+        an exit mark — taken once here so the turn marker reports the same
+        numbers live and after a resume (D51).
+        """
+        try:
+            commands = shell_background.running_task_count(self.runtime.run.id)
+        except Exception:
+            commands = 0
+        explorations = 0
+        registry = self.runtime.subagent_registry
+        if registry is not None:
+            try:
+                explorations = sum(1 for row in registry.rows_for_display() if row.status == "running")
+            except Exception:
+                explorations = 0
+        return explorations, commands
+
     def _finish_turn(self, outcome: str, started: float, *, graph_name: str, checkpoint: bool = True) -> None:
         run = self.runtime.run
+        explorations, commands = self._running_background_counts()
         event = Event(
             run_id=run.id,
             step_id="",
@@ -1072,6 +1093,8 @@ class AgentSession:
             payload={
                 "duration_ms": int((time.monotonic() - started) * 1000),
                 "outcome": outcome,
+                "background_explorations": explorations,
+                "background_commands": commands,
             },
         )
         run.events.append(event)

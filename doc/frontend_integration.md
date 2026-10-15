@@ -99,7 +99,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 - `reset_run_events()` 表示开始新的 turn stream。
 - `flush_run_events()` 表示当前 turn 已发出的事件已经交给 bridge。
 - 生命周期由 `AgentSession._run_turn` 驱动：`reset` → N × `on_event` → `flush`。turn 汇总事件 `TURN_FINISHED` 在正常结束（ok/stopped/canceled/error）的 turn 中是最后一个事件，但进程级中断（KeyboardInterrupt、外部取消）会跳过它——**关流信号必须用 `flush_run_events()`**，不要等 `TURN_FINISHED`。事件桥只需实现这三个方法，不需要自己判定 turn 边界。
-- `TURN_FINISHED` 也**不等于会话进入空闲**：后台完成（子代理 / bash 任务）已排队待通知时，下一个 wake turn 会紧接着开始。前端如果要渲染「本轮结束 / 轮到用户」这类标记，先问 `AgentSession.has_pending_background_wake()`——终端适配器就是这么做的（`TerminalAdapter._wake_turn_imminent`），否则标记会宣布一个不存在的停顿。这是**只有 live 能做的判断**：持久化的事件流里，「唤醒取代了停顿」与「空闲一段时间后才等到完成」同构（都是 `TURN_FINISHED` 紧跟一个 `*_TASK_NOTIFIED`），据此推断必然误删真实标记，所以回放一侧保守保留——`ReplayView` 与 live 在这一处不逐像素一致是有意的，同 `print_turn_finished` 的后台从句（回放同样不打）。
+- `TURN_FINISHED` 也**不等于会话进入空闲**：后台完成（子代理 / bash 任务）已排队待通知时，下一个 wake turn 会紧接着开始。前端如果要渲染「本轮结束 / 轮到用户」这类标记，先问 `AgentSession.has_pending_background_wake()`——终端适配器就是这么做的（`TerminalAdapter._wake_turn_imminent`），否则标记会宣布一个不存在的停顿。这是**只有 live 能做的判断**：持久化的事件流里，「唤醒取代了停顿」与「空闲一段时间后才等到完成」同构（都是 `TURN_FINISHED` 紧跟一个 `*_TASK_NOTIFIED`），据此推断必然误删真实标记，所以回放一侧保守保留——`ReplayView` 与 live 在这一处不逐像素一致是有意的。`print_turn_finished` 的后台从句不在此列：它读事件自身记下的 `background_explorations` / `background_commands`，live 与回放打出同一句（旧记录缺字段按 0，不打从句）。
 
 事件桥可以 fan out 到多个 client，但必须为同一 session 保持每个 turn 内的事件顺序。
 
@@ -142,7 +142,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 | `tool_denied` | 同上（`status=="denied"`） | 进程内 | 必需 |
 | `tool_output_delta` | `name`、`invocation_id`、`stream`（stdout/stderr/combined）、`text`、`sequence`；单条超过 256K 字符时只保留末尾（尽量从行首开始），并带 `omitted_chars`、`omitted_lines`（被丢弃部分的字符数和换行数） | live-only | 必需：长任务实时输出；有省略时应提示已省略的行数 |
 | `policy_decided` | `decision`、`reason`、`rule`、`auto_approved`、`approval_mode`、`pending_safety_review` | 进程内 | 建议：审批面板 |
-| `safety_reviewed` | `command`、`verdict`、`reason`、`categories`、`model`、`unavailable`、`truncated` | 进程内 | 建议：仅 `auto_edits` 模式产生 |
+| `safety_reviewed` | `tool_call_id`、`invocation_id`、`command`、`verdict`、`reason`、`categories`、`model`、`unavailable`、`truncated` | durable | 建议：仅 `auto_edits` 模式产生。结论只存在于本事件，回放按 `invocation_id` 把它挂回被审查的调用（`app/replay.py` 的语义回放紧跟合成的 `tool_call_started`），调用头行的 `· dangerous` 等记录才能在 resume 后保留；旧记录缺身份字段 |
 | `approval_required` | `name`、`arguments`、`reason`、`rule` | 进程内 | 可忽略：审批走交互桥，TUI 不渲染它 |
 | `tool_invocation_started` / `_completed` / `_failed` | `tool_call_id`、`invocation_id`、`status`、`error`、`exit_code`、`duration_ms` | 进程内 | 可忽略：审计用，TUI 不消费 |
 | `tool_invocation_unknown` | `name`、`tool_call_id`、`invocation_id`、`arguments`、`risk`、`reason` | durable | 必需：崩溃后 journal 中已 started 未完成的调用，必须让用户看见；旧记录可缺身份字段 |
@@ -177,7 +177,7 @@ run/step/node/call 信息冲突时，不再降级猜测。旧记录没有 invoca
 
 | 事件 | payload | 持久化 | 前端 |
 | --- | --- | --- | --- |
-| `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
+| `turn_finished` | `duration_ms`、`outcome`（`ok` \| `stopped` \| `canceled` \| `error`）、`background_explorations`、`background_commands`（turn 结束时仍在运行的后台子代理／命令数，旧记录缺省） | durable | 必需：见上文 turn 边界与 `has_pending_background_wake()` 的约束 |
 | `user_steered` | `steer_id`、`text` | durable | 支持 steer 时必需：steer 已写入 history，live 渲染为带 steer 标签的用户消息并移除对应待处理项；run scope。回放从 history 中带 `steer` 标记的消息渲染（`ReplayUserPrompt.steer`），`build_replay_view` 不输出本事件 |
 | `background_task_notified` | `tasks: [{task_id, command, explanation, exit_code}]` | durable | 必需：后台 bash 完成气泡；run scope 与工具批次 step scope 都会出现 |
 | `subagent_task_notified` | `tasks: [{task_id, status, uri, task, summary, cost, summary_truncated?, answer_persisted?}]` | durable | 必需：子代理完成块；`uri` 指向只读的 `austere://subagent/<task-id>.md`。TUI 头行显示任务标签、调用数、耗时，所有状态另起 `⎿` 行，异常原因接在状态之后；`cost.failure_reason` 为可选字段，旧记录回退摘要首个非空行。摘要、URI 和计量仍保留在事件中；新增可选布尔字段说明摘要是否截断、答案是否成功保存，旧记录缺字段时完整性未知。Ctrl+O 通过事件的父运行 ID 读取答案，不能使用 `cost.run_id` |

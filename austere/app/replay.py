@@ -177,6 +177,7 @@ def _build_semantic_event_replay_view(
     seen_record_ids: set[str] = set()
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
+    safety_reviews = _SafetyReviewIndex(_events_for_replay(run))
 
     for item in run.history.items():
         if item.kind == HistoryItemKind.MESSAGE:
@@ -198,7 +199,9 @@ def _build_semantic_event_replay_view(
             record = record_index.for_observation(item.metadata, observation, run_id=run.id)
             if record is not None:
                 seen_record_ids.add(record.invocation_id)
-            for event in _synthetic_tool_events(run, item.metadata, observation, item.ts, record=record):
+            for event in safety_reviews.weave(
+                _synthetic_tool_events(run, item.metadata, observation, item.ts, record=record)
+            ):
                 entries.append((event.ts, sequence, ReplayEvent(event)))
                 sequence += 1
         elif item.kind == HistoryItemKind.SUMMARY:
@@ -208,7 +211,7 @@ def _build_semantic_event_replay_view(
     for record in tool_records or ():
         if record.invocation_id in seen_record_ids:
             continue
-        for event in _synthetic_tool_record_events(run, record):
+        for event in safety_reviews.weave(_synthetic_tool_record_events(run, record)):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
 
@@ -216,12 +219,15 @@ def _build_semantic_event_replay_view(
     # turn 完成标记与后台任务退出通知在这里合并进语义回放。后台通知不看
     # step_id——工具批次通道发射的是 step-scoped 事件（restore_run 已把 step
     # 事件并回 run.events），begin_turn/begin_wake_turn 通道是 run scope。
-    # 没有任何条目时视图为空，不回退到另一套样子的投影（D51）。
+    # 没有任何条目时视图为空，不回退到另一套样子的投影（D51）。LLM 重试提示
+    # 同样是 durable 的，按 ts 落在被重试的那段回复之前。安全审查结论已由
+    # weave 挂到它审查的调用后面；找不到调用的结论不单独成行。
     for event in _events_for_replay(run):
         if event.kind is EventKind.TURN_FINISHED and not event.step_id:
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
         elif event.kind in (
+            EventKind.LLM_RETRYING,
             EventKind.BACKGROUND_TASK_NOTIFIED,
             EventKind.SUBAGENT_TASK_NOTIFIED,
             EventKind.BACKGROUND_TASK_KILLED,
@@ -233,6 +239,57 @@ def _build_semantic_event_replay_view(
 
     sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
     return ReplayView(entries=sorted_entries, event_backed=True)
+
+
+class _SafetyReviewIndex:
+    """Durable SAFETY_REVIEWED events, keyed by the call they judged.
+
+    A synthesized call's STARTED and outcome share one timestamp, and the
+    verdict must land between them (live order: started → reviewed → outcome),
+    so it is woven in by call identity instead of sorted by its own ts.
+    """
+
+    def __init__(self, events: Sequence[Event]) -> None:
+        self._by_invocation: dict[str, Event] = {}
+        self._by_call: dict[str, Event] = {}
+        for event in events:
+            if event.kind is not EventKind.SAFETY_REVIEWED:
+                continue
+            invocation_id = str(event.payload.get("invocation_id") or "")
+            tool_call_id = str(event.payload.get("tool_call_id") or "")
+            if invocation_id:
+                self._by_invocation[invocation_id] = event
+            elif tool_call_id:
+                self._by_call[tool_call_id] = event
+
+    def weave(self, events: Sequence[Event]) -> list[Event]:
+        woven: list[Event] = []
+        for event in events:
+            woven.append(event)
+            if event.kind is not EventKind.TOOL_CALL_STARTED:
+                continue
+            review = self._take(event)
+            if review is not None:
+                woven.append(
+                    Event(
+                        run_id=event.run_id,
+                        step_id=event.step_id,
+                        node_id=review.node_id,
+                        kind=review.kind,
+                        payload=dict(review.payload),
+                        ts=event.ts,
+                    )
+                )
+        return woven
+
+    def _take(self, started: Event) -> Event | None:
+        invocation_id = str(started.payload.get("invocation_id") or "")
+        if invocation_id and invocation_id in self._by_invocation:
+            return self._by_invocation.pop(invocation_id)
+        tool_call_id = str(started.payload.get("tool_call_id") or "")
+        if tool_call_id:
+            return self._by_call.pop(tool_call_id, None)
+        return None
 
 
 def has_display_replay_events(events: Sequence[Event]) -> bool:

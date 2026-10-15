@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -416,6 +417,31 @@ async def test_turn_finished_event_emitted_and_persisted_on_ok_turn(tmp_path):
     # 事件在 engine.run 返回之后 append，_finish_turn 的 checkpoint 负责入库。
     restored = restore_run(runtime.run_store.load(runtime.run.id))
     assert [e.payload["outcome"] for e in _turn_finished_events(restored)] == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_turn_finished_records_background_work_still_running(tmp_path, monkeypatch):
+    # D51: the marker's "N in background" clause must read the same after a
+    # resume, so the session records the counts in the persisted event — from
+    # the same pure peeks the chips use.
+    runtime = _runtime(tmp_path)
+    runtime.options.autosave = True
+    monkeypatch.setattr(shell_background, "running_task_count", lambda run_id: 2)
+
+    class _Registry:
+        def rows_for_display(self):
+            running = SimpleNamespace(status="running")
+            return (running, SimpleNamespace(status="completed"), running)
+
+    runtime.resources.subagent_registry = _Registry()
+    session = AgentSession(runtime, events=_RecordingSink())
+
+    await session.submit_message("hello")
+
+    restored = restore_run(runtime.run_store.load(runtime.run.id))
+    (event,) = _turn_finished_events(restored)
+    assert event.payload["background_explorations"] == 2
+    assert event.payload["background_commands"] == 2
 
 
 @pytest.mark.asyncio

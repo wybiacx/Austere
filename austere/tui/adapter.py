@@ -109,6 +109,14 @@ _DEFAULT_STATUS: dict[str, object] = {
 }
 
 
+def _payload_count(payload: dict[str, Any], key: str, fallback: Callable[[], int]) -> int:
+    """A non-negative count recorded in a TURN_FINISHED payload, else `fallback()`."""
+    value = payload.get(key)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return fallback()
+
+
 def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str:
     """Return whitespace matching the width of the primary prompt so continuation lines
     stay visually aligned with the first line."""
@@ -610,8 +618,15 @@ class TerminalAdapter(TerminalScreens):
                     duration_ms,
                     outcome,
                     trailing_blank=not self._status.get("task_panel"),
-                    background_explorations=len(self._running_subagent_rows()),
-                    background_commands=len(self._running_shell_rows()),
+                    # The session records what was still running when the turn
+                    # ended (D51); a payload without it (no event, or an older
+                    # session) falls back to asking the registries now.
+                    background_explorations=_payload_count(
+                        payload, "background_explorations", lambda: len(self._running_subagent_rows())
+                    ),
+                    background_commands=_payload_count(
+                        payload, "background_commands", lambda: len(self._running_shell_rows())
+                    ),
                     word_key=self._turn_finished_word_key,
                 )
         self._turn_active = False

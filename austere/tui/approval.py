@@ -44,16 +44,12 @@ from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name
 from austere.tui.menu_header import capture_menu_header
 from austere.tui.stream import (
     discard_deferred_tool_call,
-    flush_deferred_tool_call,
-    hold_deferred_call_note,
-    hold_execution_call,
     is_read_only_batch_tool,
     print_tool_renderable,
-    record_read_only_approval,
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
-from austere.tui.stream.retained import take_retained_tool
+from austere.tui.stream.approval_record import apply_approval_decision
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 
@@ -320,12 +316,6 @@ def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
     return isinstance(command, str) and bool(command.strip())
 
 
-# Tools whose post-approval ok line suppresses the change detail because "the
-# approval panel already showed it". With a transient panel that trace would
-# vanish, so the reviewed panel is committed to scrollback on accept instead.
-_APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file", EXIT_PLAN_MODE_TOOL})
-
-
 def _print_approval_panel(
     console: AustereConsole,
     panel: RenderableType,
@@ -384,108 +374,35 @@ def _print_approval_decision(
     rewrite the plan and resubmit, so the held call block is dropped with no
     `… · canceled` trace between the two attempts.
     """
-    sep = LABEL_SEP
-    if not approved:
+    if revising:
         # The TOOL_DENIED event that follows would only repeat this record.
         suppress_next_denied_trace(invocation.tool_name, invocation.arguments)
-    if revising:
         discard_deferred_tool_call()
         return
     # A plain approval is silent (the call block is the record; a write's diff
-    # commits below). Only a denial ("canceled") or a safety verdict the human
-    # overrode is loud enough to note.
-    note = Text()
-    if not approved:
-        note.append(messages.text("approval.note.canceled"), style="warning")
+    # commits with it). Only a denial ("canceled") or a safety verdict the
+    # human overrode is loud enough to note. The record itself is shared with
+    # replay, which rebuilds it from the call's outcome events (D51).
     review = invocation.safety_review
-    verdict: tuple[str, str] | None = None
+    verdict: str | None = None
     if review is not None:
         if review.unavailable:
-            verdict = (messages.text("approval.safety.unavailable"), "muted")
-        elif review.verdict == SafetyVerdict.DANGEROUS:
-            verdict = (messages.text("approval.safety.verdict.dangerous"), "danger")
-        elif review.verdict == SafetyVerdict.UNCERTAIN:
-            verdict = (messages.text("approval.safety.verdict.uncertain"), "warning")
-    if verdict is not None:
-        if note.plain:
-            note.append(sep, style="muted")
-        note.append(verdict[0], style=verdict[1])
-    if approved and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS and hold_deferred_call_note(note):
-        # Fast write tools: keep the block held so the completion handler prints
-        # one merged line (bare call head, no "accepted" ceremony) instead of
-        # two near-identical neighbors. The reviewed detail commits now.
-        if not panel_in_scrollback:
-            print_tool_renderable(panel, bullet_style=panel_bullet_style)
-        return
-    if record_read_only_approval(
-        ToolRenderContext(
-            name=invocation.tool_name,
-            arguments=invocation.arguments,
-            status="denied" if not approved else "",
-        ),
-        approved=approved,
-        note=note,
-    ):
-        return
-    if approved and hold_execution_call(note):
-        # Merged-execution tools (bash/shell): the approval panel is already
-        # the reviewed record; the command stays in the live toolbar while it
-        # runs and the completion prints one merged block with the decision
-        # note folded into its head.
-        return
-    renderer = get_renderer(invocation.tool_name)
-    # suppress_call tools (web_search/web_fetch) never print a generic
-    # "approval · <tool>" line: a plain approval is SILENT (the result block
-    # below is the whole record), and a cancel commits the tool's OWN head
-    # (WebSearch · "query") led by a red ● — the same block shape as a result,
-    # not an approval-flavored line. Only a surfaced safety verdict falls back
-    # to the standalone line. Other tools keep their degenerate-fallback record.
-    if renderer.suppress_call and verdict is None:
-        if not approved:
-            # The tool's own head (WebSearch · "query"), led by a red ● and
-            # tagged "canceled" — the query rides the approval title suffix, so
-            # no misleading result count (nothing ran).
-            ctx = ToolRenderContext(
-                name=invocation.tool_name,
-                arguments=invocation.arguments,
-                tool_call_id=invocation.tool_call_id,
-                run_id=invocation.run_id,
-            )
-            head = Text()
-            head.append(display_tool_name(invocation.tool_name), style="label.tool")
-            suffix = renderer.approval_title_suffix(ctx)
-            if suffix:
-                head.append(sep, style="muted")
-                head.append(suffix, style="label.tool")
-            head.append(sep, style="muted")
-            head.append(messages.text("approval.note.canceled"), style="warning")
-            print_tool_renderable(head, bullet_style="danger", block_id=take_retained_tool(ctx))
-        return
-    silent_approve = approved and not note.plain and renderer.suppress_call
-    # A canceled deferred flush leads with a red ● (the "canceled" note rides
-    # the head), matching the cancel bullet on the suppress_call and standalone
-    # records below.
-    flush_bullet = "danger" if not approved else None
-    if not flush_deferred_tool_call(note, bullet_style=flush_bullet) and not silent_approve:
-        # Standalone decision record (approval requested outside the event flow):
-        # a cancel is a compact record led by a red ● (the bullet says
-        # "canceled", so the word is dropped); a safety verdict rides the line.
-        line = Text()
-        line.append("approval", style="label.tool")
-        line.append(sep, style="muted")
-        line.append(display_tool_name(invocation.tool_name), style="label.tool")
-        bullet_style: str | None = None
-        if not approved:
-            bullet_style = "danger"
-            if verdict is not None:
-                line.append(sep, style="muted")
-                line.append(verdict[0], style=verdict[1])
-        elif note.plain:
-            line.append(sep, style="muted")
-            line.append_text(note)
-        print_tool_renderable(line, bullet_style=bullet_style)
-    if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
+            verdict = "unavailable"
+        elif review.verdict in (SafetyVerdict.DANGEROUS, SafetyVerdict.UNCERTAIN):
+            verdict = review.verdict.value
+
+    def print_reviewed_panel() -> None:
         print_tool_renderable(panel, bullet_style=panel_bullet_style)
+
+    apply_approval_decision(
+        invocation.tool_name,
+        invocation.arguments,
+        approved=approved,
+        verdict=verdict,
+        tool_call_id=invocation.tool_call_id,
+        run_id=invocation.run_id,
+        print_record_detail=None if panel_in_scrollback else print_reviewed_panel,
+    )
 
 
 def _menu_row(name: str) -> ChoiceLabel:

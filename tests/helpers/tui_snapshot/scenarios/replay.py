@@ -19,11 +19,12 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.safety import SafetyVerdict
 from austere.tui.console import get_console
 from austere.tui.stream import print_run_replay
 from tests.helpers.llm_messages import llm_from_dict
 from tests.helpers.tui_events import _event
-from tests.helpers.tui_replay_parity import render_parity
+from tests.helpers.tui_replay_parity import _text, _tool_call, render_parity
 from tests.helpers.tui_snapshot.registry import scenario
 
 
@@ -163,3 +164,18 @@ def _memory_replay_empty():
 @scenario("parity-live-vs-restored", "replay")
 def _parity_live_vs_restored():
     render_parity(between=lambda: get_console().print("──── restored ────", margin=False))
+
+
+# Approval decisions across a restore: approved over a dangerous verdict, then
+# canceled after an uncertain one (D51).
+@scenario("parity-approval-live-vs-restored", "replay")
+def _parity_approval_live_vs_restored():
+    rm = {"command": "rm -rf build", "explanation": "清理构建产物"}
+    push = {"command": "git push --force", "explanation": "推送"}
+    render_parity(
+        prompts=("清理一下再推送",),
+        responses=[_text("先清理。") + _tool_call(0, "bash_rm", "bash", rm), _tool_call(0, "bash_push", "bash", push)],
+        approvals=["approve", "cancel_to_human"],
+        safety_verdicts={"rm -rf build": SafetyVerdict.DANGEROUS, "git push --force": SafetyVerdict.UNCERTAIN},
+        between=lambda: get_console().print("──── restored ────", margin=False),
+    )

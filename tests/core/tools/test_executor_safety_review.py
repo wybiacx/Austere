@@ -9,6 +9,7 @@ manual 把走到 REQUIRE_APPROVAL 的命令原样交给人（用户自己记忆�
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 import pytest
 
@@ -383,6 +384,23 @@ async def test_non_safe_verdicts_route_to_manual_approval_with_verdict_attached(
     kinds = [event.kind for event in outcome.events]
     assert ToolAuditKind.SAFETY_REVIEWED in kinds
     assert ToolAuditKind.APPROVAL_REQUIRED in kinds
+
+
+@pytest.mark.asyncio
+async def test_safety_reviewed_event_names_the_call_it_judged():
+    # The event is durable so a restored run can put the verdict back on the
+    # call it judged; without the call identity that is a guess.
+    async def _approval(invocation):
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+    executor = _executor(_StubReviewer(_dangerous_result()), approval_callback=_approval)
+    invocation = replace(_bash_invocation("rm -rf build"), tool_call_id="call-7")
+    outcome = await executor.execute(invocation, invocation_id="inv-7")
+
+    [reviewed] = [event for event in outcome.events if event.kind == ToolAuditKind.SAFETY_REVIEWED]
+    assert reviewed.payload["tool_call_id"] == "call-7"
+    assert reviewed.payload["invocation_id"] == "inv-7"
+    assert reviewed.payload["verdict"] == "dangerous"
 
 
 @pytest.mark.asyncio

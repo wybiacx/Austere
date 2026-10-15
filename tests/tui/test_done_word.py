@@ -73,3 +73,20 @@ def test_live_and_replay_draw_the_same_word_for_one_turn(recording_console, stre
     replayed = _marker_word(recording_console.export_text())
 
     assert live == replayed
+
+
+def test_replay_draws_the_background_clause_the_session_recorded(recording_console, stream_state):
+    # D51: the counts ride the persisted event, so the resumed marker says what
+    # the live one said instead of claiming the work was done.
+    event = _turn_finished(1_700_000_300.0)
+    event.payload.update(background_explorations=1, background_commands=2)
+    on_event_v2(event)
+    line = next(line for line in recording_console.export_text().splitlines() if "12s" in line)
+    assert line.startswith("◐ ")
+    assert "1 exploration · 2 commands in background" in line
+
+
+def test_an_older_recording_without_counts_draws_no_clause(recording_console, stream_state):
+    on_event_v2(_turn_finished(1_700_000_400.0))
+    line = next(line for line in recording_console.export_text().splitlines() if "12s" in line)
+    assert line.startswith("✓ ") and "background" not in line

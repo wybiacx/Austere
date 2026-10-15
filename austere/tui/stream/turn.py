@@ -95,8 +95,9 @@ def print_turn_finished(
 
     后台任务（子代理 / bash）还在跑时,这一轮的活并没有干完:成功路径改打中性的
     ◐ 并说明还剩什么,`✓ done` 会是谎话。失败/停止路径保留自己的 ✕ 与结局词——
-    后台状态与这一轮怎么结束是两件事——只补上同一条子句。计数只有 live 有
-    (adapter 从注册表现取);回放不知道当时后台还剩什么,所以不打这条子句。
+    后台状态与这一轮怎么结束是两件事——只补上同一条子句。计数由会话在 turn
+    结束时写进 TURN_FINISHED（D51），live 与回放读同一份；旧记录没有计数，
+    回放就不打这条子句。
     """
     # Tool blocks no longer trail a blank; supply the gap when a turn ends
     # right after one (cancel/stop paths).
@@ -150,5 +151,14 @@ def _on_turn_finished(event: Event) -> None:
         int(duration_ms) if isinstance(duration_ms, (int, float)) else 0,
         str(event.payload.get("outcome") or "ok"),
         trailing_blank=False,
+        # What was still running when the turn ended, as the session recorded
+        # it (D51); older recordings have neither count and draw no clause.
+        background_explorations=_recorded_count(event, "background_explorations"),
+        background_commands=_recorded_count(event, "background_commands"),
         word_key=done_word_key(event),
     )
+
+
+def _recorded_count(event: Event, key: str) -> int:
+    value = event.payload.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
