@@ -4,6 +4,7 @@
 
 > 实施说明（2026-10-15）：已在 `refactor/layer-boundaries` 分支实施，并与 app 运行时服务化一起完成。与下文提议的差异：
 > 规则细化为“app 的普通模块只从 core 的**包入口**导入、不导入叶子模块”（不限于 `austere.core.<子包>` 这一层），
+> 且只导入入口 `__all__` 声明的名称（入口可以把子模块声明为命名空间，如 `core.runtime.rollback`），
 > 具体工具留在各自的 `tools.implementations.<tool>` 包入口；装配模块名单为 `app/cli.py`、`app/factory.py`、
 > `app/runtime/core.py`、`models.py`、`tooling.py`；`app/frontend.py` 不设例外；api→core 不收窄；未使用延迟导出。
 > 下文“状态：提议”是提议时的记录。当前规则见[app 内部结构](../../v2_architecture.md#app-internals)。

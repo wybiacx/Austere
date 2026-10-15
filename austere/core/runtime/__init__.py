@@ -1,3 +1,6 @@
+# Declared as a namespace: upper layers call its file primitives through the
+# module attribute, so a patch on the module reaches every caller.
+from austere.core.runtime import rollback
 from austere.core.runtime.compaction_state import clear_compact_completed, request_force_compact
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import is_awaiting_human, is_waiting_for_human
@@ -59,6 +62,7 @@ __all__ = [
     "reopen_for_input",
     "request_force_compact",
     "request_user_stop",
+    "rollback",
     "RollbackPreview",
     "RollbackResult",
     "Run",

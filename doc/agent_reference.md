@@ -19,6 +19,7 @@
 | 改后台任务、explore 或提醒 | [后台生命周期](#background-work) | [事件目录](frontend_integration.md#事件目录) |
 | 改资源、skills 或 memory | [资源](#resources) | [研究图](research_graph.md) |
 | 改终端、测试或打包 | [会话展示](#全屏终端会话)、[构建验证](#build-and-release) | [TUI 契约](tui_contract.md)、[测试布局](test_suite_layout.md) |
+| 改分层或 app 运行时结构 | [分层](v2_architecture.md#layers)、[app 内部结构](v2_architecture.md#app-internals) | `tests/integration/test_layer_boundaries.py` |
 
 ## 目录
 

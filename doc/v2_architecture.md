@@ -41,13 +41,15 @@ SDK 复用 app 装配与 session，不要求用户自行拼装 core；回合结�
   `tool_recovery`、`human`、`plan`）。
 - CLI 与 headless 共用 `app/factory.py` 的 `resolve_model_setup` / `assemble_runtime`；斜杠命令表与参数
   解析在 `app/commands.py`，REPL 与 TUI 的补全、帮助都取自它；回放视图在 `app/replay.py`。
-- app 的普通模块只从 core 的**包入口**导入，入口的 `__all__` 声明上层依赖的名称；只有装配模块
-  （`app/cli.py`、`app/factory.py`、`app/runtime/core.py`、`models.py`、`tooling.py`）可直接导入 core 的
-  叶子模块。`austere.core.tools` 入口只导出契约，具体工具在各自的 `tools.implementations.<tool>` 包入口。
+- app 的普通模块只从 core 的**包入口**导入，且只导入入口 `__all__` 声明的名称，`__all__` 就是上层依赖的面；
+  只有装配模块（`app/cli.py`、`app/factory.py`、`app/runtime/core.py`、`models.py`、`tooling.py`）可直接导入
+  core 的叶子模块。入口可以把子模块声明为命名空间（目前是 `core.runtime` 的 `rollback` 与 shell 的
+  `background`）：上层在调用时经模块属性取函数，对该模块的 patch 因此作用于所有调用方。
+  `austere.core.tools` 入口只导出契约，具体工具在各自的 `tools.implementations.<tool>` 包入口。
 
 以上结构约束同样由 `tests/integration/test_layer_boundaries.py` 检查：服务模块不引用 `AgentRuntimeV2`；
 app 不访问其他对象的私有属性；app 与 api 不直接写 RunState 字段或 data 键（`run_keys.py` 除外）；
-装配模块之外不导入 core 叶子模块。
+装配模块之外不导入 core 叶子模块，且只导入 core 包入口 `__all__` 声明的名称。
 
 | core 包 | 职责 | 不承担什么 |
 |---|---|---|

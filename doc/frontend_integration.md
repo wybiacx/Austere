@@ -15,7 +15,7 @@
 - 非终端前端应通过 `AgentSession` 驱动 graph turn。`austere.app.runners` 是低层执行层：只接收 `on_event` 回调输出原始事件流，不驱动 `RunEventSink` 生命周期，也不发射 turn 汇总事件（`TURN_FINISHED`）——直接调用 runner 的前端需要自行承担这些职责。
 - 运行时事件通过 `RunEventSink` 输出。
 - 用户决策通过 `UserInteractionPort` 输入，包括 tool approval、`ask_user_question` 和 plan review。
-- 静态屏幕数据通过 `austere.app.views` 中的 view-model dataclass 获取；前端自行渲染。
+- 静态屏幕数据通过 `austere.app.views` 中的 view-model dataclass 获取（回放视图在 `austere.app.replay`）；前端自行渲染。
 - 除 `austere/app/cli.py` 外，app 层不应依赖 `austere.tui`。
 
 ## 推荐接入结构
@@ -242,7 +242,7 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 <a id="slash-commands"></a>
 ## 命令查询
 
-`repl.py` 当前拥有终端 slash-command parsing 和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
+命令名、帮助与参数解析在 `app/commands.py`；`repl.py` 拥有终端命令分发和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
 
 确要实现 `ReplUI` 时注意：主输入通道是 `read_submission()`，返回 `PromptSubmission`（文本 + 绑定到该条输入的粘贴附件，见 `austere/app/attachments.py`）；没有附件通道的实现可直接用 `PromptSubmission(text=await self.read_prompt(...))` 委托。`read_prompt()` 仍是带 label 的一次性子输入（feedback / clarify）协议。
 附件失败后是否消费前端待发附件，应根据用户消息是否实际进入历史判断：在提交前后比较
@@ -259,7 +259,7 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 - "show messages/stats/tools/runs" -> 对应 view 方法
 - "start planner" -> `AgentSession.submit_plan()`
 
-如果后续多个前端都需要 slash-command 兼容，再从 `repl.py` 中提取平台无关的 command dispatcher，让它返回结构化 command result 和 view model。不要让 Web/GUI 依赖终端打印方法。
+如果后续多个前端都需要 slash-command 兼容，在 `app/commands.py` 的命令表与解析之上补平台无关的 command dispatcher，让它返回结构化 command result 和 view model。不要让 Web/GUI 依赖终端打印方法。
 
 ## TerminalAdapter
 
@@ -279,7 +279,7 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 - 顶层 `import austere` 不加载 TUI 模块。
 - 各顶层包的 import 只能沿[分层](v2_architecture.md#layers)规定的方向（语法树扫描，含函数内延迟导入）。
   TUI 只 import `austere.app`，需要的 core 名称先加入 `austere.app.frontend` 再使用。
-- app 内部的结构约束（服务不引用门面、不访问他人私有属性、RunState 只经归属函数修改、只经 core 包入口导入），
+- app 内部的结构约束（服务不引用门面、不访问他人私有属性、RunState 只经归属函数修改、只导入 core 包入口声明的名称），
   见[app 内部结构](v2_architecture.md#app-internals)。
 
 TUI 消费 app 层数据仍应通过 typed event 与 view model，不直接读取 live runtime、history、

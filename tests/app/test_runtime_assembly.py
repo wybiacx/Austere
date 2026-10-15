@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 
 import pytest
 
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.runtime.options import RuntimeOptions
 from austere.core.prompts.profiles import custom_profile
 from austere.core.tools.assembly.instructions import GIT_TOOL_NAMES
 from austere.core.tools.contracts.invocation import ToolInvocation
@@ -14,6 +16,13 @@ from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES
 from austere.core.tools.providers.filtered import ToolSelection
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
+
+
+def test_runtime_constructor_signature_mirrors_runtime_options():
+    signature = inspect.signature(AgentRuntimeV2)
+
+    assert signature == inspect.signature(RuntimeOptions)
+    assert next(iter(signature.parameters)) == "llm_config"
 
 
 @pytest.mark.asyncio

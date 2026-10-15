@@ -21,6 +21,7 @@
 ## 分层与依赖方向
 
 依赖严格自上而下，同层之间可以互相 import 但不得成环。
+对外只 import `austere.app`；需要的 core 名称经 `app/frontend.py` 转出，见[分层](v2_architecture.md#layers)。
 
 ```text
 austere/tui/

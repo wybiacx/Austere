@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Sequence
 
 from austere.app.attachments import AttachmentInput
@@ -147,7 +148,11 @@ class AgentRuntimeV2:
 
     latest_run_used_workspace_fallback = _delegate("persistence", "latest_run_used_workspace_fallback")
 
+    # __init__ forwards to RuntimeOptions; expose its parameters to help()/IDEs.
+    __signature__ = inspect.signature(RuntimeOptions)
+
     def __init__(self, *args, **kwargs) -> None:
+        """参数即 `RuntimeOptions` 的字段，构造时校验。"""
         options = RuntimeOptions(*args, **kwargs)
         self.options = options
         self.slot = slot = RunSlot(new_run())

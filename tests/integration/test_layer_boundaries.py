@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import subprocess
 import sys
 from pathlib import Path
@@ -136,21 +137,29 @@ _ALLOWED_LAYERS = {
 _ALLOWED_FILE_EDGES = {("app/cli.py", "tui")}
 
 
+def _containing_package(relative: Path) -> tuple[str, ...]:
+    # The containing package of both `pkg/__init__.py` and `pkg/mod.py` is `pkg`.
+    return relative.parts[:-1]
+
+
+def _from_import_module(node: ast.ImportFrom, package: tuple[str, ...]) -> str:
+    """Absolute module of a `from ... import`, resolving relative levels."""
+    if node.level == 0:
+        return node.module
+    base = package[: len(package) - (node.level - 1)]
+    return ".".join([*base, node.module] if node.module else base)
+
+
 def _imported_modules(path: Path):
     """Yield (lineno, absolute module) for every import, including deferred ones."""
-    # The containing package of both `pkg/__init__.py` and `pkg/mod.py` is `pkg`.
-    package = path.relative_to(_PACKAGE_ROOT.parent).parts[:-1]
+    package = _containing_package(path.relative_to(_PACKAGE_ROOT.parent))
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, alias.name
         elif isinstance(node, ast.ImportFrom):
-            if node.level == 0:
-                yield node.lineno, node.module
-                continue
-            base = package[: len(package) - (node.level - 1)]
-            yield node.lineno, ".".join([*base, node.module] if node.module else base)
+            yield node.lineno, _from_import_module(node, package)
 
 
 @pytest.mark.parametrize("layer", sorted(_ALLOWED_LAYERS))
@@ -279,3 +288,46 @@ def test_app_imports_core_only_through_package_entries():
         if module.startswith("austere.core.") and not _is_core_package(module)
     ]
     assert offenders == []
+
+
+def _undeclared_core_names(tree: ast.AST, package: tuple[str, ...]) -> list[str]:
+    """`lineno module.name` for each name imported from a core package entry
+    but missing from that entry's __all__ (relative imports resolved)."""
+    undeclared: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = _from_import_module(node, package)
+        if not (module == "austere.core" or module.startswith("austere.core.")) or not _is_core_package(module):
+            continue
+        declared = set(getattr(importlib.import_module(module), "__all__", ()))
+        undeclared.extend(f"{node.lineno} {module}.{alias.name}" for alias in node.names if alias.name not in declared)
+    return undeclared
+
+
+def test_app_imports_only_names_declared_by_core_package_entries():
+    # `from <core package> import <leaf module>` would bypass the path check
+    # above. Only names in the entry's __all__ count as its surface; a
+    # submodule is importable as a namespace once the entry declares it.
+    offenders = [
+        f"{relative}:{entry}"
+        for relative, tree in _python_files("app")
+        if relative not in _CORE_LEAF_IMPORTERS
+        for entry in _undeclared_core_names(tree, ("austere", *_containing_package(Path(relative))))
+    ]
+    assert offenders == []
+
+
+def test_undeclared_core_name_check_resolves_relative_imports():
+    tree = ast.parse(
+        "from ..core.runtime import event\n"
+        "from ..core import runtime\n"
+        "from ..core.runtime import Run\n"
+        "from austere.core.runtime import step\n"
+    )
+
+    assert _undeclared_core_names(tree, ("austere", "app")) == [
+        "1 austere.core.runtime.event",
+        "2 austere.core.runtime",
+        "4 austere.core.runtime.step",
+    ]
