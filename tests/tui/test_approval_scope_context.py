@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from prompt_toolkit.formatted_text import to_formatted_text, to_plain_text
 
@@ -190,7 +192,8 @@ async def test_outside_panel_uses_compact_header_and_preserves_details(recording
             if key in {"file_path", "repo_path", "path", "offset", "limit"}:
                 continue
             assert f"{key}:" in to_plain_text(header)
-            assert str(value) in to_plain_text(header)
+            # Argument values read as JSON (D52): `true`, not Python's `True`.
+            assert (value if isinstance(value, str) else json.dumps(value)) in to_plain_text(header)
         if invocation.tool_name == "read_file":
             assert "offset" not in to_plain_text(header)
             assert "limit" not in to_plain_text(header)

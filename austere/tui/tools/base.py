@@ -19,7 +19,7 @@ from austere.app.frontend import RiskResolution, ToolPreview
 from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
-from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, key_value_lines
+from austere.tui.layout import LABEL_SEP, compact, count_phrase, display_tool_name, key_value_lines
 
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
@@ -270,21 +270,40 @@ def tool_head(name: str, extra: str = "") -> Text:
     return head
 
 
+_PREVIEW_LIMIT = 120
+
+
 def preview_value(value: Any) -> str:
+    """One argument value on one line, spelled as JSON (`true`, `null`,
+    `["a", "b"]`) — tool arguments are JSON, not Python objects. A long
+    string, a long structure, or any nested one (objects inside a list read
+    as a wall of braces) folds to a counted placeholder (`<130 chars>`,
+    `<12 items>`, `<4 keys>`) instead of being cut mid-way."""
     if isinstance(value, str):
-        if "\n" in value or len(value) > 120:
+        if "\n" in value or len(value) > _PREVIEW_LIMIT:
             return f"<{count_phrase(len(value), 'char')}>"
         return value
-    if isinstance(value, (int, float, bool)) or value is None:
-        return repr(value)
-    if isinstance(value, list):
-        return f"<list len={len(value)}>"
+    try:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        text = str(value)
+    if len(text) <= _PREVIEW_LIMIT and not _is_nested(value):
+        return text
+    if isinstance(value, (list, tuple)):
+        return f"<{count_phrase(len(value), 'item')}>"
     if isinstance(value, dict):
-        try:
-            return json.dumps(value, ensure_ascii=False)[:120]
-        except Exception:
-            return f"<dict keys={len(value)}>"
-    return str(value)[:120]
+        return f"<{count_phrase(len(value), 'key')}>"
+    return compact(text, _PREVIEW_LIMIT)
+
+
+def _is_nested(value: Any) -> bool:
+    if isinstance(value, dict):
+        items = value.values()
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        return False
+    return any(isinstance(item, (dict, list, tuple)) for item in items)
 
 
 def is_error_result(ctx: ToolRenderContext) -> bool:

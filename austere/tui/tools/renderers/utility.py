@@ -16,6 +16,7 @@ from austere.tui.tools.base import (
     ToolRenderContext,
     ToolRenderer,
     is_error_result,
+    preview_value,
     safe_error_block,
     tool_head,
 )
@@ -252,13 +253,11 @@ def _parse_json_object(text: str) -> Any:
 
 
 def _json_value_summary(value: Any) -> str:
-    if isinstance(value, dict):
-        return f"<dict keys={len(value)}>"
-    if isinstance(value, list):
-        return f"<list len={len(value)}>"
+    # A parsed string is the answer itself: show its text, trimmed. Anything
+    # else reads as JSON, the same way an argument value does.
     if isinstance(value, str):
         return compact(value, 120)
-    return compact(json.dumps(value, ensure_ascii=False), 120)
+    return preview_value(value)
 
 
 register(CalculatorRenderer())

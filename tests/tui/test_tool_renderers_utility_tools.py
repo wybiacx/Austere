@@ -55,6 +55,38 @@ def test_json_parse_result_omits_pretty_wrapper(recording_console):
     assert "pretty" not in out_result
 
 
+def test_json_parse_structured_value_reads_as_json(recording_console):
+    result = json.dumps({"valid": True, "type": "list", "path": "", "value": ["a", None, True]})
+    result_ctx = ToolRenderContext(name="json_parse", status="ok", result_text=result)
+    out = _render_to_text(recording_console, get_renderer("json_parse").render_result(result_ctx))
+    assert 'value · ["a", null, true]' in out
+    assert "list len" not in out
+
+
+def test_generic_argument_preview_spells_values_as_json(recording_console):
+    # Generic and MCP tools show their raw arguments: JSON literals, short
+    # structures inline, long ones folded to a count — never Python reprs or
+    # a structure cut off mid-way.
+    arguments = {
+        "flag": True,
+        "limit": None,
+        "ratio": 0.5,
+        "tags": ["a", "b", "c"],
+        "ids": list(range(60)),
+        "filter": {"field": "x" * 130, "op": "eq"},
+        "sort": [{"by": "date"}],
+    }
+    ctx = ToolRenderContext(name="mcp__tracker__search", arguments=arguments)
+    out = _render_to_text(recording_console, get_renderer(ctx.name).render_approval_detail(ctx))
+    assert "true" in out and "null" in out and "0.5" in out
+    assert '["a", "b", "c"]' in out
+    assert "<60 items>" in out
+    assert "<2 keys>" in out
+    assert "<1 item>" in out  # nested: folded even though it is short
+    for python_spelling in ("True", "None", "list len", "dict keys"):
+        assert python_spelling not in out
+
+
 def test_regex_match_hides_input_text_and_summarizes_matches(recording_console):
     call_ctx = ToolRenderContext(
         name="regex_match",

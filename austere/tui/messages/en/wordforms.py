@@ -31,6 +31,7 @@ PLURALS: dict[str, dict[str, str]] = {
     "file": {"one": "file", "other": "files"},
     "glob": {"one": "glob", "other": "globs"},
     "item": {"one": "item", "other": "items"},
+    "key": {"one": "key", "other": "keys"},
     "line": {"one": "line", "other": "lines"},
     "match": {"one": "match", "other": "matches"},
     "occurrence": {"one": "occurrence", "other": "occurrences"},
