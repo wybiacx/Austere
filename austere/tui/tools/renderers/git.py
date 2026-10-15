@@ -9,6 +9,8 @@ from austere.tui.tools.registry import register
 
 class GitToolRenderer(PathToolRenderer):
     path_argument = "repo_path"
+    # Only the repository is a workspace path; `path` is relative to the repo.
+    display_path_keys = ("repo_path",)
     quiet_result_on_ok = True
 
     def _repo_head(self, ctx, extra=""):

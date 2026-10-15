@@ -460,9 +460,9 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   写法、路径、工具参数、模型输出——`[...]` 一律按字面输出。要样式就用 `Text` +
   `theme.py` 的样式名，或 `Syntax`。
 - **块装配只有一个构造点**：`blocks/result.py` 的 `block()` / `branch_row()` /
-  `labeled_block()`。四种体形态按两条轴（挂什么连接符、头行后隔不隔空行）：
+  `labeled_block()`。五种体形态按两条轴（挂什么连接符、头行后隔不隔空行）：
   `branch`（`⎿`，紧贴）、`rule`（`│`，隔空行）、`rule_flush`（`│`，紧贴）、
-  `bare`（无连接符，隔空行）。
+  `bare`（无连接符，隔空行）、`flush`（无连接符，紧贴；仅用于停靠审批框内的写入说明，D53）。
 - **两套行语法并存且边界成文**（D10）：transcript 是事件流（一块 = 一次行为，
   `●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序）。不并轨。
 - **间距只有惰性协议一套**（D21）：屏前按欠账补、屏尾只记账；`begin_screen` /
@@ -504,8 +504,10 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   普通选择器和问答外观、非 TTY 文本与所有授权行为不变。
 - **审批边界是停靠面板的边框，与正文轨道独立**（D47）：常驻应用中，所有审批、`/model`
   `/effort`、run/checkpoint 选择器、问答向导与反馈输入都由 `controls/frame.py` 包框，顶边写标题
-  （审批为 `approval`，计划审批为 `plan review`，选择器沿用菜单标题，向导为 `questions`，
-  反馈输入为其 label），底边放键位图例；菜单与向导内部不再重复标题行和提示行。危险安全审查
+  （审批为工具头 `Write · 路径 · outside workspace`——工具名亮白加粗、其余灰色，放不下时保留工具名、
+  从尾部截断，并在框内正文首行补完整工具头，见 D53；自定义标题的工具仍写 `approval`；计划审批为
+  `plan review`，选择器沿用菜单标题，向导为 `questions`，反馈输入为其 label），底边放键位图例；
+  菜单与向导内部不再重复标题行和提示行。危险安全审查
   以 `frame.border.danger` 着色边框。边框固定在模态顶部和底部，不随预览滚动；预览按框内宽度
   渲染（`capture_menu_header` 的 `at_width`），D32 的预折同样按框内宽度。全屏计划审批只保留
   通栏标题线；终端小于 40 列或 10 行时退为标题线，矮于 4 行时边框整体让位，操作项始终可见。
@@ -513,11 +515,23 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   决策记录或批次汇总；非 TTY 与无常驻应用的独立菜单仍完整打印预览及原通栏顶线。
   `test_modal_host.py::test_approval_top_rule_stays_fixed_while_scrolling` 覆盖停靠／全屏、翻页／滚轮与 resize。
 - **工作区外审批采用紧凑信息区**：仅由 `OUTSIDE_WORKSPACE` 触发，标题末尾以 muted
-  显示 `· outside workspace`，无独立警告行或字形；解析目标与请求路径不同时仍另行完整显示。
+  显示 `· outside workspace`，无独立警告行或字形；解析目标与请求路径不同时仍另行完整显示，
+  但仅经系统级别名展开（`/tmp`、`/var`、`/etc` → `/private/…`）或相对路径按第一个工作区根
+  拼接后即相同的，不算不同（D53）。
   只读详情无轨道，`read_file` 不展示 `offset`／`limit`，其余工具保留非路径参数。
-  写入说明紧贴完整代码／diff，仅预览带竖线；错误和无差异说明不套代码轨道。
+  写入说明紧贴完整代码／diff；停靠框内不带竖线（框即边界，D53），独立菜单与非 TTY 的预览带竖线；
+  错误和无差异说明不套代码轨道。
   窄屏自然折行，不截断目标。上述样式只属于瞬态审批，获批记录保持原标题和布局，
   不带越界提示或解析目标；工作区内、Git metadata、授权默认值与菜单行为不变。
+- **工具参数路径：工作区内相对、其余绝对**（D53）：工具声明为本地文件路径的参数（renderer 的
+  `display_path_keys`：文件系统工具的 `file_path`／`path`，git 工具只有 `repo_path`）位于第一个
+  工作区根内时显示相对路径（根本身为 `.`），其余——其他工作区根、家目录、`../` 越出的相对路径——
+  一律显示完整绝对路径，不缩写 `~`；`austere://` URI 原样。未声明的工具（`json_parse` 的 JSON 路径、
+  通用／MCP 工具、git 的仓库内 `path`）参数原样显示。规则只在 `layout/paths.py` 一处，经
+  `ToolRenderContext.arguments_for_display` 作用于审批、工具行、结果、只读批次与回放；持久化事件的
+  `display_arguments` 不变。只做字面规范化、不解析符号链接，因此 `..` 只退回可信的工作区根
+  （realpath），跟在调用方路径段之后的 `..` 原样保留——那一段可能是符号链接，折叠会显示成另一个文件；
+  锚点 `/`、盘符与 UNC 的 `//server/share` 原样保留。
 - **全屏应用内的选单 header 独立滚动**：`menu_header.capture_menu_header` 返回按宽度
   缓存的离屏预览，不因过高而提交到聊天；`PageUp/PageDown` 和预览区域滚轮可翻阅。
   文件审批正文／diff 默认不截断，包括 preflight 复用路径；执行结果与历史摘要上限不变。
@@ -666,6 +680,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 
 | D51 | 回放只走一条渲染路径（2026-10-15）。退役纯 history 回放投影（`ReplayMessage` / `ReplayToolResult` / `print_memory_replay`）：它有自己的样子（`replay ───` 标题、`assistant` 标签、`tool calls:` 行、`provider=… risk=…` 状态行），只在 run 合成不出事件时出现，与正常使用不一致。现在没有录制事件的 run 与裸 history 都合成为事件，经同一套 `on_event_v2` 绘制；什么都合成不出时视图为空。`ReplayView.event_backed` 恒为真，仅为调用方保留。合成事件的运行身份缺失时取 journal 记录的 run，保证超长结果引用仍可展开。Ctrl+O 摘要／详情是读者的模式：resume 与 rollback 替换历史时保留，`/clear` 开始新对话时回到摘要。统一路径暴露出 `urlparse` 遇非法 URL 抛错会中断事件流（live 同样会发生），WebFetch 的域名一律经 `tools.url_domain` 安全解析。由 `test_views_replay_*`、`test_renderer_replay_history.py`、`test_output_details.py`、`test_transcript_session.py`、`test_events_tool_blocks.py` 与 `replay/parity-live-vs-restored`、`replay/memory-replay*` 快照覆盖。**少量持久化补齐 live 独有的记录**：TURN_FINISHED 记下 turn 结束时仍在运行的后台子代理／命令数，回放据此打出与 live 相同的后台从句（旧记录缺字段即不打）；SAFETY_REVIEWED 改为 durable 并带调用身份，语义回放把它紧跟在对应的合成调用之后。审批决策在聊天记录里的痕迹由 `stream/approval_record.apply_approval_decision` 一处产生：live 由审批面板在用户决定时调用；回放没有面板，由调用自己的结局补上——拒绝原因是「用户取消审批」时记 `· canceled`（只读工具同样如此，修订 D35 对取消的降级），尚未被面板认领的审查结论在完成时记 `· dangerous` 等。LLM_RETRYING 在语义回放中按时间透传。不持久化 POLICY_DECIDED：live 对人工批准和自动放行都不留额外记录，回放无需区分二者。由 `test_replay_parity.py`（真实会话 live 与跨进程恢复逐行比较）与 `replay/parity-approval-live-vs-restored` 快照覆盖。 |
 | D52 | 参数值预览按 JSON 书写（2026-10-15）。工具参数本是 JSON，通用／MCP 工具的审批详情与调用参数、路径工具的附加参数、JsonParse 的结果值此前却显示 Python 的 `True` / `None` 与 `<list len=3>` / `<dict keys=2>`，字典还会被截在第 120 个字符、断在结构中间。现在统一经 `tools/base.preview_value`：标量写 `true` / `false` / `null` / 数字；扁平的列表或对象在 120 字符内原样内联（`["a", "b"]`）；更长的或含嵌套的（对象数组读起来是一堵括号墙，还会在窄屏折行）折叠为计数占位 `<12 items>` / `<4 keys>`，与长字符串的 `<130 chars>` 同一占位语法、同一 `count_phrase` 词形。JsonParse 的字符串结果仍按正文截断显示。由 `test_tool_renderers_utility_tools.py` 与 `tools/tool-json-parse`、`tools/tool-ask-user-question`、`approval/outside-detail-git-refs` 快照覆盖。 |
+| D53 | 审批框标题、框内正文、diff 与路径写法（2026-10-15），修订 D47 的审批顶边标题。① 停靠审批框顶边写工具头（`Update · 路径 · outside workspace`，工具名 `frame.title`、其余 `frame.title.detail`），框内不再重复头行：固定的 `approval` 不带信息，又与框内首行叠成两层标题。顶边放不下时保留工具名、从尾部截断（`frame.py` 的 `title_fit="tail"`），并按偏保守的判据在正文首行补完整工具头，守住「不截断目标」。自定义标题（计划审批）不变；独立菜单、非 TTY 与审批后的记录保留原头行与竖线。② 框内正文不画 `│` 轨道：框已是边界，框中框且与标签/行号错位；写入说明经 `block` 的第五种形态 `flush` 紧贴代码／diff，renderer 经 `render_framed_approval_detail` 提供框内详情。③ diff 只保留增删行整行底色，去掉词级强调：零散的亮色片段读起来散乱；`diff.*.emphasis` 样式与调色板项一并删除。④ Resolved target 只经系统级别名（`/tmp`、`/var`、`/etc` → `/private/…`）展开或相对路径按第一个根拼接后即相同的，不再显示；其余符号链接照常显示。⑤ 工具参数路径在第一个工作区根内写相对路径，其余一律完整绝对路径（取消只读批次的 `~` 缩写）：相对路径只按第一个根解析，写成别的形式会有歧义；规则只在 `layout/paths.py`，经 `arguments_for_display` 作用于整个 TUI 与回放，持久化事件不变。只改写工具经 `display_path_keys` 声明的本地路径参数——按参数名一刀切会误改 `json_parse.path` 与 MCP 参数；`..` 只退回可信的工作区根，调用方路径段之后的 `..` 原样保留（工具先解析符号链接再走 `..`，字面折叠会把审批目标显示成另一个文件）；UNC 的 `//server/share` 锚点保留。由 `test_approval_frame_body.py`、`test_display_paths.py`、`test_frame.py`、`test_blocks_result.py`、`test_tool_renderers_review_diff.py` 与 fullscreen 族快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

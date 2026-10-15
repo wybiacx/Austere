@@ -92,6 +92,7 @@ class ReadFileRenderer(PathToolRenderer):
 class FindFilesRenderer(PathToolRenderer):
     name = "find_files"
     path_argument = "path"
+    display_path_keys = ("path",)
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
@@ -106,6 +107,7 @@ class FindFilesRenderer(PathToolRenderer):
 class ListDirectoryRenderer(PathToolRenderer):
     name = "list_directory"
     path_argument = "path"
+    display_path_keys = ("path",)
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
@@ -120,6 +122,7 @@ class ListDirectoryRenderer(PathToolRenderer):
 class GrepRenderer(PathToolRenderer):
     name = "grep"
     path_argument = "path"
+    display_path_keys = ("path",)
     quiet_result_on_ok = True
     # rg/grep 是装配期二选一的同用途工具,统一显示成 "Search"(见 _TOOL_DISPLAY_NAMES),
     # transcript 不再随机器上有没有 ripgrep 而变。
@@ -146,6 +149,7 @@ class FileInfoRenderer(PathToolRenderer):
 
 class WriteFileRenderer(ToolRenderer):
     name = "write_file"
+    display_path_keys = ("file_path",)
     result_supersedes_call = True
 
     def render_call(self, ctx):
@@ -157,6 +161,9 @@ class WriteFileRenderer(ToolRenderer):
 
     def render_scope_approval_detail(self, ctx, *, rule_style="left_rule.tool"):
         return self._render_approval_detail(ctx, form="rule_flush", rule_style=rule_style)
+
+    def render_framed_approval_detail(self, ctx, *, outside_workspace):
+        return self._render_approval_detail(ctx, form="flush")
 
     def _render_approval_detail(self, ctx, *, form, rule_style="left_rule.tool"):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -225,6 +232,7 @@ class WriteFileRenderer(ToolRenderer):
 
 class UpdateFileRenderer(ToolRenderer):
     name = "update_file"
+    display_path_keys = ("file_path",)
     result_supersedes_call = True
 
     def render_call(self, ctx):
@@ -236,6 +244,9 @@ class UpdateFileRenderer(ToolRenderer):
 
     def render_scope_approval_detail(self, ctx, *, rule_style="left_rule.tool"):
         return self._render_approval_detail(ctx, form="rule_flush", rule_style=rule_style)
+
+    def render_framed_approval_detail(self, ctx, *, outside_workspace):
+        return self._render_approval_detail(ctx, form="flush")
 
     def _render_approval_detail(self, ctx, *, form, rule_style="left_rule.tool"):
         path = str(ctx.arguments_for_display.get("file_path", "?"))

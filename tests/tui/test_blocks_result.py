@@ -79,6 +79,14 @@ def test_bare_form_keeps_the_blank_but_drops_the_rail(recording_console):
     assert _lines(recording_console) == [f"{_MARGIN}new file", _MARGIN, f"{_MARGIN}content"]
 
 
+def test_flush_form_has_neither_blank_nor_rail(recording_console):
+    # Docked approval frames (D53): the frame is the boundary and the label
+    # names the code right under it.
+    recording_console.print(block(Text("new file"), Text("content"), form="flush"))
+
+    assert _lines(recording_console) == [f"{_MARGIN}new file", f"{_MARGIN}content"]
+
+
 def test_block_without_a_body_is_just_the_head():
     head = Text("Read · a.py")
     assert block(head) is head

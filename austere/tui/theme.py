@@ -30,11 +30,9 @@ PALETTE = {
     # Low-key highlight background shared by the echoed user message and the
     # focused background-task chip — one vocabulary, one token.
     "highlight_bg": "#2a2622",
-    # diff: 增删行低饱和底色 + 行内变化片段的更亮强调底色。
+    # diff: 增删行低饱和整行底色；不做行内词级强调（D53）。
     "diff_add_bg": "#003806",
-    "diff_add_emphasis_bg": "#0a7a17",
     "diff_remove_bg": "#590000",
-    "diff_remove_emphasis_bg": "#a81818",
     # Live-region shimmer endpoints (the light sweeping the spinner/tally text):
     # a dim readable base and a soft warm peak.
     "shimmer_base": "#78736a",
@@ -82,13 +80,11 @@ THEME_STYLES = {
     "left_rule.accent": PALETTE["accent"],
     "left_rule.warning": PALETTE["warning"],
     "left_rule.danger": PALETTE["danger"],
-    # diff: 增删行用低饱和背景；行内真正变化的片段再用更亮背景强调。
+    # diff: 增删行用低饱和整行背景，行内不再做词级强调（D53）。
     "diff.add": f"default on {PALETTE['diff_add_bg']}",
     "diff.add.gutter": f"{PALETTE['muted']} on {PALETTE['diff_add_bg']}",
-    "diff.add.emphasis": f"on {PALETTE['diff_add_emphasis_bg']}",
     "diff.remove": f"default on {PALETTE['diff_remove_bg']}",
     "diff.remove.gutter": f"{PALETTE['muted']} on {PALETTE['diff_remove_bg']}",
-    "diff.remove.emphasis": f"on {PALETTE['diff_remove_emphasis_bg']}",
     # diff.gap：跳段/省略的 ⋮ 标记（@@ 头在解析期即被丢弃，从不渲染），与
     # 相邻的省略脚注同族灰。
     "diff.gap": PALETTE["muted"],

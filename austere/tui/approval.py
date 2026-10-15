@@ -19,7 +19,8 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
-from prompt_toolkit.formatted_text import AnyFormattedText
+from prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples
+from rich.cells import cell_len
 from rich.console import Group, RenderableType
 from rich.rule import Rule
 from rich.text import Text
@@ -38,9 +39,10 @@ from austere.app.frontend import (
 from austere.tui import messages
 from austere.tui.blocks import block
 from austere.tui.console import AustereConsole, get_console
+from austere.tui.controls.frame import FRAME_INSET, TitleFit
 from austere.tui.controls.select import ChoiceLabel
 from austere.tui.display import get_display
-from austere.tui.layout import ELLIPSIS, LABEL_SEP, display_tool_name
+from austere.tui.layout import ELLIPSIS, LABEL_SEP, absolute_display_path, display_tool_name
 from austere.tui.menu_header import capture_menu_header
 from austere.tui.stream import (
     discard_deferred_tool_call,
@@ -52,6 +54,10 @@ from austere.tui.stream import (
 from austere.tui.stream.approval_record import apply_approval_decision
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
+
+# System-level symlink aliases (macOS) whose expansion alone is not worth a
+# "Resolved target" line: `/tmp/x` resolving to `/private/tmp/x` says nothing.
+_SYSTEM_PATH_ALIASES = (("/tmp", "/private/tmp"), ("/var", "/private/var"), ("/etc", "/private/etc"))
 
 
 async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalResult:
@@ -84,6 +90,9 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     # being asked for.
     sep = LABEL_SEP
     title: RenderableType | None = renderer.render_approval_title(ctx)
+    # A generic head moves onto the docked frame's top border (D53); a custom
+    # title (plan review) is its own surface and keeps its layout.
+    generic_title = title is None and invocation.tool_name != EXIT_PLAN_MODE_TOOL
     if title is None:
         head = Text()
         head.append(display_tool_name(invocation.tool_name), style="approval.head")
@@ -132,8 +141,23 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     # capture the rule with the panel and fall back to scrollback when too
     # tall; non-tty output prints the complete panel.
     in_frame = get_console().transcript is not None
-    header = _approval_panel_header(panel, panel_bullet_style, top_rule=None if in_frame else top_rule)
-    frame_title = messages.text("approval.frame.title")
+    frame_title: str | StyleAndTextTuples = messages.text("approval.frame.title")
+    frame_title_fit: TitleFit = "lead"
+    if in_frame and generic_title:
+        frame_title = _frame_title_fragments(
+            invocation.tool_name, renderer.approval_title_suffix(ctx), outside_workspace=outside_workspace
+        )
+        frame_title_fit = "tail"
+        full_head = _outside_workspace_head(title) if outside_workspace else title
+        framed_body = _framed_approval_body(
+            renderer.render_framed_approval_detail(ctx, outside_workspace=outside_workspace),
+            scope_detail=scope_detail,
+            safety_line=safety_line,
+            gap_after_scope=not outside_workspace or invocation.tool_name in {"write_file", "update_file"},
+        )
+        header = _framed_panel_header(framed_body, full_head=full_head, title_cells=_fragments_cells(frame_title))
+    else:
+        header = _approval_panel_header(panel, panel_bullet_style, top_rule=None if in_frame else top_rule)
     panel_in_scrollback = header is None
     if panel_in_scrollback:
         console = get_console()
@@ -147,7 +171,13 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     feedback = ""
     if _is_bash_approval_invocation(invocation):
         choice = await _request_bash_approval_choice(
-            ui, invocation, header=header, menu_title=menu_title, frame_title=frame_title, danger=dangerous
+            ui,
+            invocation,
+            header=header,
+            menu_title=menu_title,
+            frame_title=frame_title,
+            frame_title_fit=frame_title_fit,
+            danger=dangerous,
         )
     elif invocation.tool_name == EXIT_PLAN_MODE_TOOL:
         choice, feedback = await _request_exit_plan_approval_choice(
@@ -175,6 +205,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
             header=header,
             presentation="auto" if invocation.tool_name in {"write_file", "update_file"} else "docked",
             frame_title=frame_title,
+            frame_title_fit=frame_title_fit,
             danger=dangerous,
         )
         choice = choice or "cancel_to_human"
@@ -218,7 +249,8 @@ async def _request_bash_approval_choice(
     *,
     header: AnyFormattedText | None = None,
     menu_title: str = "",
-    frame_title: str | None = None,
+    frame_title: str | StyleAndTextTuples | None = None,
+    frame_title_fit: TitleFit = "lead",
     danger: bool = False,
 ) -> str:
     choices = [("approve", _menu_row("accept"))]
@@ -246,6 +278,7 @@ async def _request_bash_approval_choice(
             header=header,
             presentation="auto",
             frame_title=frame_title,
+            frame_title_fit=frame_title_fit,
             danger=danger,
         )
         if choice != "remember":
@@ -414,6 +447,71 @@ def _menu_row(name: str) -> ChoiceLabel:
     return ChoiceLabel(label, hint)
 
 
+def _frame_title_fragments(tool_name: str, suffix: str, *, outside_workspace: bool) -> StyleAndTextTuples:
+    """The approval head as the docked frame's top-border title (D53): the tool
+    name reads bright, its target and scope quiet."""
+    parts = [suffix, messages.text("approval.scope.outside_workspace") if outside_workspace else ""]
+    fragments: StyleAndTextTuples = [("class:frame.title", display_tool_name(tool_name))]
+    detail = "".join(LABEL_SEP + part for part in parts if part)
+    if detail:
+        fragments.append(("class:frame.title.detail", detail))
+    return fragments
+
+
+def _fragments_cells(title: str | StyleAndTextTuples) -> int:
+    if isinstance(title, str):
+        return cell_len(title)
+    return sum(cell_len(text) for _style, text, *_rest in title)
+
+
+def _framed_approval_body(
+    detail: RenderableType,
+    *,
+    scope_detail: Text | None,
+    safety_line: Text | None,
+    gap_after_scope: bool,
+) -> RenderableType | None:
+    """The body under a docked frame whose top border carries the head: no head
+    line and no rail — the frame is the boundary (D53)."""
+    parts: list[RenderableType] = []
+    if scope_detail is not None:
+        parts.append(scope_detail)
+    if not (isinstance(detail, Text) and not detail.plain):
+        if parts and gap_after_scope:
+            parts.append(Text())
+        parts.append(detail)
+    if safety_line is not None:
+        if parts:
+            parts.append(Text())
+        parts.append(safety_line)
+    return Group(*parts) if parts else None
+
+
+def _framed_panel_header(
+    body: RenderableType | None, *, full_head: RenderableType, title_cells: int
+) -> AnyFormattedText | None:
+    """Capture the framed body; when the top border cannot hold the whole title
+    at the width actually given, the full head opens the body instead, so the
+    target is never only seen truncated. The check is conservative (the `box`
+    and `title` frame modes differ by a few cells) — a near-fit costs one
+    redundant head line, never a hidden path."""
+
+    def render(console: AustereConsole) -> None:
+        if title_cells > console.width - FRAME_INSET:
+            console.print(full_head)
+            if body is not None:
+                console.print(Text())
+        if body is not None:
+            console.print(body)
+
+    return capture_menu_header(render)
+
+
+def _outside_workspace_head(title: RenderableType) -> RenderableType:
+    suffix = Text(LABEL_SEP + messages.text("approval.scope.outside_workspace"), style="muted")
+    return Text.assemble(title, suffix) if isinstance(title, Text) else Group(title, suffix)
+
+
 def _outside_workspace_panel(
     title: RenderableType,
     detail: RenderableType,
@@ -421,8 +519,7 @@ def _outside_workspace_panel(
     resolved_target: Text | None,
     write: bool,
 ) -> RenderableType:
-    suffix = Text(LABEL_SEP + messages.text("approval.scope.outside_workspace"), style="muted")
-    head = Text.assemble(title, suffix) if isinstance(title, Text) else Group(title, suffix)
+    head = _outside_workspace_head(title)
     if resolved_target is not None:
         head = Group(head, resolved_target)
     if isinstance(detail, Text) and not detail.plain:
@@ -442,11 +539,29 @@ def _risk_resolution_detail(resolution: RiskResolution | None, arguments: dict[s
     else:
         return None
     requested = arguments.get("file_path") or arguments.get("repo_path") or arguments.get("path")
-    if resolution.target and resolution.target != requested:
+    if resolution.target and not _same_target(requested, resolution.target):
         if line.plain:
             line.append("\n")
         line.append(messages.text("approval.scope.resolved_target", target=resolution.target), style="muted")
     return line if line.plain else None
+
+
+def _same_target(requested: object, target: str) -> bool:
+    """Whether the resolved target only restates the requested path: the same
+    location once made absolute against the first workspace root, or reached
+    through a system-level alias alone (macOS `/tmp` → `/private/tmp`, D53).
+    Any other symlink hop still shows the resolved target."""
+    if not isinstance(requested, str) or not requested:
+        return False
+    if requested == target:
+        return True
+    absolute = absolute_display_path(requested)
+    if absolute == target:
+        return True
+    for alias, real in _SYSTEM_PATH_ALIASES:
+        if absolute == alias or absolute.startswith(alias + "/"):
+            return real + absolute[len(alias) :] == target
+    return False
 
 
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:

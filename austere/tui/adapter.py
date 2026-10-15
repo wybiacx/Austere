@@ -9,11 +9,12 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.formatted_text import AnyFormattedText
+from prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings
 
 from austere.app.attachments import PromptSubmission
@@ -62,11 +63,13 @@ from austere.tui.controls import (
     question_wizard_view,
     run_question_wizard_fallback,
 )
+from austere.tui.controls.frame import TitleFit
 from austere.tui.controls.modal import ModalPresentation, input_panel
 from austere.tui.controls.panel import PanelView
 from austere.tui.controls.select import ChoiceLabel, build_select_panel, run_select_fallback
 from austere.tui.controls.wizard import build_question_wizard_panel
 from austere.tui.display import get_display
+from austere.tui.layout import set_display_workspace_root
 from austere.tui.live import (
     LiveRegionView,
     StatusRowView,
@@ -492,6 +495,10 @@ class TerminalAdapter(TerminalScreens):
 
     # ── internals ──────────────────────────────────────────────────────────
 
+    def set_workspace_root(self, root: str | Path | None) -> None:
+        """Paths inside `root` (the first workspace root) display relative to it."""
+        set_display_workspace_root(root)
+
     def _display_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
         display_arguments = dict(arguments)
         mapper = self.display_path_mapper
@@ -895,7 +902,8 @@ class TerminalAdapter(TerminalScreens):
         header: AnyFormattedText | None = None,
         page_size: int | None = None,
         presentation: ModalPresentation = "docked",
-        frame_title: str | None = None,
+        frame_title: str | StyleAndTextTuples | None = None,
+        frame_title_fit: TitleFit = "lead",
         danger: bool = False,
     ) -> str | None:
         if not choices:
@@ -916,7 +924,14 @@ class TerminalAdapter(TerminalScreens):
             # Docked in the persistent app: the frame is the panel boundary
             # (D47) — title on the top border, legend on the bottom one.
             panel = build_select_panel(
-                title, choices, default_index, framed=True, frame_title=frame_title, danger=danger, **options
+                title,
+                choices,
+                default_index,
+                framed=True,
+                frame_title=frame_title,
+                frame_title_fit=frame_title_fit,
+                danger=danger,
+                **options,
             )
             return await self._controller.show_modal(panel)
         app = build_select_app(title, choices, default_index, erase_when_done=erase_when_done, **options)

@@ -355,6 +355,9 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
+    # Relative paths resolve against the first workspace root, so that root is
+    # the one in-workspace paths display relative to.
+    adapter.set_workspace_root(runtime.workspace.roots[0])
     # Both providers project core registry snapshots into app/views row models
     # (the TUI never consumes core registry types) and are called fresh at
     # render time — the run object is replaced on resume.

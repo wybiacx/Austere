@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from austere.tui.tools.base import ToolRenderer
+from austere.tui.tools.base import ToolRenderer, declare_display_path_keys
 
 _REGISTRY: dict[str, ToolRenderer] = {}
 _GENERIC = ToolRenderer()
@@ -14,6 +14,7 @@ _GENERIC = ToolRenderer()
 
 def register(renderer: ToolRenderer) -> ToolRenderer:
     _REGISTRY[renderer.name] = renderer
+    declare_display_path_keys(renderer.name, renderer.display_path_keys)
     return renderer
 
 

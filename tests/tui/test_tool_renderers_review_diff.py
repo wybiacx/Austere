@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from austere.tui.blocks import render_review_diff
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
+from austere.tui.theme import PALETTE
 from tests.helpers.tui_tool_renderers import _render_to_text
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
@@ -16,6 +17,20 @@ def test_review_diff_renders_real_line_numbers(recording_console):
     # Hunk header line numbers are tracked through context/add/remove rows.
     assert "10" in out
     assert "11" in out
+
+
+def test_review_diff_colors_whole_rows_without_word_emphasis(recording_console):
+    # D53: a changed row carries one ground end to end; the changed words are
+    # not picked out with a brighter one.
+    diff = "@@ -1 +1 @@\n-status = pending\n+status = updated\n"
+    table = render_review_diff(diff)
+    grounds = {PALETTE["diff_remove_bg"].lower(), PALETTE["diff_add_bg"].lower()}
+    seen: set[str] = set()
+    for segment in recording_console.render(table, recording_console.options.update_width(40)):
+        if segment.style is None or segment.style.bgcolor is None or not segment.text.strip():
+            continue
+        seen.add(segment.style.bgcolor.triplet.hex)
+    assert seen == grounds
 
 
 def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):

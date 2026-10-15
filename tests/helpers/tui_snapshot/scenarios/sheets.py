@@ -122,8 +122,11 @@ def _path_shortening():
         ("outside", "/opt/etc/config.toml"),
         ("relative", "src/api/handler.py"),
     ]
+    home = os.path.expanduser("~")
     for label, path in cases:
-        _line(f"{label:<10} -> {_shorten_display_path(path)}")
+        # Outside the workspace a path stays absolute, home included (no `~`,
+        # D53); the temp home prefix is masked so the sheet stays machine-free.
+        _line(f"{label:<10} -> {_shorten_display_path(path).replace(home, '<HOME>', 1)}")
 
 
 @scenario("wake-status-text", "sheets")

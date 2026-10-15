@@ -283,7 +283,8 @@ def format_subagent_action(action: str) -> str:
     if not is_read_only_batch_tool(name):
         return action
     try:
-        return _read_only_current_line(_ReadOnlyToolCall(name=name, arguments=arguments, display_arguments=arguments))
+        display = ToolRenderContext(name=name, arguments=arguments).arguments_for_display
+        return _read_only_current_line(_ReadOnlyToolCall(name=name, arguments=arguments, display_arguments=display))
     except Exception:
         # Total by contract. These arguments are a sub-agent's raw model output
         # — TOOL_CALL_STARTED fires before the schema binds them, so a value of

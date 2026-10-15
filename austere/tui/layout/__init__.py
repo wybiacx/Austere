@@ -25,6 +25,12 @@ from austere.tui.layout.naming import (
     info_line,
     status_line,
 )
+from austere.tui.layout.paths import (
+    absolute_display_path,
+    display_path,
+    display_path_arguments,
+    set_display_workspace_root,
+)
 from austere.tui.layout.rules import (
     branch_body_options,
     branch_ruled,
@@ -45,10 +51,13 @@ __all__ = [
     "ELLIPSIS",
     "LABEL_SEP",
     "READ_BATCH_RECENT_OPS",
+    "absolute_display_path",
     "branch_body_options",
     "branch_ruled",
     "compact",
     "count_phrase",
+    "display_path",
+    "display_path_arguments",
     "display_tool_name",
     "format_byte_size",
     "format_duration",
@@ -63,6 +72,7 @@ __all__ = [
     "read_only_tally_verb",
     "rotate_word",
     "section_rule",
+    "set_display_workspace_root",
     "status_line",
     "truncate",
 ]

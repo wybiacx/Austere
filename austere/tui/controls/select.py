@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from prompt_toolkit.application.current import get_app
 from prompt_toolkit.data_structures import Point
-from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
+from prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples, to_formatted_text
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
@@ -19,7 +19,7 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.utils import get_cwidth
 
 from austere.tui import messages
-from austere.tui.controls.frame import LegendItem
+from austere.tui.controls.frame import LegendItem, TitleFit
 from austere.tui.controls.frame import framed as framed_container
 from austere.tui.controls.modal import ModalPanel, ModalPresentation, docked_modal_height
 from austere.tui.controls.transcript import ScrollableTextControl
@@ -52,7 +52,8 @@ def build_select_panel(
     separate_header: bool = True,
     presentation: ModalPresentation = "docked",
     framed: bool = False,
-    frame_title: str | None = None,
+    frame_title: str | StyleAndTextTuples | None = None,
+    frame_title_fit: TitleFit = "lead",
     danger: bool = False,
 ) -> ModalPanel:
     """Build an arrow-key select menu.
@@ -63,7 +64,9 @@ def build_select_panel(
     `ANSI(...)` first.
 
     `framed` wraps the panel in the docked-panel frame (D47): the title moves
-    to the top border (`frame_title`, defaulting to `title`), the key legend to
+    to the top border (`frame_title`, defaulting to `title`; styled fragments
+    are accepted, and `frame_title_fit` picks how an over-wide one gives way),
+    the key legend to
     the bottom border, and `danger` colors the border for a risky approval. A
     full-screen panel keeps only the title rule. Unframed menus (standalone
     apps) keep their title and hint rows inside the menu.
@@ -286,6 +289,7 @@ def build_select_panel(
             legend=legend,
             border_style="class:frame.border.danger" if danger else "class:frame.border",
             mode="title" if presentation == "fullscreen" else "box",
+            title_fit=frame_title_fit,
         )
     panel = ModalPanel(container, control, kb, presentation=presentation)
     return panel

@@ -41,6 +41,10 @@ from austere.tui.layout import LABEL_SEP, truncate
 from austere.tui.theme import GLYPHS
 
 FrameMode = Literal["box", "title", "none"]
+# How an over-wide title gives way: `lead` shrinks the first fragment (a name)
+# so the details after it stay readable; `tail` keeps the lead and clips from
+# the end (an approval title, whose lead is the tool and whose tail a path).
+TitleFit = Literal["lead", "tail"]
 # A legend item is either plain text (all quiet) or `(keys, action)`, whose key
 # names read brighter than the action they trigger.
 LegendItem = str | tuple[str, str]
@@ -128,7 +132,14 @@ def fit_legend(items: Sequence[LegendItem], width: int) -> StyleAndTextTuples:
     return fragments
 
 
-def top_border(width: int, title: str | StyleAndTextTuples, *, mode: FrameMode, border: str) -> StyleAndTextTuples:
+def top_border(
+    width: int,
+    title: str | StyleAndTextTuples,
+    *,
+    mode: FrameMode,
+    border: str,
+    title_fit: TitleFit = "lead",
+) -> StyleAndTextTuples:
     """`╭─ title ───╮` (box) or `── title ─────` (title mode), exactly `width` cells."""
     if width <= 0:
         return []
@@ -139,7 +150,8 @@ def top_border(width: int, title: str | StyleAndTextTuples, *, mode: FrameMode, 
     room = width - get_cwidth(left) - get_cwidth(right)
     title_fragments = _title_fragments(title)
     if title_fragments and room > 2:
-        clipped = _fit_title(title_fragments, room - 2)
+        fit = _fit_title if title_fit == "lead" else _clip_fragments
+        clipped = fit(title_fragments, room - 2)
         fragments += [(border, " "), *clipped, (border, " ")]
     fill = width - _fragments_width(fragments) - get_cwidth(right)
     fragments.append((border, _H * max(0, fill)))
@@ -221,6 +233,7 @@ def framed(
     note: str | Callable[[], str] = "",
     border_style: str | Callable[[], str] = "class:frame.border",
     mode: FrameMode | Callable[[], FrameMode] = "box",
+    title_fit: TitleFit = "lead",
 ) -> Container:
     """Wrap `body` in the docked-panel frame. Every argument may be a callable
     so live surfaces (a group switch, a page counter, an armed confirmation)
@@ -230,7 +243,9 @@ def framed(
         return frame_mode(mode)
 
     def top(width: int) -> StyleAndTextTuples:
-        return top_border(width, _resolve(title), mode=current_mode(), border=_resolve(border_style))
+        return top_border(
+            width, _resolve(title), mode=current_mode(), border=_resolve(border_style), title_fit=title_fit
+        )
 
     def bottom(width: int) -> StyleAndTextTuples:
         return bottom_border(
@@ -274,6 +289,7 @@ __all__ = [
     "FRAME_INSET",
     "FrameMode",
     "LegendItem",
+    "TitleFit",
     "bottom_border",
     "fit_legend",
     "frame_mode",

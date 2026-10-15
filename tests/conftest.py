@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import sys
 
 import pytest
 
@@ -11,6 +12,15 @@ def isolate_home(monkeypatch, tmp_path_factory):
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+
+
+@pytest.fixture(autouse=True)
+def isolate_display_workspace_root(monkeypatch):
+    # The CLI pins the TUI's display root process-wide; start every test from
+    # the cwd fallback so one test's workspace never rewrites another's paths.
+    module = sys.modules.get("austere.tui.layout.paths")
+    if module is not None:
+        monkeypatch.setattr(module, "_workspace_root", None)
 
 
 @pytest.fixture

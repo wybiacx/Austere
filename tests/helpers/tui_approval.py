@@ -31,7 +31,9 @@ def outside_approval_cases() -> dict[str, ToolInvocation]:
         "read": ("read_file", {"file_path": path, "offset": 3, "limit": 20}),
         "read-resolved": (
             "read_file",
-            {"file_path": "../shared/configuration/development/services/project/config.toml"},
+            # An absolute request that resolves elsewhere (a symlinked tree): a
+            # relative one would display against the snapshot's random temp root.
+            {"file_path": "/outside/linked/configuration/development/services/project/config.toml"},
         ),
         "list": ("list_directory", {"path": "/outside/project", "depth": 2}),
         "find": ("find_files", {"path": "/outside/project", "include": "**/*.py", "exclude": "tests/**"}),

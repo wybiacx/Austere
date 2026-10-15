@@ -326,7 +326,9 @@ def _outside_write_approve():
 
 @scenario("outside-read-panel", "approval", kind="fragments", width=80)
 def _outside_read_panel():
-    return _outside_approval("read_file", {"file_path": "../target", "offset": 3, "limit": 20})
+    # Absolute and symlinked (resolves to /outside/target): a relative request
+    # would display against the snapshot's random temp root.
+    return _outside_approval("read_file", {"file_path": "/outside/link/target", "offset": 3, "limit": 20})
 
 
 @scenario("outside-read-fallback", "approval")

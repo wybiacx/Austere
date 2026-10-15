@@ -98,15 +98,16 @@ def test_shorten_display_path_relativizes_windows_drive_paths(monkeypatch, path)
     assert paths_module._shorten_display_path(path) == "src/a.py"
 
 
-def test_shorten_display_path_relativizes_home(monkeypatch):
+def test_shorten_display_path_keeps_home_paths_absolute(monkeypatch):
+    # Outside the workspace a path is written in full: no `~` abbreviation (D53).
     monkeypatch.setattr("austere.tui.stream.paths.os.getcwd", lambda: "/work")
     monkeypatch.setattr(
         "austere.tui.stream.paths.os_path.expanduser",
         lambda value: "/home/me" if value == "~" else value,
     )
 
-    assert paths_module._shorten_display_path("/home/me/src/a.py") == "~/src/a.py"
-    assert paths_module._shorten_display_path("/home/me") == "~"
+    assert paths_module._shorten_display_path("/home/me/src/a.py") == "/home/me/src/a.py"
+    assert paths_module._shorten_display_path("/home/me") == "/home/me"
 
 
 def test_read_only_current_line_normalizes_windows_display_separators(monkeypatch):

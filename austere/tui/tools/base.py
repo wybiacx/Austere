@@ -19,9 +19,26 @@ from austere.app.frontend import RiskResolution, ToolPreview
 from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
 from austere.tui.blocks import block, result_block
-from austere.tui.layout import LABEL_SEP, compact, count_phrase, display_tool_name, key_value_lines
+from austere.tui.layout import (
+    LABEL_SEP,
+    compact,
+    count_phrase,
+    display_path_arguments,
+    display_tool_name,
+    key_value_lines,
+)
 
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
+
+# Tool name → the arguments that are local filesystem paths, as each renderer
+# declares them (`ToolRenderer.display_path_keys`). Filled by `registry.register`
+# — the registry imports this module, so the lookup cannot go the other way.
+# An undeclared tool (generic / MCP) keeps every argument verbatim.
+_DISPLAY_PATH_KEYS: dict[str, tuple[str, ...]] = {}
+
+
+def declare_display_path_keys(name: str, keys: tuple[str, ...]) -> None:
+    _DISPLAY_PATH_KEYS[name] = keys
 
 
 @dataclass
@@ -82,13 +99,20 @@ class ToolRenderContext:
 
     @property
     def arguments_for_display(self) -> dict[str, Any]:
-        return self.display_arguments or self.arguments
+        # 路径展示规则在这一处生效（layout/paths.py）：live、审批与回放都经过这里，
+        # 持久化的 display_arguments 本身不改。只改写工具声明为本地路径的参数。
+        keys = _DISPLAY_PATH_KEYS.get(self.name, ())
+        return display_path_arguments(self.display_arguments or self.arguments, keys)
 
 
 class ToolRenderer:
     """所有 renderer 的基类。子类至少覆盖 `name`。"""
 
     name: str = "generic"
+    # Arguments that are local filesystem paths, displayed relative to the
+    # workspace or absolute (layout/paths.py, D53). Opt-in: a same-named
+    # argument of another tool (json_parse's `path`) is not a path.
+    display_path_keys: tuple[str, ...] = ()
     ansi_output: bool = False
     quiet_result_on_ok: bool = False
     # Skip the call block (args preview) in the timeline. Used by tools whose
@@ -225,6 +249,14 @@ class ToolRenderer:
         """Transient out-of-workspace detail; the reviewed record keeps the ordinary layout."""
         return self.render_approval_detail(ctx)
 
+    def render_framed_approval_detail(self, ctx: ToolRenderContext, *, outside_workspace: bool) -> RenderableType:
+        """Detail inside the docked approval frame (D53): the frame is the
+        boundary and its top border carries the title, so the body has no rail.
+        Out of the workspace it is the compact scope detail."""
+        if outside_workspace:
+            return self.render_scope_approval_detail(ctx)
+        return self.render_approval_detail(ctx)
+
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
         return ""
 
@@ -250,6 +282,7 @@ class PathToolRenderer(ToolRenderer):
     """Read-only path tools share a target title and non-target argument body."""
 
     path_argument = "file_path"
+    display_path_keys = ("file_path",)
 
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
         return str(ctx.arguments_for_display.get(self.path_argument, ".") or ".")

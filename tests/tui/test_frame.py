@@ -65,6 +65,18 @@ def test_top_border_shrinks_the_title_name_before_its_details():
     assert line.startswith(f"{GLYPHS['frame_top_left']}{GLYPHS['section_rule']} {GLYPHS['ellipsis']} · ")
 
 
+def test_tail_fit_keeps_the_title_name_and_clips_its_details():
+    # Approval titles (D53): the tool name stays, the target clips from the end.
+    title = [("class:frame.title", "Update"), ("class:frame.title.detail", " · /a/very/long/path/to/config.toml")]
+    line = _text(top_border(30, title, mode="box", border="", title_fit="tail"))
+    assert get_cwidth(line) == 30
+    assert line.startswith(f"{GLYPHS['frame_top_left']}{GLYPHS['section_rule']} Update · /a/")
+    assert GLYPHS["ellipsis"] in line
+    assert line.endswith(GLYPHS["frame_top_right"])
+    fitting = _text(top_border(60, title, mode="box", border="", title_fit="tail"))
+    assert "Update · /a/very/long/path/to/config.toml " in fitting
+
+
 def test_title_mode_is_a_bare_full_width_rule():
     line = _text(top_border(24, "Plan", mode="title", border=""))
     assert get_cwidth(line) == 24

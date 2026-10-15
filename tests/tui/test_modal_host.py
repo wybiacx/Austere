@@ -602,7 +602,9 @@ async def test_outside_approval_scroll_resize_and_decision(recording_console, mo
             assert "outside workspace" in grid
             grid_lines = grid.splitlines()
             (top,) = _frame_tops(grid_lines)
-            assert "outside workspace" in grid_lines[top + 1]
+            # The head rides the frame's top border (D53), not the first body row.
+            assert "outside workspace" in grid_lines[top]
+            assert "outside workspace" not in grid_lines[top + 1]
             assert "offset:" not in grid and "limit:" not in grid
             fullscreen = case == "update-long"
             assert controller.modal.fullscreen is fullscreen

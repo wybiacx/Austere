@@ -65,9 +65,9 @@ async def test_bash_approval_height_tracks_rendered_content(recording_console, m
             controller._app.output._size = Size(rows=rows, columns=80)
             lines = render_app_grid(controller._app, columns=80, rows=rows)
             grid = "\n".join(lines)
-            # Frame top border, title, blank, command padding, gap, two-action
-            # menu and the frame bottom border carrying the legend.
-            required = command_lines + 9
+            # Frame top border (carrying the title, D53), command padding, gap,
+            # two-action menu and the frame bottom border carrying the legend.
+            required = command_lines + 7
             chat_height = max(0, rows - required)
             assert _frame_top(lines) == chat_height
             assert ("CHAT_CONTEXT" in grid) is (chat_height > 0)
@@ -111,8 +111,9 @@ async def test_bash_command_reflows_without_losing_content(
                 boxed = frame_mode() == "box"
                 inner = columns - FRAME_INSET if boxed else columns
                 expected = to_plain_text(preview.text.at_width(inner)).splitlines()
-            # The first two rows are the title and its separator, not command data.
-            assert "".join("".join(expected[2:]).split()) == "".join(command.split())
+            # The title sits on the frame's top border (D53): every preview row
+            # is command data (the code block's padding rows are blank).
+            assert "".join("".join(expected).split()) == "".join(command.split())
             for offset in range(0, len(expected), preview.height):
                 preview.scroll(offset - preview.offset)
                 grid = render_app_grid(controller._app, columns=columns, rows=rows)

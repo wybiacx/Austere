@@ -9,6 +9,7 @@ from prompt_toolkit.formatted_text import to_formatted_text, to_plain_text
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.tui import adapter as v2_adapter
+from austere.tui.layout import display_tool_name
 from austere.tui.theme import GLYPHS, PALETTE
 from tests.helpers.tui_approval import _frontend, _invocation, _TtyStdin
 from tests.helpers.tui_snapshot.harness import SizedDummyOutput
@@ -56,8 +57,19 @@ async def test_approval_boundary_is_the_frame_in_fullscreen_and_the_rule_otherwi
     await frontend.request_tool_approval(_invocation(name, arguments))
     lines = to_plain_text(captured["header"]).splitlines()
     rule = GLYPHS["section_rule"] * recording_console.width
-    # Every approval names its frame; plan review is its own surface.
-    assert captured["frame_title"] == ("plan review" if name == "exit_plan_mode" else "approval")
+    # Every approval names its frame; plan review is its own surface. Docked,
+    # the tool head is the frame title (D53): name bright, target quiet.
+    if name == "exit_plan_mode":
+        assert captured["frame_title"] == "plan review"
+    elif active_transcript:
+        title = captured["frame_title"]
+        assert title[0] == ("class:frame.title", display_tool_name(name))
+        assert all(style == "class:frame.title.detail" for style, _text in title[1:])
+        assert captured["frame_title_fit"] == "tail"
+        # ...and the framed body no longer repeats it as a head line.
+        assert not lines or not lines[0].strip().startswith(display_tool_name(name))
+    else:
+        assert captured["frame_title"] == "approval"
     assert captured["danger"] is False
     if active_transcript:
         # The docked frame is the boundary (D47): no hand-drawn rule at all.
