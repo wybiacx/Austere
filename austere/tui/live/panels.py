@@ -235,7 +235,12 @@ def _output_blocks(lines: Sequence[str], width: int) -> list[PanelBlock]:
     ]
 
 
-def _detail_title(label: str, parts: Sequence[str]) -> StyleAndTextTuples:
+def _detail_title(label: str, parts: Sequence[str], *, armed: bool) -> StyleAndTextTuples:
+    """`label · state…`; an armed kill's confirmation goes first among the
+    details, so a narrow frame clips the state rather than the warning that
+    the next x kills (the frame shrinks the label before any detail)."""
+    if armed:
+        parts = [messages.hint("live.panel.kill_hint"), *parts]
     return [
         ("class:frame.title", " ".join(label.split())),
         ("class:frame.title.detail", "".join(LABEL_SEP + part for part in parts)),
@@ -260,12 +265,10 @@ def shell_detail_view(detail: ShellTaskDetail, *, gone: bool, armed: bool) -> Pa
         state = [messages.text("tools.result.exit_code", code=detail.exit_code)]
     else:
         state = [messages.text("live.panel.title.state.ended")]
-    if armed:
-        state.append(messages.hint("live.panel.kill_hint"))
     fields = [("command", detail.command), ("task", detail.task_id)]
     lines = detail.lines
     return PanelView(
-        title=_detail_title(detail.explanation or detail.command, state),
+        title=_detail_title(detail.explanation or detail.command, state, armed=armed),
         legend=_detail_legend(running=running),
         header=lambda width: _detail_header(width, fields),
         blocks=lambda width: _output_blocks(lines, width),
@@ -284,8 +287,6 @@ def subagent_detail_view(row: SubagentPanelRow, *, gone: bool, armed: bool) -> P
     running = word == "running"
     state = [messages.text(f"live.panel.title.state.{word}")]
     state += [*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)]
-    if armed:
-        state.append(messages.hint("live.panel.kill_hint"))
     fields = [("brief", row.task_brief), ("task", row.task_id)]
     actions = row.recent_actions or ((row.latest_action,) if row.latest_action else ())
 
@@ -306,7 +307,7 @@ def subagent_detail_view(row: SubagentPanelRow, *, gone: bool, armed: bool) -> P
         ]
 
     return PanelView(
-        title=_detail_title(row.task_brief, state),
+        title=_detail_title(row.task_brief, state, armed=armed),
         legend=_detail_legend(running=running),
         header=lambda width: _detail_header(width, fields),
         blocks=blocks,

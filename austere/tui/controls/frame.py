@@ -18,6 +18,8 @@
   矮于 `_MIN_TITLE_ROWS` 时连标题线与图例行也让出来（`none`），只留主体。
 - 图例按条目降级：始终保留最后一条（调用方约定把 Esc 那条放在最后），从倒数
   第二条往前丢；仍放不下才截断。
+- 标题放不下时，首段（名称）先缩到只剩省略号，把宽度留给其后的状态与确认提示；
+  仍放不下才从尾部截断。
 
 顶边与底边是自绘的 `UIControl`：它们在 `create_content` 拿到真实宽度，不靠
 终端尺寸去猜框有多宽。
@@ -87,6 +89,17 @@ def _clip_fragments(fragments: StyleAndTextTuples, width: int) -> StyleAndTextTu
     return clipped
 
 
+def _fit_title(fragments: StyleAndTextTuples, width: int) -> StyleAndTextTuples:
+    """Clip a title to `width` cells. The lead fragment (the name) gives way
+    first, down to its ellipsis, so the details after it — a state, an armed
+    confirmation — stay readable; only then are they clipped from the end."""
+    if len(fragments) < 2 or _fragments_width(fragments) <= width:
+        return _clip_fragments(fragments, width)
+    (style, text, *_rest), details = fragments[0], fragments[1:]
+    lead = truncate(text, max(1, width - _fragments_width(details)))
+    return _clip_fragments([(style, lead), *details], width)
+
+
 def legend_fragments(items: Sequence[LegendItem]) -> StyleAndTextTuples:
     fragments: StyleAndTextTuples = []
     for index, item in enumerate(items):
@@ -126,7 +139,7 @@ def top_border(width: int, title: str | StyleAndTextTuples, *, mode: FrameMode, 
     room = width - get_cwidth(left) - get_cwidth(right)
     title_fragments = _title_fragments(title)
     if title_fragments and room > 2:
-        clipped = _clip_fragments(title_fragments, room - 2)
+        clipped = _fit_title(title_fragments, room - 2)
         fragments += [(border, " "), *clipped, (border, " ")]
     fill = width - _fragments_width(fragments) - get_cwidth(right)
     fragments.append((border, _H * max(0, fill)))

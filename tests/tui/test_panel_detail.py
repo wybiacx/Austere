@@ -175,6 +175,24 @@ def test_empty_log_says_so():
     assert _rows(view)[-1] == "  no output yet"
 
 
+@pytest.mark.parametrize("width", [80, 40, 30])
+def test_armed_kill_confirmation_survives_a_long_label(width):
+    from austere.tui.controls.frame import top_border
+    from austere.tui.live.panels import shell_detail_view, subagent_detail_view
+
+    label = "run the full integration suite against the staging database and collect coverage"
+    views = (
+        shell_detail_view(_detail(explanation=label), gone=False, armed=True),
+        subagent_detail_view(SubagentPanelRow("t1", "running", label, "", 12.0, tool_calls=3), gone=False, armed=True),
+    )
+    for view in views:
+        # The confirmation leads the details, so a narrow frame clips the
+        # state, never the warning that the next x kills.
+        assert _text(view.title).startswith(f"{label} · press x again to kill · running")
+        mode = "box" if width >= 40 else "title"
+        assert "press x again to kill" in _text(top_border(width, view.title, mode=mode, border=""))
+
+
 def test_subagent_detail_lists_recent_actions_in_the_main_agent_grammar():
     frontend = TerminalAdapter(PolicySet())
     frontend.subagent_rows_provider = lambda: (

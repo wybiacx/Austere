@@ -53,6 +53,18 @@ def test_top_border_clips_a_wide_cjk_title_by_cells():
     assert line.endswith(GLYPHS["frame_top_right"])
 
 
+def test_top_border_shrinks_the_title_name_before_its_details():
+    title = [("class:frame.title", "a very long task label " * 4), ("class:frame.title.detail", " · running · 12s")]
+    line = _text(top_border(40, title, mode="box", border=""))
+    assert get_cwidth(line) == 40
+    assert f"{GLYPHS['ellipsis']} · running · 12s " in line
+    # Details too wide even after the name is down to its ellipsis: clipped
+    # from the end, the name's ellipsis kept.
+    line = _text(top_border(12, title, mode="box", border=""))
+    assert get_cwidth(line) == 12
+    assert line.startswith(f"{GLYPHS['frame_top_left']}{GLYPHS['section_rule']} {GLYPHS['ellipsis']} · ")
+
+
 def test_title_mode_is_a_bare_full_width_rule():
     line = _text(top_border(24, "Plan", mode="title", border=""))
     assert get_cwidth(line) == 24
