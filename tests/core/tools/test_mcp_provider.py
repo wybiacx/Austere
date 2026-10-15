@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from contextlib import AsyncExitStack
+import io
+import sys
+from contextlib import AsyncExitStack, redirect_stderr
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx2
@@ -244,8 +247,9 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
             self.calls.append((name, arguments))
             return SimpleNamespace(content=[SimpleNamespace(text="ok")], is_error=False)
 
-    def fake_stdio_client(params):
+    def fake_stdio_client(params, **kwargs):
         captured["params"] = params
+        captured["stdio_kwargs"] = kwargs
         return FakeStdioContext()
 
     monkeypatch.setattr("austere.core.tools.providers.mcp.stdio_client", fake_stdio_client)
@@ -256,6 +260,8 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
 
     assert provider.list()[0].name == "calculate"
     assert captured["params"].command == "python"
+    # No log file configured: the SDK keeps its own stderr default.
+    assert captured["stdio_kwargs"] == {}
     assert captured["session_args"] == ("read", "write")
     assert captured["initialized"] is True
     result = await provider.invoke("calculate", {})
@@ -545,3 +551,92 @@ async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
 
     # Second close on a now-reset provider is a no-op (not a double exception).
     await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_stdio_server_stderr_goes_to_the_log_file_not_the_terminal(tmp_path, capfd):
+    # The child writes fd 2 directly; without a log file that is the user's
+    # terminal, bypassing any in-process output routing.
+    server = Path(__file__).parents[2] / "helpers" / "mcp_stdio_server.py"
+    noisy = tmp_path / "noisy_server.py"
+    noisy.write_text(
+        "import os, runpy, sys\n"
+        "sys.stderr.write('stderr-marker from python\\n'); sys.stderr.flush()\n"
+        "os.write(2, b'stderr-marker from fd 2\\n')\n"
+        f"runpy.run_path({str(server)!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    log = tmp_path / "logs" / "mcp.log"
+    provider = MCPToolProvider(
+        [MCPServerConfig(name="noisy", command=sys.executable, args=["-u", str(noisy)])],
+        stderr_log=log,
+    )
+    await provider.connect()
+    try:
+        assert [tool.name for tool in provider.list()] == ["sdk_echo"]
+    finally:
+        await provider.close()
+
+    content = log.read_text(encoding="utf-8")
+    assert "--- noisy started" in content
+    assert "stderr-marker from python" in content
+    assert "stderr-marker from fd 2" in content
+    assert "stderr-marker" not in capfd.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_stdio_server_stderr_falls_back_to_process_stderr_when_log_is_unwritable(tmp_path, monkeypatch):
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("", encoding="utf-8")
+    captured = {}
+
+    class _Context:
+        async def __aenter__(self):
+            return (object(), object())
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _Session:
+        def __init__(self, read, write):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def initialize(self):
+            return None
+
+        async def list_tools(self):
+            return ListToolsResult(tools=[])
+
+    def fake_stdio_client(params, **kwargs):
+        captured["stdio_kwargs"] = kwargs
+        return _Context()
+
+    monkeypatch.setattr("austere.core.tools.providers.mcp.stdio_client", fake_stdio_client)
+    monkeypatch.setattr("austere.core.tools.providers.mcp.ClientSession", _Session)
+    provider = MCPToolProvider([MCPServerConfig(name="s", command="python")], stderr_log=blocker / "logs" / "mcp.log")
+    await provider.connect()
+    await provider.close()
+
+    # An unwritable log location only costs the file, never the connection:
+    # the SDK default (the process stderr fd) is used as if none was set.
+    assert captured["stdio_kwargs"] == {}
+
+
+@pytest.mark.asyncio
+async def test_stdio_server_connects_when_the_host_captured_sys_stderr_in_memory():
+    # Embedding hosts capture output with redirect_stderr(StringIO()); that
+    # object has no file descriptor, so it must never reach the child process.
+    server = Path(__file__).parents[2] / "helpers" / "mcp_stdio_server.py"
+    provider = MCPToolProvider([MCPServerConfig(name="s", command=sys.executable, args=["-u", str(server)])])
+    with redirect_stderr(io.StringIO()):
+        await provider.connect()
+        try:
+            assert [tool.name for tool in provider.list()] == ["sdk_echo"]
+        finally:
+            await provider.close()

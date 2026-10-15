@@ -17,6 +17,7 @@ from austere.app.cli import (
     main,
 )
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
+from austere.app.notices import NoticeView
 from austere.core.persistence import SQLiteRunStore
 from austere.core.prompts.model import PromptProfile
 
@@ -82,10 +83,10 @@ def test_austere_cli_tool_mode_defaults_to_unset():
 
 class _RecordingAdapter:
     def __init__(self):
-        self.infos: list[str] = []
+        self.notices: list[NoticeView] = []
 
-    def print_info(self, message: str) -> None:
-        self.infos.append(message)
+    def print_notice(self, view: NoticeView) -> None:
+        self.notices.append(view)
 
 
 def test_resolve_tool_mode_implicit_defaults_to_host_on_windows(monkeypatch):
@@ -93,7 +94,7 @@ def test_resolve_tool_mode_implicit_defaults_to_host_on_windows(monkeypatch):
     adapter = _RecordingAdapter()
 
     assert _resolve_tool_mode(None, adapter) == "host"
-    assert adapter.infos == []
+    assert adapter.notices == []
 
 
 def test_resolve_tool_mode_implicit_prefers_sandbox_when_backend_available(monkeypatch):
@@ -105,7 +106,7 @@ def test_resolve_tool_mode_implicit_prefers_sandbox_when_backend_available(monke
     adapter = _RecordingAdapter()
 
     assert _resolve_tool_mode(None, adapter) == "sandbox"
-    assert adapter.infos == []
+    assert adapter.notices == []
 
 
 def test_resolve_tool_mode_implicit_degrades_to_host_without_backend(monkeypatch):
@@ -117,8 +118,7 @@ def test_resolve_tool_mode_implicit_degrades_to_host_without_backend(monkeypatch
     adapter = _RecordingAdapter()
 
     assert _resolve_tool_mode(None, adapter) == "host"
-    assert len(adapter.infos) == 1
-    assert "host mode" in adapter.infos[0]
+    assert [view.code for view in adapter.notices] == ["sandbox.unavailable"]
 
 
 @pytest.mark.parametrize(
@@ -135,7 +135,7 @@ def test_resolve_tool_mode_explicit_mode_passes_through(monkeypatch, mode, backe
     adapter = _RecordingAdapter()
 
     assert _resolve_tool_mode(mode, adapter) == mode
-    assert adapter.infos == []
+    assert adapter.notices == []
 
 
 def test_austere_cli_accepts_no_memory_and_preserves_resume_command():
@@ -402,11 +402,14 @@ class _NullAdapter:
     def output_session(self):
         return nullcontext()
 
-    def __init__(self, _policy):
+    def __init__(self, _policy, **_kwargs):
         self.infos = []
 
     def print_info(self, message):
         self.infos.append(message)
+
+    def print_notice(self, view):
+        self.infos.append(view)
 
 
 def _patch_run_assembly(monkeypatch, tmp_path, settings_data):
@@ -594,7 +597,7 @@ async def test_run_assembles_shipped_presets_without_file_mappings(monkeypatch, 
 @pytest.mark.asyncio
 async def test_run_fails_closed_before_runtime_on_bad_preset(monkeypatch, tmp_path):
     # The ValueError escapes _run before the runtime is constructed; main()
-    # turns exactly this into the [FATAL] stderr line + SystemExit(1).
+    # turns exactly this into the fatal error line on stderr + SystemExit(1).
     empty_file = tmp_path / "empty.md"
     empty_file.write_text("   \n", encoding="utf-8")
     _patch_run_assembly(

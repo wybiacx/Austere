@@ -48,7 +48,7 @@ async def test_runtime_startup_releases_acquired_providers_if_later_construction
             if cleanup_failure:
                 raise RuntimeError("secondary cleanup failure")
 
-    async def build_mcp(configs):
+    async def build_mcp(configs, stderr_log=None):
         return MCP()
 
     failure = RuntimeError("post-connection construction failure")
@@ -87,8 +87,9 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
         MCPServerConfig(name="bash", transport="streamable-http", url="http://bash/mcp"),
     ]
 
-    async def fake_build_provider(configs):
+    async def fake_build_provider(configs, stderr_log=None):
         captured["configs"] = configs
+        captured["stderr_log"] = stderr_log
         return LocalToolProvider()
 
     monkeypatch.setattr("austere.app.runtime.tooling.build_mcp_provider", fake_build_provider)
@@ -106,12 +107,14 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
     await runtime.start(approval_callback=None)
 
     assert captured["configs"] is explicit_configs
+    # Embedded runtimes keep inheriting the process stderr unless told otherwise.
+    assert captured["stderr_log"] is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("profile", ["react", custom_profile("You are a careful technical writer.", name="writer")])
 async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch, tmp_path, profile):
-    async def fail_build_provider(configs):
+    async def fail_build_provider(configs, stderr_log=None):
         pytest.fail("MCP provider should only be built from explicit configs")
 
     monkeypatch.setattr("austere.app.runtime.tooling.build_mcp_provider", fail_build_provider)

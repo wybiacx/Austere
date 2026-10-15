@@ -48,6 +48,10 @@ class RuntimeOptions:
     # only; validated fail-closed at execution-tool configure time).
     sandbox_writable: list[str] = field(default_factory=list)
     mcp_server_configs: list[MCPServerConfig] | None = None
+    # File that collects stdio MCP servers' stderr. None inherits the process
+    # stderr (fd 2), which writes straight onto the terminal — the CLI points
+    # it at its log directory so server chatter never bypasses the TUI.
+    mcp_stderr_log: str | Path | None = None
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
     tool_selection: ToolSelection | None = None

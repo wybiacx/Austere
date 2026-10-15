@@ -17,7 +17,7 @@ from austere.app.session import AgentSession, SessionCommandResult
 from austere.app.views import ResumeHintView
 from austere.tui.adapter import TerminalAdapter
 from austere.tui.console import interactive_terminal
-from austere.tui.session import TerminalPresentation, routed_output
+from austere.tui.session import NoticeLogHandler, TerminalPresentation, routed_output
 from austere.tui.transcript.model import TranscriptStore
 from tests.helpers.repl_commands import _runtime
 from tests.helpers.tui_input_app import _controller
@@ -286,13 +286,91 @@ async def test_incidental_output_and_prebound_logging_are_routed_and_restored(mo
             await asyncio.to_thread(print, "thread line")
             print("partial", end="")
         assert sys.stdout is out and sys.stderr is err
-        assert handler.stream is err
+        assert handler.stream is err and handler in logger.handlers
+        assert not any(isinstance(h, NoticeLogHandler) for h in (*logger.handlers, *logging.getLogger().handlers))
         assert out.getvalue() == err.getvalue() == ""
         text = _text(store)
-        assert all(value in text for value in ("stdout line", "warning line", "thread line", "partial"))
+        assert all(value in text for value in ("stdout line", "warning  warning line", "thread line", "partial"))
     finally:
         logger.removeHandler(handler)
         logger.propagate = True
+
+
+@pytest.mark.asyncio
+async def test_log_records_shrink_to_one_line_when_a_log_file_has_the_details(monkeypatch):
+    out, err = StringIO(), StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    austere_logger = logging.getLogger("austere.test.notice")
+    console_handler = logging.StreamHandler(err)
+    console_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    austere_logger.addHandler(console_handler)
+    third_party = logging.getLogger("thirdparty.test.notice")
+    store = TranscriptStore()
+    try:
+        # A log file holds the full records, so the screen keeps one line.
+        with routed_output(store, details_in_file=True):
+            try:
+                raise RuntimeError("boom")
+            except RuntimeError:
+                austere_logger.warning("checkpoint failed\nsecond line", exc_info=True)
+            # No handler of its own: without the root notice handler this
+            # would fall through to logging.lastResort on raw stderr.
+            third_party.warning("library complaint")
+            await asyncio.to_thread(austere_logger.warning, "from a worker thread")
+            await asyncio.sleep(0)
+            austere_logger.info("below the notice level")
+        assert out.getvalue() == err.getvalue() == ""
+        lines = [line for line in _text(store).splitlines() if line.strip()]
+        assert [line.strip() for line in lines] == [
+            "warning  checkpoint failed",
+            "warning  library complaint",
+            "warning  from a worker thread",
+        ]
+        assert console_handler in austere_logger.handlers
+    finally:
+        austere_logger.removeHandler(console_handler)
+
+
+@pytest.mark.asyncio
+async def test_without_a_log_file_warnings_keep_message_and_traceback(monkeypatch):
+    # The terminal is the only place left for the diagnosis: shrinking it to
+    # one line would lose the exception type, cause and stack for good.
+    out, err = StringIO(), StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    logger = logging.getLogger("austere.test.nofile")
+    store = TranscriptStore()
+    with routed_output(store):
+        try:
+            raise ValueError("disk quota exceeded")
+        except ValueError:
+            logger.warning("checkpoint failed\nwhile saving run-1", exc_info=True)
+    text = _text(store)
+    assert out.getvalue() == err.getvalue() == ""
+    assert "warning  checkpoint failed" in text
+    assert "while saving run-1" in text
+    assert "Traceback (most recent call last):" in text
+    assert "ValueError: disk quota exceeded" in text
+    assert "\x1b[" not in text
+
+
+def test_bootstrap_warnings_render_as_notices_before_the_ui_exists(recording_console, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    logger = logging.getLogger("austere.test.bootstrap")
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    logger.addHandler(stderr_handler)
+    presentation = TerminalPresentation()
+    try:
+        with presentation.output_session():
+            logger.warning("MCP server slow to start")
+            assert stderr_handler not in logger.handlers
+        assert stderr_handler in logger.handlers
+        assert "warning  MCP server slow to start" in recording_console.export_text()
+    finally:
+        logger.removeHandler(stderr_handler)
 
 
 def test_bootstrap_failure_does_not_lose_warnings(recording_console, monkeypatch):

@@ -245,6 +245,9 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 命令名、帮助与参数解析在 `app/commands.py`；`repl.py` 拥有终端命令分发和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
 
 确要实现 `ReplUI` 时注意：主输入通道是 `read_submission()`，返回 `PromptSubmission`（文本 + 绑定到该条输入的粘贴附件，见 `austere/app/attachments.py`）；没有附件通道的实现可直接用 `PromptSubmission(text=await self.read_prompt(...))` 委托。`read_prompt()` 仍是带 label 的一次性子输入（feedback / clarify）协议。
+REPL 自己的提示以 `print_notice(NoticeView)` 交出（code + 参数，见 `austere/app/notices.py`），实现方按 code 自备文案；
+`print_exit_hint` 与 `restore_steers` 是必需成员，循环不再为缺失实现提供英文兜底。回合失败已由 `node_failed`
+事件展示时，REPL 只补下一步提示，不重复错误（[D56](tui_contract.md#附录裁决表)）。
 附件失败后是否消费前端待发附件，应根据用户消息是否实际进入历史判断：在提交前后比较
 `AgentSession.landed_user_input_count`，不要比较历史条数（开回合时会先补写上一回合未完成工具调用的
 取消记录，用户消息仍可能随后读取附件失败）；批次提交范围见

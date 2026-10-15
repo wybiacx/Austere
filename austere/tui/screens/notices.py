@@ -6,27 +6,54 @@ from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.text import Text
 
+from austere.app.notices import NoticeView
 from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.tui import messages
 from austere.tui.blocks import branch_row
-from austere.tui.console import get_console
+from austere.tui.console import create_console, get_console
 from austere.tui.display import get_display
 from austere.tui.layout import LABEL_SEP, count_phrase, display_tool_name, truncate
 from austere.tui.theme import GLYPHS
 
 
 def print_error(message: str) -> None:
-    console = get_console()
-    line = Text()
-    line.append(f"{messages.text('screens.notice.error_prefix')}  ", style="danger")
-    line.append(message, style="body")
-    console.print(line, margin=False)
+    get_console().print(_prefixed_line("screens.notice.error_prefix", "danger", message), margin=False)
+    _note_notice_printed()
+
+
+def print_warning(message: str) -> None:
+    """One-line warning in the notice grammar (log records routed by the session)."""
+    get_console().print(_prefixed_line("screens.notice.warning_prefix", "warning", message), margin=False)
     _note_notice_printed()
 
 
 def print_info(message: str) -> None:
     get_console().print(Text(message, style="muted"), margin=False)
     _note_notice_printed()
+
+
+def print_notice(view: NoticeView) -> None:
+    """App-issued notice: wording from `notice.<code>`, style from its level."""
+    message = messages.text(f"notice.{view.code}", **view.params)
+    if view.level == "error":
+        print_error(message)
+    else:
+        print_info(message)
+
+
+def print_fatal(message: str) -> None:
+    """Error line for the CLI's last word, after the terminal session is gone.
+
+    Goes to stderr like any fatal diagnostic, in the same error-notice grammar.
+    """
+    create_console(stderr=True).print(_prefixed_line("screens.notice.error_prefix", "danger", message), margin=False)
+
+
+def _prefixed_line(prefix_key: str, prefix_style: str, message: str) -> Text:
+    line = Text()
+    line.append(f"{messages.text(prefix_key)}  ", style=prefix_style)
+    line.append(message, style="body")
+    return line
 
 
 def _note_notice_printed() -> None:

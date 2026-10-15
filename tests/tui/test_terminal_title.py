@@ -92,8 +92,9 @@ async def test_interactive_session_restores_terminal_and_output(title_stream, mo
     lifecycle = []
 
     @contextmanager
-    def output_route(store):
+    def output_route(store, *, details_in_file):
         assert store is console_module.get_console().transcript
+        assert details_in_file is False  # no log file was configured
         assert title_stream.getvalue().endswith("\x1b]0;Austere\x07")
         lifecycle.append("patch")
         try:

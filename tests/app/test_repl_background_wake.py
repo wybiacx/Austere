@@ -211,7 +211,7 @@ async def test_repl_idle_interrupt_exits_through_the_wake_race(tmp_path, monkeyp
 
     # The interrupt reached repl_v2's exit handler instead of escaping the
     # prompt task and taking the event loop down with it.
-    assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
+    assert [hint.resumable for hint in frontend.exit_hints] == [True]
 
 
 @pytest.mark.asyncio

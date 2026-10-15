@@ -5,12 +5,14 @@ import asyncio
 from austere.app.attachments import (
     PromptSubmission,
 )
+from austere.app.notices import NoticeView
 from austere.app.repl import (
     _handle_command as _session_handle_command,
 )
 from austere.app.runners import run_manual_compact_v2 as _run_manual_compact_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession, StopSignal
+from austere.app.views import ResumeHintView
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle
@@ -18,6 +20,7 @@ from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import LLMMessage
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from austere.tui import messages
 from tests.helpers.llm_messages import llm_text
 
 
@@ -83,10 +86,44 @@ async def run_manual_compact_v2(runtime: AgentRuntimeV2, _frontend=None):
     return await _run_manual_compact_v2(runtime)
 
 
-class StopReplUI:
+class NoticeRecorder:
+    """Shared fake surface for structured notices.
+
+    Records each NoticeView and renders it through the real default catalog
+    into the same info/error streams as free-text lines, so assertions read
+    what the terminal would show and the level -> stream mapping is checked.
+    """
+
+    def _init_notices(self) -> None:
+        self.notices: list[NoticeView] = []
+        self.exit_hints: list[ResumeHintView] = []
+        self.restored_steers: list[tuple[str, ...]] = []
+
+    @property
+    def notice_codes(self) -> list[str]:
+        return [view.code for view in self.notices]
+
+    def print_notice(self, view: NoticeView) -> None:
+        self.notices.append(view)
+        text = messages.text(f"notice.{view.code}", **view.params)
+        if view.level == "error":
+            self.print_error(text)
+        else:
+            self.print_info(text)
+
+    def print_exit_hint(self, view: ResumeHintView) -> None:
+        self.exit_hints.append(view)
+
+    def restore_steers(self, texts) -> None:
+        self.restored_steers.append(tuple(texts))
+
+
+class StopReplUI(NoticeRecorder):
     def __init__(self, started: asyncio.Event):
         self.started = started
         self.info_messages: list[str] = []
+        self.error_messages: list[str] = []
+        self._init_notices()
 
     async def wait_for_stop_signal(self) -> StopSignal:
         await self.started.wait()
@@ -95,6 +132,9 @@ class StopReplUI:
     def print_info(self, message: str) -> None:
         self.info_messages.append(message)
 
+    def print_error(self, message: str) -> None:
+        self.error_messages.append(message)
+
     def print_blank(self) -> None:
         return None
 
@@ -102,11 +142,12 @@ class StopReplUI:
         return None
 
 
-class RecordingReplUI:
+class RecordingReplUI(NoticeRecorder):
     def __init__(self):
         self.info_messages: list[str] = []
         self.error_messages: list[str] = []
         self.status: dict[str, object] = {}
+        self._init_notices()
 
     def print_info(self, message: str) -> None:
         self.info_messages.append(message)

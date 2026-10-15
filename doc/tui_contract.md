@@ -100,8 +100,12 @@ agent）应该只读那一个文件，而不是把整个 renderer 注册表连�
 
 ## i18n 契约
 
-范围：**只有 `austere/tui/` 的终端展示字符串**。`austere/core/` 与 `austere/app/`
-的工具描述、prompt、错误消息属于模型上下文或运行时协议，不在其中。
+范围：**`austere/tui/` 的终端展示字符串，以及 app 交给 TUI 的结构化提示**。
+REPL 自己的单行提示（用法、取消、列表、回合失败后的下一步）由 app 以
+`NoticeView(code, level, params)` 交出（`austere/app/notices.py` 的 `NOTICE_SPECS`
+登记 code、级别与参数名），文案住在目录的 `notice.<code>`，样式由级别决定（D56）。
+`austere/core/` 与 `austere/app/` 的工具描述、prompt、异常消息，以及与 SDK 共用的
+`SessionCommandResult.message`，属于模型上下文或运行时协议，不在其中。
 
 ### 目录形状
 
@@ -253,7 +257,13 @@ SSH 会话通过 OSC 52 请求写客户端剪贴板；单击或空选区不复�
 - `controls/modal.py` 承载模态控件和结果 Future，不停止主应用，也不创建第二个输入读取者。
   普通模态默认停靠底部；计划审批全屏；文件写入及 Bash/Shell 审批按实际内容高度自适应，最多占满可用屏幕，resize 重新测量。
   审批预览独立滚动，选项有自己的区域，小屏下跟随选中项；后台面板高度受限时跟随所选任务。
-- `session.py` 拥有启动通知、stdout/stderr 与已绑定日志 handler 的路由和恢复。
+- `session.py` 拥有启动通知、stdout/stderr 与已绑定日志 handler 的路由和恢复（D56）。
+  交互终端里，从启动阶段起绑定在终端流上的日志 handler 换成 `NoticeLogHandler`（root
+  logger 同挂一份，第三方记录不落到 `logging.lastResort`）。CLI 打开了
+  `<run-store>/logs/austere.log` 时，WARNING 以上只显示消息首行的 `warning` 单行提示，
+  完整记录（含 traceback）在文件里；文件打不开时启动即提示日志未启用，`warning`
+  提示保留完整消息与 traceback（`TerminalPresentation.log_file` 为 None）。
+  杂散 stdout/stderr 写入按行以 muted 纯文本进入聊天记录。
   `ReplUI.replace_transcript` 用现有 `ReplayView` 原子替换恢复/回滚历史，纯清空用 None。
   `/clear` 成功后通过可选的 `reset_conversation(SessionStatus)` 恢复启动首页，横幅使用当前
   模型／推理设置；清空草稿、排队输入及附件，复位临时交互状态，不重启 Application。
@@ -686,6 +696,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D53 | 审批框标题、框内正文、diff 与路径写法（2026-10-15），修订 D47 的审批顶边标题。① 停靠审批框顶边写工具头（`Update · 路径 · outside workspace`，工具名 `frame.title`、其余 `frame.title.detail`），框内不再重复头行：固定的 `approval` 不带信息，又与框内首行叠成两层标题。顶边放不下时保留工具名、从尾部截断（`frame.py` 的 `title_fit="tail"`），并按偏保守的判据在正文首行补完整工具头，守住「不截断目标」。自定义标题（计划审批）不变；独立菜单、非 TTY 与审批后的记录保留原头行与竖线。② 框内正文不画 `│` 轨道：框已是边界，框中框且与标签/行号错位；写入说明经 `block` 的第五种形态 `flush` 紧贴代码／diff，renderer 经 `render_framed_approval_detail` 提供框内详情。③ diff 只保留增删行整行底色，去掉词级强调：零散的亮色片段读起来散乱；`diff.*.emphasis` 样式与调色板项一并删除。④ Resolved target 只经系统级别名（`/tmp`、`/var`、`/etc` → `/private/…`）展开或相对路径按第一个根拼接后即相同的，不再显示；其余符号链接照常显示。⑤ 工具参数路径在第一个工作区根内写相对路径，其余一律完整绝对路径（取消只读批次的 `~` 缩写）：相对路径只按第一个根解析，写成别的形式会有歧义；规则只在 `layout/paths.py`，经 `arguments_for_display` 作用于整个 TUI 与回放，持久化事件不变。只改写工具经 `display_path_keys` 声明的本地路径参数——按参数名一刀切会误改 `json_parse.path` 与 MCP 参数；`..` 只退回可信的工作区根，调用方路径段之后的 `..` 原样保留（工具先解析符号链接再走 `..`，字面折叠会把审批目标显示成另一个文件）；UNC 的 `//server/share` 锚点保留。由 `test_approval_frame_body.py`、`test_display_paths.py`、`test_frame.py`、`test_blocks_result.py`、`test_tool_renderers_review_diff.py` 与 fullscreen 族快照覆盖。 |
 | D54 | 停靠模态留白与命令行宽度上限（2026-10-15）。① 停靠审批框内的正文与顶边标题之间空一行：D53 把头行移上顶边后，bash 的底色命令块与写入说明都紧贴边框；正文为空时不留孤立空行。② 聊天区与停靠模态之间留一行间隔（`input_app` 的 `modal_spacer`）：最后一个聊天块——常是同一调用的 `● Bash · pending` 占位——不再紧贴框的顶边；占位块本身保留（自动批准与安全审查等待时它说明工具已被调用）。全屏模态没有聊天区，少于 10 行的终端把这一行让给操作项。③ 命令行（`ClampedCommand`）折行宽度上限 `COMMAND_MAX_WIDTH = 100` 列，行数仍为 2：宽屏下命令不再铺满整行。上限住在实时区域与历史记录共用的原语里，交接仍不重排。Ctrl+O 详情（`ExecutionDetails`）与运行中的展开态保留完整命令、不限行数，但按同一上限折行（Rich `Constrain`）：切换展开只多出行，右边界不动；多出的折行是软折行，复制按源文本出处接回原命令。输出部分不受影响。由 `test_approval_frame_body.py`、`test_modal_host.py`、`test_approval_bash_layout.py`、`test_blocks_result.py`、`test_input_app_exec_region.py`、`test_transcript_copy_map.py` 与 fullscreen 族快照覆盖。 |
 | D55 | 后台面板层级导航、内容留白与 Explore 派发绿点（2026-10-15），修订 D7 与 D48。① ←/→ 从「左右换组」改为层级移动：← 返回一层（详情 → 列表 → 关闭面板，焦点留在 chip），→ 打开所选任务的详情页（同 Enter，详情页里无效），h/l 随之；面板是「列表 → 详情」两层结构，← 退出比只靠 Esc 更顺手。← 是移动键，与 ↑↓ 一样顺手撤销待确认的 kill，不像 Esc 那样单独占一次按键。这与 select 翻页、wizard 切题里 ←/→ 的「同层前后」含义不同，取舍是面板的主要动作是进出详情而非翻同层。② 分组切换改用 Tab，且循环而非钳位（D7 的例外）：Tab 是唯一的切组键、只向前，钳位会让它按一次就失效；最多两组时循环即来回切换。Shift+Tab 仍归审批模式。③ 面板主体至少 3 行，放得下时最后一个任务下留一行空白：此前主体高度等于内容行数，任务行紧贴带图例的底边；到达上限时空白先让出，从不挤掉任务行。④ Explore 后台派发（单个与批量）的 ● 由 `muted` 改为绿色：与 Bash 后台启动一致，表示这次调用成功；运行状态归面板，结局归完成通知。图例：列表 `↑↓ select · enter open · x kill · tab switch · ← / esc close`，详情 `x kill · ← / esc back`；→ 打开只写进 /help。由 `test_panel_kill.py`、`test_panel_detail.py`、`test_background_panel.py`、`test_status_chips.py`、`test_events_background_blocks.py`、`test_renderer_replay_*` 与 `fullscreen/background-*` 快照覆盖。 |
+| D56 | 用户可见输出只有一个来源（2026-10-15）。此前 REPL 在 app 层拼英文句子经 `print_info/print_error` 上屏，日志以 `时间 级别 logger 消息` 加 ANSI 与整段 traceback 原样进入聊天记录（启动前后直接写终端），MCP stdio 服务器的 stderr 经继承的 fd 2 绕过 TUI 直写终端，节点失败则既画 `NODE_FAILED` 块又由 REPL 再打一行同样的错误。① app 只交结构化提示 `NoticeView`，文案进目录 `notice.<code>`；否决「app 继续出英文、TUI 只统一样式」——文案归属仍在两层，也无从本地化。`SessionCommandResult.message` 与 SDK 共用，保持自由文本，由同一组单行样式渲染。② 日志在终端只留一行 `warning` 提示，细节写日志文件；否决「原样显示但去掉颜色」——traceback 不是给读聊天记录的人看的。前提是文件确实打开了：打不开时终端是诊断唯一的去处，提示保留完整消息与 traceback，并在启动时说明日志未启用。③ MCP stdio 子进程的 stderr 由 CLI 指向 `<run-store>/logs/mcp.log`；SDK 与 host 不设置时不覆盖 SDK 的默认 `errlog`（导入时绑定的进程 stderr fd）——宿主把 `sys.stderr` 换成内存对象时它没有 fd，传给子进程会连接失败。④ 节点失败以 `NODE_FAILED` 块为唯一错误展示，REPL 经 `AgentSession.failure_already_shown` 识别后只补下一步提示（如 `/resume`）。判断按异常对象本身（engine 在发出事件时给该异常打标，`node_failure_emitted`），不看「最后一步带 error」：节点失败后的 checkpoint 抛出的保存异常会在途中替换节点异常，它从未展示过，必须照常打印。未经节点失败抛出的错误（`StepLimitExceeded` 等）同样打一条 error 提示。由 `test_messages.py`（目录与 `NOTICE_SPECS` 同步）、`test_notice_rendering.py`、`tests/app/test_notices.py`、`test_logging_setup.py`、`test_transcript_session.py`、`test_repl_session_basics.py` 与 `test_mcp_provider.py` 覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

@@ -19,7 +19,6 @@ import asyncio
 import importlib.metadata
 import logging
 import os
-import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -33,6 +32,7 @@ from austere.app.config import (
 )
 from austere.app.factory import assemble_runtime, build_run_store, resolve_model_setup
 from austere.app.model_selection import ModelSelection
+from austere.app.notices import notice
 from austere.app.repl import repl_v2
 from austere.app.session import AgentSession
 from austere.app.settings_file import Settings, load_settings
@@ -43,6 +43,7 @@ from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.screens import print_fatal
 
 _IS_WINDOWS = os.name == "nt"
 
@@ -214,14 +215,20 @@ def _load_env_file() -> None:
 
 
 def main():
-    setup_logging(level=logging.WARNING)
     args = build_parser().parse_args()
+    # Discovery output (--list-prompts) must not write anything; a session run
+    # keeps full records — tracebacks included — in the log file, while the
+    # terminal shows only one-line notices (see austere.tui.session). When the
+    # file cannot be opened the terminal keeps the details instead.
+    log_file = setup_logging(
+        level=logging.WARNING, log_file=None if args.list_prompts else _log_dir(args) / "austere.log"
+    )
 
     if args.list_prompts:
         try:
             _print_prompt_presets(load_settings())
         except ValueError as exc:
-            print(f"[FATAL] {exc}", file=sys.stderr)
+            print_fatal(str(exc))
             raise SystemExit(1) from exc
         return
 
@@ -249,10 +256,11 @@ def main():
                 workspace=workspace,
                 env_allow=env_allow,
                 sandbox_writable=sandbox_writable,
+                log_file=log_file,
             )
         )
     except (RuntimeError, ValueError) as exc:
-        print(f"[FATAL] {exc}", file=sys.stderr)
+        print_fatal(str(exc))
         raise SystemExit(1) from exc
 
 
@@ -273,6 +281,7 @@ async def _run(
     workspace: list[str] | None,
     env_allow: list[str] | None,
     sandbox_writable: list[str] | None = None,
+    log_file: Path | None = None,
 ) -> None:
     # The policy is constructed exactly once and threaded through both the
     # frontend (so Shift+Tab / /approval can flip auto_approve) and the
@@ -280,8 +289,10 @@ async def _run(
     # a single owner here prevents the frontend and executor from ever
     # diverging on which PolicySet is "live".
     policy = build_default_tool_policy()
-    adapter = TerminalAdapter(policy)
+    adapter = TerminalAdapter(policy, log_file=log_file)
     with adapter.output_session():
+        if log_file is None:
+            adapter.print_notice(notice("logging.file_unavailable", path=_log_dir(args) / "austere.log"))
         await _run_configured(
             args, adapter, policy, workspace=workspace, env_allow=env_allow, sandbox_writable=sandbox_writable
         )
@@ -310,7 +321,7 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
     tool_mode = _resolve_tool_mode(args.tool_mode, adapter)
     resolved_sandbox_writable = resolve_sandbox_writable(sandbox_writable, settings)
     if resolved_sandbox_writable and tool_mode != "sandbox":
-        adapter.print_info("sandbox.writable is ignored in host mode (writes are unrestricted there)")
+        adapter.print_notice(notice("sandbox.writable_ignored"))
         resolved_sandbox_writable = []
     model_selection = ModelSelection(
         settings=settings,
@@ -345,6 +356,7 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
         run_store=_run_store(args),
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
+        mcp_stderr_log=_log_dir(args) / "mcp.log",
         # The interactive (tty) REPL is the notification consumer (reminder
         # channels + wake doorbell), so backgrounding is honest there. Piped
         # stdin has no wake consumer and EOF-then-close would cancel any
@@ -370,7 +382,7 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
         adapter.subagent_rows_provider = lambda: build_subagent_panel_rows(runtime)
         runtime.subagent_registry.set_progress_listener(adapter.on_subagent_progress)
     if runtime.bash_approval_prefix_store.last_error:
-        adapter.print_error(runtime.bash_approval_prefix_store.last_error)
+        adapter.print_notice(notice("approval.prefix_store_error", error=runtime.bash_approval_prefix_store.last_error))
     session = AgentSession(
         runtime,
         events=adapter,
@@ -402,6 +414,10 @@ def _run_store(args: argparse.Namespace) -> RunStore | None:
     return build_run_store(args.run_store, Path(args.run_store_path).expanduser())
 
 
+def _log_dir(args: argparse.Namespace) -> Path:
+    return Path(args.run_store_path).expanduser() / "logs"
+
+
 def _resolve_tool_mode(requested: str | None, adapter) -> str:
     """Resolve the effective built-in tool mode at startup.
 
@@ -421,7 +437,7 @@ def _resolve_tool_mode(requested: str | None, adapter) -> str:
 
     if sandbox_backend_available():
         return "sandbox"
-    adapter.print_info("sandbox mode unavailable (no OS sandbox backend on this platform); using host mode")
+    adapter.print_notice(notice("sandbox.unavailable"))
     return "host"
 
 

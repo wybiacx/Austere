@@ -59,6 +59,7 @@ from austere.app.views import (
 )
 from austere.core.context import HostContext
 from austere.core.llm import request_rejection
+from austere.core.orchestration import node_failure_emitted
 from austere.core.persistence import PersistenceError, RollbackPendingError, RollbackRecoveryInfo, RunCheckpoint
 from austere.core.runtime import (
     Event,
@@ -224,6 +225,16 @@ class AgentSession:
             reasoning=self.reasoning,
             effort_repair=self._can_repair_effort(),
         )
+
+    def failure_already_shown(self, exc: Exception) -> bool:
+        """Whether ``exc`` already reached the frontend as a NODE_FAILED event.
+
+        Frontends rendering the event stream then add only a next-step hint
+        instead of printing the same error a second time. Checked on the
+        exception itself: one raised later while settling the failure (a
+        failed checkpoint) replaces it in flight and still has to be printed.
+        """
+        return node_failure_emitted(exc)
 
     def _can_repair_effort(self) -> bool:
         if self._effort_repair is None or self.model_selection is None or self._stop_requested:

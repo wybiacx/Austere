@@ -137,9 +137,11 @@ class TerminalAdapter(TerminalScreens):
         policy: PolicySet | None = None,
         remember_bash_prefix_callback=None,
         display_path_mapper: DisplayPathMapper | None = None,
+        *,
+        log_file: Path | None = None,
     ):
         self.policy = policy
-        self.presentation = terminal_session.TerminalPresentation()
+        self.presentation = terminal_session.TerminalPresentation(log_file=log_file)
         self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
@@ -263,7 +265,7 @@ class TerminalAdapter(TerminalScreens):
         """Return steer the finished turn never delivered to the input box."""
         if self._controller is None or not self._controller.running:
             for text in texts:
-                self.print_info(f"/steer {text}")
+                self.print_info(messages.text("adapter.steer.returned_line", text=text))
             return
         self._controller.restore_steers(texts)
         self.print_info(messages.text("adapter.steer.returned"))

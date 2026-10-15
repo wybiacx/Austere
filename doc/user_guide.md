@@ -339,5 +339,6 @@ Enter 打开；面板 x 连按两次终止所选任务，Esc 逐层退出。查�
 | SSH 复制只显示 request sent | 客户端是否允许 OSC 52、复用器链是否配置、选区是否过大 |
 | 停止后还有后台任务/提醒 | stop 只中断当前轮；显式 kill/cancel 或退出清理 |
 | 恢复后不自动继续 | 可能是正常等待输入；直接发送新消息。未知已开始工具不会盲重放 |
+| 出现 `warning …` 单行提示 | 终端只显示首行；完整记录（含 traceback）在 `~/.austere/logs/austere.log`（随 `--run-store-path`），MCP stdio 服务器的 stderr 在同目录 `mcp.log`。启动时提示 log file unavailable 则日志未落盘，`warning` 会在终端显示完整内容 |
 
 报告问题时附命令、版本、平台、复现步骤和脱敏后的错误类别；不要附凭据或完整环境变量。

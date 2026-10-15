@@ -174,7 +174,7 @@ def retry_event_payload(
 def retry_exhausted_error(exc: Exception, *, total_attempts: int = LLM_TOTAL_ATTEMPTS) -> LLMRetryExhaustedError:
     return LLMRetryExhaustedError(
         f"LLM request failed after {total_attempts} attempts due to repeated transient errors: "
-        f"{type(exc).__name__}: {exc}."
+        f"{type(exc).__name__}: {exc}"
     )
 
 

@@ -5,6 +5,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
@@ -41,6 +42,19 @@ InputBoundary = Literal["before_model", "before_pause", "closing"]
 
 class StepLimitExceeded(RuntimeError):
     """The graph paused at its configured execution-step limit."""
+
+
+_NODE_FAILED_EMITTED = "_austere_node_failed_emitted"
+
+
+def node_failure_emitted(exc: BaseException) -> bool:
+    """Whether ``exc`` itself was reported through a NODE_FAILED event.
+
+    Identity matters: an exception raised while settling the failure (the
+    checkpoint after it, say) replaces the node's exception in flight but was
+    never shown, so "the last step has an error" is not the same question.
+    """
+    return getattr(exc, _NODE_FAILED_EMITTED, False) is True
 
 
 def store_observation_artifacts(
@@ -349,6 +363,10 @@ class GraphEngine:
         if rejection is not None:
             payload["request_rejection"] = rejection.to_dict()
         emit(EventKind.NODE_FAILED, payload)
+        # Exceptions with __slots__ cannot carry the mark; they then simply
+        # count as not shown and the frontend prints them again.
+        with suppress(AttributeError):
+            setattr(exc, _NODE_FAILED_EMITTED, True)
         # A node exception may carry the token usage its failed LLM calls
         # consumed (e.g. SummaryComplianceError); record it so /stats and
         # SDK accounting still cover failed attempts.

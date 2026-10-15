@@ -54,6 +54,9 @@ class _SilentReplUI:
     def print_error(self, message: str) -> None:
         pass
 
+    def print_notice(self, view) -> None:
+        pass
+
     def print_blank(self) -> None:
         pass
 

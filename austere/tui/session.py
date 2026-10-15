@@ -11,6 +11,7 @@ import sys
 import threading
 from contextlib import asynccontextmanager, contextmanager
 from io import TextIOBase
+from pathlib import Path
 
 from rich.console import Group
 from rich.text import Text
@@ -24,7 +25,7 @@ from austere.tui.blocks.session_status import TaskList, TurnActivity
 from austere.tui.console import OutputMargin, get_console, interactive_terminal, terminal_title
 from austere.tui.controls.input_app import ReplInputController
 from austere.tui.display import get_display
-from austere.tui.screens.notices import print_info
+from austere.tui.screens.notices import print_info, print_warning
 from austere.tui.stream import print_run_replay, reset_event_stream_v2
 from austere.tui.transcript.model import TranscriptBlock, TranscriptStore
 
@@ -80,42 +81,124 @@ class TranscriptOutput(TextIOBase):
         with self._lock:
             ready, self._ready = self._ready, []
         for line in ready:
-            self.store.append((Text.from_ansi(line),), {})
+            # Stray writes (third-party prints, child chatter) carry no styling
+            # contract: show them plain in the notice tone, not in their colors.
+            self.store.append((Text(Text.from_ansi(line).plain, style="muted"),), {})
 
 
-@contextmanager
-def routed_output(store: TranscriptStore):
-    stdout, stderr = sys.stdout, sys.stderr
-    loop = asyncio.get_running_loop()
-    out, err = TranscriptOutput(stdout, loop, store), TranscriptOutput(stderr, loop, store)
-    handlers = []
-    loggers = [logging.getLogger(), *logging.Logger.manager.loggerDict.values()]
-    for logger in loggers:
+class NoticeLogHandler(logging.Handler):
+    """Render log records as warning notices.
+
+    Never a timestamp, logger name or ANSI. With ``details_in_file`` only the
+    message's first line reaches the screen, because the log file keeps the
+    full record; without a log file the notice carries the whole message and
+    any traceback, since nothing else would. One instance replaces every
+    terminal-bound handler, so a record propagating through several of them
+    is shown once.
+    """
+
+    _FULL = logging.Formatter("%(message)s")
+
+    def __init__(self, loop: asyncio.AbstractEventLoop | None, *, details_in_file: bool) -> None:
+        super().__init__(logging.WARNING)
+        self._loop = loop
+        self._details_in_file = details_in_file
+        self._owner = threading.get_ident()
+        self._last_record: logging.LogRecord | None = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record is self._last_record:
+            return
+        self._last_record = record
+        try:
+            if self._details_in_file:
+                lines = record.getMessage().strip().splitlines()
+                message = lines[0] if lines else record.levelname.lower()
+            else:
+                message = self._FULL.format(record).strip() or record.levelname.lower()
+            if self._loop is None or threading.get_ident() == self._owner:
+                print_warning(message)
+            else:
+                self._loop.call_soon_threadsafe(print_warning, message)
+        except Exception:
+            self.handleError(record)
+
+
+def _terminal_handlers() -> list[tuple[logging.Logger, logging.Handler]]:
+    streams = {id(sys.stdout), id(sys.stderr), id(sys.__stdout__), id(sys.__stderr__)}
+    found = []
+    for logger in (logging.getLogger(), *logging.Logger.manager.loggerDict.values()):
         if not isinstance(logger, logging.Logger):
             continue
         for handler in logger.handlers:
-            if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
-                stream = handler.stream
-                if stream is stdout or stream is stderr:
-                    handlers.append((handler, stream))
-                    handler.setStream(out if stream is stdout else err)
-    sys.stdout, sys.stderr = out, err
+            if (
+                isinstance(handler, logging.StreamHandler)
+                and not isinstance(handler, logging.FileHandler)
+                and id(handler.stream) in streams
+            ):
+                found.append((logger, handler))
+    return found
+
+
+@contextmanager
+def notice_logging(*, details_in_file: bool = False):
+    """Swap terminal-bound log handlers for the notice handler.
+
+    ``details_in_file`` says a log file holds the full records, so notices
+    may shrink to one line; the default keeps every detail on screen. The root
+    logger gets the notice handler too, so third-party records never fall
+    through to ``logging.lastResort`` (raw stderr). Re-entrant: an inner scope
+    inside an active one changes nothing.
+    """
+    root = logging.getLogger()
+    if any(isinstance(handler, NoticeLogHandler) for handler in root.handlers):
+        yield
+        return
+    try:
+        loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    notice_handler = NoticeLogHandler(loop, details_in_file=details_in_file)
+    replaced = _terminal_handlers()
+    for logger, handler in replaced:
+        logger.removeHandler(handler)
+    hosts = {id(logger): logger for logger, _handler in replaced}
+    hosts[id(root)] = root
+    for logger in hosts.values():
+        logger.addHandler(notice_handler)
     try:
         yield
     finally:
-        sys.stdout, sys.stderr = stdout, stderr
-        for handler, stream in handlers:
-            handler.setStream(stream)
-        out.flush()
-        err.flush()
-        out.drain()
-        err.drain()
-        out.close()
-        err.close()
+        for logger in hosts.values():
+            logger.removeHandler(notice_handler)
+        for logger, handler in replaced:
+            logger.addHandler(handler)
+
+
+@contextmanager
+def routed_output(store: TranscriptStore, *, details_in_file: bool = False):
+    stdout, stderr = sys.stdout, sys.stderr
+    loop = asyncio.get_running_loop()
+    out, err = TranscriptOutput(stdout, loop, store), TranscriptOutput(stderr, loop, store)
+    with notice_logging(details_in_file=details_in_file):
+        sys.stdout, sys.stderr = out, err
+        try:
+            yield
+        finally:
+            sys.stdout, sys.stderr = stdout, stderr
+            out.flush()
+            err.flush()
+            out.drain()
+            err.drain()
+            out.close()
+            err.close()
 
 
 class TerminalPresentation:
-    def __init__(self) -> None:
+    def __init__(self, *, log_file: Path | None = None) -> None:
+        # Where full log records go; None means the terminal is the only place
+        # diagnostics land, so log notices keep their details.
+        self.log_file = log_file
         self.store = TranscriptStore()
         self.active = False
         self.opened = False
@@ -182,7 +265,8 @@ class TerminalPresentation:
         previous = console.transcript
         console.transcript = self.store
         try:
-            yield
+            with notice_logging(details_in_file=self.log_file is not None):
+                yield
         finally:
             console.transcript = previous
             if not self.opened:
@@ -308,7 +392,10 @@ async def interactive_session(ui, session=None):
         )
         ui._controller = controller
         get_display().set_redraw_hook(controller.invalidate)
-        with terminal_title(), routed_output(presentation.store):
+        with (
+            terminal_title(),
+            routed_output(presentation.store, details_in_file=presentation.log_file is not None),
+        ):
             try:
                 controller.start()
                 presentation.active = presentation.opened = True

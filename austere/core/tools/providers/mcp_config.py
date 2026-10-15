@@ -21,11 +21,12 @@ async def build_mcp_provider(
     configs: list[MCPServerConfig | dict[str, Any]],
     *,
     default_risk: RiskLevel = RiskLevel.SAFE,
+    stderr_log: str | Path | None = None,
 ) -> MCPToolProvider:
     # The MCP SDK is loaded only when external servers are actually connected.
     from austere.core.tools.providers.mcp import MCPToolProvider
 
-    provider = MCPToolProvider(configs, default_risk=default_risk)
+    provider = MCPToolProvider(configs, default_risk=default_risk, stderr_log=stderr_log)
     await provider.connect()
     return provider
 

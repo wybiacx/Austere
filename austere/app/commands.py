@@ -80,11 +80,6 @@ def help_rows() -> tuple[tuple[str, str], ...]:
     return tuple((command.syntax, command.help_key) for command in rows)
 
 
-ROLLBACK_USAGE = (
-    "usage: /rollback [checkpoint_id|--last-turn] [--force] | /rollback --retry [--force] | /rollback --abandon"
-)
-
-
 @dataclass(frozen=True)
 class RollbackArgs:
     """Parsed /rollback arguments; `target` is None to pick interactively."""

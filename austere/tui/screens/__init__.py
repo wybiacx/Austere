@@ -18,8 +18,11 @@ from austere.tui.screens.listings import (
 from austere.tui.screens.notices import (
     print_blank,
     print_error,
+    print_fatal,
     print_info,
+    print_notice,
     print_wake_notice,
+    print_warning,
 )
 from austere.tui.screens.replay import (
     print_replayed_approved_plan,
@@ -32,9 +35,11 @@ __all__ = [
     "print_banner",
     "print_blank",
     "print_error",
+    "print_fatal",
     "print_help",
     "print_info",
     "print_messages",
+    "print_notice",
     "print_replayed_approved_plan",
     "print_replayed_summary",
     "print_replayed_user_prompt",
@@ -44,4 +49,5 @@ __all__ = [
     "print_tools",
     "print_user_message",
     "print_wake_notice",
+    "print_warning",
 ]

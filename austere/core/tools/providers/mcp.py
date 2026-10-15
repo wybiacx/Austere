@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import AsyncExitStack
-from typing import Any, TypeVar
+from pathlib import Path
+from typing import Any, TextIO, TypeVar
 
 import httpx2
 from mcp.client.session import ClientSession
@@ -113,8 +115,11 @@ class MCPToolProvider(ToolProvider):
         default_risk: RiskLevel = RiskLevel.SAFE,
         risk_overrides: dict[str, RiskLevel] | None = None,
         provider_name: str = "mcp",
+        stderr_log: str | Path | None = None,
     ):
         self.default_risk = default_risk
+        self.stderr_log = Path(stderr_log) if stderr_log is not None else None
+        self._stderr_stream: TextIO | None = None
         self.risk_overrides = risk_overrides or {}
         self.server_configs = [
             config
@@ -139,6 +144,31 @@ class MCPToolProvider(ToolProvider):
     @property
     def connected(self) -> bool:
         return self._exit_stack is not None
+
+    def _stdio_client_kwargs(self, server_name: str) -> dict[str, TextIO]:
+        """The ``errlog`` override for a stdio server (the child writes the fd directly).
+
+        Without a log file nothing is overridden: the MCP SDK's default is the
+        process stderr bound at import, which stays a real file descriptor even
+        when a host swapped ``sys.stderr`` for an in-memory capture (passing
+        that object would fail with ``fileno`` unsupported). The file is opened
+        once per connection and closed with the exit stack; each server start is
+        marked so interleaved output stays attributable.
+        """
+        if self.stderr_log is None or self._exit_stack is None:
+            return {}
+        if self._stderr_stream is None:
+            try:
+                self.stderr_log.parent.mkdir(parents=True, exist_ok=True)
+                stream = open(self.stderr_log, "a", encoding="utf-8")  # noqa: SIM115 - closed by the exit stack
+            except OSError as exc:
+                logger.warning("MCP server stderr log unavailable (%s); using process stderr", exc)
+                self.stderr_log = None
+                return {}
+            self._stderr_stream = self._exit_stack.enter_context(stream)
+        self._stderr_stream.write(f"--- {server_name} started {time.strftime('%Y-%m-%dT%H:%M:%S')} ---\n")
+        self._stderr_stream.flush()
+        return {"errlog": self._stderr_stream}
 
     async def connect(self) -> None:
         if self.connected:
@@ -186,7 +216,9 @@ class MCPToolProvider(ToolProvider):
                         env=config.env,
                         cwd=config.cwd,
                     )
-                    read, write = await self._exit_stack.enter_async_context(stdio_client(server_params))
+                    read, write = await self._exit_stack.enter_async_context(
+                        stdio_client(server_params, **self._stdio_client_kwargs(config.name))
+                    )
                     session = await self._exit_stack.enter_async_context(ClientSession(read, write))
                     await session.initialize()
                 self._sessions[config.name] = session
@@ -211,6 +243,7 @@ class MCPToolProvider(ToolProvider):
                     pass
             self._http_clients.clear()
             self._exit_stack = None
+            self._stderr_stream = None
             self._sessions.clear()
             self._tool_map.clear()
             self._definitions.clear()

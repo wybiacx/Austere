@@ -2,7 +2,28 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
+
+
+@pytest.fixture
+def restore_logging():
+    # cli.main() installs process-wide handlers (a stderr console handler on
+    # the `austere` logger, a file handler on root). Left behind, the console
+    # one stays bound to a capture stream pytest has closed and turns every
+    # later austere record into a "--- Logging error ---" dump.
+    austere = logging.getLogger("austere")
+    root = logging.getLogger()
+    saved = {austere: list(austere.handlers), root: list(root.handlers)}
+    level = austere.level
+    yield
+    for logger, handlers in saved.items():
+        for handler in list(logger.handlers):
+            if handler not in handlers:
+                logger.removeHandler(handler)
+                handler.close()
+    austere.setLevel(level)
 
 
 @pytest.fixture

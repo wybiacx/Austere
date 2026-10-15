@@ -3,6 +3,8 @@ import logging
 import sys
 import time
 from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 
 class ColoredFormatter(logging.Formatter):
@@ -44,11 +46,18 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(obj, ensure_ascii=False)
 
 
-def setup_logging(level: int = logging.INFO, log_file: str | None = None):
+LOG_FILE_MAX_BYTES = 1_000_000
+LOG_FILE_BACKUPS = 3
+
+
+def setup_logging(level: int = logging.INFO, log_file: str | Path | None = None) -> Path | None:
     """Configure the ``austere`` logger tree.
 
-    Console handler writes to stderr with ANSI color.  Optional file handler
-    writes one JSON object per line.
+    Console handler writes to stderr with ANSI color.  Optional rotating file
+    handler writes one JSON object per line; it sits on the root logger so
+    third-party and asyncio warnings land there too instead of falling through
+    to ``logging.lastResort`` on stderr. Returns the log file path when one was
+    opened — an unwritable location only costs the file, never startup.
     """
     root = logging.getLogger("austere")
     root.setLevel(level)
@@ -62,10 +71,20 @@ def setup_logging(level: int = logging.INFO, log_file: str | None = None):
     )
     root.addHandler(console)
 
-    if log_file:
-        file_handler = logging.FileHandler(log_file)
-        file_handler.setFormatter(JsonFormatter())
-        root.addHandler(file_handler)
+    if not log_file:
+        return None
+    path = Path(log_file)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            path, maxBytes=LOG_FILE_MAX_BYTES, backupCount=LOG_FILE_BACKUPS, encoding="utf-8"
+        )
+    except OSError:
+        return None
+    file_handler.setLevel(level)
+    file_handler.setFormatter(JsonFormatter())
+    logging.getLogger().addHandler(file_handler)
+    return path
 
 
 def get_logger(name: str) -> logging.Logger:

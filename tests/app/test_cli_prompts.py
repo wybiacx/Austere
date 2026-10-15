@@ -10,7 +10,7 @@ from tests.helpers.settings_file import _write
 
 
 @pytest.mark.parametrize("configured", [False, True])
-def test_list_prompts_exits_without_runtime_or_credentials(monkeypatch, tmp_path, capsys, configured):
+def test_list_prompts_exits_without_runtime_or_credentials(monkeypatch, tmp_path, capsys, configured, restore_logging):
     data = {"prompts": {"active": "intelligence", "presets": {"security": str(tmp_path / "missing.md")}}}
     settings = load_settings(_write(tmp_path, data)) if configured else None
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
@@ -39,7 +39,7 @@ def test_list_prompts_exits_without_runtime_or_credentials(monkeypatch, tmp_path
         assert rows["react"][2] == "*"
 
 
-def test_list_prompts_keeps_settings_errors(monkeypatch, tmp_path, capsys):
+def test_list_prompts_keeps_settings_errors(monkeypatch, tmp_path, capsys, restore_logging):
     path = _write(tmp_path, {"prompts": {"active": "unknown"}})
     monkeypatch.setattr(cli, "load_settings", lambda: load_settings(path))
     monkeypatch.setattr(sys, "argv", ["austere", "--list-prompts"])

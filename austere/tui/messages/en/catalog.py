@@ -27,6 +27,7 @@ MESSAGES: dict[str, str] = {
     "adapter.steer.attachments": "/steer takes text only; send attachments as a new message",
     "adapter.steer.closed": "the turn already finished; /steer text will be sent as a new message",
     "adapter.steer.returned": "unsent /steer text was put back in the input box",
+    "adapter.steer.returned_line": "unsent /steer: {text}",
     "adapter.steer.usage": "usage: /steer <text>",
     "adapter.select.checkpoint.title": "select rollback point",
     "adapter.select.rollback.cancel": "cancel",
@@ -295,6 +296,56 @@ MESSAGES: dict[str, str] = {
     "live.panel.title.shell": "background commands",
     "live.panel.title.subagent": "subagents",
     "live.status.plan": "plan",
+    # ── notice：app 交来的结构化单行提示（`notice.<code>`） ─────────────
+    # code 与参数名登记在 `austere/app/notices.py` 的 NOTICE_SPECS；级别（info /
+    # error / hint）决定样式，不进文案。
+    "notice.approval.mode": "approval mode: {mode}",
+    "notice.approval.prefix_store_error": "{error}",
+    "notice.attach.attached": "attached: {name}",
+    "notice.attach.invalid": "{error}",
+    "notice.attach.not_a_file": "attachment is not a file: {path}",
+    "notice.attach.not_found": "attachment not found: {path}",
+    "notice.attach.unavailable": "/attach is only available in the interactive REPL.",
+    "notice.attach.usage": "usage: /attach <path>",
+    "notice.attachments.discarded": (
+        "discarded {count} pasted attachment(s): this input did not send them. "
+        "Paste again (Ctrl+V) with the message that should carry them."
+    ),
+    "notice.checkpoints.empty": "no conversation checkpoints are available.",
+    "notice.checkpoints.item": "- {label}",
+    "notice.checkpoints.title": "conversation checkpoints:",
+    "notice.command.unknown": "unknown command: {command}. type /help for available commands.",
+    "notice.compact.usage": "usage: /compact",
+    "notice.delete_run.usage": "usage: /delete-run <run_id>",
+    "notice.logging.file_unavailable": "log file unavailable ({path}); warnings are shown here in full",
+    "notice.plan.usage": "usage: /plan <task> (plan mode is off)",
+    "notice.prune_runs.usage": "usage: /prune-runs --done",
+    "notice.resume.canceled": "resume canceled.",
+    "notice.resume.no_runs": "no saved runs to load or resume. Use /resume <run_id> if you know the id.",
+    "notice.rollback.attachments_not_restored": (
+        "the rolled-back turn's attachments were not restored; re-paste them to send it again."
+    ),
+    "notice.rollback.canceled": "rollback canceled.",
+    "notice.rollback.checkpoint_not_found": "checkpoint not found: {checkpoint}",
+    "notice.rollback.incomplete": (
+        "a rollback is incomplete; use /rollback --retry or /rollback --abandon before choosing another checkpoint."
+    ),
+    "notice.rollback.usage": (
+        "usage: /rollback [checkpoint_id|--last-turn] [--force] | /rollback --retry [--force] | /rollback --abandon"
+    ),
+    "notice.sandbox.unavailable": "sandbox mode unavailable (no OS sandbox backend on this platform); using host mode",
+    "notice.sandbox.writable_ignored": "sandbox.writable is ignored in host mode (writes are unrestricted there)",
+    "notice.skills.empty": (
+        "no skills found. Add a SKILL.md under ~/.austere/skills/<name>/ or <workspace>/.austere/skills/<name>/."
+    ),
+    "notice.skills.item": "- {name} ({source}): {description}",
+    "notice.skills.reloaded": "skills reloaded.",
+    "notice.skills.title": "available skills:",
+    "notice.steer.idle_sent": "no turn is running; sending /steer text as a new message",
+    "notice.steer.usage": "usage: /steer <text>",
+    "notice.turn.error": "{error}",
+    "notice.turn.resume_failed_node": "Use /resume to retry from the failed node.",
+    "notice.turn.step_limit": "Send a new prompt to redirect, or type /resume to keep running from where it stopped.",
     # ── screens / banner + help 命令节 ─────────────────────────────────
     # 横幅的常驻提示与 /help 命令节的说明列。命令写法（`/exit, /quit`）是标识
     # 符，不进目录；键位名住在 `keys.py`，条目以 `{esc}` 这类具名占位符引用它
@@ -389,6 +440,7 @@ MESSAGES: dict[str, str] = {
     # 安全审查与审计记录的也是它），屏上加一行说明把这件事讲明白。
     "screens.listing.raw_tool_names": "tool names on this screen are the registered names, not display labels",
     "screens.notice.error_prefix": "error",
+    "screens.notice.warning_prefix": "warning",
     "screens.runs.empty": "no saved runs.",
     "screens.summary.empty": "no summary yet.",
     "screens.wake.finished": "background task finished",

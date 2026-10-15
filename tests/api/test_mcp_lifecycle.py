@@ -294,8 +294,8 @@ async def test_cross_provider_duplicate_closes_real_process_in_owner(monkeypatch
     build_provider = assembly.build_mcp_provider
     close_provider = MCPToolProvider.close
 
-    async def observe_provider(configs):
-        provider = await build_provider(configs)
+    async def observe_provider(configs, stderr_log=None):
+        provider = await build_provider(configs, stderr_log=stderr_log)
         providers.append(provider)
         return provider
 

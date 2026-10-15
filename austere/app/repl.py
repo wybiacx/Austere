@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import shlex
-import subprocess
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import replace
@@ -13,7 +10,8 @@ from pathlib import Path
 from typing import Protocol
 
 from austere.app.attachments import AttachmentInput, AttachmentSpec, PromptSubmission, validate_attachment_spec
-from austere.app.commands import ROLLBACK_USAGE, is_command_input, parse_rollback_args, resolve_command
+from austere.app.commands import is_command_input, parse_rollback_args, resolve_command
+from austere.app.notices import NoticeView, notice
 from austere.app.reasoning import is_native_effort
 from austere.app.replay import ReplayView
 from austere.app.session import AgentSession, SessionCommandResult, SessionStatus, StopSignal
@@ -73,6 +71,10 @@ class ReplUI(Protocol):
 
     def print_exit_hint(self, view: ResumeHintView) -> None: ...
     def apply_status(self, status: SessionStatus) -> None: ...
+    # REPL-owned notices are structured (code + params); the frontend owns the
+    # wording. print_info/print_error carry free text that already has an
+    # owner elsewhere (SessionCommandResult.message, shared with the SDK).
+    def print_notice(self, view: NoticeView) -> None: ...
     def print_info(self, message: str) -> None: ...
     def print_error(self, message: str) -> None: ...
     def print_blank(self) -> None: ...
@@ -82,8 +84,7 @@ class ReplUI(Protocol):
     # they then simply never get a prefilled draft after a rollback.
     def prefill_input(self, text: str) -> None: ...
 
-    # Optional: put /steer text a finished turn never delivered back in the
-    # input box. Without it the loop prints the text as an info line.
+    # Put /steer text a finished turn never delivered back to the user.
     def restore_steers(self, texts: Sequence[str]) -> None: ...
 
     # Background-wake surface. The loop reads these via getattr with defaults,
@@ -220,7 +221,7 @@ async def _handle_command(
         return None
     if command_id == "compact":
         if len(parts) != 1:
-            repl_ui.print_error("usage: /compact")
+            repl_ui.print_notice(notice("compact.usage"))
             return None
         repl_ui.print_blank()
         try:
@@ -235,7 +236,7 @@ async def _handle_command(
         return None
     if command_id == "approval":
         session.cycle_approval_mode()
-        repl_ui.print_info(f"approval mode: {session.approval_mode_label()}")
+        repl_ui.print_notice(notice("approval.mode", mode=session.approval_mode_label()))
         repl_ui.print_blank()
         return None
     if command_id == "steer":
@@ -247,9 +248,9 @@ async def _handle_command(
         # in front of the draft, so the draft's pasted images ride this input.
         text = user_input[len(parts[0]) :].strip()
         if not text:
-            repl_ui.print_error("usage: /steer <text>")
+            repl_ui.print_notice(notice("steer.usage"))
             return None
-        repl_ui.print_info("no turn is running; sending /steer text as a new message")
+        repl_ui.print_notice(notice("steer.idle_sent"))
         repl_ui.print_blank()
         await _submit_with_pending_attachments(
             session,
@@ -265,7 +266,7 @@ async def _handle_command(
             if session.plan_mode_active():
                 _print_command_result(session.exit_plan_mode(), repl_ui)
             else:
-                repl_ui.print_info("usage: /plan <task> (plan mode is off)")
+                repl_ui.print_notice(notice("plan.usage"))
             repl_ui.print_blank()
             return None
         repl_ui.print_blank()
@@ -296,14 +297,14 @@ async def _handle_command(
         return None
     if command_id == "delete_run":
         if len(parts) != 2 or parts[1].lower() == "latest":
-            repl_ui.print_info("usage: /delete-run <run_id>")
+            repl_ui.print_notice(notice("delete_run.usage"))
             repl_ui.print_blank()
             return None
         _print_command_result(session.delete_run(parts[1]), repl_ui)
         return None
     if command_id == "prune_runs":
         if len(parts) != 2 or parts[1] != "--done":
-            repl_ui.print_info("usage: /prune-runs --done")
+            repl_ui.print_notice(notice("prune_runs.usage"))
             repl_ui.print_blank()
             return None
         _print_command_result(session.prune_done_runs(), repl_ui)
@@ -323,17 +324,17 @@ async def _handle_command(
             return None
         runs = session.resume_candidates_view()
         if not runs.runs:
-            repl_ui.print_info("no saved runs to load or resume. Use /resume <run_id> if you know the id.")
+            repl_ui.print_notice(notice("resume.no_runs"))
             repl_ui.print_blank()
             return None
         selected_run_id = await repl_ui.select_run(runs)
         if selected_run_id is None:
-            repl_ui.print_info("resume canceled.")
+            repl_ui.print_notice(notice("resume.canceled"))
             repl_ui.print_blank()
             return None
         await _load_and_maybe_resume(session, selected_run_id, repl_ui)
         return None
-    repl_ui.print_error(f"unknown command: {cmd}. type /help for available commands.")
+    repl_ui.print_notice(notice("command.unknown", command=cmd))
     return None
 
 
@@ -454,7 +455,7 @@ async def _handle_skill_command(
         return
     if parts[1].lower() == "reload":
         session.reload_skills()
-        repl_ui.print_info("skills reloaded.")
+        repl_ui.print_notice(notice("skills.reloaded"))
         _print_skills(session, repl_ui)
         return
     name = parts[1]
@@ -504,27 +505,22 @@ def _discard_unconsumed_submission_attachments(
     if not removed:
         return
     pending_attachments[:] = kept
-    repl_ui.print_info(
-        f"discarded {removed} pasted attachment(s): this input did not send them. "
-        "Paste again (Ctrl+V) with the message that should carry them."
-    )
+    repl_ui.print_notice(notice("attachments.discarded", count=removed))
     repl_ui.print_blank()
 
 
 def _print_repl_error(exc: Exception, session: AgentSession, repl_ui: ReplUI) -> None:
     if request_rejection(exc) is not None:
         repl_ui.print_model_result(session.request_rejection_view(exc))
-    else:
-        repl_ui.print_error(_format_repl_error(exc))
-
-
-def _format_repl_error(exc: Exception) -> str:
-    message = str(exc)
+        return
+    # A failed node was already rendered from its NODE_FAILED event; printing
+    # the exception again would show the same error twice.
+    if not session.failure_already_shown(exc):
+        repl_ui.print_notice(notice("turn.error", error=exc))
     if isinstance(exc, LLMRetryExhaustedError):
-        return f"{message}\nUse /resume to retry from the failed node."
-    if isinstance(exc, StepLimitExceeded):
-        return f"{message} Send a new prompt to redirect, or type /resume to keep running from where it stopped."
-    return message
+        repl_ui.print_notice(notice("turn.resume_failed_node"))
+    elif isinstance(exc, StepLimitExceeded):
+        repl_ui.print_notice(notice("turn.step_limit"))
 
 
 def _handle_attach_command(
@@ -533,31 +529,31 @@ def _handle_attach_command(
     repl_ui: ReplUI,
 ) -> None:
     if pending_attachments is None:
-        repl_ui.print_error("/attach is only available in the interactive REPL.")
+        repl_ui.print_notice(notice("attach.unavailable"))
         return
     try:
         path_arg = _parse_attach_path_arg(user_input)
     except ValueError as exc:
-        repl_ui.print_error(str(exc))
+        repl_ui.print_notice(notice("attach.invalid", error=exc))
         return
     if path_arg is None:
-        repl_ui.print_info("usage: /attach <path>")
+        repl_ui.print_notice(notice("attach.usage"))
         repl_ui.print_blank()
         return
     path = Path(path_arg).expanduser()
     if not path.exists():
-        repl_ui.print_error(f"attachment not found: {path}")
+        repl_ui.print_notice(notice("attach.not_found", path=path))
         return
     if not path.is_file():
-        repl_ui.print_error(f"attachment is not a file: {path}")
+        repl_ui.print_notice(notice("attach.not_a_file", path=path))
         return
     try:
         spec = validate_attachment_spec(AttachmentSpec(path=path))
     except (FileNotFoundError, ValueError) as exc:
-        repl_ui.print_error(str(exc))
+        repl_ui.print_notice(notice("attach.invalid", error=exc))
         return
     pending_attachments.append(spec)
-    repl_ui.print_info(f"attached: {path.name}")
+    repl_ui.print_notice(notice("attach.attached", name=path.name))
     repl_ui.print_blank()
 
 
@@ -579,7 +575,7 @@ def _parse_attach_path_arg(user_input: str) -> str | None:
 async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: ReplUI) -> None:
     args = parse_rollback_args(parts)
     if args is None:
-        repl_ui.print_info(ROLLBACK_USAGE)
+        repl_ui.print_notice(notice("rollback.usage"))
         repl_ui.print_blank()
         return
     if args.action != "rollback":
@@ -593,15 +589,13 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
     force = args.force
     recovery = session.rollback_recovery()
     if recovery is not None and recovery.pending:
-        repl_ui.print_error(
-            "a rollback is incomplete; use /rollback --retry or /rollback --abandon before choosing another checkpoint."
-        )
+        repl_ui.print_notice(notice("rollback.incomplete"))
         repl_ui.print_blank()
         return
     if args.last_turn:
         checkpoint_id = session.latest_turn_checkpoint_id()
         if checkpoint_id is None:
-            repl_ui.print_info("no conversation checkpoints are available.")
+            repl_ui.print_notice(notice("checkpoints.empty"))
             repl_ui.print_blank()
             return
     elif args.target is not None:
@@ -609,7 +603,7 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
     else:
         checkpoints = session.checkpoints_view()
         if not checkpoints.checkpoints:
-            repl_ui.print_info("no conversation checkpoints are available.")
+            repl_ui.print_notice(notice("checkpoints.empty"))
             repl_ui.print_blank()
             return
         checkpoint_id = await repl_ui.select_checkpoint(checkpoints)
@@ -620,7 +614,7 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
     try:
         preview = session.rollback_preview(checkpoint_id)
     except FileNotFoundError:
-        repl_ui.print_error(f"checkpoint not found: {checkpoint_id}")
+        repl_ui.print_notice(notice("rollback.checkpoint_not_found", checkpoint=checkpoint_id))
         return
     # 预览是选范围时的瞬态上下文，交给前端与选单一起显示、一起收走：回滚成功
     # 后紧接着重打的 transcript 才是留在 scrollback 里的那份记录。
@@ -647,7 +641,7 @@ def _print_rollback_canceled(repl_ui: ReplUI) -> None:
     # 选单是瞬态的，擦除后 scrollback 的结尾仍是上一条消息，而单行通知只补尾部
     # 空行、不结前导空行——先补一个，取消提示才不会贴在历史消息下面。
     repl_ui.print_blank()
-    repl_ui.print_info("rollback canceled.")
+    repl_ui.print_notice(notice("rollback.canceled"))
     repl_ui.print_blank()
 
 
@@ -665,32 +659,37 @@ def _prefill_rollback_draft(draft: RollbackDraft, repl_ui: ReplUI) -> None:
         # 历史里的附件是 artifact 引用，无法还原成输入框草稿的附件规格。
         # 提示讲的是被回滚的那一轮，不是草稿：一条只带附件的输入回填不出
         # 任何文字，这行就是用户唯一能看出"那一轮确实有东西"的线索。
-        repl_ui.print_info("the rolled-back turn's attachments were not restored; re-paste them to send it again.")
+        repl_ui.print_notice(notice("rollback.attachments_not_restored"))
 
 
 def _print_skills(session: AgentSession, repl_ui: ReplUI) -> None:
     descriptors = session.skill_descriptors()
     if not descriptors:
-        repl_ui.print_info(
-            "no skills found. Add a SKILL.md under ~/.austere/skills/<name>/ or <workspace>/.austere/skills/<name>/."
-        )
+        repl_ui.print_notice(notice("skills.empty"))
         repl_ui.print_blank()
         return
-    repl_ui.print_info("available skills:")
+    repl_ui.print_notice(notice("skills.title"))
     for descriptor in descriptors:
-        repl_ui.print_info(f"- {descriptor.name} ({descriptor.source}): {descriptor.description}")
+        repl_ui.print_notice(
+            notice(
+                "skills.item",
+                name=descriptor.name,
+                source=descriptor.source,
+                description=descriptor.description,
+            )
+        )
     repl_ui.print_blank()
 
 
 def _print_checkpoints(session: AgentSession, repl_ui: ReplUI) -> None:
     checkpoints = session.checkpoints_view()
     if not checkpoints.checkpoints:
-        repl_ui.print_info("no conversation checkpoints are available.")
+        repl_ui.print_notice(notice("checkpoints.empty"))
         repl_ui.print_blank()
         return
-    repl_ui.print_info("conversation checkpoints:")
+    repl_ui.print_notice(notice("checkpoints.title"))
     for checkpoint in checkpoints.checkpoints:
-        repl_ui.print_info(f"- {checkpoint.label}")
+        repl_ui.print_notice(notice("checkpoints.item", label=checkpoint.label))
     repl_ui.print_blank()
 
 
@@ -729,19 +728,7 @@ def _replace_transcript(view: ReplayView | None, repl_ui: ReplUI) -> None:
 
 
 def _print_exit_resume_hint(session: AgentSession, repl_ui: ReplUI) -> None:
-    hint = session.resume_hint()
-    print_hint = getattr(repl_ui, "print_exit_hint", None)
-    if callable(print_hint):
-        print_hint(hint)
-        return
-    if not hint.resumable:
-        repl_ui.print_info(f"Goodbye. Run {hint.run_id} is memory-only and cannot be resumed.")
-        return
-    # Quoting is the terminal's job; the view model hands out raw argv.
-    args = list(hint.command_argv)
-    command = subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
-    repl_ui.print_info("Goodbye. You can resume this run with:")
-    repl_ui.print_info(command)
+    repl_ui.print_exit_hint(session.resume_hint())
 
 
 def _refresh_session_status(session: AgentSession, repl_ui: ReplUI) -> None:
@@ -866,14 +853,8 @@ def _restore_returned_steers(session: AgentSession, repl_ui: ReplUI) -> None:
     # Steer the turn ended without delivering (stop, error, approval cancel)
     # goes back to the input box instead of being dropped.
     returned = session.take_returned_steers()
-    if not returned:
-        return
-    restore = getattr(repl_ui, "restore_steers", None)
-    if callable(restore):
-        restore(returned)
-        return
-    for text in returned:
-        repl_ui.print_info(f"unsent /steer: {text}")
+    if returned:
+        repl_ui.restore_steers(returned)
 
 
 def _print_command_result(result: SessionCommandResult, repl_ui: ReplUI) -> None:

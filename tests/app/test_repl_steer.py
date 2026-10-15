@@ -102,29 +102,18 @@ class _BlockingSteerLLM:
             yield StreamChunk(delta_type="done")
 
 
-class _RestoringStopUI(StopReplUI):
-    def __init__(self, started: asyncio.Event):
-        super().__init__(started)
-        self.restored: list[tuple[str, ...]] = []
-
-    def restore_steers(self, texts):
-        self.restored.append(tuple(texts))
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("restoring", [True, False])
-async def test_stop_puts_unsent_steer_back(tmp_path, restoring):
+async def test_stop_puts_unsent_steer_back(tmp_path):
     started = asyncio.Event()
     ref: list[AgentSession] = []
     session = _session(tmp_path, _BlockingSteerLLM(ref, started))
     ref.append(session)
-    ui = _RestoringStopUI(started) if restoring else StopReplUI(started)
+    ui = StopReplUI(started)
 
     result = await repl_module._run_with_stop(session, ui, lambda: session.submit_message("go"))
 
     assert result.status == "stopped"
-    if restoring:
-        assert ui.restored == [("unsent idea",)]
-    else:
-        assert "unsent /steer: unsent idea" in ui.info_messages
+    # The frontend decides how to give it back; the REPL never prints it.
+    assert ui.restored_steers == [("unsent idea",)]
+    assert ui.info_messages == []
     assert session.take_returned_steers() == ()

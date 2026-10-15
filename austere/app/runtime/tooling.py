@@ -120,7 +120,9 @@ class ToolingService:
             self.active_mcp_configs = []
             if options.mcp_server_configs:
                 self.active_mcp_configs = list(options.mcp_server_configs)
-                providers.append(await build_mcp_provider(options.mcp_server_configs))
+                providers.append(
+                    await build_mcp_provider(options.mcp_server_configs, stderr_log=options.mcp_stderr_log)
+                )
             provider: ToolProvider = CompositeToolProvider(providers)
             # Restrict the tool surface at the listing layer so filtered tools never
             # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP

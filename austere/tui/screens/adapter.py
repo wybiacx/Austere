@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from austere.app.notices import NoticeView
 from austere.app.views import MessagesView, RunsView, StatsView, SummaryView, ToolsView
 from austere.tui import screens as static_renderer
 
@@ -27,6 +28,9 @@ class TerminalScreens:
 
     def print_summary(self, view: SummaryView) -> None:
         static_renderer.print_summary(view)
+
+    def print_notice(self, view: NoticeView) -> None:
+        static_renderer.print_notice(view)
 
     def print_info(self, message: str) -> None:
         static_renderer.print_info(message)

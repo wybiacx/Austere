@@ -180,3 +180,23 @@ def test_hint_item_splits_the_leading_key_run_from_the_action():
 def test_hint_item_keeps_an_entry_without_leading_keys_whole():
     assert messages.hint_item("controls.wizard.hint.next") == "next row advances"
     assert messages.hint_item("zz.missing") == "zz.missing"
+
+
+# ── app 交来的结构化提示（D56） ──────────────────────────────────────────────
+
+
+def test_every_app_notice_code_has_a_catalog_entry_with_exactly_its_params():
+    # app 只登记 code 与参数名，文案住目录：缺条目会把 `notice.<code>` 原样上屏，
+    # 占位符与登记参数不一致则是可见的 `{name}` 或静默丢值。
+    from austere.app.notices import NOTICE_SPECS
+
+    offenders = []
+    for code, spec in sorted(NOTICE_SPECS.items()):
+        key = f"notice.{code}"
+        if key not in en.MESSAGES:
+            offenders.append(f"{key}: missing")
+        elif _placeholders(en.MESSAGES[key]) != set(spec.params):
+            offenders.append(f"{key}: has {sorted(_placeholders(en.MESSAGES[key]))}, registered {sorted(spec.params)}")
+    orphans = sorted(key for key in en.MESSAGES if key.startswith("notice.") and key[7:] not in NOTICE_SPECS)
+    assert offenders == [], f"notice catalog entries out of step with NOTICE_SPECS: {offenders}"
+    assert orphans == [], f"notice catalog entries no code uses: {orphans}"
