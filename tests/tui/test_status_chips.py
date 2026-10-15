@@ -124,17 +124,17 @@ def test_focused_chip_says_what_enter_does_and_the_open_panel_carries_its_legend
     legend = frontend._background_panel().legend
     assert ("x", "kill") in legend
     # Esc is last: the frame drops legend items from the second-to-last back.
-    assert legend[-1] == ("esc", "close")
+    assert legend[-1] == ("← / esc", "close")
 
 
 def test_switch_is_only_advertised_when_there_is_another_group():
     frontend = _frontend(shells=1)
     _ChipNav(frontend, focused="shell", expanded="shell")
-    assert ("←→", "switch") not in frontend._background_panel().legend
+    assert ("tab", "switch") not in frontend._background_panel().legend
 
     frontend = _frontend(shells=1, subagents=1)
     _ChipNav(frontend, focused="shell", expanded="shell")
-    assert ("←→", "switch") in frontend._background_panel().legend
+    assert ("tab", "switch") in frontend._background_panel().legend
 
 
 def test_chips_push_the_context_gauge_down_its_existing_ladder(monkeypatch):

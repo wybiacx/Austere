@@ -314,7 +314,7 @@ def test_semantic_run_replay_keeps_spawn_markers_muted(recording_console, spawn_
 
     print_run_replay(build_replay_view(run))
 
-    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "background" in out

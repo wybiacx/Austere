@@ -350,8 +350,9 @@ def _flush_explore_spawn_batch() -> None:
         renderer = get_renderer(ctx.name)
         print_tool_renderable(renderer.render_result(ctx), bullet_style=renderer.result_bullet_style(ctx))
         return
-    # Like a lone spawn, this is a historical confirmation, not live status.
-    print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="muted")
+    # Green like a lone spawn: every spawn in the batch succeeded (a failed one
+    # never enters the batch), and the bullet reports the calls, not the work.
+    print_tool_renderable(render_explore_spawn_batch(contexts), bullet_style="success")
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:

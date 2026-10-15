@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from austere.core.runtime.event import EventKind
 from austere.tui.stream import on_event_v2
-from tests.helpers.tui_events import _event
+from austere.tui.theme import PALETTE
+from tests.helpers.tui_events import _bullet_triplet, _event
 
 
 def test_background_companion_tools_render_one_block_per_call(recording_console):
@@ -283,6 +284,9 @@ def test_background_explore_spawn_commits_small_block_not_merged(recording_conso
     # known to hold one spawn. The tool node completing seals it a beat later.
     assert recording_console.export_text() == ""
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    # A successful spawn is green, like a successful bash background launch.
+    # Read before export_text(), which clears the record buffer.
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 摸清路径处理 · task ab12cd34ef56 · background" in out
@@ -316,6 +320,7 @@ def test_same_batch_explore_spawns_fold_into_one_block(recording_console):
         on_event_v2(event)
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert out.count("Explore") == 1
     assert "Explore · 2 explorations · background" in out

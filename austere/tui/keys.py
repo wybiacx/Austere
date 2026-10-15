@@ -64,6 +64,10 @@ KEY_NAMES: dict[str, str] = {
     "down": GLYPHS["arrow_down"],
     "up_down": f"↑{GLYPHS['arrow_down']}",
     "left_right": "←→",
+    # 面板的层级导航（D55）：← 返回一层，→ 打开详情，tab 切换分组。
+    "left": "←",
+    "right": "→",
+    "tab": "tab",
     # 面板里杀掉选中任务的字母键。
     "kill": "x",
     # 共享导航约定的两条（D7）：三个无文本缓冲的列表控件都认。它们不出现在
@@ -98,6 +102,9 @@ KEY_BINDINGS: dict[str, tuple[tuple[str, ...], ...]] = {
     "down": (("down",),),
     "up_down": (("up",), ("down",)),
     "left_right": (("left",), ("right",)),
+    "left": (("left",),),
+    "right": (("right",),),
+    "tab": (("tab",),),
     "kill": (("x",),),
     "vim": (("h",), ("j",), ("k",), ("l",)),
     "digits": tuple((str(digit),) for digit in range(1, 10)),

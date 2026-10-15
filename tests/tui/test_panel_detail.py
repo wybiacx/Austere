@@ -85,9 +85,26 @@ def test_x_does_nothing_once_the_detail_task_has_ended():
 def test_switching_groups_leaves_the_detail_page():
     controller = _panel_controller({"shell": ["s0"], "subagent": ["t0"]})
     _open_detail(controller)
-    _press(controller, "right")
+    _press(controller, "c-i")
     state = controller.panel_state()
     assert (state.expanded_chip, state.detail_task_id) == ("subagent", None)
+
+
+def test_left_on_the_detail_page_returns_to_the_list():
+    controller = _panel_controller({"shell": ["s0", "s1"]})
+    _open_detail(controller, row=1)
+    _press(controller, "left")
+    state = controller.panel_state()
+    assert (state.expanded_chip, state.detail_task_id, state.selected_index) == ("shell", None, 1)
+
+
+def test_left_leaving_an_ended_group_closes_the_panel():
+    tasks = {"shell": ["s0"]}
+    controller = _panel_controller(tasks)
+    _open_detail(controller)
+    tasks["shell"].clear()
+    _press(controller, "left")
+    assert not controller._panel_open()
 
 
 def test_the_page_outlives_its_task_and_its_group():
@@ -141,7 +158,7 @@ def _rows(view, width: int = 60) -> list[str]:
 def test_running_shell_detail_shows_command_task_and_log_tail():
     view = _shell_frontend(lambda task_id: _detail())._background_panel()
     assert _text(view.title) == "run the tests · running · 12s"
-    assert view.legend == (("x", "kill"), ("esc", "back"))
+    assert view.legend == (("x", "kill"), ("← / esc", "back"))
     rows = _rows(view)
     assert rows[0] == "command  uv run pytest -q"
     assert rows[1] == "   task  b8bb766dc4b2"
@@ -155,7 +172,7 @@ def test_running_shell_detail_shows_command_task_and_log_tail():
 def test_exited_shell_detail_names_the_exit_code_and_drops_kill():
     view = _shell_frontend(lambda task_id: _detail(exit_code=1))._background_panel()
     assert _text(view.title) == "run the tests · exit 1"
-    assert view.legend == (("esc", "back"),)
+    assert view.legend == (("← / esc", "back"),)
 
 
 def test_a_task_the_registry_dropped_keeps_its_last_snapshot():
@@ -167,7 +184,7 @@ def test_a_task_the_registry_dropped_keeps_its_last_snapshot():
     view = frontend._background_panel()
     assert _text(view.title) == "run the tests · ended"
     assert _rows(view)[-1] == "  3 passed"
-    assert view.legend == (("esc", "back"),)
+    assert view.legend == (("← / esc", "back"),)
 
 
 def test_empty_log_says_so():
@@ -209,7 +226,7 @@ def test_subagent_detail_lists_recent_actions_in_the_main_agent_grammar():
     frontend._controller = _ChipNavController("subagent", "subagent", detail="t1")
     view = frontend._background_panel()
     assert _text(view.title) == "map path handling · completed · 2 tools · 41s"
-    assert view.legend == (("esc", "back"),)
+    assert view.legend == (("← / esc", "back"),)
     rows = _rows(view)
     assert rows[0] == "brief  map path handling"
     assert rows[3:] == ["  ⎿ Reading · paths.py", "  ⎿ finished: completed"]

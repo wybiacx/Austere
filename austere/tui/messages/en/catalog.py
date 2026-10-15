@@ -278,12 +278,12 @@ MESSAGES: dict[str, str] = {
     "live.panel.detail.command": "command",
     "live.panel.detail.no_output": "no output yet",
     "live.panel.detail.task": "task",
-    "live.panel.keys.back": "{esc} back",
-    "live.panel.keys.close": "{esc} close",
+    "live.panel.keys.back": "{left}{key_alt_sep}{esc} back",
+    "live.panel.keys.close": "{left}{key_alt_sep}{esc} close",
     "live.panel.keys.kill": "{kill} kill",
     "live.panel.keys.open": "{enter} open",
     "live.panel.keys.select": "{up_down} select",
-    "live.panel.keys.switch": "{left_right} switch",
+    "live.panel.keys.switch": "{tab} switch",
     "live.panel.kill_hint": "press {kill} again to kill",
     "live.panel.more_above": "{arrow} {count} more",
     "live.panel.more_below": "{arrow} {count} more",
@@ -341,6 +341,7 @@ MESSAGES: dict[str, str] = {
         "insert a newline (compatible terminals are detected automatically; "
         "{shift_enter} needs distinct terminal input; {ctrl_j} is the fallback)"
     ),
+    "screens.help.key.panel_back_open": "task panel: {left} back one level, {right} open the selected task",
     "screens.help.key.panel_kill": "task panel: kill the selected task (press twice)",
     "screens.help.key.panel_select": "task panel: select a row",
     "screens.help.key.panel_switch": "task panel: switch groups",

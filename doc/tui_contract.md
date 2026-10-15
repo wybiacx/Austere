@@ -340,18 +340,20 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   chip 左右循环切换，Enter 打开组，向上/Esc 返回输入；不因一次向下把草稿的下一次 Enter 改成开面板。
   chip 聚焦且面板未开时，状态栏在 chip 后提示 `enter open`。
 - 展开组在同一 Application 内取代输入区域，同时仅开一组（D48）。面板是 `controls/panel.py`
-  的带框容器：顶边写组名与运行数，底边放图例（`esc close` 最后）及溢出说明；状态栏保留完整
+  的带框容器：顶边写组名与运行数，底边放图例（`← / esc close` 最后）及溢出说明；状态栏保留完整
   状态但不再承载图例，与 ModalHost 的隐藏状态栏规则无关。行内不重复工具名与 task id，
   选中行整行高亮，耗时（subagent 另有已开始的工具数）右对齐；subagent 的最近动作以 `⎿`
-  挂在标签列下。主体最多占终端三分之一（至少 3 行），按任务块滚动，选中块始终完整可见。
-  上下选行钳位不环绕，左右换组，Enter 打开所选任务的详情页，Esc 关闭面板。
+  挂在标签列下。主体至少 3 行、最多占终端三分之一（上限也不低于 3 行）；放得下时最后一个任务
+  下留一行空白，到达上限时空白先让出，按任务块滚动，选中块始终完整可见（D55）。
+  上下选行钳位不环绕；← 逐层返回（详情 → 列表 → 关闭面板，焦点留在 chip），→ 与 Enter 打开
+  所选任务的详情页，Tab 在两组间循环切换，Esc 关闭面板（D55）。
 - 详情页在同一面板内展示一个任务：标题写标签与状态（运行中带耗时，shell 结束写 `exit N`，
   已被移出注册表写 `ended`；x 待确认时确认提示排在状态之前，标题过长先截标签再从尾部截细节，
   确认提示不被挤掉），固定表头列出命令或 brief（最多 3 行）与 task id，下方滚动区
   显示 shell 日志末尾（经与工具尾巴相同的 ANSI 解码与裁剪）或 subagent 最近几条动作，
-  始终停在最新一行；高度最多占终端一半。上下与数字键在详情页无效，左右换组时退出详情，
-  `x` 只作用于该任务且仅在其仍运行时。Esc 逐层撤销：确认 → 详情 → 面板 → chip；Enter 在
-  详情页同样返回列表。任务（乃至整个分组）在查看期间结束时，详情页保留最后一次快照，
+  始终停在最新一行；高度最多占终端一半。上下、数字键与 → 在详情页无效，Tab 换组时退出详情，
+  `x` 只作用于该任务且仅在其仍运行时。Esc 逐层撤销：确认 → 详情 → 面板 → chip；← 与 Enter 在
+  详情页同样返回列表（← 是移动键，同时撤销待确认的 kill，不单独占一次按键）。任务（乃至整个分组）在查看期间结束时，详情页保留最后一次快照，
   离开详情时若分组已空则一并关闭面板。
 - x 两次确认以 task_id 而非行号绑定；移动、换组、Esc 或两秒过期撤销。
   动态列表变化时重新校准焦点、选择与 armed kill，不能杀掉滑入同一行的新任务。
@@ -617,7 +619,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D4 | live region **全 Unicode**（2026-08-14）。废除 `_TASK_PANEL_GLYPHS` 的 ASCII-only 规则——同一多行区域的 `●`/`⎿`/`›`/盲文 spinner 已长期稳定，规则事实上唯一的遵守者是面板自身。任务面板并轨 transcript 的 turn-marker 词汇（`✓` done、`◐` running、新增 `○` pending）。代价是接受 legacy Win32 PowerShell 字体的宽度误判风险 |
 | D5 | 默认 locale = `en`（2026-08-14）。wizard 原有的中文条目先逐字节进默认目录（让搬迁阶段的快照零差异成立），再由后续的外观阶段归位到 `zh_CN/` 并给 `en` 补英文 |
 | D6 | `/messages` 与 `/tools` **保留原始工具名** + 屏级标记（2026-08-14）。两屏在 section rule 之后各加一行 muted 说明。理由：`/tools` 列的是注册表，原始名就是工具身份——MCP 配置、模型看到的名字、审批标题与审计记录用的都是它，curated 表只是终端显示层的转换 |
-| D7 | 列表导航越界**统一钳位**（2026-08-14）。审批菜单的首尾常是「批准」与「取消」，环绕过去正是最危险的相邻；面板本来就钳位，理由是任务完成时行会自己漂移，边缘按键会跳到远端。落在四个表面：select 页内、wizard 的行与题步、面板的行与分组、状态栏芯片 |
+| D7 | 列表导航越界**统一钳位**（2026-08-14）。审批菜单的首尾常是「批准」与「取消」，环绕过去正是最危险的相邻；面板本来就钳位，理由是任务完成时行会自己漂移，边缘按键会跳到远端。落在四个表面：select 页内、wizard 的行与题步、面板的行与分组、状态栏芯片。**例外（D55）**：面板分组改由 Tab 循环切换 |
 | D8 | turn 完成词与流式状态词的**随机轮换保留**（2026-08-14），登记为有意设计；两处避重复的实现收敛为 `layout/text.rotate_word` 一份。**完成词的选取已由 D50 改为按 turn 确定**，流式状态词仍随机 |
 | D9 | accent 橙**禁止用作数据高亮**（2026-08-14）。收紧为「人类视角 + 非交互静态标记」（横幅、`/help` key 列、user/artifact 标签、排队输入标记、输入框选区），数据一律 body；hash 摘要随裁决改 body。**装饰色范围已由 D37 收紧**：仅横幅品牌与交互状态保留橙，`/help` 和角色标签改中性。 |
 | D10 | slash 屏**不并入** transcript 块语法（2026-08-14）。transcript 是事件流（一块 = 一次行为，`●` 标一个事件），slash 屏是按需查询的面板（无事件、无时间序），两类屏性质不同。落地形态：`/messages` 的元数据并轨 `key=value`（`assistant → tools ['read_file']` 改为 `assistant  tools=read_file`，去 Python repr），序号前缀 `[i]` 作为列表语法保留 |
@@ -683,6 +685,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D52 | 参数值预览按 JSON 书写（2026-10-15）。工具参数本是 JSON，通用／MCP 工具的审批详情与调用参数、路径工具的附加参数、JsonParse 的结果值此前却显示 Python 的 `True` / `None` 与 `<list len=3>` / `<dict keys=2>`，字典还会被截在第 120 个字符、断在结构中间。现在统一经 `tools/base.preview_value`：标量写 `true` / `false` / `null` / 数字；扁平的列表或对象在 120 字符内原样内联（`["a", "b"]`）；更长的或含嵌套的（对象数组读起来是一堵括号墙，还会在窄屏折行）折叠为计数占位 `<12 items>` / `<4 keys>`，与长字符串的 `<130 chars>` 同一占位语法、同一 `count_phrase` 词形。JsonParse 的字符串结果仍按正文截断显示。由 `test_tool_renderers_utility_tools.py` 与 `tools/tool-json-parse`、`tools/tool-ask-user-question`、`approval/outside-detail-git-refs` 快照覆盖。 |
 | D53 | 审批框标题、框内正文、diff 与路径写法（2026-10-15），修订 D47 的审批顶边标题。① 停靠审批框顶边写工具头（`Update · 路径 · outside workspace`，工具名 `frame.title`、其余 `frame.title.detail`），框内不再重复头行：固定的 `approval` 不带信息，又与框内首行叠成两层标题。顶边放不下时保留工具名、从尾部截断（`frame.py` 的 `title_fit="tail"`），并按偏保守的判据在正文首行补完整工具头，守住「不截断目标」。自定义标题（计划审批）不变；独立菜单、非 TTY 与审批后的记录保留原头行与竖线。② 框内正文不画 `│` 轨道：框已是边界，框中框且与标签/行号错位；写入说明经 `block` 的第五种形态 `flush` 紧贴代码／diff，renderer 经 `render_framed_approval_detail` 提供框内详情。③ diff 只保留增删行整行底色，去掉词级强调：零散的亮色片段读起来散乱；`diff.*.emphasis` 样式与调色板项一并删除。④ Resolved target 只经系统级别名（`/tmp`、`/var`、`/etc` → `/private/…`）展开或相对路径按第一个根拼接后即相同的，不再显示；其余符号链接照常显示。⑤ 工具参数路径在第一个工作区根内写相对路径，其余一律完整绝对路径（取消只读批次的 `~` 缩写）：相对路径只按第一个根解析，写成别的形式会有歧义；规则只在 `layout/paths.py`，经 `arguments_for_display` 作用于整个 TUI 与回放，持久化事件不变。只改写工具经 `display_path_keys` 声明的本地路径参数——按参数名一刀切会误改 `json_parse.path` 与 MCP 参数；`..` 只退回可信的工作区根，调用方路径段之后的 `..` 原样保留（工具先解析符号链接再走 `..`，字面折叠会把审批目标显示成另一个文件）；UNC 的 `//server/share` 锚点保留。由 `test_approval_frame_body.py`、`test_display_paths.py`、`test_frame.py`、`test_blocks_result.py`、`test_tool_renderers_review_diff.py` 与 fullscreen 族快照覆盖。 |
 | D54 | 停靠模态留白与命令行宽度上限（2026-10-15）。① 停靠审批框内的正文与顶边标题之间空一行：D53 把头行移上顶边后，bash 的底色命令块与写入说明都紧贴边框；正文为空时不留孤立空行。② 聊天区与停靠模态之间留一行间隔（`input_app` 的 `modal_spacer`）：最后一个聊天块——常是同一调用的 `● Bash · pending` 占位——不再紧贴框的顶边；占位块本身保留（自动批准与安全审查等待时它说明工具已被调用）。全屏模态没有聊天区，少于 10 行的终端把这一行让给操作项。③ 命令行（`ClampedCommand`）折行宽度上限 `COMMAND_MAX_WIDTH = 100` 列，行数仍为 2：宽屏下命令不再铺满整行。上限住在实时区域与历史记录共用的原语里，交接仍不重排。Ctrl+O 详情（`ExecutionDetails`）与运行中的展开态保留完整命令、不限行数，但按同一上限折行（Rich `Constrain`）：切换展开只多出行，右边界不动；多出的折行是软折行，复制按源文本出处接回原命令。输出部分不受影响。由 `test_approval_frame_body.py`、`test_modal_host.py`、`test_approval_bash_layout.py`、`test_blocks_result.py`、`test_input_app_exec_region.py`、`test_transcript_copy_map.py` 与 fullscreen 族快照覆盖。 |
+| D55 | 后台面板层级导航、内容留白与 Explore 派发绿点（2026-10-15），修订 D7 与 D48。① ←/→ 从「左右换组」改为层级移动：← 返回一层（详情 → 列表 → 关闭面板，焦点留在 chip），→ 打开所选任务的详情页（同 Enter，详情页里无效），h/l 随之；面板是「列表 → 详情」两层结构，← 退出比只靠 Esc 更顺手。← 是移动键，与 ↑↓ 一样顺手撤销待确认的 kill，不像 Esc 那样单独占一次按键。这与 select 翻页、wizard 切题里 ←/→ 的「同层前后」含义不同，取舍是面板的主要动作是进出详情而非翻同层。② 分组切换改用 Tab，且循环而非钳位（D7 的例外）：Tab 是唯一的切组键、只向前，钳位会让它按一次就失效；最多两组时循环即来回切换。Shift+Tab 仍归审批模式。③ 面板主体至少 3 行，放得下时最后一个任务下留一行空白：此前主体高度等于内容行数，任务行紧贴带图例的底边；到达上限时空白先让出，从不挤掉任务行。④ Explore 后台派发（单个与批量）的 ● 由 `muted` 改为绿色：与 Bash 后台启动一致，表示这次调用成功；运行状态归面板，结局归完成通知。图例：列表 `↑↓ select · enter open · x kill · tab switch · ← / esc close`，详情 `x kill · ← / esc back`；→ 打开只写进 /help。由 `test_panel_kill.py`、`test_panel_detail.py`、`test_background_panel.py`、`test_status_chips.py`、`test_events_background_blocks.py`、`test_renderer_replay_*` 与 `fullscreen/background-*` 快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

@@ -71,7 +71,7 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     assert "assistant\n  bench done" not in output
 
 
-def test_event_replay_batches_skills_and_keeps_spawn_marker_muted(recording_console):
+def test_event_replay_batches_skills_and_keeps_spawn_marker_green(recording_console):
     from austere.app.replay import ReplayEvent, ReplayView
     from austere.tui.theme import PALETTE
     from tests.helpers.tui_events import _bullet_triplet, _event
@@ -99,7 +99,7 @@ def test_event_replay_batches_skills_and_keeps_spawn_marker_muted(recording_cons
 
     print_run_replay(ReplayView(entries=tuple(ReplayEvent(event) for event in events), event_backed=True))
 
-    assert _bullet_triplet(recording_console).hex == PALETTE["muted"]
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
     out = recording_console.export_text()
     assert "Loaded 2 skills · Read 1 file" in out
     assert "Explore · Check paths · task task_1 · background" in out

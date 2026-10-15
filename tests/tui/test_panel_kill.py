@@ -141,11 +141,11 @@ def test_switching_groups_moves_focus_and_resets_the_selection():
     _press(controller, "down")
     assert _selection(controller) == 1
 
-    _press(controller, "right")
+    _press(controller, "c-i")
     state = controller.panel_state()
     assert (state.focused_chip, state.expanded_chip) == ("subagent", "subagent")
     assert state.selected_index == 0
-    _press(controller, "left")
+    _press(controller, "c-i")
     assert controller.panel_state().expanded_chip == "shell"
 
 
@@ -203,7 +203,7 @@ async def test_moving_escape_and_switching_retract_an_armed_kill():
     assert controller.panel_state().expanded_chip == "shell"
 
     _press(controller, "x")
-    _press(controller, "right")  # switching groups retracts
+    _press(controller, "c-i")  # switching groups retracts
     assert _confirm(controller) is None
     assert kills == []
 
@@ -357,9 +357,17 @@ async def test_panel_keys_outrank_the_any_swallow_layer():
     _feed(controller, "3")
     assert _selection(controller) == 2
     _feed(controller, "l")
-    assert controller.panel_state().expanded_chip == "subagent"
+    assert controller.panel_state().detail_task_id == "s2"
     _feed(controller, "h")
+    assert controller.panel_state().detail_task_id is None
+    # Tab must also beat the library's own Tab (completion) defaults.
+    from prompt_toolkit.keys import Keys
+
+    _feed(controller, Keys.Tab)
+    assert controller.panel_state().expanded_chip == "subagent"
+    _feed(controller, Keys.Tab)
     assert controller.panel_state().expanded_chip == "shell"
+    assert controller._buffer.text == ""
 
     _feed(controller, "3")
     _feed(controller, "x")
@@ -415,7 +423,7 @@ async def test_chip_focus_leaves_letters_and_digits_to_the_input_buffer():
     assert controller.panel_state().focused_chip is None
 
 
-def test_panel_vim_keys_move_rows_and_switch_groups():
+def test_panel_vim_keys_alias_the_arrows():
     controller = _panel_controller({"shell": ["s0", "s1"], "subagent": ["a0"]})
     _open_panel(controller)
 
@@ -424,10 +432,12 @@ def test_panel_vim_keys_move_rows_and_switch_groups():
     _press(controller, "k")
     assert _selection(controller) == 0
 
-    _press(controller, "l")
-    assert controller.panel_state().expanded_chip == "subagent"
-    _press(controller, "h")
-    assert controller.panel_state().expanded_chip == "shell"
+    _press(controller, "l")  # like →: open the row's detail page
+    assert controller.panel_state().detail_task_id == "s0"
+    _press(controller, "h")  # like ←: back to the list
+    assert controller.panel_state().detail_task_id is None
+    _press(controller, "h")  # and out of the panel
+    assert not controller._panel_open()
 
 
 def test_panel_digits_jump_straight_to_a_row():
@@ -466,15 +476,59 @@ async def test_panel_digit_retracts_an_armed_kill_like_any_other_move():
     assert _selection(controller) == 1
 
 
-def test_panel_group_switch_clamps_at_both_ends():
-    # D7：面板的分组切换与状态栏芯片走同一份 chips 列表，两边都钳位，否则同
-    # 一次 ←/→ 在开面板前后表现不同。
+def test_panel_tab_cycles_groups():
+    # D55 是 D7 钳位规则的例外：Tab 是唯一的切组键且只向前，钳位会让它按一次
+    # 就失效，所以在两组之间循环。
     controller = _panel_controller({"shell": ["s0"], "subagent": ["a0"]})
     _open_panel(controller)
 
-    _press(controller, "left")  # already on the first group
+    _press(controller, "c-i")
+    assert controller.panel_state().expanded_chip == "subagent"
+    _press(controller, "c-i")  # wraps back to the first group
     assert controller.panel_state().expanded_chip == "shell"
 
+
+def test_panel_tab_with_one_group_does_nothing():
+    controller = _panel_controller({"shell": ["s0", "s1"]})
+    _open_panel(controller)
+    _press(controller, "down")
+
+    _press(controller, "c-i")
+
+    state = controller.panel_state()
+    assert (state.expanded_chip, state.selected_index) == ("shell", 1)
+    assert controller._buffer.text == ""
+
+
+def test_panel_left_closes_the_list_and_right_opens_the_detail():
+    controller = _panel_controller({"shell": ["s0", "s1"], "subagent": ["a0"]})
+    _open_panel(controller)
+    _press(controller, "down")
+
     _press(controller, "right")
-    _press(controller, "right")  # clamped on the last group
-    assert controller.panel_state().expanded_chip == "subagent"
+    assert controller.panel_state().detail_task_id == "s1"
+    _press(controller, "right")  # the detail page is the deepest level
+    assert controller.panel_state().detail_task_id == "s1"
+
+    _press(controller, "left")
+    state = controller.panel_state()
+    assert (state.expanded_chip, state.detail_task_id) == ("shell", None)
+    _press(controller, "left")
+    state = controller.panel_state()
+    # Closed like Esc closes it: focus stays on the chip.
+    assert (state.expanded_chip, state.focused_chip) == (None, "shell")
+
+
+@pytest.mark.asyncio
+async def test_panel_left_retracts_an_armed_kill_and_goes_back_in_one_press():
+    kills: list[tuple[str, str]] = []
+    controller = _panel_controller({"shell": ["s0"]}, kills)
+    _open_panel(controller)
+    _press(controller, "x")
+    assert _confirm(controller) == "s0"
+
+    _press(controller, "left")
+
+    assert _confirm(controller) is None
+    assert not controller._panel_open()
+    assert kills == []

@@ -193,23 +193,43 @@ def build_input_key_bindings(controller) -> KeyBindings:
             controller._panel_selected = max(0, min(len(ids) - 1, state.selected_index + step))
         event.app.invalidate()
 
-    @kb.add("right", filter=panel_open)
-    @kb.add("l", filter=panel_open)
     @kb.add("left", filter=panel_open)
     @kb.add("h", filter=panel_open)
+    def _panel_back(event):
+        # ←/→ walk the panel's depth (D55): ← goes up one level — detail page
+        # to list, list to closed panel (focus stays on the chip, as with
+        # Esc). It is a move key like ↑↓, so an armed kill is retracted in the
+        # same press rather than costing a press of its own the way Esc does.
+        controller._disarm_kill_confirm()
+        if controller.panel_state().detail_task_id is not None:
+            controller._close_detail()
+        else:
+            controller._close_panel()
+        event.app.invalidate()
+
+    @kb.add("right", filter=panel_open)
+    @kb.add("l", filter=panel_open)
+    def _panel_forward(event):
+        # → goes down one level: the list row's detail page, like Enter. The
+        # detail page is the deepest level, so there it does nothing (Enter
+        # there goes back — → must not).
+        if controller.panel_state().detail_task_id is None:
+            controller._open_detail()
+            event.app.invalidate()
+
+    @kb.add("tab", filter=panel_open)
     def _panel_switch_group(event):
-        # Under the one-open-panel model ←/→ switch which group the panel
-        # shows (focus moves with it); selection and any armed kill reset —
-        # they describe rows of the group being left. Clamped at both ends
-        # (D7), same as the chip highlight this list also drives.
+        # Tab switches which group the panel shows (focus moves with it);
+        # selection, the detail page and any armed kill reset — they describe
+        # the group being left. It cycles instead of clamping (the D7
+        # exception, D55): Tab is the only switch key and only goes forward,
+        # so a clamp would leave it dead after one press. This binding also
+        # keeps Tab out of the hidden buffer's completion.
         chips = controller._nav_chips()
         state = controller.panel_state()
-        if not chips or state.expanded_chip not in chips:
+        if len(chips) < 2 or state.expanded_chip not in chips:
             return
-        step = 1 if event.key_sequence[-1].key in ("right", "l") else -1
-        index = chips.index(state.expanded_chip) + step
-        if not 0 <= index < len(chips):
-            return
+        index = (chips.index(state.expanded_chip) + 1) % len(chips)
         controller._focused_chip = chips[index]
         controller._expanded_chip = chips[index]
         controller._panel_selected = 0
@@ -264,7 +284,6 @@ def build_input_key_bindings(controller) -> KeyBindings:
 
     @kb.add(Keys.BracketedPaste, filter=panel_open)
     @kb.add("c-y", filter=panel_open)
-    @kb.add("c-i", filter=panel_open)
     @kb.add("c-o", filter=panel_open)
     @kb.add("<any>", filter=panel_open)
     def _panel_swallow(event):
@@ -274,8 +293,8 @@ def build_input_key_bindings(controller) -> KeyBindings:
         # bindings outrank any <any>, so every text-INSERTING exact
         # default needs its own swallow here: bracketed paste (the
         # terminal ⌘V path) and the emacs yank would otherwise type into
-        # the invisible buffer. Tab is swallowed so the completion
-        # machinery never wakes; the remaining exact editing defaults
+        # the invisible buffer. Tab is taken by the group switch above, so
+        # the completion machinery never wakes; the remaining exact editing defaults
         # (c-a/c-k/backspace…) are no-ops on the guaranteed-empty hidden
         # buffer and stay unbound.
         pass

@@ -57,7 +57,8 @@ _KEY_ROWS = (
     (("ctrl_d",), "eof"),
     (("down",), "chips"),
     (("up_down",), "panel_select"),
-    (("left_right",), "panel_switch"),
+    (("left", "right"), "panel_back_open"),
+    (("tab",), "panel_switch"),
     (("kill",), "panel_kill"),
     # 共享导航约定的两条。它们没有别的可发现处：三个控件自己的图例都在
     # 跟宽度抢列，只列最短路径。

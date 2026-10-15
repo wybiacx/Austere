@@ -172,7 +172,7 @@ def test_key_is_positional_only():
 def test_hint_item_splits_the_leading_key_run_from_the_action():
     # A legend styles the keys apart from what they do; the split follows the
     # entry's own template, so key names with spaces in them stay whole.
-    assert messages.hint_item("live.panel.keys.close") == ("esc", "close")
+    assert messages.hint_item("live.panel.keys.close") == ("← / esc", "close")
     assert messages.hint_item("controls.select.hint.confirm", keys="1-3 / enter") == ("1-3 / enter", "confirm")
     assert messages.hint_item("controls.wizard.hint.paste") == ("alt+v / ctrl+v", "paste")
 

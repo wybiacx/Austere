@@ -25,9 +25,14 @@ from austere.tui.controls.frame import LegendItem, framed
 from austere.tui.layout import LABEL_SEP
 from austere.tui.theme import GLYPHS
 
-# Body rows the panel may take: a third of the terminal, but never fewer than
-# three — below that a subagent block plus its neighbour no longer fit.
+# Body rows the panel prefers and may take. A short list still gets three rows
+# so the frame does not hug one task, and the cap (a third of the terminal) is
+# never below three — below that a subagent block plus its neighbour no longer
+# fit.
 _MIN_BODY_ROWS = 3
+# One blank row kept under the last task while the content fits, so the rows
+# do not sit on the legend border.
+_BOTTOM_PAD_ROWS = 1
 
 
 @dataclass(frozen=True)
@@ -107,8 +112,11 @@ class _PanelBody(UIControl):
         return header, view.blocks(width), view.selected
 
     def preferred_height(self, width, max_available_height, wrap_lines, get_line_prefix) -> int:
+        # The Window's max (panel_body_rows) clips this, so the pad row is the
+        # first thing to go once the content reaches the cap.
         header, blocks, _selected = self._parts(width)
-        return max(1, len(header) + sum(len(block.rows) for block in blocks))
+        content = len(header) + sum(len(block.rows) for block in blocks)
+        return max(_MIN_BODY_ROWS, content + _BOTTOM_PAD_ROWS)
 
     def create_content(self, width: int, height: int | None) -> UIContent:
         header, blocks, selected = self._parts(width)
