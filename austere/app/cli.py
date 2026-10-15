@@ -37,7 +37,7 @@ from austere.app.repl import repl_v2
 from austere.app.session import AgentSession
 from austere.app.settings_file import Settings, load_settings
 from austere.app.subagent import build_subagent_spawn_executor
-from austere.app.views import build_shell_task_rows, build_subagent_panel_rows
+from austere.app.views import build_shell_task_detail, build_shell_task_rows, build_subagent_panel_rows
 from austere.core.persistence import RunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
@@ -359,6 +359,7 @@ async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbo
     # (the TUI never consumes core registry types) and are called fresh at
     # render time — the run object is replaced on resume.
     adapter.shell_rows_provider = lambda: build_shell_task_rows(runtime)
+    adapter.shell_detail_provider = lambda task_id: build_shell_task_detail(runtime, task_id)
     if runtime.subagent_registry is not None:
         # Live subagent chip / expanded group: progress bypasses the
         # RunEventSink on purpose — background tasks keep acting while the main

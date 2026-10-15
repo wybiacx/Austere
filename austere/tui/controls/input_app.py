@@ -105,6 +105,8 @@ class PanelNavState:
     expanded_chip: str | None
     selected_index: int
     kill_confirm_task_id: str | None
+    # The task whose detail page is open inside the expanded group (D48).
+    detail_task_id: str | None = None
 
 
 class SteerAcceptanceLike(Protocol):
@@ -202,6 +204,7 @@ class ReplInputController:
         self._focused_chip: str | None = None
         self._expanded_chip: str | None = None
         self._panel_selected = 0
+        self._panel_detail: str | None = None
         self._kill_confirm: str | None = None
         self._kill_confirm_timer: asyncio.TimerHandle | None = None
         self._buffer = Buffer(
@@ -434,11 +437,16 @@ class ReplInputController:
         the shrunken list, and retracts a kill confirmation whose task is
         gone. The clear is idempotent bookkeeping, not state derived on the
         render path.
+
+        An open detail page is the one exception to closing with the group:
+        the user is reading that task, and its end — often the very thing
+        they opened it to watch — must not yank the page away. It stays open
+        on its last snapshot until the user leaves it.
         """
         chips = set(self._nav_chips())
         if self._focused_chip is not None and self._focused_chip not in chips:
             self._focused_chip = None
-        if self._expanded_chip is not None and self._expanded_chip not in chips:
+        if self._expanded_chip is not None and self._expanded_chip not in chips and self._panel_detail is None:
             self._close_panel()
         if self._expanded_chip is not None:
             ids = self._panel_task_ids(self._expanded_chip)
@@ -450,6 +458,7 @@ class ReplInputController:
             expanded_chip=self._expanded_chip,
             selected_index=self._panel_selected,
             kill_confirm_task_id=self._kill_confirm,
+            detail_task_id=self._panel_detail,
         )
 
     def _blur_chip(self) -> None:
@@ -465,7 +474,25 @@ class ReplInputController:
     def _close_panel(self) -> None:
         self._expanded_chip = None
         self._panel_selected = 0
+        self._panel_detail = None
         self._disarm_kill_confirm()
+
+    def _open_detail(self) -> None:
+        """Open the selected task's detail page; a no-op on an empty group."""
+        state = self.panel_state()
+        if state.expanded_chip is None:
+            return
+        ids = self._panel_task_ids(state.expanded_chip)
+        if ids:
+            self._disarm_kill_confirm()
+            self._panel_detail = ids[min(state.selected_index, len(ids) - 1)]
+
+    def _close_detail(self) -> None:
+        """Back to the list — or out of the panel if the group ended meanwhile."""
+        self._panel_detail = None
+        self._disarm_kill_confirm()
+        if self._expanded_chip is not None and self._expanded_chip not in self._nav_chips():
+            self._close_panel()
 
     def _arm_kill_confirm(self, task_id: str) -> None:
         self._disarm_kill_confirm()
@@ -826,11 +853,16 @@ class ReplInputController:
         """Unwind one panel layer; True when Esc was spent doing it.
 
         Strictly one level per press, innermost first: an armed kill
-        confirmation is only retracted, an open panel is only closed (focus
-        stays on the chip, so the next Esc walks the pre-existing chain).
+        confirmation is only retracted, a detail page only returns to its
+        list, an open panel is only closed (focus stays on the chip, so the
+        next Esc walks the pre-existing chain).
         """
         if self._kill_confirm is not None:
             self._disarm_kill_confirm()
+            event.app.invalidate()
+            return True
+        if self.panel_state().detail_task_id is not None:
+            self._close_detail()
             event.app.invalidate()
             return True
         if self.panel_state().expanded_chip is not None:

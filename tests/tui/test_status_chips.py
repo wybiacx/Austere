@@ -425,16 +425,22 @@ def test_left_and_right_move_the_chip_highlight_and_clamp_at_both_ends():
     assert _nav(controller)[0] == "shell"
 
 
-def test_enter_opens_the_panel_and_enter_closes_it():
+def test_enter_opens_the_panel_and_then_the_selected_task():
     # The panel is modal: Enter on a focused chip opens its group; while it is
-    # open the enter key belongs to the panel layer and closes it again. Focus
-    # survives the close so the user can reopen or arrow away.
-    controller = _nav_controller()
+    # open the enter key belongs to the panel layer, where it opens the
+    # selected task's detail page and then leads back out of it (D48). Esc
+    # closes the panel; focus survives so the user can reopen or arrow away.
+    controller = _controller(nav_chips=lambda: ("shell", "subagent"), panel_task_ids=lambda key: (f"{key}-1",))
     _press(controller, "down")
 
     _press(controller, "c-m")
     assert _nav(controller) == ("shell", "shell")
     _press(controller, "c-m")
+    assert controller.panel_state().detail_task_id == "shell-1"
+    _press(controller, "c-m")
+    assert controller.panel_state().detail_task_id is None
+    assert _nav(controller) == ("shell", "shell")
+    _press(controller, "escape")
     assert _nav(controller) == ("shell", None)
 
 

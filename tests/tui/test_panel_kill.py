@@ -60,7 +60,7 @@ def test_open_panel_hides_the_input_box_and_close_restores_it():
     _open_panel(controller)
     assert _input_visible(controller) is False
 
-    _press(controller, "c-m")  # enter closes
+    _press(controller, "escape")  # esc closes; enter opens the row's detail
     assert _input_visible(controller) is True
 
 
@@ -98,7 +98,7 @@ def test_panel_swallows_typing_and_editing_keys():
     assert _active(controller, "c-j") == []
     assert _active(controller, "c-v") == []
 
-    _press(controller, "c-m")
+    _press(controller, "escape")
     # Closed again: the swallow layer is gone and editing chords return.
     assert _active(controller, "<any>") == []
     assert _active(controller, "<bracketed-paste>") == []

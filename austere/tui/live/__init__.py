@@ -15,7 +15,7 @@
 包门面只做再导出（不变量 14）。包内模块之间走具体模块路径，不经本文件。
 """
 
-from austere.tui.live.panels import background_panel_view, task_panel_rows
+from austere.tui.live.panels import background_panel_view, shell_detail_view, subagent_detail_view, task_panel_rows
 from austere.tui.live.region import exec_region
 from austere.tui.live.status import coerce_nonnegative_int, status_row
 from austere.tui.live.view import LiveRegionView, StatusRowView
@@ -26,6 +26,8 @@ __all__ = [
     "background_panel_view",
     "coerce_nonnegative_int",
     "exec_region",
+    "shell_detail_view",
     "status_row",
+    "subagent_detail_view",
     "task_panel_rows",
 ]

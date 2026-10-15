@@ -343,7 +343,14 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   状态但不再承载图例，与 ModalHost 的隐藏状态栏规则无关。行内不重复工具名与 task id，
   选中行整行高亮，耗时（subagent 另有已开始的工具数）右对齐；subagent 的最近动作以 `⎿`
   挂在标签列下。主体最多占终端三分之一（至少 3 行），按任务块滚动，选中块始终完整可见。
-  上下选行钳位不环绕，左右换组，Enter/Esc 关闭。
+  上下选行钳位不环绕，左右换组，Enter 打开所选任务的详情页，Esc 关闭面板。
+- 详情页在同一面板内展示一个任务：标题写标签与状态（运行中带耗时，shell 结束写 `exit N`，
+  已被移出注册表写 `ended`），固定表头列出命令或 brief（最多 3 行）与 task id，下方滚动区
+  显示 shell 日志末尾（经与工具尾巴相同的 ANSI 解码与裁剪）或 subagent 最近几条动作，
+  始终停在最新一行；高度最多占终端一半。上下与数字键在详情页无效，左右换组时退出详情，
+  `x` 只作用于该任务且仅在其仍运行时。Esc 逐层撤销：确认 → 详情 → 面板 → chip；Enter 在
+  详情页同样返回列表。任务（乃至整个分组）在查看期间结束时，详情页保留最后一次快照，
+  离开详情时若分组已空则一并关闭面板。
 - x 两次确认以 task_id 而非行号绑定；移动、换组、Esc 或两秒过期撤销。
   动态列表变化时重新校准焦点、选择与 armed kill，不能杀掉滑入同一行的新任务。
 - 面板吞掉向隐藏 buffer 的文字输入、括号粘贴和 yank；Esc 每次撤销一层（确认、面板、chip），
@@ -642,7 +649,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 
 | D47 | 停靠交互面板统一圆角边框（2026-10-15），修订 D31 的「边界线封满整行」与 layout 的「no boxed panels」适用范围。后台任务面板、审批、`/model`/`/effort` 等选择器、问答向导与子输入改由 `controls/frame.py` 的 `framed()` 包框：顶边写标题，底边放图例与状态说明，取代各自手画的通栏顶线和菜单内提示行；全屏计划审批只保留通栏标题线（`title` 模式）。小于 40 列或 10 行时自动退为 `title` 模式，保证操作区可见。聊天记录与工具渲染不加框——多个框在事件流中争夺注意力、吃掉留白，框只用于同一时刻只有一个、需要用户操作的界面。字形 `frame_*` 只住 `GLYPHS`，样式 `frame.*` 只住 `controls/style.py`。由 `test_frame.py` 与各面板的成对快照覆盖。 |
 
-| D48 | 后台任务面板改为带框停靠面板（2026-10-15），修订「后台任务面板」一节的图例位置与行文法。图例从状态栏移到面板底边：原先挤在状态栏尾部、不参与降级，80 列下 `esc close` 会被裁掉；状态栏只在 chip 聚焦时提示 `enter open`。组名与运行数写在框顶边，行内不再重复工具名，task id 退出列表行（详情页承载）；选中行整行高亮，元信息右对齐，kill 确认以 warning 色占据元信息位。subagent 的 `⎿` 改挂在标签列下，与 transcript 块的挂法一致，块间不再空行。视口按任务块滚动，选中块完整可见，挤出的块数写在底边（`↑ N more` / `↓ N more`），不再依赖 Window 跟随光标首行。面板不进 live region，轮次结束标记照常保留自己的尾部空行。由 `test_background_panel.py`、`test_status_chips.py`、`test_task_panel.py` 与 `fullscreen/background-*` 快照覆盖。 |
+| D48 | 后台任务面板改为带框停靠面板（2026-10-15），修订「后台任务面板」一节的图例位置与行文法。图例从状态栏移到面板底边：原先挤在状态栏尾部、不参与降级，80 列下 `esc close` 会被裁掉；状态栏只在 chip 聚焦时提示 `enter open`。组名与运行数写在框顶边，行内不再重复工具名，task id 退出列表行（详情页承载）；选中行整行高亮，元信息右对齐，kill 确认以 warning 色占据元信息位。subagent 的 `⎿` 改挂在标签列下，与 transcript 块的挂法一致，块间不再空行。视口按任务块滚动，选中块完整可见，挤出的块数写在底边（`↑ N more` / `↓ N more`），不再依赖 Window 跟随光标首行。面板不进 live region，轮次结束标记照常保留自己的尾部空行。Enter 从「关闭面板」改为「打开所选任务的详情页」（命令全文、task id、shell 日志末尾或 subagent 最近动作），这是列表行的主操作；关闭改由 Esc 承担。详情数据来自新增的纯 peek（`peek_task_output_tail`、有界 `recent_actions`），不推进模型的读取进度；任务结束后详情页冻结在最后快照而不自动关闭。由 `test_background_panel.py`、`test_panel_detail.py`、`test_status_chips.py`、`test_task_panel.py`、core 的 peek 测试与 `fullscreen/background-*` 快照覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

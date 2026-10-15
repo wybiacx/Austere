@@ -160,6 +160,8 @@ class SubagentPanelRow:
     # 已开始的工具调用数;0 表示子 agent 还在第一次 LLM 调用里,面板此时不
     # 显示这一段。
     tool_calls: int = 0
+    # 最近几条动作(旧在前),详情页列出;latest_action 即其最后一条。
+    recent_actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,21 @@ class ShellTaskRow:
     task_id: str
     command: str
     elapsed_seconds: float
+    explanation: str = ""
+
+
+@dataclass(frozen=True)
+class ShellTaskDetail:
+    """后台 shell 任务详情页的一帧:命令全文与日志末尾几行。
+
+    同样来自 core 的纯 peek(`peek_task_output_tail`):看一眼不推进模型的
+    read_offset,也不吞掉它还欠着的退出通知。`exit_code` 为 None 表示仍在运行。"""
+
+    task_id: str
+    command: str
+    elapsed_seconds: float
+    lines: tuple[str, ...]
+    exit_code: int | None = None
     explanation: str = ""
 
 
@@ -428,9 +445,10 @@ def build_task_panel_rows(runtime: AgentRuntimeV2) -> tuple[TaskPanelRow, ...]:
     return tuple(TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"]) for task in items.values())
 
 
-# The two builders below are the ONLY frontend read path for live background
-# work, and both must stay a pure peek: `running_task_rows` and
-# `rows_for_display` are the registries' declared non-consuming entries.
+# The builders below are the ONLY frontend read path for live background
+# work, and all must stay a pure peek: `running_task_rows`,
+# `peek_task_output_tail` and `rows_for_display` are the registries' declared
+# non-consuming entries.
 # Reaching for anything else here (a drain, a read, an exit mark) would let a
 # glance at the status row swallow the notification the model is still owed.
 # Read fresh per render — `runtime.run` is replaced on load/resume.
@@ -450,6 +468,22 @@ def build_shell_task_rows(runtime: AgentRuntimeV2) -> tuple[ShellTaskRow, ...]:
     )
 
 
+def build_shell_task_detail(runtime: AgentRuntimeV2, task_id: str) -> ShellTaskDetail | None:
+    from austere.core.tools.implementations.shell import background as shell_background
+
+    peek = shell_background.peek_task_output_tail(runtime.run.id, task_id)
+    if peek is None:
+        return None
+    return ShellTaskDetail(
+        task_id=peek.task_id,
+        command=peek.command,
+        elapsed_seconds=peek.elapsed_seconds,
+        lines=peek.lines,
+        exit_code=peek.exit_code,
+        explanation=peek.explanation,
+    )
+
+
 def build_subagent_panel_rows(runtime: AgentRuntimeV2) -> tuple[SubagentPanelRow, ...]:
     registry = runtime.subagent_registry
     if registry is None:
@@ -462,6 +496,7 @@ def build_subagent_panel_rows(runtime: AgentRuntimeV2) -> tuple[SubagentPanelRow
             latest_action=row.latest_action,
             elapsed_seconds=row.elapsed_seconds,
             tool_calls=row.tool_calls,
+            recent_actions=row.recent_actions,
         )
         for row in registry.rows_for_display()
     )

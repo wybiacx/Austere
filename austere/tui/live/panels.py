@@ -13,19 +13,23 @@ from collections.abc import Sequence
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.utils import get_cwidth
 from rich.cells import cell_len
+from rich.text import Text
 
-from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
+from austere.app.views import ShellTaskDetail, ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.tui import messages
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console
 from austere.tui.controls.frame import LegendItem, split_key_hint
 from austere.tui.controls.panel import PanelBlock, PanelView
 from austere.tui.layout import LABEL_SEP, format_turn_duration, truncate
+from austere.tui.layout.ansi import clip_output_line, output_lines
 from austere.tui.layout.tasks import TASK_PANEL_MAX_ROWS, visible_task_rows
 from austere.tui.live.animation import _pulse_bullet_fragment
 from austere.tui.live.head import _tool_count_segments
 from austere.tui.live.view import LiveRegionView
 from austere.tui.stream import format_subagent_action
 from austere.tui.theme import GLYPHS
+from austere.tui.transcript.model import TranscriptBlock
+from austere.tui.transcript.render import render_block
 
 # Columns before a row's label: the selection cursor slot, the pulse and a
 # space. The subagent's `⎿` line hangs at the same column, under the label,
@@ -39,7 +43,7 @@ _SELECTED = " class:panel.row.selected"
 def _panel_legend(view: LiveRegionView) -> tuple[LegendItem, ...]:
     """Shortest path first; `esc close` last so it is the one that survives a
     narrow frame (controls/frame drops from the second-to-last backwards)."""
-    names = ["select", "kill"]
+    names = ["select", "open", "kill"]
     if view.shell_rows and view.subagent_rows:
         names.append("switch")
     names.append("close")
@@ -170,6 +174,145 @@ def background_panel_view(view: LiveRegionView) -> PanelView | None:
             selected=selected,
         )
     return None
+
+
+# ── detail page ─────────────────────────────────────────────────────────────
+
+# Lines of a long command shown on the detail page before it is clipped.
+_DETAIL_COMMAND_LINES = 3
+
+
+def _wrap_cells(text: str, width: int, max_lines: int) -> list[str]:
+    """Hard-wrap `text` at `width` cells (commands and briefs have no
+    natural break points worth honoring), clipping the last line."""
+    text = " ".join(text.split())
+    lines: list[str] = []
+    current = ""
+    for char in text:
+        if get_cwidth(current + char) > width:
+            lines.append(current)
+            current = char
+        else:
+            current += char
+    if current:
+        lines.append(current)
+    if len(lines) > max_lines:
+        lines = [*lines[: max_lines - 1], truncate("".join(lines[max_lines - 1 :]), width)]
+    return lines or [""]
+
+
+def _detail_header(width: int, fields: Sequence[tuple[str, str]]) -> list[StyleAndTextTuples]:
+    """`label  value` rows under the frame title, labels right-aligned in a
+    quiet column. The first value (the command or the brief) may take a few
+    lines, the rest are one line each. Ends with one blank separator row."""
+    labels = [messages.text(f"live.panel.detail.{name}") for name, _value in fields]
+    column = max(get_cwidth(label) for label in labels)
+    room = max(1, width - column - 2)
+    rows: list[StyleAndTextTuples] = []
+    for index, (label, (_name, value)) in enumerate(zip(labels, fields, strict=True)):
+        lines = _wrap_cells(value, room, _DETAIL_COMMAND_LINES) if index == 0 else [truncate(value, room)]
+        for line_index, line in enumerate(lines):
+            gutter = label if line_index == 0 else ""
+            pad = " " * (column - get_cwidth(gutter))
+            rows.append([("class:panel.detail.label", pad + gutter + "  "), ("class:panel.detail.value", line)])
+    rows.append([])
+    return rows
+
+
+def _output_blocks(lines: Sequence[str], width: int) -> list[PanelBlock]:
+    """The log tail, one block per line, through the same ANSI decoder and
+    clipping the live tool tail uses, rendered in one pass."""
+    if not lines:
+        return [PanelBlock(([("class:panel.row.meta", "  " + messages.text("live.panel.detail.no_output"))],))]
+    inner = max(1, width - 2)
+    # One object, newline-joined: separate objects would be printed side by
+    # side, space-separated, like positional arguments to print().
+    clipped = Text("\n").join(clip_output_line(line, inner) for line in output_lines(lines))
+    rendered = render_block(TranscriptBlock(0, 0, (clipped,), {}), inner)
+    return [
+        PanelBlock(([("", "  "), *((f"class:panel.output {style}".strip(), text) for style, text in row)],))
+        for row in rendered
+    ]
+
+
+def _detail_title(label: str, parts: Sequence[str]) -> StyleAndTextTuples:
+    return [
+        ("class:frame.title", " ".join(label.split())),
+        ("class:frame.title.detail", "".join(LABEL_SEP + part for part in parts)),
+    ]
+
+
+def _detail_legend(*, running: bool) -> tuple[LegendItem, ...]:
+    names = ["kill", "back"] if running else ["back"]
+    return tuple(split_key_hint(messages.hint(f"live.panel.keys.{name}")) for name in names)
+
+
+def shell_detail_view(detail: ShellTaskDetail, *, gone: bool, armed: bool) -> PanelView:
+    """One background command: why and what was run, and the end of its log.
+
+    `gone` means the registry no longer has the task (killed, or drained by
+    the agent): the page keeps its last snapshot and says the task ended.
+    """
+    running = detail.exit_code is None and not gone
+    if running:
+        state = [messages.text("live.panel.title.state.running"), format_turn_duration(detail.elapsed_seconds)]
+    elif detail.exit_code is not None:
+        state = [messages.text("tools.result.exit_code", code=detail.exit_code)]
+    else:
+        state = [messages.text("live.panel.title.state.ended")]
+    if armed:
+        state.append(messages.hint("live.panel.kill_hint"))
+    fields = [("command", detail.command), ("task", detail.task_id)]
+    lines = detail.lines
+    return PanelView(
+        title=_detail_title(detail.explanation or detail.command, state),
+        legend=_detail_legend(running=running),
+        header=lambda width: _detail_header(width, fields),
+        blocks=lambda width: _output_blocks(lines, width),
+        # The newest output is what the user came for: keep the bottom in view.
+        selected=max(0, len(lines) - 1),
+        tall=True,
+    )
+
+
+def subagent_detail_view(row: SubagentPanelRow, *, gone: bool, armed: bool) -> PanelView:
+    """One background subagent: its full brief and its last few actions."""
+    if row.status in ("completed", "killed"):
+        word = row.status
+    else:
+        word = "ended" if gone else "running"
+    running = word == "running"
+    state = [messages.text(f"live.panel.title.state.{word}")]
+    state += [*_tool_count_segments(row.tool_calls), format_turn_duration(row.elapsed_seconds)]
+    if armed:
+        state.append(messages.hint("live.panel.kill_hint"))
+    fields = [("brief", row.task_brief), ("task", row.task_id)]
+    actions = row.recent_actions or ((row.latest_action,) if row.latest_action else ())
+
+    def blocks(width: int) -> list[PanelBlock]:
+        return [
+            PanelBlock(
+                (
+                    [
+                        ("", "  "),
+                        (
+                            "class:panel.row.action",
+                            truncate(f"{GLYPHS['sub_item']} {format_subagent_action(action)}", max(1, width - 2)),
+                        ),
+                    ],
+                )
+            )
+            for action in actions
+        ]
+
+    return PanelView(
+        title=_detail_title(row.task_brief, state),
+        legend=_detail_legend(running=running),
+        header=lambda width: _detail_header(width, fields),
+        blocks=blocks,
+        selected=max(0, len(actions) - 1),
+        tall=True,
+    )
 
 
 _TASK_PANEL_MAX_ROWS = TASK_PANEL_MAX_ROWS

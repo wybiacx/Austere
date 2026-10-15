@@ -45,6 +45,11 @@ class PanelView:
     # view carries a builder rather than prebuilt rows.
     blocks: Callable[[int], Sequence[PanelBlock]]
     selected: int
+    # Rows pinned above the scrolling blocks (a detail page's command and task
+    # id stay put while its output tail scrolls under them).
+    header: Callable[[int], Sequence[StyleAndTextTuples]] | None = None
+    # A detail page may take half the terminal instead of a third.
+    tall: bool = False
 
 
 def visible_blocks(
@@ -81,8 +86,9 @@ def overflow_note(above: int, below: int) -> str:
     return LABEL_SEP.join(parts)
 
 
-def panel_body_rows() -> int:
-    return max(_MIN_BODY_ROWS, get_app().output.get_size().rows // 3)
+def panel_body_rows(*, tall: bool = False) -> int:
+    rows = get_app().output.get_size().rows
+    return max(_MIN_BODY_ROWS, rows // 2 if tall else rows // 3)
 
 
 class _PanelBody(UIControl):
@@ -93,19 +99,22 @@ class _PanelBody(UIControl):
         self._view = view
         self.note = ""
 
-    def _blocks(self, width: int) -> tuple[Sequence[PanelBlock], int]:
+    def _parts(self, width: int) -> tuple[list[StyleAndTextTuples], Sequence[PanelBlock], int]:
         view = self._view()
         if view is None:
-            return (), 0
-        return view.blocks(width), view.selected
+            return [], (), 0
+        header = list(view.header(width)) if view.header is not None else []
+        return header, view.blocks(width), view.selected
 
     def preferred_height(self, width, max_available_height, wrap_lines, get_line_prefix) -> int:
-        blocks, _selected = self._blocks(width)
-        return max(1, sum(len(block.rows) for block in blocks))
+        header, blocks, _selected = self._parts(width)
+        return max(1, len(header) + sum(len(block.rows) for block in blocks))
 
     def create_content(self, width: int, height: int | None) -> UIContent:
-        blocks, selected = self._blocks(width)
-        rows, above, below = visible_blocks(blocks, selected, height or len(blocks))
+        header, blocks, selected = self._parts(width)
+        room = (height or len(header) + len(blocks)) - len(header)
+        body, above, below = visible_blocks(blocks, selected, max(0, room))
+        rows = (header + body)[: height or None]
         self.note = overflow_note(above, below)
         return UIContent(get_line=lambda index: rows[index] if index < len(rows) else [], line_count=max(1, len(rows)))
 
@@ -125,10 +134,14 @@ def background_panel(view: Callable[[], PanelView | None]) -> Container:
         current = view()
         return current.legend if current is not None else ()
 
+    def body_height() -> Dimension:
+        current = view()
+        return Dimension(min=1, max=panel_body_rows(tall=current is not None and current.tall))
+
     return framed(
         Window(
             body,
-            height=lambda: Dimension(min=1, max=panel_body_rows()),
+            height=body_height,
             dont_extend_height=True,
             always_hide_cursor=True,
             style="class:bottom-toolbar",

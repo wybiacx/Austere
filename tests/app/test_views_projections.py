@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from austere.app.views import (
+    ShellTaskDetail,
     ShellTaskRow,
     SubagentPanelRow,
     build_context_status_view,
     build_messages_view,
     build_resume_hint,
     build_runs_view,
+    build_shell_task_detail,
     build_shell_task_rows,
     build_stats_view,
     build_subagent_panel_rows,
@@ -20,7 +22,7 @@ from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.implementations.shell import background as shell_background
-from austere.core.tools.implementations.shell.background import BackgroundTaskRow
+from austere.core.tools.implementations.shell.background import BackgroundTaskPeek, BackgroundTaskRow
 from austere.core.tools.implementations.subagent.background import SubagentTaskRow
 from tests.helpers.app_views import (
     _runtime,
@@ -330,6 +332,27 @@ def test_build_shell_task_rows_projects_the_pure_peek_snapshot(tmp_path, monkeyp
     assert rows == (ShellTaskRow(task_id="s1", command="npm run dev", elapsed_seconds=12.5, explanation="dev server"),)
 
 
+def test_build_shell_task_detail_projects_the_output_tail_peek(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    asked_for: list[tuple[str, str]] = []
+
+    def fake_peek(run_id, task_id):
+        asked_for.append((run_id, task_id))
+        if task_id != "s1":
+            return None
+        return BackgroundTaskPeek(
+            task_id="s1", command="npm test", elapsed_seconds=4.0, lines=("ok",), exit_code=0, explanation="tests"
+        )
+
+    monkeypatch.setattr(shell_background, "peek_task_output_tail", fake_peek)
+
+    assert build_shell_task_detail(runtime, "s1") == ShellTaskDetail(
+        task_id="s1", command="npm test", elapsed_seconds=4.0, lines=("ok",), exit_code=0, explanation="tests"
+    )
+    assert build_shell_task_detail(runtime, "gone") is None
+    assert asked_for == [(runtime.run.id, "s1"), (runtime.run.id, "gone")]
+
+
 def test_build_subagent_panel_rows_projects_registry_rows(tmp_path):
     runtime = _runtime(tmp_path)
 
@@ -343,6 +366,7 @@ def test_build_subagent_panel_rows_projects_registry_rows(tmp_path):
                     latest_action="read austere/app/views.py",
                     elapsed_seconds=3.0,
                     tool_calls=2,
+                    recent_actions=("spawned: recon", "read austere/app/views.py"),
                 ),
             )
 
@@ -356,6 +380,7 @@ def test_build_subagent_panel_rows_projects_registry_rows(tmp_path):
             latest_action="read austere/app/views.py",
             elapsed_seconds=3.0,
             tool_calls=2,
+            recent_actions=("spawned: recon", "read austere/app/views.py"),
         ),
     )
 

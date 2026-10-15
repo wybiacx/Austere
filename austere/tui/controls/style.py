@@ -113,6 +113,11 @@ PROMPT_STYLE = Style.from_dict(
         # Background only: a foreground here would override the armed warning.
         "panel.row.selected": f"bg:{PALETTE['highlight_bg']} noreverse",
         "panel.row.focus": PALETTE["control_bright"],
+        # Detail page: quiet field labels, values and the log tail in the
+        # transcript's tool-text gray (ANSI colors in the log still apply).
+        "panel.detail.label": PALETTE["muted"],
+        "panel.detail.value": PALETTE["tool_text"],
+        "panel.output": PALETTE["tool_text"],
         # Queued type-ahead lines shown above the input box.
         "pending.marker": f"{PALETTE['accent']} noreverse noinherit",
         "pending": f"{PALETTE['muted']} noreverse noinherit",

@@ -15,7 +15,11 @@ from austere.core.tools.flow.execution_context import (
     reset_tool_execution_context,
     set_tool_execution_context,
 )
-from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry, _SubagentTask
+from austere.core.tools.implementations.subagent.background import (
+    _RECENT_ACTIONS,
+    SubagentTaskRegistry,
+    _SubagentTask,
+)
 from austere.core.tools.implementations.subagent.contracts import SubagentOutcome, SubagentRequest
 
 RUN_ID = "run-1"
@@ -470,6 +474,19 @@ async def test_rows_for_display_snapshot(tmp_path):
     [row] = registry.rows_for_display()
     assert row.status == "completed"
     assert row.latest_action == "finished: completed"
+    # The detail page lists the recent actions, oldest first; the newest one
+    # is always the row's latest action.
+    assert row.recent_actions[0].startswith("spawned:")
+    assert row.recent_actions[-1] == row.latest_action
+
+
+def test_recent_actions_stay_bounded(tmp_path):
+    registry = _registry(tmp_path, _GatedExecutor())
+    record = _SubagentTask(task_id="t", task_brief="b", owner_run_id="")
+    for index in range(_RECENT_ACTIONS + 3):
+        registry._emit_progress(record, "tool_call", f"action {index}")
+    assert len(record.recent_actions) == _RECENT_ACTIONS
+    assert record.recent_actions[-1] == f"action {_RECENT_ACTIONS + 2}"
 
 
 @pytest.mark.asyncio

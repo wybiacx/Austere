@@ -1088,7 +1088,9 @@ registry/task 不跨进程恢复；load 扫稳定 spawn/completion/kill/lost 标
 <a id="background-chips"></a>
 ### 用户终止与展示边界
 
-后台 shell/explore 状态行和面板读取是纯 peek。键位、焦点、双击确认和渲染约定见
+后台 shell/explore 状态行、面板与详情页读取是纯 peek：`running_task_rows`、
+`peek_task_output_tail`（日志末尾，另开句柄读取，不推进 `read_offset`、不置退出通知标记）与
+`rows_for_display`（含有界的最近动作）。键位、焦点、双击确认和渲染约定见
 [TUI 契约](tui_contract.md)，不让 TUI 直接操作 registry。
 
 用户确认 kill 走 `AgentSession.kill_background_task → app/runtime/task_control`：

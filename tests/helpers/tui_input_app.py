@@ -51,12 +51,14 @@ class _ChipNavController:
         expanded: str | None = None,
         selected: int = 0,
         confirm: str | None = None,
+        detail: str | None = None,
     ) -> None:
         self.state = PanelNavState(
             focused_chip=focused,
             expanded_chip=expanded,
             selected_index=selected,
             kill_confirm_task_id=confirm,
+            detail_task_id=detail,
         )
         # Turn boundaries clear stale idle Esc through the controller.
         self.stop_event = asyncio.Event()

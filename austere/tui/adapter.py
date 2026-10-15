@@ -42,6 +42,7 @@ from austere.app.views import (
     RollbackPreviewView,
     RollbackScope,
     RunsView,
+    ShellTaskDetail,
     ShellTaskRow,
     SubagentPanelRow,
 )
@@ -72,7 +73,9 @@ from austere.tui.live import (
     background_panel_view,
     coerce_nonnegative_int,
     exec_region,
+    shell_detail_view,
     status_row,
+    subagent_detail_view,
 )
 from austere.tui.rollback import request_rollback_scope
 from austere.tui.screens.adapter import TerminalScreens
@@ -140,6 +143,12 @@ class TerminalAdapter(TerminalScreens):
         # not one per consumer: the turn marker's count and the chip's rows are
         # the same fact, and two sources for it would drift.
         self.shell_rows_provider: Callable[[], tuple[ShellTaskRow, ...]] | None = None
+        # One command's detail page (command, log tail, exit code), wired by
+        # cli.py from the same pure-peek registry. The last snapshot a detail
+        # page showed is kept, so the page can stay on it after the task ends
+        # and leaves the registry.
+        self.shell_detail_provider: Callable[[str], ShellTaskDetail | None] | None = None
+        self._detail_snapshot: tuple[str, ShellTaskDetail | SubagentPanelRow] | None = None
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._controller: ReplInputController | None = None
         # The spinner persists for a whole turn (not per node/mode) and times the
@@ -775,8 +784,37 @@ class TerminalAdapter(TerminalScreens):
         return bool(self._background_chips())
 
     def _background_panel(self) -> PanelView | None:
-        """展开的那一个后台分组（带框面板的视图）；没有打开的分组时为 None。"""
-        return background_panel_view(self._live_region_view())
+        """展开的那一个后台分组（带框面板的视图）：列表，或其中一个任务的详情页；
+        没有打开的分组时为 None。"""
+        view = self._live_region_view()
+        key, task_id = view.panel.expanded_chip, view.panel.detail_task_id
+        if key is None or task_id is None:
+            return background_panel_view(view)
+        armed = view.panel.kill_confirm_task_id == task_id
+        detail, gone = self._task_detail(key, task_id)
+        if isinstance(detail, ShellTaskDetail):
+            return shell_detail_view(detail, gone=gone, armed=armed)
+        if isinstance(detail, SubagentPanelRow):
+            return subagent_detail_view(detail, gone=gone, armed=armed)
+        return background_panel_view(view)
+
+    def _task_detail(self, key: str, task_id: str) -> tuple[ShellTaskDetail | SubagentPanelRow | None, bool]:
+        """The task's current snapshot, or its last one marked gone once the
+        registry has dropped it (a kill or the agent's drain pops it)."""
+        detail: ShellTaskDetail | SubagentPanelRow | None = None
+        try:
+            if key == "shell" and self.shell_detail_provider is not None:
+                detail = self.shell_detail_provider(task_id)
+            elif key == "subagent" and self.subagent_rows_provider is not None:
+                detail = next((row for row in self.subagent_rows_provider() if row.task_id == task_id), None)
+        except Exception:
+            detail = None
+        if detail is not None:
+            self._detail_snapshot = (task_id, detail)
+            return detail, False
+        if self._detail_snapshot is not None and self._detail_snapshot[0] == task_id:
+            return self._detail_snapshot[1], True
+        return None, True
 
     def _bottom_toolbar(self):
         """常驻状态栏：装配视图结构体，渲染交给 `live/`。"""

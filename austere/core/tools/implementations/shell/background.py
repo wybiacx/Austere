@@ -9,6 +9,7 @@ monkeypatchable through the facade namespace.
 
 import atexit
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -100,6 +101,22 @@ class BackgroundTaskRow:
     task_id: str
     command: str
     elapsed_seconds: float
+    explanation: str = ""
+
+
+@dataclass(frozen=True)
+class BackgroundTaskPeek:
+    """Display snapshot of one task with the tail of its output.
+
+    `exit_code` is None while the process runs. `lines` is the end of the log
+    as it stands, independent of what the agent has already read.
+    """
+
+    task_id: str
+    command: str
+    elapsed_seconds: float
+    lines: tuple[str, ...]
+    exit_code: int | None = None
     explanation: str = ""
 
 
@@ -229,6 +246,61 @@ def running_task_rows(run_id: str) -> tuple[BackgroundTaskRow, ...]:
                 )
             )
     return tuple(rows)
+
+
+def _log_tail(log_path: str, *, max_bytes: int, max_lines: int, final: bool) -> tuple[str, ...]:
+    """The last `max_lines` lines within the last `max_bytes` of the log.
+
+    A window that starts mid-file drops its first, cut-off line so it never
+    opens on half a line or half a character; the end follows
+    `decode_stream_chunk`, holding back an unfinished character while the
+    writer is alive.
+    """
+    try:
+        with open(log_path, "rb") as log_file:
+            size = log_file.seek(0, os.SEEK_END)
+            start = max(0, size - max_bytes)
+            log_file.seek(start)
+            data = log_file.read()
+    except OSError:
+        return ()
+    if start > 0:
+        newline = data.find(b"\n")
+        data = data[newline + 1 :] if newline >= 0 else b""
+    text, _consumed = decode_stream_chunk(data, flush_partial=final)
+    text = text.removesuffix("\n")
+    return tuple(text.split("\n")[-max_lines:]) if text else ()
+
+
+def peek_task_output_tail(
+    run_id: str, task_id: str, *, max_bytes: int = 16_384, max_lines: int = 40
+) -> BackgroundTaskPeek | None:
+    """One task visible to ``run_id`` with the tail of its log (pure peek).
+
+    For a frontend detail view. Same ownership rule and pure-peek discipline
+    as running_task_rows: it reads the log through a handle of its own and
+    never touches `read_offset`, `exit_notified` or `end_reported`, so looking
+    at a task can neither consume output the agent has not read nor swallow
+    the exit notification it is owed. None when the task is unknown (popped
+    by a kill or a drain) or owned by another run.
+    """
+    now = time.monotonic()
+    for registry in list(_REGISTRIES):
+        task = registry.tasks.get(task_id)
+        if task is None:
+            continue
+        if task.owner_run_id and task.owner_run_id != run_id:
+            return None
+        exit_code = task.proc.poll()
+        return BackgroundTaskPeek(
+            task_id=task.task_id,
+            command=task.command,
+            elapsed_seconds=max(0.0, now - task.started_at),
+            lines=_log_tail(task.log_path, max_bytes=max_bytes, max_lines=max_lines, final=exit_code is not None),
+            exit_code=exit_code,
+            explanation=task.explanation,
+        )
+    return None
 
 
 def running_task_count(run_id: str) -> int:

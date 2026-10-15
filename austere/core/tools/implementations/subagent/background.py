@@ -17,6 +17,7 @@ import contextvars
 import logging
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -39,6 +40,8 @@ SubagentTaskStatus = Literal["running", "completed", "killed"]
 # kill 收尾等待上限:超过即让模型稍后重试(对标 bash kill 的重试语义)。
 _KILL_SETTLE_SECONDS = 5.0
 
+_RECENT_ACTIONS = 6
+
 # 终态且已通知的骨架记录保留是为了 kill 的 already-completed/no-such-task 区分
 # 与重复通知抑制,但长会话不能无界累积(rows_for_display 每帧全量遍历)。超过
 # 上限按 spawn 顺序剪最旧;running 与 completed-未通知的记录绝不剪。
@@ -60,6 +63,9 @@ class _SubagentTask:
     # or become moot (killed). In-process only, like the registry itself.
     notified: bool = False
     latest_action: str = ""
+    # The last few actions, newest last, for a frontend detail view; bounded so
+    # a long-running subagent does not grow the registry.
+    recent_actions: deque[str] = field(default_factory=lambda: deque(maxlen=_RECENT_ACTIONS))
     tool_calls: int = 0
     started_monotonic: float = field(default_factory=time.monotonic)
     # Set by the first kill that observes the task actually settled; it owns
@@ -104,6 +110,8 @@ class SubagentTaskRow:
     # 到目前为止已经开始的工具调用数(TOOL_CALL_STARTED,含被拒的)。0 = 子
     # agent 还在第一次 LLM 调用里,前端此时不显示这一段。
     tool_calls: int = 0
+    # 最近几条动作(旧在前、新在后),供前端详情页;latest_action 即其最后一条。
+    recent_actions: tuple[str, ...] = ()
 
 
 class SubagentTaskRegistry:
@@ -472,6 +480,7 @@ class SubagentTaskRegistry:
                 latest_action=record.latest_action,
                 elapsed_seconds=max(0.0, now - record.started_monotonic),
                 tool_calls=record.tool_calls,
+                recent_actions=tuple(record.recent_actions),
             )
             for record in self.tasks.values()
             if run_id is None or not record.owner_run_id or record.owner_run_id == run_id
@@ -506,6 +515,7 @@ class SubagentTaskRegistry:
     def _emit_progress(self, record: _SubagentTask, phase: str, action: str) -> None:
         if action:
             record.latest_action = action
+            record.recent_actions.append(action)
         listener = self._progress_listener
         if listener is None:
             return

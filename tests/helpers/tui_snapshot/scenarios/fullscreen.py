@@ -7,7 +7,7 @@ from unittest.mock import patch
 from rich.text import Text
 
 from austere.app.session import SessionStatus
-from austere.app.views import ShellTaskRow, SubagentPanelRow, TaskPanelRow
+from austere.app.views import ShellTaskDetail, ShellTaskRow, SubagentPanelRow, TaskPanelRow
 from austere.core.runtime.event import EventKind
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.preview import ToolPreview
@@ -518,13 +518,50 @@ _PANEL_SHELL_ROWS = (
     ShellTaskRow("1f2e3d4c5b6a", "npm run dev", 3.0),
 )
 _PANEL_SUBAGENT_ROWS = (
-    SubagentPanelRow("a1", "running", "查 foo() 调用点", "Reading · src/api/ · handler.py", 41.0, tool_calls=7),
+    SubagentPanelRow(
+        "a1",
+        "running",
+        "查 foo() 调用点",
+        '→ read_file({"file_path": "src/api/routes.py"})',
+        41.0,
+        tool_calls=7,
+        recent_actions=(
+            "spawned: 查 foo() 调用点",
+            '→ read_file({"file_path": "src/api/handler.py"})',
+            '→ rg({"pattern": "foo\\\\(", "path": "src/"})',
+            "→ git_log({})",
+            '→ read_file({"file_path": "src/api/routes.py"})',
+        ),
+    ),
     SubagentPanelRow("a2", "running", "梳理配置来源", "", 5.0),
     SubagentPanelRow("a3", "running", "对比两份回放产物的差异并列出不一致的块", "Searching · src/ · replay", 18.0, 3),
 )
 
 
-async def _background_panel_grid(chip, columns, rows, *, expanded=True, selected=0, confirm=None):
+_PANEL_SHELL_LOG = (
+    "tests/tui/test_panels.py ........",
+    "tests/tui/test_replay.py ......",
+    "\x1b[31mFAILED\x1b[0m tests/tui/test_frame.py::test_width - AssertionError",
+    "tests/app/test_session.py ..........",
+    "collected 412 items / 180 passed",
+)
+
+
+def _shell_detail(task_id, *, exit_code=None):
+    row = next(row for row in _PANEL_SHELL_ROWS if row.task_id == task_id)
+    return ShellTaskDetail(
+        task_id=row.task_id,
+        command="uv run pytest -q --maxfail=1 tests/tui tests/app tests/core/tools/test_bash_background.py",
+        elapsed_seconds=row.elapsed_seconds,
+        lines=_PANEL_SHELL_LOG,
+        exit_code=exit_code,
+        explanation=row.explanation,
+    )
+
+
+async def _background_panel_grid(
+    chip, columns, rows, *, expanded=True, selected=0, confirm=None, detail=None, exit_code=None, gone=False
+):
     """The real adapter + controller with the background groups wired the way
     `tui/session.py` wires them, so the status row, chips and the expanded
     group render from one shared snapshot."""
@@ -544,6 +581,7 @@ async def _background_panel_grid(chip, columns, rows, *, expanded=True, selected
     )
     frontend.shell_rows_provider = lambda: _PANEL_SHELL_ROWS
     frontend.subagent_rows_provider = lambda: _PANEL_SUBAGENT_ROWS
+    frontend.shell_detail_provider = lambda task_id: _shell_detail(task_id, exit_code=exit_code)
     store = frontend.presentation.store
     controller = _controller(
         transcript=store,
@@ -566,6 +604,11 @@ async def _background_panel_grid(chip, columns, rows, *, expanded=True, selected
             controller._expanded_chip = chip
             controller._panel_selected = selected
             controller._kill_confirm = confirm
+            controller._panel_detail = detail
+        if gone:
+            # The page saw the task once; then the registry dropped it.
+            frontend._background_panel()
+            frontend.shell_detail_provider = lambda task_id: None
         return render_app_grid(controller._app, columns=columns, rows=rows)
     finally:
         await controller.stop()
@@ -595,3 +638,33 @@ def _background_subagent_last_selected():
 @scenario("background-chip-focused", "fullscreen", kind="grid", width=80, height=24)
 def _background_chip_focused():
     return asyncio.run(_background_panel_grid("shell", 80, 24, expanded=False))
+
+
+@scenario("background-shell-detail-running", "fullscreen", kind="grid", width=80, height=24)
+def _background_shell_detail_running():
+    return asyncio.run(_background_panel_grid("shell", 80, 24, detail="b8bb766dc4b2"))
+
+
+@scenario("background-shell-detail-armed", "fullscreen", kind="grid", width=80, height=24)
+def _background_shell_detail_armed():
+    return asyncio.run(_background_panel_grid("shell", 80, 24, detail="b8bb766dc4b2", confirm="b8bb766dc4b2"))
+
+
+@scenario("background-shell-detail-exited", "fullscreen", kind="grid", width=80, height=24)
+def _background_shell_detail_exited():
+    return asyncio.run(_background_panel_grid("shell", 80, 24, detail="b8bb766dc4b2", exit_code=1))
+
+
+@scenario("background-shell-detail-gone", "fullscreen", kind="grid", width=80, height=24)
+def _background_shell_detail_gone():
+    return asyncio.run(_background_panel_grid("shell", 80, 24, detail="b8bb766dc4b2", gone=True))
+
+
+@scenario("background-shell-detail-36x8", "fullscreen", kind="grid", width=36, height=8)
+def _background_shell_detail_narrow():
+    return asyncio.run(_background_panel_grid("shell", 36, 8, detail="b8bb766dc4b2"))
+
+
+@scenario("background-subagent-detail", "fullscreen", kind="grid", width=80, height=24)
+def _background_subagent_detail():
+    return asyncio.run(_background_panel_grid("subagent", 80, 24, detail="a1"))

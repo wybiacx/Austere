@@ -22,10 +22,10 @@ def _run_context_token(run_id: str):
     )
 
 
-def _start_background_task_as(run_id: str) -> str:
+def _start_background_task_as(run_id: str, command: str = "sleep 30") -> str:
     token = _run_context_token(run_id)
     try:
-        started = bash_server.bash("sleep 30", "start an owned background process", run_in_background=True)
+        started = bash_server.bash(command, "start an owned background process", run_in_background=True)
     finally:
         reset_tool_execution_context(token)
     match = re.search(r"started background task '([0-9a-f]+)'", started)

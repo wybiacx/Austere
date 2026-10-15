@@ -125,13 +125,18 @@ async def test_consecutive_shift_enter_only_inserts_newlines(sequence):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sequence", (*SHIFT_INPUTS, "\r"))
 async def test_task_chips_and_panel_keep_enter_ownership(sequence):
-    controller = _controller(nav_chips=lambda: ("shell",))
+    controller = _controller(nav_chips=lambda: ("shell",), panel_task_ids=lambda key: ("s0",))
     controller._focused_chip = "shell"
     _feed(controller, sequence)
     assert controller._panel_open()
     assert controller._buffer.text == ""
+    # Inside the panel Enter is the row's primary action (the detail page),
+    # then the way back out of it — never a submit of the hidden buffer.
     _feed(controller, sequence)
-    assert not controller._panel_open()
+    assert controller.panel_state().detail_task_id == "s0"
+    _feed(controller, sequence)
+    assert controller.panel_state().detail_task_id is None
+    assert controller._panel_open()
     assert controller._chip_focused()
     assert controller._buffer.text == ""
     assert controller.pending() == []

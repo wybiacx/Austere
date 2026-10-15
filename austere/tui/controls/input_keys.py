@@ -150,8 +150,14 @@ def build_input_key_bindings(controller) -> KeyBindings:
         event.app.invalidate()
 
     @kb.add("enter", filter=panel_open)
-    def _close_chip_panel(event):
-        controller._close_panel()
+    def _panel_enter(event):
+        # Enter is the list row's primary action: open that task's detail
+        # page (D48). On the detail page it goes back, like Esc, so the key
+        # that went in is also a way out.
+        if controller.panel_state().detail_task_id is None:
+            controller._open_detail()
+        else:
+            controller._close_detail()
         event.app.invalidate()
 
     @kb.add("up", filter=chip_focused & ~panel_open)
@@ -175,9 +181,10 @@ def build_input_key_bindings(controller) -> KeyBindings:
         # Row selection, clamped (no wraparound: the list shifts on its
         # own as tasks finish, and a wrap would make an edge press jump to
         # the far end mid-shift). Any movement press retracts an armed
-        # kill — the confirmation is for the row the user was JUST on.
+        # kill — the confirmation is for the row the user was JUST on. The
+        # detail page shows one task and has no rows to move between.
         state = controller.panel_state()
-        if state.expanded_chip is None:
+        if state.expanded_chip is None or state.detail_task_id is not None:
             return
         controller._disarm_kill_confirm()
         ids = controller._panel_task_ids(state.expanded_chip)
@@ -206,6 +213,7 @@ def build_input_key_bindings(controller) -> KeyBindings:
         controller._focused_chip = chips[index]
         controller._expanded_chip = chips[index]
         controller._panel_selected = 0
+        controller._panel_detail = None
         controller._disarm_kill_confirm()
         event.app.invalidate()
 
@@ -214,12 +222,12 @@ def build_input_key_bindings(controller) -> KeyBindings:
         @kb.add(str(digit_index + 1), filter=panel_open)
         def _panel_pick(event, index=digit_index):
             # The shared digit rule is "jump to row N and take that row's
-            # primary action". A task row has no primary action: Enter is the
-            # PANEL's (it closes), and killing deliberately costs two presses
-            # of `x`. So here the rule lands on the selection alone — a digit
-            # must never be one keystroke away from killing a task.
+            # primary action". Here the rule lands on the selection alone:
+            # the detail page is one Enter away, and a digit must never be one
+            # keystroke away from killing a task (that costs two presses of
+            # `x`). On the detail page there are no rows to jump to.
             state = controller.panel_state()
-            if state.expanded_chip is None:
+            if state.expanded_chip is None or state.detail_task_id is not None:
                 return
             ids = controller._panel_task_ids(state.expanded_chip)
             if index >= len(ids):
@@ -238,9 +246,15 @@ def build_input_key_bindings(controller) -> KeyBindings:
         if state.expanded_chip is None:
             return
         ids = controller._panel_task_ids(state.expanded_chip)
-        if not ids:
+        if state.detail_task_id is not None:
+            # The detail page's task, and only while it still runs.
+            if state.detail_task_id not in ids:
+                return
+            task_id = state.detail_task_id
+        elif not ids:
             return
-        task_id = ids[min(state.selected_index, len(ids) - 1)]
+        else:
+            task_id = ids[min(state.selected_index, len(ids) - 1)]
         if state.kill_confirm_task_id == task_id:
             controller._disarm_kill_confirm()
             controller._request_kill(state.expanded_chip, task_id)
