@@ -17,8 +17,10 @@ from austere.app.replay import (
     ReplayView,
 )
 from austere.core.runtime.event import Event, EventKind
+from austere.tui.console import get_console
 from austere.tui.stream import print_run_replay
 from tests.helpers.tui_events import _event
+from tests.helpers.tui_replay_parity import render_parity
 from tests.helpers.tui_snapshot.registry import scenario
 
 
@@ -144,3 +146,10 @@ def _memory_replay():
 @scenario("memory-replay-empty", "replay")
 def _memory_replay_empty():
     print_run_replay(ReplayView(entries=(), event_backed=False))
+
+
+# One scripted conversation, rendered live and again after a cross-process
+# restore of the same run: the visible record of live/replay drift.
+@scenario("parity-live-vs-restored", "replay")
+def _parity_live_vs_restored():
+    render_parity(between=lambda: get_console().print("──── restored ────", margin=False))

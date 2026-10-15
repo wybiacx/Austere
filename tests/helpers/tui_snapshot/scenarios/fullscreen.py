@@ -511,3 +511,86 @@ def _history_reflow_summary():
 @scenario("history-reflow-restored", "fullscreen", kind="grid", width=70, height=24)
 def _history_reflow_restored():
     return asyncio.run(_reflow_grid(ready=True))
+
+
+_PANEL_SHELL_ROWS = (
+    ShellTaskRow("b8bb766dc4b2", "uv run pytest -q", 12.0, explanation="后台跑测试"),
+    ShellTaskRow("1f2e3d4c5b6a", "npm run dev", 3.0),
+)
+_PANEL_SUBAGENT_ROWS = (
+    SubagentPanelRow("a1", "running", "查 foo() 调用点", "Reading · src/api/ · handler.py", 41.0, tool_calls=7),
+    SubagentPanelRow("a2", "running", "梳理配置来源", "", 5.0),
+    SubagentPanelRow("a3", "running", "对比两份回放产物的差异并列出不一致的块", "Searching · src/ · replay", 18.0, 3),
+)
+
+
+async def _background_panel_grid(chip, columns, rows, *, expanded=True, selected=0, confirm=None):
+    """The real adapter + controller with the background groups wired the way
+    `tui/session.py` wires them, so the status row, chips and the expanded
+    group render from one shared snapshot."""
+    frontend = TerminalAdapter()
+    frontend.apply_status(
+        SessionStatus(
+            mode="react-v2",
+            model="deepseek-chat",
+            reasoning="default",
+            mcp_enabled=False,
+            context_tokens=280,
+            context_limit_tokens=1000,
+            context_overflow_tokens=0,
+            tasks=(),
+            plan_active=False,
+        )
+    )
+    frontend.shell_rows_provider = lambda: _PANEL_SHELL_ROWS
+    frontend.subagent_rows_provider = lambda: _PANEL_SUBAGENT_ROWS
+    store = frontend.presentation.store
+    controller = _controller(
+        transcript=store,
+        status_row=frontend._bottom_toolbar,
+        exec_region=frontend._exec_region,
+        nav_chips=frontend._nav_chips,
+        panel_task_ids=frontend._panel_task_ids,
+        request_kill=lambda key, task_id: None,
+    )
+    frontend._controller = controller
+    controller._app.output = SizedDummyOutput(columns, rows)
+    console = get_console()
+    previous, console.transcript = console.transcript, store
+    try:
+        for index in range(12):
+            console.print(CompactMarkdown(f"Message {index}: 中文与 English 混排。"))
+        controller._focused_chip = chip
+        if expanded:
+            controller._expanded_chip = chip
+            controller._panel_selected = selected
+            controller._kill_confirm = confirm
+        return render_app_grid(controller._app, columns=columns, rows=rows)
+    finally:
+        await controller.stop()
+        console.transcript = previous
+
+
+for _chip in ("shell", "subagent"):
+    for _columns, _rows in ((80, 24), (60, 12), (36, 8)):
+
+        @scenario(
+            f"background-{_chip}-panel-{_columns}x{_rows}", "fullscreen", kind="grid", width=_columns, height=_rows
+        )
+        def _background_panel(chip=_chip, columns=_columns, rows=_rows):
+            return asyncio.run(_background_panel_grid(chip, columns, rows))
+
+
+@scenario("background-shell-panel-kill-confirm", "fullscreen", kind="grid", width=80, height=24)
+def _background_shell_kill_confirm():
+    return asyncio.run(_background_panel_grid("shell", 80, 24, confirm="b8bb766dc4b2"))
+
+
+@scenario("background-subagent-panel-last-selected", "fullscreen", kind="grid", width=80, height=24)
+def _background_subagent_last_selected():
+    return asyncio.run(_background_panel_grid("subagent", 80, 24, selected=2))
+
+
+@scenario("background-chip-focused", "fullscreen", kind="grid", width=80, height=24)
+def _background_chip_focused():
+    return asyncio.run(_background_panel_grid("shell", 80, 24, expanded=False))
