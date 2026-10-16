@@ -22,6 +22,6 @@ config/*.local.json
 
 # Understand Anything generated graph/cache
 .understand-anything/
-issues/
+/issues/
 plan/
 /media/

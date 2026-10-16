@@ -16,8 +16,8 @@ Project knowledge and task-specific documentation entry points belong in
 - Document labels distinguish usage guides, configuration, architecture, contracts,
   and history. Markdown headings and stable anchors provide navigation; preserve
   anchors and referenced decision IDs when reorganizing documentation.
-- `doc/notes/` and versioned guides under `release_note/` are historical records,
-  not current authority. Read their status notices and follow current references.
+- `doc/notes/`, `doc/issues/`, and versioned guides under `release_note/` are
+  historical records, not current authority. Read their status notices and follow current references.
 - If contracts, implementation, and tests disagree, state the conflict and establish
   intended behavior from current requirements and applicable contracts. Do not
   silently assume any one source is correct. Resolve clear cases within the
