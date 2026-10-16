@@ -428,6 +428,10 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
 - Write / Update 详情展示该次执行的代码或带行号的完整 diff；WebFetch 与 Explore
   （同步及后台完成通知）详情展示答案 Markdown，保留状态与限制，不重新执行工具。
   默认摘要仍遵循原有预算（包括 D38），审批后的完整审阅记录与成功结果抑制规则不变。
+- Write / Update 的完成记录在首行左侧显示 `●`：执行成功为绿色，失败为红色，实时输出与历史回放一致。
+  全屏人工审批的审阅记录在执行结束后原位更新圆点；仅批准时不提前标绿，成功不重复输出路径或 diff。
+  失败保留审阅内容及独立错误说明；取消、中断沿用现有提示，未确认的执行结果不标为成功。
+  无可更新历史块的传统终端输出保留原有人工审批预览与成功结果抑制行为。
 - 超长答案复用 `output.persisted.uri`；写入 diff 全文引用使用 UI 专用的
   `display_metadata.diff_output.persisted`，不进模型投影。`AgentSession.read_tool_output`
   只允许本运行的 `tool-output` / `subagent` 命名空间，并校验最终路径范围；TUI 不直接

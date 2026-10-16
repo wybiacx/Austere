@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from rich.style import Style
 
 from austere.app.replay import build_replay_view
 from austere.core.context.history_metadata import node_metadata
@@ -13,7 +14,9 @@ from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocation
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.stream import print_run_replay
+from austere.tui.theme import PALETTE
 from tests.helpers.llm_messages import llm_from_dict
+from tests.helpers.tui_events import _bullet_triplet
 from tests.helpers.tui_styles import fg_sgr
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
@@ -372,6 +375,34 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
     # The merged result carries the command too, so replay shows what ran.
     assert "echo hi" in output
     assert "hi" in output
+
+
+@pytest.mark.parametrize("name", ["write_file", "update_file"])
+@pytest.mark.parametrize("status,style", [("ok", "success"), ("error", "danger")])
+def test_file_result_replay_has_status_bullet(recording_console, name, status, style):
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="file-call",
+            tool_name=name,
+            arguments={"file_path": "x.py", "content": "new", "old_string": "old", "new_string": "new"},
+            result=ToolResult(
+                status=status,
+                text="wrote" if status == "ok" else "disk full",
+                display_diff="--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new" if status == "ok" else "",
+            ),
+        ),
+        metadata=node_metadata("run_1", "tools", "step_tools"),
+    )
+    print_run_replay(build_replay_view(Run(id="run_1", history=history)))
+    assert _bullet_triplet(recording_console) == Style.parse(PALETTE[style]).color.triplet
+    out = recording_console.export_text()
+    assert out.count("●") == 1
+    assert out.count("x.py") == 1
+    if status == "error":
+        assert "disk full" in out
+    else:
+        assert "old" in out and "new" in out
 
 
 def test_semantic_run_replay_does_not_duplicate_write_head(recording_console):

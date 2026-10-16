@@ -51,7 +51,7 @@ from austere.tui.stream import (
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
-from austere.tui.stream.approval_record import apply_approval_decision
+from austere.tui.stream.approval_record import apply_approval_decision, remember_reviewed_write
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 
@@ -159,10 +159,11 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
     else:
         header = _approval_panel_header(panel, panel_bullet_style, top_rule=None if in_frame else top_rule)
     panel_in_scrollback = header is None
+    panel_block_id = None
     if panel_in_scrollback:
         console = get_console()
         get_display().begin_screen()
-        _print_approval_panel(console, panel, panel_bullet_style, top_rule=top_rule)
+        panel_block_id = _print_approval_panel(console, panel, panel_bullet_style, top_rule=top_rule)
         get_display().end_screen()
 
     # With the panel in the dynamic header the menu needs no title of its
@@ -217,6 +218,7 @@ async def request_tool_approval(ui, invocation: ToolInvocation) -> ToolApprovalR
         approved=choice == "approve",
         revising=choice == "feedback",
         panel_in_scrollback=panel_in_scrollback,
+        panel_block_id=panel_block_id,
     )
 
     if choice == "approve":
@@ -355,7 +357,7 @@ def _print_approval_panel(
     bullet_style: str | None,
     *,
     top_rule: RenderableType | None = None,
-) -> None:
+) -> int | None:
     """Print the approval panel with its ● title bullet in the margin gutter.
 
     `top_rule` prints ahead of the panel at `margin=False` — it is the live
@@ -365,9 +367,8 @@ def _print_approval_panel(
     if top_rule is not None:
         console.print(top_rule, margin=False)
     if bullet_style is not None:
-        console.print(panel, marker=GLYPHS["response_prefix"], marker_style=bullet_style)
-    else:
-        console.print(panel)
+        return console.print(panel, marker=GLYPHS["response_prefix"], marker_style=bullet_style)
+    return console.print(panel)
 
 
 def _approval_panel_header(
@@ -393,6 +394,7 @@ def _print_approval_decision(
     panel_bullet_style: str | None,
     approved: bool,
     panel_in_scrollback: bool,
+    panel_block_id: int | None = None,
     revising: bool = False,
 ) -> None:
     """Commit the durable trace of the approval to scrollback.
@@ -424,8 +426,18 @@ def _print_approval_decision(
         elif review.verdict in (SafetyVerdict.DANGEROUS, SafetyVerdict.UNCERTAIN):
             verdict = review.verdict.value
 
+    ctx = ToolRenderContext(
+        name=invocation.tool_name,
+        arguments=invocation.arguments,
+        tool_call_id=invocation.tool_call_id,
+        run_id=invocation.run_id,
+    )
+    if approved and panel_in_scrollback:
+        remember_reviewed_write(ctx, panel_block_id)
+
     def print_reviewed_panel() -> None:
-        print_tool_renderable(panel, bullet_style=panel_bullet_style)
+        block_id = print_tool_renderable(panel, bullet_style=panel_bullet_style)
+        remember_reviewed_write(ctx, block_id)
 
     apply_approval_decision(
         invocation.tool_name,
