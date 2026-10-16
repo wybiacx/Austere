@@ -44,6 +44,11 @@ class TiktokenCounter:
         import tiktoken
 
         self._encoder = tiktoken.get_encoding(model)
+        # 逐段文本的计数缓存,按代替换:每次 count() 只保留本次窗口用到的文本,
+        # 上一代仅供查找。窗口在每次 build 都会全量重算,而绝大多数历史文本不变;
+        # 缓存不改变计数结果,所以不涉及 TOKEN_ESTIMATOR_VERSION。
+        self._counts: dict[str, int] = {}
+        self._generation: dict[str, int] = {}
 
     def count(
         self,
@@ -52,6 +57,7 @@ class TiktokenCounter:
         *,
         include_image_payload: bool = True,
     ) -> int:
+        self._generation = {}
         total = 0
         for message in messages:
             if not isinstance(message, LLMMessage):
@@ -61,7 +67,17 @@ class TiktokenCounter:
             total += self._count_llm_message(message, include_image_payload=include_image_payload)
         if tools:
             total += self._count_tools(tools)
+        self._counts = self._generation
         return total
+
+    def _encoded_len(self, text: str) -> int:
+        tokens = self._generation.get(text)
+        if tokens is None:
+            tokens = self._counts.get(text)
+            if tokens is None:
+                tokens = len(self._encoder.encode_ordinary(text))
+            self._generation[text] = tokens
+        return tokens
 
     def _count_llm_message(self, message: LLMMessage, *, include_image_payload: bool) -> int:
         if message.role == "tool" and message.tool_result is not None:
@@ -72,17 +88,17 @@ class TiktokenCounter:
             # 按 wire 语义每段可读 reasoning 文本恰计一次;协议 blob(签名/加密
             # 内容/raw item JSON)不按文本计,否则会数倍高估 provider 实际输入。
             for reasoning_text in reasoning_countable_texts(message.reasoning):
-                total += len(self._encoder.encode_ordinary(reasoning_text))
+                total += self._encoded_len(reasoning_text)
         for call in message.tool_calls:
-            total += len(self._encoder.encode_ordinary(call.name))
-            total += len(self._encoder.encode_ordinary(json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)))
+            total += self._encoded_len(call.name)
+            total += self._encoded_len(json.dumps(call.arguments, ensure_ascii=False, sort_keys=True))
         return total
 
     def _count_blocks(self, blocks: list[Any], *, include_image_payload: bool) -> int:
         total = 0
         for block in blocks:
             if isinstance(block, TextBlock):
-                total += len(self._encoder.encode_ordinary(block.text))
+                total += self._encoded_len(block.text)
             elif isinstance(block, ImageBlock):
                 total += self._count_image_block(block, include_image_payload=include_image_payload)
         return total
@@ -93,12 +109,12 @@ class TiktokenCounter:
             ref = block.artifact_id or block.uri
             payload = self._image_payload_estimate(block)
             context_cost = IMAGE_CONTEXT_TOKEN_CAP if payload is None else min(IMAGE_CONTEXT_TOKEN_CAP, payload)
-            return context_cost + len(self._encoder.encode_ordinary(" ".join(part for part in (metadata, ref) if part)))
+            return context_cost + self._encoded_len(" ".join(part for part in (metadata, ref) if part))
         payload = self._image_payload_estimate(block)
         if payload is not None:
-            return payload + len(self._encoder.encode_ordinary(metadata))
+            return payload + self._encoded_len(metadata)
         ref = block.artifact_id or block.uri
-        return 85 + len(self._encoder.encode_ordinary(ref))
+        return 85 + self._encoded_len(ref)
 
     def _image_payload_estimate(self, block: ImageBlock) -> int | None:
         if block.source == "base64":
@@ -123,7 +139,7 @@ class TiktokenCounter:
             else:
                 serializable.append(tool)
         serialized_tools = json.dumps(serializable, ensure_ascii=False, sort_keys=True)
-        return len(self._encoder.encode_ordinary(serialized_tools))
+        return self._encoded_len(serialized_tools)
 
 
 def _image_size_bytes(block: ImageBlock) -> int:

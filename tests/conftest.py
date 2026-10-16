@@ -5,6 +5,18 @@ import sys
 
 import pytest
 
+from austere.core.persistence.entity_cache import EntityEncodingCache
+
+
+@pytest.fixture(autouse=True, scope="session")
+def verify_persistence_caches():
+    # Every cache hit is re-encoded and every incremental refs write is read
+    # back, so the whole suite checks the "persisted entities are never
+    # mutated in place" contract the checkpoint caches rely on.
+    EntityEncodingCache.verify = True
+    yield
+    EntityEncodingCache.verify = False
+
 
 @pytest.fixture(autouse=True)
 def isolate_home(monkeypatch, tmp_path_factory):

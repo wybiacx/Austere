@@ -15,6 +15,7 @@ from austere.core.orchestration.metadata import GraphMetadata, require_graph_met
 from austere.core.persistence import rollback_sqlite
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import _encode_run_state, _encode_tool_result
+from austere.core.persistence.entity_cache import ProjectionCache
 from austere.core.persistence.errors import RollbackProgressConflictError, SnapshotVersionError
 from austere.core.persistence.index_store import RunIndexStore
 from austere.core.persistence.rollback_operation import RollbackOperation
@@ -53,6 +54,7 @@ class SQLiteRunStore:
         self.root = self.index.root
         self.db_path = self.index.db_path
         self.runs_root = self.index.runs_root
+        self.projection_cache = ProjectionCache()
         self.repair_orphan_run_indexes()
 
     def save(self, snapshot: RunSnapshot) -> None:
@@ -288,10 +290,10 @@ class SQLiteRunStore:
         return self._run_dir(run_id) / "run.sqlite3"
 
     def _data_store(self, run_id: str) -> RunDataStore:
-        return RunDataStore(self._run_dir(run_id), run_id)
+        return RunDataStore(self._run_dir(run_id), run_id, projection_cache=self.projection_cache)
 
     def _open_data_store(self, run_id: str) -> RunDataStore:
-        return RunDataStore.open_existing(self._run_dir(run_id), run_id)
+        return RunDataStore.open_existing(self._run_dir(run_id), run_id, projection_cache=self.projection_cache)
 
     def _run_is_visible(self, run_id: str) -> bool:
         validate_run_id(run_id)

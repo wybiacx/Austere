@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import sqlite3
 import time
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -22,6 +24,16 @@ from austere.core.persistence.codec import (
     _encode_step,
     _encode_tool_result,
     _encode_value,
+)
+from austere.core.persistence.entity_cache import (
+    CurrentRefs,
+    EncodedEntity,
+    EncodedRun,
+    EntityEncodingCache,
+    ProjectionCache,
+    common_prefix,
+    id_refs,
+    scoped_refs,
 )
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.event_policy import is_durable_event
@@ -54,10 +66,18 @@ if TYPE_CHECKING:
 
 
 class RunDataStore:
-    def __init__(self, run_dir: Path, run_id: str, *, create: bool = True) -> None:
+    def __init__(
+        self,
+        run_dir: Path,
+        run_id: str,
+        *,
+        create: bool = True,
+        projection_cache: ProjectionCache | None = None,
+    ) -> None:
         validate_run_id(run_id)
         self.run_dir = run_dir
         self.run_id = run_id
+        self._projection_cache = projection_cache
         self.db_path = run_dir / "run.sqlite3"
         self.objects = ContentObjectStore(run_dir / "objects", create=create)
         if create:
@@ -67,8 +87,14 @@ class RunDataStore:
             raise FileNotFoundError(self.db_path)
 
     @classmethod
-    def open_existing(cls, run_dir: Path, run_id: str) -> RunDataStore:
-        return cls(run_dir, run_id, create=False)
+    def open_existing(
+        cls,
+        run_dir: Path,
+        run_id: str,
+        *,
+        projection_cache: ProjectionCache | None = None,
+    ) -> RunDataStore:
+        return cls(run_dir, run_id, create=False, projection_cache=projection_cache)
 
     def save_snapshot(self, snapshot: RunSnapshot) -> int:
         with self._connection() as conn:
@@ -89,13 +115,7 @@ class RunDataStore:
         )
         state_hash = self._upsert_state(conn, snapshot.state)
         self._set_current_state(conn, state_hash)
-        self._replace_current_refs(
-            conn,
-            snapshot.history,
-            snapshot.artifacts,
-            snapshot.steps,
-            _snapshot_events_with_step_scope(snapshot),
-        )
+        self._write_current_refs(conn, self._encode_snapshot_entities(snapshot), previous=None)
 
     def save_run_projection(
         self,
@@ -122,12 +142,14 @@ class RunDataStore:
             )
             state_hash = self._upsert_state(conn, _encode_run_state(run.state))
             self._set_current_state(conn, state_hash)
-            history = [_encode_history_item(item) for item in run.history.items()]
-            artifacts = [_encode_artifact(artifact, include_exempt_content=True) for artifact in run.artifacts.list()]
-            steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
-            events = self._encoded_durable_events_from_run(run)
-            self._replace_current_refs(conn, history, artifacts, steps, events)
-            return self._projection_saved(conn)
+            cache = self._projection_cache
+            # Dropped up front: a failed write must not leave a stale entry behind.
+            previous = cache.current_refs.pop(self.run_id, None) if cache is not None else None
+            written = self._write_current_refs(conn, self._encode_run(run), previous=previous)
+            revision = self._projection_saved(conn)
+        if cache is not None:
+            cache.current_refs[self.run_id] = written
+        return revision
 
     def _projection_saved(self, conn: sqlite3.Connection) -> int:
         from austere.core.persistence.rollback_sqlite import mark_index_dirty
@@ -194,13 +216,11 @@ class RunDataStore:
             snapshot_updated_at=checkpoint.snapshot.updated_at,
             state_hash=state_hash,
         )
-        self._replace_checkpoint_refs(
+        self._write_checkpoint_refs(
             conn,
             checkpoint.checkpoint_id,
-            checkpoint.snapshot.history,
-            checkpoint.snapshot.artifacts,
-            checkpoint.snapshot.steps,
-            _snapshot_events_with_step_scope(checkpoint.snapshot),
+            self._encode_snapshot_entities(checkpoint.snapshot),
+            base=None,
         )
 
     def save_run_checkpoint_marker(
@@ -237,11 +257,12 @@ class RunDataStore:
                 snapshot_updated_at=created_at,
                 state_hash=state_hash,
             )
-            history = [_encode_history_item(item) for item in run.history.items()]
-            artifacts = [_encode_artifact(artifact, include_exempt_content=True) for artifact in run.artifacts.list()]
-            steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
-            events = self._encoded_durable_events_from_run(run)
-            self._replace_checkpoint_refs(conn, checkpoint_id, history, artifacts, steps, events)
+            self._write_checkpoint_refs(
+                conn,
+                checkpoint_id,
+                self._encode_run(run),
+                base=self._unchanged_current_refs(conn),
+            )
         return RunCheckpointRecord(
             checkpoint_id=checkpoint_id,
             run_id=run.id,
@@ -543,36 +564,130 @@ class RunDataStore:
             self._guard_write(conn)
             conn.execute("DELETE FROM tool_invocations WHERE created_at > ?", (created_after,))
 
-    def _replace_current_refs(
+    def _encode_run(self, run: Run) -> EncodedRun:
+        cache = self._projection_cache.entities if self._projection_cache is not None else None
+
+        def cached(obj: Any, key: Any, encode: Callable[[], Any], usable: Any = None) -> Any:
+            return encode() if cache is None else cache.encoded(obj, key, encode, usable=usable)
+
+        history = [
+            cached(item, None, lambda item=item: _history_entity(_encode_history_item(item)))
+            for item in run.history.items()
+        ]
+        artifacts = [
+            cached(
+                artifact,
+                None,
+                lambda artifact=artifact: self._artifact_entity(
+                    _encode_artifact(artifact, include_exempt_content=True)
+                ),
+                self._artifact_object_present,
+            )
+            for artifact in run.artifacts.list()
+        ]
+        # A recorded step still gains its NODE_COMPLETED event, so the event
+        # count is part of its identity.
+        steps = [
+            cached(
+                step,
+                len(step.events),
+                lambda step=step: _step_entity(_sqlite_step_dict(_encode_step(step, input_mode="metadata"))),
+            )
+            for step in run.state.steps
+        ]
+        run_events = itertools.chain(
+            (event for step in run.state.steps for event in step.events),
+            (event for event in run.events if not event.step_id),
+        )
+        events = [
+            encoded
+            for event in run_events
+            if (encoded := cached(event, None, lambda event=event: _event_entity(_encode_event(event)))) is not None
+        ]
+        return EncodedRun(history=history, artifacts=artifacts, steps=steps, events=events)
+
+    def _encode_snapshot_entities(self, snapshot: RunSnapshot) -> EncodedRun:
+        events = (_event_entity(event) for event in _snapshot_events_with_step_scope(snapshot))
+        return EncodedRun(
+            history=[_history_entity(item) for item in snapshot.history],
+            artifacts=[self._artifact_entity(artifact) for artifact in snapshot.artifacts],
+            steps=[_step_entity(_sqlite_step_dict(step)) for step in snapshot.steps],
+            events=[event for event in events if event is not None],
+        )
+
+    def _artifact_object_present(self, entity: EncodedEntity) -> bool:
+        # Content objects live per run directory and can be garbage collected;
+        # a cached row is only reusable while its object is still on disk.
+        return self.objects.path_for(entity.object_hash).exists()
+
+    def _write_current_refs(
         self,
         conn: sqlite3.Connection,
-        history: list[dict[str, Any]],
-        artifacts: list[dict[str, Any]],
-        steps: list[dict[str, Any]],
-        events: list[dict[str, Any]],
-    ) -> None:
-        for table in ("current_event_refs", "current_step_refs", "current_artifact_refs", "current_history_refs"):
-            conn.execute(f"DELETE FROM {table}")
-        self._insert_refs(conn, "current_history_refs", history, self._upsert_history_entity, "item_id")
-        self._insert_refs(conn, "current_artifact_refs", artifacts, self._upsert_artifact_entity, "artifact_id")
-        self._insert_refs(
-            conn,
-            "current_step_refs",
-            [_sqlite_step_dict(step) for step in steps],
-            self._upsert_step_entity,
-            "step_id",
-        )
-        self._insert_event_refs(conn, "current_event_refs", events)
+        encoded: EncodedRun,
+        *,
+        previous: CurrentRefs | None,
+    ) -> CurrentRefs:
+        """Make ``current_*_refs`` match ``encoded``, rewriting only the changed tail.
 
-    def _replace_checkpoint_refs(
+        ``previous`` is what this process last wrote; it is trusted only while
+        the stored token still matches, i.e. no other writer has replaced the
+        refs since. Every current-refs write goes through here and rotates it.
+        """
+        row = conn.execute("SELECT token FROM current_refs_guard WHERE id = 1").fetchone()
+        base = previous if previous is not None and row is not None and previous.token == row[0] else None
+        for kind, entities, old in _id_ref_groups(encoded, base):
+            table = f"current_{kind}_refs"
+            start = common_prefix(old, id_refs(entities))
+            conn.execute(f"DELETE FROM {table} WHERE position >= ?", (start,))
+            tail = entities[start:]
+            self._insert_entities(conn, kind, tail)
+            conn.executemany(
+                f"INSERT INTO {table} (position, {_REF_ID_COLUMNS[kind]}, entity_hash) VALUES (?, ?, ?)",
+                [(start + offset, entity.ref_id, entity.entity_hash) for offset, entity in enumerate(tail)],
+            )
+        old_events = base.events if base is not None else {}
+        for scope, hashes in scoped_refs(encoded.events).items():
+            start = common_prefix(old_events.get(scope, ()), hashes)
+            conn.execute("DELETE FROM current_event_refs WHERE scope = ? AND position >= ?", (scope, start))
+            tail = [event for event in encoded.events if event.ref_id == scope][start:]
+            self._insert_entities(conn, "event", tail)
+            conn.executemany(
+                "INSERT INTO current_event_refs (scope, position, entity_hash) VALUES (?, ?, ?)",
+                [(scope, start + offset, event.entity_hash) for offset, event in enumerate(tail)],
+            )
+        token = uuid.uuid4().hex
+        conn.execute(
+            "INSERT INTO current_refs_guard (id, token) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET token = excluded.token",
+            (token,),
+        )
+        if EntityEncodingCache.verify:
+            _verify_refs(conn, "current", encoded)
+        return CurrentRefs.from_encoded(token, encoded)
+
+    def _unchanged_current_refs(self, conn: sqlite3.Connection) -> CurrentRefs | None:
+        if self._projection_cache is None:
+            return None
+        cached = self._projection_cache.current_refs.get(self.run_id)
+        if cached is None:
+            return None
+        row = conn.execute("SELECT token FROM current_refs_guard WHERE id = 1").fetchone()
+        return cached if row is not None and row[0] == cached.token else None
+
+    def _write_checkpoint_refs(
         self,
         conn: sqlite3.Connection,
         checkpoint_id: str,
-        history: list[dict[str, Any]],
-        artifacts: list[dict[str, Any]],
-        steps: list[dict[str, Any]],
-        events: list[dict[str, Any]],
+        encoded: EncodedRun,
+        *,
+        base: CurrentRefs | None,
     ) -> None:
+        """Write one checkpoint's refs; the prefix shared with ``base`` is copied in SQL.
+
+        ``base`` must describe the current refs as stored right now (see
+        ``_unchanged_current_refs``); those rows, and the entities they
+        reference, already exist.
+        """
         for table in (
             "checkpoint_event_refs",
             "checkpoint_step_refs",
@@ -580,83 +695,46 @@ class RunDataStore:
             "checkpoint_history_refs",
         ):
             conn.execute(f"DELETE FROM {table} WHERE checkpoint_id = ?", (checkpoint_id,))
-        self._insert_refs(
-            conn,
-            "checkpoint_history_refs",
-            history,
-            self._upsert_history_entity,
-            "item_id",
-            checkpoint_id=checkpoint_id,
-        )
-        self._insert_refs(
-            conn,
-            "checkpoint_artifact_refs",
-            artifacts,
-            self._upsert_artifact_entity,
-            "artifact_id",
-            checkpoint_id=checkpoint_id,
-        )
-        self._insert_refs(
-            conn,
-            "checkpoint_step_refs",
-            [_sqlite_step_dict(step) for step in steps],
-            self._upsert_step_entity,
-            "step_id",
-            checkpoint_id=checkpoint_id,
-        )
-        self._insert_event_refs(conn, "checkpoint_event_refs", events, checkpoint_id=checkpoint_id)
+        for kind, entities, old in _id_ref_groups(encoded, base):
+            id_column = _REF_ID_COLUMNS[kind]
+            start = common_prefix(old, id_refs(entities))
+            if start:
+                conn.execute(
+                    f"INSERT INTO checkpoint_{kind}_refs (checkpoint_id, position, {id_column}, entity_hash) "
+                    f"SELECT ?, position, {id_column}, entity_hash FROM current_{kind}_refs WHERE position < ?",
+                    (checkpoint_id, start),
+                )
+            tail = entities[start:]
+            self._insert_entities(conn, kind, tail)
+            conn.executemany(
+                f"INSERT INTO checkpoint_{kind}_refs (checkpoint_id, position, {id_column}, entity_hash) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    (checkpoint_id, start + offset, entity.ref_id, entity.entity_hash)
+                    for offset, entity in enumerate(tail)
+                ],
+            )
+        old_events = base.events if base is not None else {}
+        for scope, hashes in scoped_refs(encoded.events).items():
+            start = common_prefix(old_events.get(scope, ()), hashes)
+            if start:
+                conn.execute(
+                    "INSERT INTO checkpoint_event_refs (checkpoint_id, scope, position, entity_hash) "
+                    "SELECT ?, scope, position, entity_hash FROM current_event_refs "
+                    "WHERE scope = ? AND position < ?",
+                    (checkpoint_id, scope, start),
+                )
+            tail = [event for event in encoded.events if event.ref_id == scope][start:]
+            self._insert_entities(conn, "event", tail)
+            conn.executemany(
+                "INSERT INTO checkpoint_event_refs (checkpoint_id, scope, position, entity_hash) VALUES (?, ?, ?, ?)",
+                [(checkpoint_id, scope, start + offset, event.entity_hash) for offset, event in enumerate(tail)],
+            )
+        if EntityEncodingCache.verify:
+            _verify_refs(conn, "checkpoint", encoded, checkpoint_id=checkpoint_id)
 
-    def _insert_refs(
-        self,
-        conn: sqlite3.Connection,
-        table: str,
-        values: list[dict[str, Any]],
-        upsert,
-        id_key: str,
-        *,
-        checkpoint_id: str | None = None,
-    ) -> None:
-        id_column = {"item_id": "item_id", "artifact_id": "artifact_id", "step_id": "step_id"}[id_key]
-        for position, value in enumerate(values):
-            entity_hash = upsert(conn, value)
-            entity_id = str(value["id"])
-            if checkpoint_id is None:
-                conn.execute(
-                    f"INSERT INTO {table} (position, {id_column}, entity_hash) VALUES (?, ?, ?)",
-                    (position, entity_id, entity_hash),
-                )
-            else:
-                conn.execute(
-                    f"INSERT INTO {table} (checkpoint_id, position, {id_column}, entity_hash) VALUES (?, ?, ?, ?)",
-                    (checkpoint_id, position, entity_id, entity_hash),
-                )
-
-    def _insert_event_refs(
-        self,
-        conn: sqlite3.Connection,
-        table: str,
-        events: list[dict[str, Any]],
-        *,
-        checkpoint_id: str | None = None,
-    ) -> None:
-        position_by_scope = {"step": 0, "run": 0}
-        for event in events:
-            if not is_durable_event(event):
-                continue
-            scope = "step" if str(event.get("step_id", "")) else "run"
-            position = position_by_scope[scope]
-            position_by_scope[scope] += 1
-            entity_hash = self._upsert_event_entity(conn, event)
-            if checkpoint_id is None:
-                conn.execute(
-                    f"INSERT INTO {table} (scope, position, entity_hash) VALUES (?, ?, ?)",
-                    (scope, position, entity_hash),
-                )
-            else:
-                conn.execute(
-                    f"INSERT INTO {table} (checkpoint_id, scope, position, entity_hash) VALUES (?, ?, ?, ?)",
-                    (checkpoint_id, scope, position, entity_hash),
-                )
+    def _insert_entities(self, conn: sqlite3.Connection, kind: str, entities: Iterable[EncodedEntity]) -> None:
+        conn.executemany(_ENTITY_INSERTS[kind], [entity.row for entity in entities])
 
     def _upsert_meta(self, conn: sqlite3.Connection, **values: Any) -> None:
         conn.execute(
@@ -733,26 +811,7 @@ class RunDataStore:
         conn.execute("DELETE FROM current_state")
         conn.execute("INSERT INTO current_state (state_hash) VALUES (?)", (state_hash,))
 
-    def _upsert_history_entity(self, conn: sqlite3.Connection, item: dict[str, Any]) -> str:
-        entity_hash = _stable_hash({"kind": "history", **item})
-        conn.execute(
-            """
-            INSERT INTO history_entities (entity_hash, item_id, kind, ts, metadata_json, content_json)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(entity_hash) DO NOTHING
-            """,
-            (
-                entity_hash,
-                str(item["id"]),
-                str(item.get("kind", "")),
-                float(item.get("ts", 0.0)),
-                _json_dump(item.get("metadata") or {}),
-                _json_dump(item.get("content")),
-            ),
-        )
-        return entity_hash
-
-    def _upsert_artifact_entity(self, conn: sqlite3.Connection, artifact: dict[str, Any]) -> str:
+    def _artifact_entity(self, artifact: dict[str, Any]) -> EncodedEntity:
         metadata = artifact.get("metadata") or {}
         content = artifact.get("content")
         if metadata.get("source") == "user_attachment" and isinstance(content, bytes):
@@ -770,15 +829,10 @@ class RunDataStore:
             "content_hash": content_hash,
         }
         entity_hash = _stable_hash({"kind": "artifact", **entity})
-        conn.execute(
-            """
-            INSERT INTO artifact_entities (
-                entity_hash, artifact_id, name, kind, mime_type, uri, metadata_json, content_hash
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(entity_hash) DO NOTHING
-            """,
-            (
+        return EncodedEntity(
+            ref_id=entity["id"],
+            entity_hash=entity_hash,
+            row=(
                 entity_hash,
                 entity["id"],
                 entity["name"],
@@ -788,49 +842,8 @@ class RunDataStore:
                 _json_dump(entity["metadata"]),
                 content_hash,
             ),
+            object_hash=content_hash,
         )
-        return entity_hash
-
-    def _upsert_step_entity(self, conn: sqlite3.Connection, step: dict[str, Any]) -> str:
-        entity_hash = _stable_hash({"kind": "step", **step})
-        conn.execute(
-            """
-            INSERT INTO step_entities (
-                entity_hash, step_id, node_id, inputs_json, output_json, usage_json, duration_ms
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(entity_hash) DO NOTHING
-            """,
-            (
-                entity_hash,
-                str(step["id"]),
-                str(step.get("node_id", "")),
-                _json_dump(step.get("inputs") or {}),
-                _json_dump(step.get("output") or {}),
-                _json_dump(step.get("usage") or {}),
-                int(step.get("duration_ms", 0)),
-            ),
-        )
-        return entity_hash
-
-    def _upsert_event_entity(self, conn: sqlite3.Connection, event: dict[str, Any]) -> str:
-        entity_hash = _stable_hash({"kind": "event", **event})
-        conn.execute(
-            """
-            INSERT INTO event_entities (entity_hash, step_id, node_id, kind, ts, payload_json)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(entity_hash) DO NOTHING
-            """,
-            (
-                entity_hash,
-                str(event.get("step_id", "")),
-                str(event.get("node_id", "")),
-                str(event.get("kind", "")),
-                float(event.get("ts", 0.0)),
-                _json_dump(event.get("payload") or {}),
-            ),
-        )
-        return entity_hash
 
     def _upsert_checkpoint_row(self, conn: sqlite3.Connection, **values: Any) -> None:
         conn.execute(
@@ -996,11 +1009,6 @@ class RunDataStore:
         if row is None:
             raise FileNotFoundError(self.run_id)
         return row
-
-    def _encoded_durable_events_from_run(self, run: Run) -> list[dict[str, Any]]:
-        events = [_encode_event(event) for step in run.state.steps for event in step.events]
-        events.extend(_encode_event(event) for event in run.events if not event.step_id)
-        return [event for event in events if is_durable_event(event)]
 
     def _delete_orphan_entities(self, conn: sqlite3.Connection) -> None:
         refs = {
@@ -1254,6 +1262,10 @@ class RunDataStore:
                     ts REAL NOT NULL,
                     PRIMARY KEY (invocation_id, position)
                 );
+                CREATE TABLE IF NOT EXISTS current_refs_guard (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    token TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_checkpoints_sequence ON run_checkpoints(sequence);
                 CREATE INDEX IF NOT EXISTS idx_tool_invocations_status ON tool_invocations(status);
                 """
@@ -1356,12 +1368,136 @@ def _snapshot_events_with_step_scope(snapshot: RunSnapshot) -> list[dict[str, An
     step-scoped ones ride inside each encoded step. SQLite step entities have
     no events column — step events survive exclusively as scope="step" event
     refs — so the snapshot save paths must surface them here, mirroring what
-    ``_encoded_durable_events_from_run`` does on the run-based paths (steps
+    ``RunDataStore._encode_run`` does on the run-based paths (steps
     first, then graph-level; the durable filter applies downstream).
     """
     events: list[dict[str, Any]] = [dict(event) for step in snapshot.steps for event in step.get("events", ())]
     events.extend(snapshot.events)
     return events
+
+
+_REF_ID_COLUMNS = {"history": "item_id", "artifact": "artifact_id", "step": "step_id"}
+
+_ENTITY_INSERTS = {
+    "history": """
+        INSERT INTO history_entities (entity_hash, item_id, kind, ts, metadata_json, content_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(entity_hash) DO NOTHING
+    """,
+    "artifact": """
+        INSERT INTO artifact_entities (
+            entity_hash, artifact_id, name, kind, mime_type, uri, metadata_json, content_hash
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(entity_hash) DO NOTHING
+    """,
+    "step": """
+        INSERT INTO step_entities (
+            entity_hash, step_id, node_id, inputs_json, output_json, usage_json, duration_ms
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(entity_hash) DO NOTHING
+    """,
+    "event": """
+        INSERT INTO event_entities (entity_hash, step_id, node_id, kind, ts, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(entity_hash) DO NOTHING
+    """,
+}
+
+
+def _id_ref_groups(
+    encoded: EncodedRun,
+    base: CurrentRefs | None,
+) -> list[tuple[str, list[EncodedEntity], tuple[tuple[str, str], ...]]]:
+    return [
+        ("history", encoded.history, base.history if base is not None else ()),
+        ("artifact", encoded.artifacts, base.artifacts if base is not None else ()),
+        ("step", encoded.steps, base.steps if base is not None else ()),
+    ]
+
+
+def _verify_refs(
+    conn: sqlite3.Connection,
+    prefix: str,
+    encoded: EncodedRun,
+    *,
+    checkpoint_id: str | None = None,
+) -> None:
+    """Read refs back and require them to equal a full rewrite (test-time check)."""
+    where, params = ("WHERE checkpoint_id = ?", (checkpoint_id,)) if checkpoint_id is not None else ("", ())
+    for kind, entities, _old in _id_ref_groups(encoded, None):
+        rows = conn.execute(
+            f"SELECT position, {_REF_ID_COLUMNS[kind]}, entity_hash FROM {prefix}_{kind}_refs {where} "
+            "ORDER BY position",
+            params,
+        ).fetchall()
+        stored = [(row[0], row[1], row[2]) for row in rows]
+        expected = [(position, ref_id, entity_hash) for position, (ref_id, entity_hash) in enumerate(id_refs(entities))]
+        if stored != expected:
+            raise AssertionError(f"{prefix}_{kind}_refs diverged from a full rewrite")
+    clause = f"{where} AND scope = ?" if where else "WHERE scope = ?"
+    for scope, hashes in scoped_refs(encoded.events).items():
+        rows = conn.execute(
+            f"SELECT position, entity_hash FROM {prefix}_event_refs {clause} ORDER BY position",
+            (*params, scope),
+        ).fetchall()
+        if [(row[0], row[1]) for row in rows] != list(enumerate(hashes)):
+            raise AssertionError(f"{prefix}_event_refs ({scope}) diverged from a full rewrite")
+
+
+def _history_entity(item: dict[str, Any]) -> EncodedEntity:
+    entity_hash = _stable_hash({"kind": "history", **item})
+    item_id = str(item["id"])
+    return EncodedEntity(
+        ref_id=item_id,
+        entity_hash=entity_hash,
+        row=(
+            entity_hash,
+            item_id,
+            str(item.get("kind", "")),
+            float(item.get("ts", 0.0)),
+            _json_dump(item.get("metadata") or {}),
+            _json_dump(item.get("content")),
+        ),
+    )
+
+
+def _step_entity(step: dict[str, Any]) -> EncodedEntity:
+    entity_hash = _stable_hash({"kind": "step", **step})
+    step_id = str(step["id"])
+    return EncodedEntity(
+        ref_id=step_id,
+        entity_hash=entity_hash,
+        row=(
+            entity_hash,
+            step_id,
+            str(step.get("node_id", "")),
+            _json_dump(step.get("inputs") or {}),
+            _json_dump(step.get("output") or {}),
+            _json_dump(step.get("usage") or {}),
+            int(step.get("duration_ms", 0)),
+        ),
+    )
+
+
+def _event_entity(event: dict[str, Any]) -> EncodedEntity | None:
+    if not is_durable_event(event):
+        return None
+    entity_hash = _stable_hash({"kind": "event", **event})
+    step_id = str(event.get("step_id", ""))
+    return EncodedEntity(
+        ref_id="step" if step_id else "run",
+        entity_hash=entity_hash,
+        row=(
+            entity_hash,
+            step_id,
+            str(event.get("node_id", "")),
+            str(event.get("kind", "")),
+            float(event.get("ts", 0.0)),
+            _json_dump(event.get("payload") or {}),
+        ),
+    )
 
 
 def _sqlite_step_dict(step: dict[str, Any]) -> dict[str, Any]:

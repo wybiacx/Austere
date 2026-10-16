@@ -248,6 +248,9 @@ class TerminalAdapter(TerminalScreens):
             command = submission.text.lower().split(maxsplit=1)
             if not (self.presentation.retained and command and command[0] in {"/model", "/effort"}):
                 static_renderer.print_user_message(submission.text)
+                # The turn that follows runs synchronously until its first real
+                # IO; a coalesced invalidate would keep postponing behind it.
+                self._controller.request_urgent_redraw()
             return submission
         text = await self.read_prompt(allow_rollback_shortcut=allow_rollback_shortcut)
         return PromptSubmission(text=text)

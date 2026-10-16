@@ -28,4 +28,4 @@
 
 | 文件 | 状态与摘要 |
 |---|---|
-| [submit_echo_latency](open/2026-10-16-submit_echo_latency.md) | 未修复（2026-10-16 诊断）。长上下文下回车后用户消息延迟上屏：回合在首次 LLM 请求前同步执行三次全量 checkpoint 与两次全量 token 计数，阻塞事件循环，回显重绘被推迟；耗时随历史线性增长。 |
+| [submit_echo_latency](closed/2026-10-16-submit_echo_latency.md) | 已修复（2026-10-16）。长上下文下回车后用户消息延迟上屏：回合在首次 LLM 请求前同步执行三次全量 checkpoint 与两次全量 token 计数。修复为提交时同步重绘、token 计数缓存、checkpoint 实体缓存与 refs 增量写入；160 轮 `pre_llm` 从 314ms 降到 18ms。 |

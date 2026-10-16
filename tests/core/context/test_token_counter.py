@@ -242,3 +242,86 @@ def test_m3_tiktoken_counter_accumulates_image_context_cost_per_image():
     messages = [LLMMessage(role="user", content=[block, block, block])]
 
     assert counter.count(messages, include_image_payload=False) >= 3 * IMAGE_CONTEXT_TOKEN_CAP
+
+
+class _SpyEncoder:
+    def __init__(self, encoder):
+        self._encoder = encoder
+        self.encoded: list[str] = []
+
+    def encode_ordinary(self, text: str):
+        self.encoded.append(text)
+        return self._encoder.encode_ordinary(text)
+
+
+def _spied_counter() -> tuple[TiktokenCounter, _SpyEncoder]:
+    counter = TiktokenCounter()
+    spy = _SpyEncoder(counter._encoder)
+    counter._encoder = spy
+    return counter, spy
+
+
+def _mixed_window() -> tuple[list[LLMMessage], list[dict]]:
+    image = ImageBlock(source="artifact", artifact_id="art_1", mime_type="image/png", metadata={"size_bytes": 4096})
+    assistant = llm_assistant(
+        content="calling a tool",
+        tool_calls=[{"id": "call_1", "type": "function", "function": {"name": "read", "arguments": '{"p": "a"}'}}],
+    )
+    messages = [
+        llm_user("系统提示与用户问题"),
+        LLMMessage(
+            role="assistant",
+            content=assistant.content,
+            tool_calls=assistant.tool_calls,
+            reasoning=ReasoningContent(text="thinking it over"),
+        ),
+        LLMMessage(role="tool", tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("file body")])),
+        LLMMessage(role="user", content=[TextBlock("see image"), image]),
+    ]
+    return messages, [{"name": "read", "description": "read a file"}]
+
+
+@pytest.mark.parametrize("include_image_payload", [True, False])
+def test_cached_counts_match_a_fresh_counter(include_image_payload):
+    counter = TiktokenCounter()
+    messages, tools = _mixed_window()
+    expected = TiktokenCounter().count(messages, tools, include_image_payload=include_image_payload)
+
+    first = counter.count(messages, tools, include_image_payload=include_image_payload)
+    second = counter.count(messages, tools, include_image_payload=include_image_payload)
+
+    assert first == second == expected
+
+
+def test_repeated_window_is_not_re_encoded():
+    counter, spy = _spied_counter()
+    messages, tools = _mixed_window()
+    counter.count(messages, tools)
+    spy.encoded.clear()
+
+    counter.count(messages, tools)
+
+    assert spy.encoded == []
+
+
+def test_appended_message_encodes_only_new_text():
+    counter, spy = _spied_counter()
+    messages, tools = _mixed_window()
+    counter.count(messages, tools)
+    spy.encoded.clear()
+
+    counter.count([*messages, llm_user("a brand new question")], tools)
+
+    assert spy.encoded == ["a brand new question"]
+
+
+def test_cache_keeps_only_the_latest_window_texts():
+    counter, spy = _spied_counter()
+    counter.count([llm_user("old turn")])
+    counter.count([llm_user("compacted summary")])
+    counter.count([llm_user("compacted summary")])
+    spy.encoded.clear()
+
+    counter.count([llm_user("old turn")])
+
+    assert spy.encoded == ["old turn"]

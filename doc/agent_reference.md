@@ -321,6 +321,7 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
 - 水位、状态栏和 `/stats` 展示校准估算；用于解释比值的本地计数仍保留。
   无匹配成功请求时不校准，切回已记录来源可复用对应锚点。
 - 修改 tokenizer 计数语义必须更新 `TOKEN_ESTIMATOR_VERSION`；旧快照默认版本 0，不被误用。
+  `TiktokenCounter` 按文本缓存最近一个窗口的分段计数，不改变计数结果，与该版本无关。
 
 定位：`core/context/{compaction,calibration,token_counter}.py`、`builders/adaptive.py`、
 `core/orchestration/nodes/summarize_node.py`。测试入口：`tests/core/context/`、
@@ -681,6 +682,12 @@ layout 管计数/时长/截断规则；工具显示名及模型/审计文本不�
   `runs/<run_id>/run.sqlite3`，大 artifact 在 `objects/sha256/`。memory 后端用于临时执行。
 - 增量 autosave 更新恢复投影，不创建 rollback 行。SQLite step input 只保留 token/截断元数据，
   不重复存完整请求消息和工具 schema；rollback checkpoint 使用有序内容地址实体引用重建。
+- 已持久化的 history 条目、artifact、step、event 对象不得原地修改：要变更就换新对象
+  （artifact 以同 id `put` 新对象）。step 唯一的例外是记录后到本节点结束前追加事件。
+  `SQLiteRunStore` 按对象身份缓存实体编码，并只增量改写 current refs 的变化尾部，
+  由 `current_refs_guard.token` 判断是否有其他写入方改过 refs；marker 的公共前缀直接从
+  current refs 复制。测试套件开启 `EntityEncodingCache.verify`，在命中缓存时重新编码比对，
+  并回读 refs 校验。定位：`core/persistence/{entity_cache,run_data_store}.py`。
 - 运行时指令以实体保存供审计；恢复时的刷新规则见 [Prompt](#prompt-and-instructions)。
 - rollback 点有 turn_start、manual_save、rollback_result；`/checkpoints` 展示用户可见 turn_start。
 - 保存 cwd、workspaces、有效工具模式。latest 优先匹配当前工作区，找不到才全局回退并提示。

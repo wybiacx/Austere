@@ -194,6 +194,27 @@ async def test_model_commands_only_hide_their_fullscreen_echo(recording_console,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command,echoed", [("hello there", True), ("/model", False), ("/effort high", False)])
+async def test_submitted_echo_is_painted_before_the_turn_starts(recording_console, monkeypatch, command, echoed):
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    frontend = TerminalAdapter()
+    store = recording_console.transcript = frontend.presentation.store
+    controller = frontend._controller = _controller(transcript=store)
+    painted: list[str] = []
+    monkeypatch.setattr(controller, "request_urgent_redraw", lambda app=None: painted.append(_text(store)))
+    controller._submit(PromptSubmission(text=command))
+    try:
+        await frontend.read_submission()
+    finally:
+        frontend._end_turn()
+    if echoed:
+        assert len(painted) == 1 and command in painted[0]
+    else:
+        assert painted == []
+
+
+@pytest.mark.asyncio
 async def test_clear_text_frontend_keeps_confirmation_without_redrawing_banner(recording_console, tmp_path):
     frontend = TerminalAdapter()
     session = AgentSession(_runtime(tmp_path), model="not-a-banner")

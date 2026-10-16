@@ -1,5 +1,26 @@
 # 长上下文下提交消息后回显延迟
 
+> **结案（2026-10-16）**：已修复。修复 commit：与本结案说明同一提交（父提交 `0ab2d94f`）。
+>
+> - 回显：[`read_submission`](../../../austere/tui/adapter.py) 打印用户消息后立即调用
+>   `request_urgent_redraw`，不再等回合首段同步工作结束。
+> - token 计数：`TiktokenCounter` 按文本缓存最近一个窗口的分段计数，结果不变。
+> - checkpoint：实体编码按对象身份缓存；current refs 只改写变化尾部，marker 的公共前缀
+>   从 current refs 以 SQL 复制。契约见[存储与 checkpoint](../../agent_reference.md#persistence-details)。
+>
+> 复测（同一台机器，方法同下文，160 轮）：
+>
+> | 轮数 | 修复前 autosave 开 | 修复后 autosave 开 | 修复前 autosave 关 | 修复后 autosave 关 |
+> |---|---|---|---|---|
+> | 10 | 25.5ms | 12.0ms | 7.9ms | 5.2ms |
+> | 40 | 102.6ms | 12.6ms | 31.0ms | 2.3ms |
+> | 80 | 194.5ms | 11.3ms | 90.7ms | 4.6ms |
+> | 160 | 314.1ms | 18.2ms | 121.4ms | 3.4ms |
+>
+> 与原诊断的差异：本机基线第 160 轮为 314ms（原文 450ms）；修复后 `pre_llm` 已不随轮数增长。
+> 回合本身仍不让出事件循环（心跳 0），回显改由提交时的同步重绘保证；gate 与 llm
+> 没有复用窗口，因为第二次计数已命中缓存。首轮冷启动问题仍未定位。
+
 状态：未修复，已诊断。记录日期：2026-10-16。
 
 诊断基线：`984dc66d`，Austere `0.8.261016`，macOS arm64，项目虚拟环境 Python 3.12.13。
