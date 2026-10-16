@@ -28,4 +28,10 @@
 
 | 文件 | 状态与摘要 |
 |---|---|
+| [windows_verification](open/2026-10-16-windows_verification.md) | 已复核归档，问题待修复（2026-10-16）。定向运行 525 个用例：456 通过、51 失败、10 跳过、7 个准备／清理报错、1 个硬超时；全量测试待运行。 |
+| [windows_output_newline_pagination](open/2026-10-16-windows_output_newline_pagination.md) | 已确认，未修复。Windows 落盘转换换行，分页内容偏离原文，摘要也与文件字节不符；5 个原测试失败。 |
+| [windows_shell_utf8_output](open/2026-10-16-windows_shell_utf8_output.md) | 已确认，未修复。三个 Windows shell 后端均出现中文乱码；记录同时核对了旧包装方案的兼容性问题。 |
+| [windows_subagent_shell_output_filter](open/2026-10-16-windows_subagent_shell_output_filter.md) | 已确认，未修复。Windows 子代理遗漏 `shell_output`，影响工具表和直接派发；命令执行和跨 run 读取能力未验证。 |
+| [windows_host_transport_test_deadlock](open/2026-10-16-windows_host_transport_test_deadlock.md) | 已确认，未修复。水位测试向无人读取的 4096 字节管道写入 4476 字节，写满后阻塞。 |
+| [windows_test_portability](open/2026-10-16-windows_test_portability.md) | 待处理。八类测试兼容性和环境问题已复现，共 45 个失败、7 个报错用例，涉及测试写法、符号链接权限与依赖缺失。 |
 | [submit_echo_latency](closed/2026-10-16-submit_echo_latency.md) | 已修复（2026-10-16）。长上下文下回车后用户消息延迟上屏：回合在首次 LLM 请求前同步执行三次全量 checkpoint 与两次全量 token 计数。修复为提交时同步重绘、token 计数缓存、checkpoint 实体缓存与 refs 增量写入；160 轮 `pre_llm` 从 314ms 降到 18ms。 |
