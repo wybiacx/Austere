@@ -354,10 +354,10 @@ async def test_close_terminates_only_this_clients_shell_tasks(monkeypatch, tmp_p
 async def test_host_kill_during_an_agent_output_wait_is_reported_once_as_host(monkeypatch, tmp_path, snapshot_delay):
     original = shell_background._read_new_chunk
 
-    def snapshot(task, offset, *, flush_partial=False):
+    def snapshot(task, offset, *, flush_partial=False, diagnostics=None):
         if inspect.stack()[1].function == "kill_task_for_user":
             time.sleep(snapshot_delay)
-        return original(task, offset, flush_partial=flush_partial)
+        return original(task, offset, flush_partial=flush_partial, diagnostics=diagnostics)
 
     monkeypatch.setattr(shell_background, "_read_new_chunk", snapshot)
     llm = _ScriptedLLM(

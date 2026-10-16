@@ -28,9 +28,9 @@
 
 | 文件 | 状态与摘要 |
 |---|---|
-| [windows_verification](closed/2026-10-16-windows_verification.md) | 验证任务已结案（2026-10-16）。原关联组 514 通过、26 跳过；Windows 全量 6248 通过、241 跳过。shell 乱码仍单独待修，约定覆盖缺口保留。 |
+| [windows_verification](closed/2026-10-16-windows_verification.md) | 验证任务已结案（2026-10-16）。原关联组 514 通过、26 跳过；Windows 全量 6248 通过、241 跳过。shell 乱码已于 2026-10-17 独立结案，其他约定覆盖缺口保留。 |
 | [windows_output_newline_pagination](closed/2026-10-16-windows_output_newline_pagination.md) | 已修复并通过 Windows 验证（2026-10-16）。原文换行与文件字节保真，摘要一致；旧文件不迁移，POSIX 实机待补验。 |
-| [windows_shell_utf8_output](open/2026-10-16-windows_shell_utf8_output.md) | 已确认，未修复，按用户要求暂缓。三个 Windows shell 后端均出现中文乱码；记录同时核对了旧包装方案的兼容性问题。 |
+| [windows_shell_utf8_output](closed/2026-10-16-windows_shell_utf8_output.md) | 已修复并通过 Windows 验证（2026-10-17）。独立控制台统一 UTF-8，非法字节明确提示；全量 6361 通过、258 跳过，两种 wheel 安装后检查通过。 |
 | [windows_subagent_shell_output_filter](closed/2026-10-16-windows_subagent_shell_output_filter.md) | 已修复并通过 Windows 验证（2026-10-16）。补齐 `shell_output` 排除，工具表及双平台名称的直接派发拒绝测试通过。 |
 | [windows_host_transport_test_deadlock](closed/2026-10-16-windows_host_transport_test_deadlock.md) | 已修复并通过 Windows 验证（2026-10-16）。测试增加并发消费者、有界等待和清理，保留原水位与模式断言，不修改生产背压。 |
 | [windows_test_portability](closed/2026-10-16-windows_test_portability.md) | 按约定 Windows 验收范围结案（2026-10-16）。修正平台假设；Windows TS 外部验证按用户决定跳过，符号链接安全、POSIX 和物理终端覆盖缺口保留。 |

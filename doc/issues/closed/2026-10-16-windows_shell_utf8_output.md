@@ -1,5 +1,49 @@
 # Windows shell 捕获端 UTF-8 与命令输出编码不一致
 
+> **结案（2026-10-17）**：已修复并完成 Windows 验证；修复代码与本结案说明一同提交。
+> 当前契约见[Windows shell 输出编码](../../agent_reference.md#windows-shell-encoding)。
+> 下方原始诊断保持 2026-10-16 的事实、状态和基线行号，不代表修复后的实现。
+
+## 结案验证
+
+- 新增独立隐藏控制台启动器，保留目标 shell 原始 argv 和 `-NoProfile`，统一默认输出编码。
+  不修改真实用户 profile、HOME、父环境或父控制台；不增加每命令编码参数。
+- 新增无效 UTF-8 诊断，覆盖前后台读取、超时、预览、用户终止快照和长输出投影；
+  原始日志保持字节内容，进程退出码不因编码警告改变。固定旧编码或二进制输出不自动转码。
+- 正式实机测试覆盖 pwsh 7.6.6、Windows PowerShell 5.1、cmd；两种 minimal_env、前后台、中文及补充平面字符、
+  标准错误、拆分 UTF-8／CRLF、原始命令语义、高位 Windows 退出码、并发控制台隔离、无父控制台启动和常规进程树清理。
+  5.1 原有 `process` 行为保持，不将原生语义差异顺带改写。
+- 核心实现完成后的 Windows 全量：`6361 passed, 258 skipped in 386.54s`。
+  后续仅补充回归断言和文档；最终定向组：`177 passed, 17 skipped in 82.83s`，其中 17 项是 cmd 不适用的 PowerShell 语法用例。
+  `uv run --no-sync ruff check .` 通过。按用户要求，本次不进行 POSIX 回归。
+- 纯 Python wheel 与 Windows CPython 3.12 Cython wheel 均在隔离源码副本中构建，通过内容检查和非 editable 安装后的完整运行检查，
+  包括真实中文前后台输出、非零退出及无效字节提示。未覆盖原有 `build/`、`dist/` 或开发环境。
+- 安装包检查曾检出 Cython 将旧 `-> str` 注解作为运行时返回类型约束，拒绝新的 `ToolResult` 诊断；
+  两层 Windows shell 返回注解修正为 `str | ToolResult` 后，同一安装包检查通过。没有跳过或放宽检查。
+
+复测命令：
+
+```powershell
+uv run --no-sync pytest tests/core/tools/test_windows_shell_encoding.py tests/core/tools/test_shell_encoding_diagnostics.py tests/core/tools/test_windows_shell_bootstrap.py tests/test_platform_wheel.py tests/test_build_wheel.py -q --tb=short
+uv run --no-sync pytest -q --tb=short
+uv run --no-sync ruff check .
+```
+
+启动开销对照采用同一项目解释器、工作目录和捕获循环，以 `echo ok` 分别走原直接启动和新路径；
+每种后端先预热一次，再交替各测 5 次。端到端中位数（毫秒）：
+
+| 后端 | 直接启动 | 独立启动器 | 差值 |
+|---|---:|---:|---:|
+| pwsh | 257.2 | 310.8 | +53.6 |
+| Windows PowerShell 5.1 | 157.5 | 209.1 | +51.6 |
+| cmd | 54.9 | 106.9 | +52.0 |
+
+这是本机小样本、包含捕获轮询的测量，不是性能保证。无父控制台的测试通过，但不等同于 Windows 服务／受限桌面的验证；
+物理终端是否出现窗口闪烁未做人工观察。初期快速输出探针的实时事件偶有尾段未单独发出，最终读取完整；
+本次没有扩大到既有流事件的重构。
+
+## 原始诊断（2026-10-16）
+
 - 状态：中文乱码已确认，未修复。
 - 记录／本次确认日期：2026-10-16；旧来源未注明原始发现日，文件名采用本次确认日。
 - 诊断基线：`fa941b7f202aba939a8843eb8270aa0730d2de32`；Windows 11 AMD64（10.0.26200），Python 3.12.11，默认文本编码 cp936、UTF-8 模式关闭。

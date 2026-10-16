@@ -12,10 +12,15 @@ from scripts import check_platform_wheel
     [
         (None, None, None),
         ("austere/host/__main__.py", None, "required Python entry files are missing"),
+        (
+            "austere/core/tools/implementations/shell/windows_bootstrap.py",
+            None,
+            "required Python entry files are missing",
+        ),
         ("austere/host/protocol.ts", None, "required built-in data files are missing"),
         (None, "austere/host/session.py", "compiled source files are present"),
     ],
-    ids=["valid-host", "missing-entry", "missing-types", "uncompiled-session"],
+    ids=["valid-host", "missing-entry", "missing-shell-entry", "missing-types", "uncompiled-session"],
 )
 def test_host_wheel_layout(tmp_path, removed, added, expected):
     entries = {
@@ -56,6 +61,14 @@ def test_host_wheel_layout(tmp_path, removed, added, expected):
         (None, "vendor/library.dylib", "py3-none-any", "true", "py3-none-any", "native binaries"),
         ("austere/host/server.py", None, "py3-none-any", "true", "py3-none-any", "required Python modules"),
         ("austere/host/__main__.py", None, "py3-none-any", "true", "py3-none-any", "required Python entry"),
+        (
+            "austere/core/tools/implementations/shell/windows_bootstrap.py",
+            None,
+            "py3-none-any",
+            "true",
+            "py3-none-any",
+            "required Python entry",
+        ),
         ("austere/host/protocol.ts", None, "py3-none-any", "true", "py3-none-any", "required built-in data"),
         ("austere-0.8.0.dist-info/WHEEL", None, "py3-none-any", "true", "py3-none-any", "exactly one wheel WHEEL"),
         (
@@ -78,6 +91,7 @@ def test_host_wheel_layout(tmp_path, removed, added, expected):
         "vendored-dylib",
         "missing-module",
         "missing-entry",
+        "missing-shell-entry",
         "missing-data",
         "missing-wheel-metadata",
         "missing-package-metadata",

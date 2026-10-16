@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import time
+from dataclasses import dataclass
 
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.execution_context import emit_tool_output_delta
@@ -115,7 +116,34 @@ def _incomplete_utf8_tail(data: bytes) -> int:
     return 0
 
 
-def decode_stream_chunk(data: bytes, *, flush_partial: bool) -> tuple[str, int]:
+OUTPUT_ENCODING_DATA_KEY = "invalid_utf8_output"
+OUTPUT_ENCODING_HINT = (
+    "[encoding warning] Output contains invalid UTF-8 bytes; some characters were replaced. "
+    "Configure the command to write UTF-8. The process exit code is unchanged."
+)
+
+
+@dataclass
+class OutputEncodingDiagnostics:
+    invalid_utf8: bool = False
+
+
+def _encoding_result(
+    text: str, diagnostics: OutputEncodingDiagnostics | None, *, exit_code: int | None = None
+) -> str | ToolResult:
+    if diagnostics is None or not diagnostics.invalid_utf8:
+        return text
+    return ToolResult(
+        status="ok",
+        text=f"{text}\n{OUTPUT_ENCODING_HINT}",
+        exit_code=exit_code,
+        data={OUTPUT_ENCODING_DATA_KEY: True},
+    )
+
+
+def decode_stream_chunk(
+    data: bytes, *, flush_partial: bool, diagnostics: OutputEncodingDiagnostics | None = None
+) -> tuple[str, int]:
     """Decode the part of `data` that ends on a character and line boundary.
 
     Returns the text and how many bytes it consumed, with line endings
@@ -140,7 +168,11 @@ def decode_stream_chunk(data: bytes, *, flush_partial: bool) -> tuple[str, int]:
         held = _incomplete_utf8_tail(data) or (1 if data.endswith(b"\r") else 0)
         if held:
             data = data[:-held]
-    text = data.decode("utf-8", errors="replace")
+    try:
+        text = data.decode("utf-8", errors="strict" if diagnostics is not None else "replace")
+    except UnicodeDecodeError:
+        diagnostics.invalid_utf8 = True
+        text = data.decode("utf-8", errors="replace")
     return text.replace("\r\n", "\n").replace("\r", "\n"), len(data)
 
 
@@ -160,17 +192,19 @@ def _read_stream_bytes(stream_file, offset: int) -> bytes:
         return reader.read()
 
 
-def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
+def _read_streams(stdout_file, stderr_file, *, diagnostics: OutputEncodingDiagnostics | None = None) -> tuple[str, str]:
     # The whole file is there, so nothing is ambiguous: decode and normalize it
     # all, the same treatment the incremental reads gave it.
-    stdout, _ = decode_stream_chunk(_read_stream_bytes(stdout_file, 0), flush_partial=True)
-    stderr, _ = decode_stream_chunk(_read_stream_bytes(stderr_file, 0), flush_partial=True)
+    stdout, _ = decode_stream_chunk(_read_stream_bytes(stdout_file, 0), flush_partial=True, diagnostics=diagnostics)
+    stderr, _ = decode_stream_chunk(_read_stream_bytes(stderr_file, 0), flush_partial=True, diagnostics=diagnostics)
     return stdout, stderr
 
 
-def _read_new_output(stream_file, offset: int, *, flush_partial: bool = False) -> tuple[str, int]:
+def _read_new_output(
+    stream_file, offset: int, *, flush_partial: bool = False, diagnostics: OutputEncodingDiagnostics | None = None
+) -> tuple[str, int]:
     data = _read_stream_bytes(stream_file, offset)
-    chunk, consumed = decode_stream_chunk(data, flush_partial=flush_partial)
+    chunk, consumed = decode_stream_chunk(data, flush_partial=flush_partial, diagnostics=diagnostics)
     return chunk, offset + consumed
 
 
@@ -181,11 +215,16 @@ def _emit_new_output(
     stderr_offset: int,
     *,
     flush_partial: bool = False,
+    diagnostics: OutputEncodingDiagnostics | None = None,
 ) -> tuple[int, int]:
-    stdout_chunk, stdout_offset = _read_new_output(stdout_file, stdout_offset, flush_partial=flush_partial)
+    stdout_chunk, stdout_offset = _read_new_output(
+        stdout_file, stdout_offset, flush_partial=flush_partial, diagnostics=diagnostics
+    )
     if stdout_chunk:
         emit_tool_output_delta("stdout", stdout_chunk)
-    stderr_chunk, stderr_offset = _read_new_output(stderr_file, stderr_offset, flush_partial=flush_partial)
+    stderr_chunk, stderr_offset = _read_new_output(
+        stderr_file, stderr_offset, flush_partial=flush_partial, diagnostics=diagnostics
+    )
     if stderr_chunk:
         emit_tool_output_delta("stderr", stderr_chunk)
     return stdout_offset, stderr_offset
@@ -216,6 +255,7 @@ def run_foreground(
     terminate,
     wait_after_terminate,
     detect_sandbox_denial_enabled: bool = False,
+    warn_invalid_utf8: bool = False,
 ) -> str | ToolResult:
     """Run a command to completion, streaming output deltas and enforcing timeout.
 
@@ -229,6 +269,7 @@ def run_foreground(
     text; every other outcome returns the plain formatted string as before.
     Timeout paths never detect — a timeout is not a write denial.
     """
+    diagnostics = OutputEncodingDiagnostics() if warn_invalid_utf8 else None
     stdout_path = os.path.join(runtime_dir, "stdout.txt")
     stderr_path = os.path.join(runtime_dir, "stderr.txt")
     with (
@@ -254,6 +295,7 @@ def run_foreground(
                 stderr_file,
                 stdout_offset,
                 stderr_offset,
+                diagnostics=diagnostics,
             )
             if time.monotonic() >= deadline:
                 terminate(proc)
@@ -266,13 +308,16 @@ def run_foreground(
                     stdout_offset,
                     stderr_offset,
                     flush_partial=True,
+                    diagnostics=diagnostics,
                 )
-                stdout, stderr = _read_streams(stdout_file, stderr_file)
+                stdout, stderr = _read_streams(stdout_file, stderr_file, diagnostics=diagnostics)
                 if terminated:
                     tail = f"[timed out after {timeout}s; process killed]"
                 else:
                     tail = f"[timed out after {timeout}s; process could not be terminated]"
-                return _format_output(stdout, stderr, tail, truncate=not preserve_full_output)
+                return _encoding_result(
+                    _format_output(stdout, stderr, tail, truncate=not preserve_full_output), diagnostics
+                )
             time.sleep(min(_OUTPUT_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
         stdout_offset, stderr_offset = _emit_new_output(
             stdout_file,
@@ -280,6 +325,7 @@ def run_foreground(
             stdout_offset,
             stderr_offset,
             flush_partial=True,
+            diagnostics=diagnostics,
         )
         try:
             proc.wait(timeout=0)
@@ -292,15 +338,18 @@ def run_foreground(
                 stdout_offset,
                 stderr_offset,
                 flush_partial=True,
+                diagnostics=diagnostics,
             )
-            stdout, stderr = _read_streams(stdout_file, stderr_file)
+            stdout, stderr = _read_streams(stdout_file, stderr_file, diagnostics=diagnostics)
             if terminated:
                 tail = f"[timed out after {timeout}s; process killed]"
             else:
                 tail = f"[timed out after {timeout}s; process could not be terminated]"
-            return _format_output(stdout, stderr, tail, truncate=not preserve_full_output)
+            return _encoding_result(
+                _format_output(stdout, stderr, tail, truncate=not preserve_full_output), diagnostics
+            )
 
-        stdout, stderr = _read_streams(stdout_file, stderr_file)
+        stdout, stderr = _read_streams(stdout_file, stderr_file, diagnostics=diagnostics)
     formatted = _format_output(
         stdout,
         stderr,
@@ -316,4 +365,4 @@ def run_foreground(
             exit_code=proc.returncode,
             data={SANDBOX_DENIAL_DATA_KEY: True},
         )
-    return formatted
+    return _encoding_result(formatted, diagnostics, exit_code=proc.returncode)

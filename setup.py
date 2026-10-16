@@ -32,7 +32,11 @@ COMPILED_PATTERNS = (
 #
 # `austere/host/__main__.py`：`python -m austere.host` 经 runpy 取模块的 code
 # object，扩展模块没有 code object，编译后无法以 -m 启动。
-COMPILE_EXCLUDED_FILES: set[str] = {"austere/host/__main__.py"}
+COMPILE_EXCLUDED_FILES: set[str] = {
+    "austere/host/__main__.py",
+    # Launched by absolute script path with an isolated, stdlib-only interpreter.
+    "austere/core/tools/implementations/shell/windows_bootstrap.py",
+}
 
 Options.docstrings = False
 

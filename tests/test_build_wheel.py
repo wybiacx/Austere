@@ -175,6 +175,11 @@ def test_research_check_uses_utf8_under_legacy_pipe_encoding(monkeypatch):
     assert calls
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows installed-shell check")
+def test_windows_shell_runtime_check_also_holds_for_source():
+    check_wheel_runtime._check_windows_shell()
+
+
 def test_runtime_check_rejects_source_modules():
     with pytest.raises(RuntimeError, match="expected a compiled extension"):
         check_wheel_runtime._compiled_module("austere.tui.transcript.viewport")

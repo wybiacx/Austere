@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import OutputPersistenceKind
 from austere.core.tools.contracts.result import OutputTruncation, PersistedToolOutput, ToolResult
-from austere.core.tools.implementations.shell.runner import SANDBOX_DENIAL_DATA_KEY, SANDBOX_DENIAL_HINT
+from austere.core.tools.implementations.shell.runner import (
+    OUTPUT_ENCODING_DATA_KEY,
+    OUTPUT_ENCODING_HINT,
+    SANDBOX_DENIAL_DATA_KEY,
+    SANDBOX_DENIAL_HINT,
+)
 
 if TYPE_CHECKING:
     from austere.core.persistence.tool_outputs import ToolOutputStore
@@ -137,6 +142,9 @@ class ToolResultPreparer:
         if isinstance(result.data, dict) and result.data.get(SANDBOX_DENIAL_DATA_KEY) is True:
             visible_text = f"{visible_text}\n{SANDBOX_DENIAL_HINT}"
             journal_data = {SANDBOX_DENIAL_DATA_KEY: True}
+        if isinstance(result.data, dict) and result.data.get(OUTPUT_ENCODING_DATA_KEY) is True:
+            visible_text = f"{visible_text}\n{OUTPUT_ENCODING_HINT}"
+            journal_data = {**(journal_data or {}), OUTPUT_ENCODING_DATA_KEY: True}
         context_result = replace(result, text=visible_text, data=None, output=output)
         journal_result = replace(result, text=visible_text, data=journal_data, output=output)
         return context_result, journal_result
@@ -248,8 +256,12 @@ class ToolResultPreparer:
             column=column,
         )
         visible_text = _background_output_text(background_status, visible_output)
+        journal_data = None
+        if isinstance(result.data, dict) and result.data.get(OUTPUT_ENCODING_DATA_KEY) is True:
+            visible_text = f"{visible_text}\n{OUTPUT_ENCODING_HINT}"
+            journal_data = {OUTPUT_ENCODING_DATA_KEY: True}
         context_result = replace(result, text=visible_text, data=None, output=result_output)
-        journal_result = replace(result, text=visible_text, data=None, output=result_output)
+        journal_result = replace(result, text=visible_text, data=journal_data, output=result_output)
         return context_result, journal_result
 
     def _store_output(

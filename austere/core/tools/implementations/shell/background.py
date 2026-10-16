@@ -26,7 +26,14 @@ from austere.core.tools.flow.execution_context import (
     get_tool_execution_context,
     tool_execution_canceled,
 )
-from austere.core.tools.implementations.shell.runner import _format_output, decode_stream_chunk
+from austere.core.tools.implementations.shell.runner import (
+    OUTPUT_ENCODING_DATA_KEY,
+    OUTPUT_ENCODING_HINT,
+    OutputEncodingDiagnostics,
+    _encoding_result,
+    _format_output,
+    decode_stream_chunk,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +88,7 @@ class _BackgroundTask:
     # The model's kill signalled the task but could not confirm its death; a
     # later kill that finds it dead still reports the ending as the agent's.
     agent_kill_requested: bool = False
+    warn_invalid_utf8: bool = False
 
 
 @dataclass(frozen=True)
@@ -248,7 +256,9 @@ def running_task_rows(run_id: str) -> tuple[BackgroundTaskRow, ...]:
     return tuple(rows)
 
 
-def _log_tail(log_path: str, *, max_bytes: int, max_lines: int, final: bool) -> tuple[str, ...]:
+def _log_tail(
+    log_path: str, *, max_bytes: int, max_lines: int, final: bool, warn_invalid_utf8: bool = False
+) -> tuple[str, ...]:
     """The last `max_lines` lines within the last `max_bytes` of the log.
 
     A window that starts mid-file drops its first, cut-off line so it never
@@ -267,9 +277,13 @@ def _log_tail(log_path: str, *, max_bytes: int, max_lines: int, final: bool) -> 
     if start > 0:
         newline = data.find(b"\n")
         data = data[newline + 1 :] if newline >= 0 else b""
-    text, _consumed = decode_stream_chunk(data, flush_partial=final)
+    diagnostics = OutputEncodingDiagnostics() if warn_invalid_utf8 else None
+    text, _consumed = decode_stream_chunk(data, flush_partial=final, diagnostics=diagnostics)
     text = text.removesuffix("\n")
-    return tuple(text.split("\n")[-max_lines:]) if text else ()
+    lines = tuple(text.split("\n")[-max_lines:]) if text else ()
+    if diagnostics is not None and diagnostics.invalid_utf8:
+        lines += (OUTPUT_ENCODING_HINT,)
+    return lines
 
 
 def peek_task_output_tail(
@@ -296,7 +310,13 @@ def peek_task_output_tail(
             task_id=task.task_id,
             command=task.command,
             elapsed_seconds=max(0.0, now - task.started_at),
-            lines=_log_tail(task.log_path, max_bytes=max_bytes, max_lines=max_lines, final=exit_code is not None),
+            lines=_log_tail(
+                task.log_path,
+                max_bytes=max_bytes,
+                max_lines=max_lines,
+                final=exit_code is not None,
+                warn_invalid_utf8=task.warn_invalid_utf8,
+            ),
             exit_code=exit_code,
             explanation=task.explanation,
         )
@@ -438,7 +458,13 @@ def _format_background_output(status: str, output: str) -> str:
     return f"status: {status}\noutput:\n{output}"
 
 
-def _read_new_chunk(task: _BackgroundTask, offset: int, *, flush_partial: bool) -> tuple[str, int]:
+def _read_new_chunk(
+    task: _BackgroundTask,
+    offset: int,
+    *,
+    flush_partial: bool,
+    diagnostics: OutputEncodingDiagnostics | None = None,
+) -> tuple[str, int]:
     """Log content written since `offset`, plus the offset after it.
 
     Reads bytes and decodes through the shared boundary-safe decoder, so a
@@ -461,7 +487,7 @@ def _read_new_chunk(task: _BackgroundTask, offset: int, *, flush_partial: bool) 
         # reader was still polling; a missing file is "no new data" — the
         # popped-task check in read_task_output owns the honest ending.
         return "", offset
-    chunk, consumed = decode_stream_chunk(data, flush_partial=flush_partial)
+    chunk, consumed = decode_stream_chunk(data, flush_partial=flush_partial, diagnostics=diagnostics)
     return chunk, offset + consumed
 
 
@@ -469,7 +495,9 @@ def _task_registered(task: _BackgroundTask) -> bool:
     return any(registry.tasks.get(task.task_id) is task for registry in list(_REGISTRIES))
 
 
-def _wait_for_task_exit(task: _BackgroundTask, budget: float, offset: int) -> tuple[str, int, bool]:
+def _wait_for_task_exit(
+    task: _BackgroundTask, budget: float, offset: int, diagnostics: OutputEncodingDiagnostics | None = None
+) -> tuple[str, int, bool]:
     """Block until the task exits or `budget` seconds elapse.
 
     Returns the output read while waiting, the offset after it, and whether the
@@ -490,7 +518,7 @@ def _wait_for_task_exit(task: _BackgroundTask, budget: float, offset: int) -> tu
     while True:
         # The task is still writing, so an incomplete tail waits for the write
         # that completes it rather than becoming a replacement character.
-        chunk, offset = _read_new_chunk(task, offset, flush_partial=False)
+        chunk, offset = _read_new_chunk(task, offset, flush_partial=False, diagnostics=diagnostics)
         if chunk:
             streamed.append(chunk)
             emit_tool_output_delta("combined", chunk)
@@ -532,11 +560,12 @@ def read_task_output(
     budget = min(float(wait_seconds), float(MAX_WAIT_SECONDS))
     wait_timed_out = False
     streamed = ""
+    diagnostics = OutputEncodingDiagnostics() if task.warn_invalid_utf8 else None
     try:
         if budget > 0 and task.proc.poll() is None:
-            streamed, offset, wait_timed_out = _wait_for_task_exit(task, budget, offset)
+            streamed, offset, wait_timed_out = _wait_for_task_exit(task, budget, offset, diagnostics)
         exit_code = task.proc.poll()
-        chunk, offset = _read_new_chunk(task, offset, flush_partial=exit_code is not None)
+        chunk, offset = _read_new_chunk(task, offset, flush_partial=exit_code is not None, diagnostics=diagnostics)
         if exit_code is None:
             exit_code = task.proc.poll()
             if exit_code is not None:
@@ -545,7 +574,7 @@ def read_task_output(
                 # the last output (and any held-back character) would wait for a
                 # read the model has no reason to make, since the status it just
                 # saw already said the task was over.
-                tail, offset = _read_new_chunk(task, offset, flush_partial=True)
+                tail, offset = _read_new_chunk(task, offset, flush_partial=True, diagnostics=diagnostics)
                 chunk += tail
         chunk = streamed + chunk
     except OSError as e:
@@ -580,16 +609,21 @@ def read_task_output(
     if not defer_tool_commit(_commit):
         _commit()
     if preserve_full_output:
+        text = _format_background_output(status, chunk)
+        data = {"background_status": status, "output": chunk}
+        if diagnostics is not None and diagnostics.invalid_utf8:
+            text += f"\n{OUTPUT_ENCODING_HINT}"
+            data[OUTPUT_ENCODING_DATA_KEY] = True
         return ToolResult(
             status="ok",
-            text=_format_background_output(status, chunk),
-            data={"background_status": status, "output": chunk},
+            text=text,
+            data=data,
             output=ToolResultOutput(full_text=chunk, background_status=status),
             # Only the read that first shows the model the exit says so
             # structurally; later reads of the same exit are not a new end.
             display_metadata={"background_exit": {"task_id": task_id, "exit_code": exit_code}} if first_exit else {},
         )
-    return _format_output(chunk, "", f"[{status}]")
+    return _encoding_result(_format_output(chunk, "", f"[{status}]"), diagnostics, exit_code=exit_code)
 
 
 def kill_task(
@@ -697,7 +731,10 @@ def kill_task_for_user(task_id: str, *, caller_run_id: str) -> UserKillResult:
         except subprocess.TimeoutExpired:
             pass
         try:
-            log_text, _ = _read_new_chunk(task, 0, flush_partial=True)
+            diagnostics = OutputEncodingDiagnostics() if task.warn_invalid_utf8 else None
+            log_text, _ = _read_new_chunk(task, 0, flush_partial=True, diagnostics=diagnostics)
+            if diagnostics is not None and diagnostics.invalid_utf8:
+                log_text += f"\n{OUTPUT_ENCODING_HINT}"
         except OSError:
             log_text = ""
         # Pop even when the exit is not confirmed yet: SIGKILL cannot be

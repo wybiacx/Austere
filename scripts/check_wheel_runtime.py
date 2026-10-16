@@ -6,6 +6,7 @@ import importlib
 import io
 import json
 import os
+import re
 import sys
 from contextlib import redirect_stdout
 from importlib.machinery import EXTENSION_SUFFIXES
@@ -33,6 +34,7 @@ def main() -> int:
         asyncio.run(_check_llm_clients())
         asyncio.run(_check_mcp_client())
         asyncio.run(_check_host())
+        _check_windows_shell()
         asyncio.run(_check_research())
         asyncio.run(_check_chrome_screenshot())
     except Exception as exc:
@@ -41,9 +43,48 @@ def main() -> int:
     print(
         "wheel runtime checks passed (model selection, tool output, transcript, recovery, "
         "history metadata, prompt presets, LLM clients and streams, MCP stdio, Host turns, "
-        "research graphs, Chrome skill)"
+        "research graphs, Chrome skill, platform shell)"
     )
     return 0
+
+
+def _check_windows_shell() -> None:
+    if sys.platform != "win32":
+        return
+    from austere.core.tools.contracts.result import ToolResult
+    from austere.core.tools.implementations.shell import windows
+    from austere.core.tools.implementations.shell.runner import OUTPUT_ENCODING_DATA_KEY, OUTPUT_ENCODING_HINT
+
+    helper = Path(windows.__file__).with_name("windows_bootstrap.py")
+    _require(helper.is_file(), "installed Windows shell launcher is missing")
+    text = "\u4f60\u597d\uff0c\u4e16\u754c\uff01"
+    with TemporaryDirectory(prefix="austere-wheel-shell-") as directory:
+        root = Path(directory)
+        (root / "emit.py").write_text(f"print({ascii(text)})\n", encoding="utf-8")
+        (root / "bad.py").write_text("import os\nos.write(1, b'bad\\xff\\n')\n", encoding="utf-8")
+        for backend in ("auto", "cmd"):
+            tools = windows.WindowsExecutionToolset(workspace=[directory], backend=backend, preserve_full_output=True)
+            for command in (f"echo {text}", "python emit.py"):
+                result = tools.shell(command, "installed wheel encoding check")
+                _require(result == f"{text}\n[exit code: 0]", "installed shell output is not UTF-8")
+            selected = windows._select_backend(backend)
+            result = tools.shell("exit /b 7" if selected == "cmd" else "exit 7", "installed wheel exit check")
+            _require(result == "[exit code: 7]", "installed launcher lost the shell exit code")
+            result = tools.shell("python bad.py", "installed wheel invalid encoding check")
+            _require(isinstance(result, ToolResult), "installed shell lost encoding diagnostic")
+            _require(result.data[OUTPUT_ENCODING_DATA_KEY] is True, "installed shell lost diagnostic marker")
+            _require(OUTPUT_ENCODING_HINT in result.text and result.exit_code == 0, "invalid encoding result changed")
+            started = tools.shell("python emit.py", "installed wheel background check", run_in_background=True)
+            match = re.search(r"task '([^']+)'", started)
+            _require(match is not None, "installed shell failed to start background task")
+            task_id = match[1]
+            try:
+                result = tools.shell_output(task_id, wait=15)
+                _require(isinstance(result, ToolResult), "installed background result is not structured")
+                _require(result.data["output"] == text + "\n", "installed background output is not UTF-8")
+                _require(result.output.background_status == "exited with code 0", "installed background did not exit")
+            finally:
+                tools.shell_kill(task_id)
 
 
 def _check_installation(*, pure_python: bool) -> None:
@@ -78,6 +119,9 @@ def _check_installation(*, pure_python: bool) -> None:
         "austere.core.llm.openai_responses",
         "austere.core.llm.retry",
         "austere.core.tools.providers.mcp",
+        "austere.core.tools.implementations.shell.windows",
+        "austere.core.tools.implementations.shell.runner",
+        "austere.core.tools.implementations.shell.background",
         "austere.host.server",
         "austere.host.session",
         "austere.host.dispatch",

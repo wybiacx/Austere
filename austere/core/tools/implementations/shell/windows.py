@@ -17,9 +17,11 @@ per-command human approval — keep approval manual.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -101,7 +103,9 @@ class WindowsExecutionToolset:
         finally:
             _state_var.reset(token)
 
-    def shell(self, command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+    def shell(
+        self, command: str, explanation: str, timeout: int = 30, run_in_background: bool = False
+    ) -> str | ToolResult:
         return self._call(
             shell,
             command=command,
@@ -213,6 +217,7 @@ def _build_env(cwd: str, runtime_dir: str | None = None) -> dict[str, str]:
         # real control.
         env = dict(os.environ)
 
+    env["PYTHONIOENCODING"] = "utf-8"
     env["PWD"] = cwd
     runtime_dir = runtime_dir or tempfile.gettempdir()
     tmp_dir = os.path.join(runtime_dir, "tmp")
@@ -276,6 +281,22 @@ def _command_argv(command: str) -> list[str]:
     return [executable, "/d", "/s", "/c", command]
 
 
+def _prepare_launch(command: str, cwd: str, runtime_dir: str) -> tuple[list[str], dict[str, str], dict]:
+    env = _build_env(cwd, runtime_dir=runtime_dir)
+    payload = os.path.join(runtime_dir, "command.json")
+    with open(payload, "x", encoding="utf-8") as stream:
+        json.dump(_command_argv(command), stream, ensure_ascii=True)
+    bootstrap = os.path.join(os.path.dirname(__file__), "windows_bootstrap.py")
+    argv = [sys.executable, "-I", "-S", bootstrap, payload]
+    extra: dict = {"shell": False}
+    if os.name == "nt":
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        extra.update(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
+    return argv, env, extra
+
+
 def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
     if proc.poll() is not None:
         return
@@ -306,10 +327,8 @@ def _run_background(command: str, explanation: str, state: _ExecutionState) -> s
     os.makedirs(task_dir, exist_ok=True)
     cwd = state.workspace[0]
     log_path = os.path.join(task_dir, "output.log")
-    argv = _command_argv(command)
-    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     try:
-        env = _build_env(cwd, runtime_dir=task_dir)
+        argv, env, popen_extra = _prepare_launch(command, cwd, task_dir)
         # Force unbuffered Python output so shell_output sees logs promptly
         # instead of waiting for the child's full stdout buffer to flush.
         env["PYTHONUNBUFFERED"] = "1"
@@ -322,8 +341,7 @@ def _run_background(command: str, explanation: str, state: _ExecutionState) -> s
                 text=True,
                 cwd=cwd,
                 env=env,
-                shell=False,
-                creationflags=creationflags,
+                **popen_extra,
             )
     except Exception as exc:
         shutil.rmtree(task_dir, ignore_errors=True)
@@ -338,6 +356,7 @@ def _run_background(command: str, explanation: str, state: _ExecutionState) -> s
         explanation=explanation,
         owner_run_id=ctx.run_id if ctx is not None else "",
         spawn_invocation_id=ctx.invocation_id if ctx is not None else "",
+        warn_invalid_utf8=True,
     )
     _background_tasks[task_id] = task
     watch_task_exit(task)
@@ -379,7 +398,7 @@ def shell_kill(task_id: str, *, structured: bool = False) -> str | ToolResult:
     )
 
 
-def shell(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+def shell(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str | ToolResult:
     """Execute a Windows shell command and capture stdout, stderr, and exit code.
 
     Host mode runs in the configured workspace directory with a restricted
@@ -414,12 +433,10 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
 
     timeout = min(timeout, _MAX_TIMEOUT_HOST)
     cwd = state.workspace[0]
-    argv = _command_argv(command)
-    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     runtime_dir = tempfile.mkdtemp(prefix="austere_shell_host_")
 
     try:
-        env = _build_env(cwd, runtime_dir=runtime_dir)
+        argv, env, popen_extra = _prepare_launch(command, cwd, runtime_dir)
         return run_foreground(
             argv,
             cwd=cwd,
@@ -427,7 +444,8 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
             runtime_dir=runtime_dir,
             timeout=timeout,
             preserve_full_output=state.preserve_full_output,
-            popen_extra={"shell": False, "creationflags": creationflags},
+            warn_invalid_utf8=True,
+            popen_extra=popen_extra,
             terminate=_terminate_process_tree,
             wait_after_terminate=_wait_after_terminate,
         )

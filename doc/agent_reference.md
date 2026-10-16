@@ -1016,6 +1016,28 @@ MCP 仅显式配置启用；支持 stdio、streamable-http、legacy sse，HTTP �
 见 [config/README.md](../config/README.md)，不在本章复制 JSON 模板。
 Windows 使用 shell/output/kill 对应工具族，不假定 POSIX 命令可移植。
 
+<a id="windows-shell-encoding"></a>
+#### Windows shell 输出编码
+
+Windows 前后台统一采用 UTF-8 输出约定。内部启动器在独立隐藏控制台设置输入／输出代码页 65001，
+随后原样启动 pwsh、Windows PowerShell 或 cmd；PowerShell 保留 `-NoProfile`，不加载或修改用户 profile，
+不向命令正文插入初始化语句，不替换 HOME／USERPROFILE，也不改变父终端代码页。
+启动器继承捕获文件句柄、关闭 stdin，并传递目标 shell 的真实退出码；初始化或启动失败则明确非零退出，
+不静默退回未统一编码的路径。后台 PID 对应管理整个命令进程树的启动器，任务 command 仍是用户原文。
+
+无论 `minimal_env` 如何设置，工具子进程的 `PYTHONIOENCODING` 都覆盖为 `utf-8`；父环境不变。
+不额外设置 `PYTHONUTF8`，因此不以此改变 Python 默认文件编码；后台继续设置 `PYTHONUNBUFFERED=1`。
+启动载荷只保存目标 argv，读取后删除，不保存整个环境。`windows_bootstrap.py` 是标准库独立入口，
+以当前解释器的 `-I -S` 和绝对路径执行，在纯 Python／Cython wheel 中均保留为 `.py`。
+
+命令仍可主动改编码或直接写出非 UTF-8／二进制字节。读取端不猜测其他编码：发现无效 UTF-8 后用替换字符
+保留可读内容，并在本次工具结果附加 `[encoding warning]`，不改命令退出码或任务状态。
+前台正常／超时结果、后台读取、日志预览和用户终止快照均能报告异常；提示不写回原始日志，
+后台结构化输出正文也不混入提示。结果截断后仍保留警告，journal 保留 `invalid_utf8_output` 标记。
+诊断仅针对已消费字节；拆开的合法多字节字符与 CRLF 继续按上述增量契约处理。
+这不是任意程序的转码保证：合法 UTF-8 字节无法证明原始编码意图，PowerShell 5.1 内部 `$OutputEncoding`
+对管道输入的处理也不在本输出约定范围内。本次没有增加公开编码参数；POSIX 默认解码行为不变。
+
 <a id="background-work"></a>
 ## 10. 后台任务、探索与会话提醒
 

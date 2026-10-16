@@ -30,7 +30,10 @@ COMPILED_EXACT = {
 }
 # wheel 中预期保留为 .py 的特定入口文件（精确路径，非 __init__.py 通配）。
 # 所有 __init__.py 通过 _is_init_py() 豁免 leaked-source 检查，不需在此枚举。
-KEPT_ENTRY_FILES: set[str] = {"austere/host/__main__.py"}
+KEPT_ENTRY_FILES: set[str] = {
+    "austere/host/__main__.py",
+    "austere/core/tools/implementations/shell/windows_bootstrap.py",
+}
 REQUIRED_PYTHON_FILES = (
     "austere/__init__.py",
     "austere/__main__.py",

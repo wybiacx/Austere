@@ -1,9 +1,12 @@
 # Windows 历史问题复核与归档报告
 
+> 后续状态（2026-10-17）：[shell 乱码](2026-10-16-windows_shell_utf8_output.md)已修复并独立结案。
+> 以下 2026-10-16 的结案说明与原诊断保留当时状态。
+
 > **验证任务结案（2026-10-16）**：除明确暂缓的 shell 乱码外，本轮修复与 Windows 验收已完成。
 > 修复 commit：与本结案说明同一提交（父提交 `67833c06`）。原关联组为 `514 passed, 26 skipped`，最终全量为
 > `6248 passed, 241 skipped`；Ruff 和 TS 生成检查通过。详细结果见文末。
-> 本报告归档不代表所有关联问题关闭：[shell 乱码](../open/2026-10-16-windows_shell_utf8_output.md)
+> 本报告归档不代表所有关联问题关闭：[shell 乱码](2026-10-16-windows_shell_utf8_output.md)
 > 仍在 `open/`。符号链接安全实测、POSIX 和物理终端等约定缺口继续保留。原诊断保留如下。
 
 - 状态：验证与归档完成，关联问题保留在 `open/` 待修复。本报告汇总验证结果。
@@ -21,7 +24,7 @@
 | 旧来源（相对于旧 issues 目录） | 本次结论与新记录 |
 |---|---|
 | `windows-output-newline-pagination.md` | 5 个原测试失败，落盘字节和摘要差异复现；详见[输出换行](2026-10-16-windows_output_newline_pagination.md)。旧记录中的 pytest diff 卡顿未重新验证。 |
-| `windows-shell-utf8-output.md` | 三个真实后端均出现中文编码错配；详见[shell UTF-8 输出](../open/2026-10-16-windows_shell_utf8_output.md)。当前实现未采用旧文中的包装方案。 |
+| `windows-shell-utf8-output.md` | 三个真实后端均出现中文编码错配；详见[shell UTF-8 输出](2026-10-16-windows_shell_utf8_output.md)。当前实现未采用旧文中的包装方案。 |
 | `windows-subagent-shell-output-filter.md` | 工具表和直接 invoke 均遗漏 `shell_output`；详见[子代理过滤](2026-10-16-windows_subagent_shell_output_filter.md)。命令执行和跨 run 读取能力未验证。 |
 | `windows-host-transport-test-deadlock.md` | 原用例 15 秒超时，工作线程阻塞在 `os.write`；详见[Host 管道测试](2026-10-16-windows_host_transport_test_deadlock.md)。加入消费者后，诊断对照正常结束。 |
 | `windows-test-portability.md` | 八类现象均复现，涵盖测试写法、能力缺失和依赖前提；详见[测试兼容性与环境前提](2026-10-16-windows_test_portability.md)。 |

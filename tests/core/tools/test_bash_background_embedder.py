@@ -142,12 +142,12 @@ def test_agent_calls_during_a_host_kill_defer_to_the_kill_notice():
     snapshotting, release = threading.Event(), threading.Event()
     original = background._read_new_chunk
 
-    def held_snapshot(task_, offset, *, flush_partial=False):
+    def held_snapshot(task_, offset, *, flush_partial=False, diagnostics=None):
         # Hold only the kill's full-log snapshot: process dead, task not popped.
         if not snapshotting.is_set():
             snapshotting.set()
             release.wait(5)
-        return original(task_, offset, flush_partial=flush_partial)
+        return original(task_, offset, flush_partial=flush_partial, diagnostics=diagnostics)
 
     background._read_new_chunk = held_snapshot
     try:
@@ -199,11 +199,11 @@ def test_host_kill_starting_inside_a_model_kill_takes_over_the_claim():
     original = background._read_new_chunk
     host: list = []
 
-    def host_snapshot(task_, offset, *, flush_partial=False):
+    def host_snapshot(task_, offset, *, flush_partial=False, diagnostics=None):
         # Only the user's kill reads here: it has marked and signalled.
         host_marked.set()
         host_may_pop.wait(5)
-        return original(task_, offset, flush_partial=flush_partial)
+        return original(task_, offset, flush_partial=flush_partial, diagnostics=diagnostics)
 
     def host_starts_meanwhile(proc):
         killer.start()
