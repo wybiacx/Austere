@@ -12,12 +12,22 @@ import 另一模块时全局的初始化顺序开始有意义。本模块是这�
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.text import Text
 
 from austere.tui.layout.ansi import OutputDecoder
 from austere.tui.tools import ToolRenderContext
+
+if TYPE_CHECKING:
+    from austere.tui.transcript.model import TranscriptStore
+
+
+@dataclass
+class _ReviewedWrite:
+    context: ToolRenderContext
+    store: TranscriptStore
+    block_id: int
 
 
 @dataclass
@@ -88,6 +98,7 @@ class EventStreamState:
     read_batch_block_id: int | None = None
     read_batch_started: float = 0.0
     retained_tools: dict[int, _RetainedTool] = field(default_factory=dict)
+    reviewed_writes: list[_ReviewedWrite] = field(default_factory=list)
     # Background explore spawns held for the fold; sealed by the next event that
     # is not one of theirs (see dispatch.on_event_v2 / tool_events).
     explore_spawn_batch: list[ToolRenderContext] = field(default_factory=list)
@@ -114,6 +125,7 @@ class EventStreamState:
         self.read_batch_block_id = None
         self.read_batch_started = 0.0
         self.retained_tools.clear()
+        self.reviewed_writes.clear()
         self.explore_spawn_batch.clear()
         self.tool_output_windows.clear()
         self.suppressed_write_result_details.clear()

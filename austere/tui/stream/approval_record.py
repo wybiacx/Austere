@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from typing import Any
 
 from rich.text import Text
 
 from austere.app.frontend import EXIT_PLAN_MODE_TOOL
 from austere.tui import messages
+from austere.tui.console import OutputMargin, get_console
 from austere.tui.layout import LABEL_SEP, display_tool_name
 from austere.tui.stream.call_blocks import (
     _tool_call_key,
@@ -27,7 +29,8 @@ from austere.tui.stream.call_blocks import (
 )
 from austere.tui.stream.commit import print_tool_renderable
 from austere.tui.stream.retained import take_retained_tool
-from austere.tui.stream.state import get_event_stream_state
+from austere.tui.stream.state import _ReviewedWrite, get_event_stream_state
+from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 
 # Tools whose approval panel IS the record of what was reviewed (the result
@@ -41,6 +44,48 @@ _VERDICTS = {
     "dangerous": ("approval.safety.verdict.dangerous", "danger"),
     "uncertain": ("approval.safety.verdict.uncertain", "warning"),
 }
+
+
+def remember_reviewed_write(ctx: ToolRenderContext, block_id: int | None) -> None:
+    store = get_console().transcript
+    if ctx.name in {"write_file", "update_file"} and store is not None and block_id is not None:
+        get_event_stream_state().reviewed_writes.append(_ReviewedWrite(ctx, store, block_id))
+
+
+def finish_reviewed_write(ctx: ToolRenderContext) -> bool | None:
+    """Consume a reviewed record: True if updated, False if lost, None if absent."""
+    records = get_event_stream_state().reviewed_writes
+    for index, record in enumerate(records):
+        source = record.context
+        if source.name != ctx.name or (source.run_id and ctx.run_id and source.run_id != ctx.run_id):
+            continue
+        if source.tool_call_id and ctx.tool_call_id:
+            if source.tool_call_id != ctx.tool_call_id:
+                continue
+        elif source.arguments != ctx.arguments:
+            continue
+        records.pop(index)
+        store = record.store
+        if store is not get_console().transcript or record.block_id not in store.positions:
+            return False
+        previous = store.blocks[store.positions[record.block_id]]
+        style = get_renderer(ctx.name).result_bullet_style(ctx)
+
+        def marked(objects, marker_style):
+            result = []
+            for obj in objects:
+                # Never mutate the old block: selection snapshots may still own it.
+                if isinstance(obj, OutputMargin):
+                    obj = copy(obj)
+                    obj.marker = GLYPHS["response_prefix"]
+                    obj.marker_style = marker_style
+                result.append(obj)
+            return tuple(result)
+
+        details = marked(previous.details, style) if previous.details is not None else None
+        store.update(record.block_id, marked(previous.objects, style), previous.options, details=details)
+        return True
+    return None
 
 
 def _verdict_key(tool_call_id: str, name: str, command: str) -> str:

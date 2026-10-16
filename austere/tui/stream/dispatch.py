@@ -106,6 +106,7 @@ def commit_pending_tool_blocks(*, turn_over: bool = False) -> None:
     _flush_read_only_batch()
     if turn_over:
         finish_retained_tools()
+        get_event_stream_state().reviewed_writes.clear()
 
 
 def flush_event_stream_v2() -> None:

@@ -202,6 +202,9 @@ class WriteFileRenderer(ToolRenderer):
     def render_details(self, ctx, *, note=None, duration_ms=None):
         return _write_details(ctx)
 
+    def result_bullet_style(self, ctx):
+        return "success" if ctx.status == "ok" else "danger"
+
     def render_result(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         if ctx.status != "ok":
@@ -291,6 +294,9 @@ class UpdateFileRenderer(ToolRenderer):
 
     def render_details(self, ctx, *, note=None, duration_ms=None):
         return _write_details(ctx)
+
+    def result_bullet_style(self, ctx):
+        return "success" if ctx.status == "ok" else "danger"
 
     def render_result(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))

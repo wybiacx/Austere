@@ -27,6 +27,7 @@ from austere.tui.layout import (
 )
 from austere.tui.stream.approval_record import (
     apply_approval_decision,
+    finish_reviewed_write,
     is_denial_recorded,
     remember_safety_verdict,
     take_safety_verdict,
@@ -192,7 +193,9 @@ def _on_tool_call_completed(event: Event) -> None:
         return
 
     _flush_read_only_batch()
-    if _consume_suppressed_write_result_detail(ctx):
+    reviewed = finish_reviewed_write(ctx)
+    suppressed = _consume_suppressed_write_result_detail(ctx)
+    if suppressed and reviewed is not False:
         # Approved write: the reviewed panel (committed at approval time) already
         # carries the tool, path, and diff, so the held call block would only
         # repeat the path. Drop it — the panel is the record. A failure never
@@ -200,9 +203,11 @@ def _on_tool_call_completed(event: Event) -> None:
         # degenerate path with no held block (approval outside the event flow)
         # keeps a one-line record so the operation is not lost entirely.
         held_ctx, _ = _pop_deferred_call()
-        if held_ctx is None:
+        if held_ctx is None and reviewed is not True:
             path = str(ctx.arguments_for_display.get("file_path", "") or "")
-            print_tool_renderable(info_line(ctx.name, extra=path))
+            print_tool_renderable(
+                info_line(ctx.name, extra=path), bullet_style=get_renderer(ctx.name).result_bullet_style(ctx)
+            )
         return
     renderer = get_renderer(ctx.name)
     duration_ms = event.payload.get("duration_ms")
@@ -383,7 +388,8 @@ def _on_tool_denied(event: Event) -> None:
     name = str(payload.get("name", "") or "tool")
     if _is_web_activity_tool(name):
         get_display().clear_web_activity()
-    ctx = ToolRenderContext.from_payload({**payload, "status": "denied"})
+    ctx = ToolRenderContext.from_payload({**payload, "status": "denied", "run_id": event.run_id})
+    finish_reviewed_write(ctx)
     index = _find_read_only_batch_call(ctx)
     if index is not None and get_event_stream_state().read_only_batch[index].approval_requested:
         # Replay has the request and denial, but not the transient UI callback.

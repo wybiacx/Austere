@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.core.runtime.event import EventKind
 from austere.tui.stream import on_event_v2, reset_event_stream_v2, suppress_next_write_result_detail
+from austere.tui.transcript.model import TranscriptStore
 from tests.helpers.tui_events import _event
 
 # update_file result text is diff-less now; the diff rides the completed event
@@ -60,6 +63,18 @@ def test_write_file_completed_suppresses_content_after_approval(recording_consol
     assert "Write" in out
     assert "x.py" in out
     assert "secret line" not in out
+
+
+@pytest.mark.parametrize("name", ["write_file", "update_file"])
+def test_suppressed_file_result_without_call_has_success_bullet(recording_console, name):
+    store = recording_console.transcript = TranscriptStore()
+    arguments = {"file_path": "x.py", "content": "new", "old_string": "old", "new_string": "new"}
+    suppress_next_write_result_detail(name, arguments)
+    on_event_v2(_event(EventKind.TOOL_CALL_COMPLETED, name=name, arguments=arguments, status="ok", text="wrote"))
+    assert len(store.blocks) == 1
+    margin = store.blocks[0].objects[0]
+    assert margin.marker == "●"
+    assert margin.marker_style == "success"
 
 
 def test_write_file_completed_without_approval_caps_content(recording_console):

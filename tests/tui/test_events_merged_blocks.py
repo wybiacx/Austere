@@ -1,9 +1,39 @@
 from __future__ import annotations
 
+import pytest
+from rich.style import Style
+
 from austere.core.runtime.event import EventKind
 from austere.tui import display as v2_display
 from austere.tui.stream import on_event_v2
-from tests.helpers.tui_events import _event
+from austere.tui.theme import PALETTE
+from tests.helpers.tui_events import _bullet_triplet, _event
+
+
+@pytest.mark.parametrize("name", ["write_file", "update_file"])
+@pytest.mark.parametrize("status,style", [("ok", "success"), ("error", "danger")])
+def test_file_result_has_status_bullet(recording_console, name, status, style):
+    args = {"file_path": "x.py", "content": "new", "old_string": "old", "new_string": "new"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, name=name, arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, name=name, decision="allow", auto_approved=True))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name=name,
+            arguments=args,
+            status=status,
+            text="wrote" if status == "ok" else "disk full",
+            display_diff="--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new" if status == "ok" else "",
+        )
+    )
+    assert _bullet_triplet(recording_console) == Style.parse(PALETTE[style]).color.triplet
+    out = recording_console.export_text()
+    assert out.count("●") == 1
+    assert out.count("x.py") == 1
+    if status == "error":
+        assert "disk full" in out
+    else:
+        assert "old" in out and "new" in out
 
 
 def test_auto_approved_write_renders_single_head_not_duplicate(recording_console):
