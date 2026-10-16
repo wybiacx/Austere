@@ -35,7 +35,7 @@ def _untracked_write_result(text: str, display_path: str) -> ToolResult:
     """Result for an out-of-scope write that records no content-based rollback.
 
     Surfaced as UNTRACKED so a rollback reports it as a non-auto-reversible
-    unknown side effect, and the target's prior bytes are never persisted.
+    unknown side effect, and no rollback snapshot of the target is persisted.
     """
     note = f"{text} (outside the workspace; not auto-reversible)"
     return ToolResult(
@@ -196,12 +196,16 @@ def update_file(
             _atomic_write(prepared.safe_path, prepared.updated)
         except Exception as e:
             return f"Error writing file: {e}"
-        # Diff-less summary: the result enters LLM context / journal, so it must
-        # not carry the out-of-scope file's old-content diff (the pre-approval
-        # preview still shows the human the full diff).
-        return _untracked_write_result(
-            _format_replace_summary("Successfully updated", prepared),
-            prepared.display_path or file_path,
+        # The result text enters LLM context, so it stays a diff-less summary.
+        # The diff the human already reviewed at approval rides the UI-only
+        # display_diff (never projected to the LLM) so replay and auto-approved
+        # calls still show the change; prepared capped it, so no diff file.
+        return _with_display_diff(
+            _untracked_write_result(
+                _format_replace_summary("Successfully updated", prepared),
+                prepared.display_path or file_path,
+            ),
+            prepared.preview.diff,
         )
 
     try:

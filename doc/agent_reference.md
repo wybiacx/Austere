@@ -907,9 +907,10 @@ reviewer 只是减少摩擦，不是安全边界：
   包含关系。`.gitignore`、`.gitattributes`、`.github` 不命中；读 metadata 不因此升级。
 - 风险原因/目标通过临时 RiskResolution 给审批 UI，区外优先于 git metadata；不能分类仍升级但不编理由。
   这些信息不进入结果、provider metadata、journal 或 checkpoint。
-- 区内 write/update 原子写、保留 mode、记录 rollback mutation。区外写返回无 diff 的 UNTRACKED，
-  不保存原字节；审批前 preflight 只验纯参数，不能向模型泄露匹配片段/次数或相等性。
-  人工 ToolPreview 可看完整 diff，预览失败不放宽执行校验。
+- 区内 write/update 原子写、保留 mode、记录 rollback mutation。区外写返回 UNTRACKED，不保存回滚
+  快照，结果正文不带 diff；区外 update_file 把审批时可见的 diff 存入 UI-only display_diff
+  （受上限约束），区外 write_file 执行时不读旧文件、不带 diff。审批前 preflight 只验纯参数，
+  不能向模型泄露匹配片段/次数或相等性。人工 ToolPreview 可看完整 diff，预览失败不放宽执行校验。
 - update_file 精确匹配，多匹配未指定 replace_all 则失败，零匹配带恢复提示。
   执行结果 diff 预览上限 65,536 字符；完整大 diff 以临时 full_display_diff 交 preparer 保存后清空，
   持久引用在 UI-only display_metadata.diff_output，不能用会进入模型的 output.persisted。

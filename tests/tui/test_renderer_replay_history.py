@@ -8,7 +8,7 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import FilesystemEffect, FilesystemEffectKind, ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
@@ -148,6 +148,35 @@ def test_history_replay_renders_update_file_display_diff(recording_console):
     print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
+    assert "- old" in output
+    assert "+ new" in output
+
+
+def test_history_replay_renders_outside_workspace_update_file_diff(recording_console):
+    # An out-of-scope update is UNTRACKED with a diff-less result text; its
+    # reviewed diff persists on display_diff, so a resumed run shows the change
+    # instead of a bare `Update · path` head.
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="update_file",
+            arguments={"file_path": "/tmp/echo_probe.py", "old_string": "old", "new_string": "new"},
+            result=ToolResult(
+                status="ok",
+                text="Successfully updated /private/tmp/echo_probe.py: 3 -> 3 chars "
+                "(outside the workspace; not auto-reversible)",
+                display_diff="--- /tmp/echo_probe.py (before)\n+++ /tmp/echo_probe.py (after)\n"
+                "@@ -1,2 +1,2 @@\n context\n-old\n+new",
+                filesystem_effect=FilesystemEffect(FilesystemEffectKind.UNTRACKED, path="/private/tmp/echo_probe.py"),
+            ),
+        )
+    )
+
+    print_run_replay(build_replay_view(history))
+
+    output = recording_console.export_text()
+    assert "Update · /tmp/echo_probe.py" in output
     assert "- old" in output
     assert "+ new" in output
 

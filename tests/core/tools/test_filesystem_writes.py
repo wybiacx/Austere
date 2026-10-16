@@ -469,10 +469,11 @@ def test_out_of_scope_update_execution_mismatch_error_excludes_content(tmp_path)
     assert secret.read_text(encoding="utf-8") == "SECRET_LINE_alpha\nSECRET_LINE_beta\n"  # unchanged
 
 
-def test_out_of_scope_update_result_excludes_diff_and_old_content(tmp_path):
-    # The execution result enters LLM context / journal, so an out-of-scope edit
-    # must return a diff-less summary — the surrounding old-content context must
-    # not leak there (the pre-approval preview still shows the human the diff).
+def test_out_of_scope_update_keeps_diff_off_the_result_text(tmp_path):
+    # The result text enters LLM context, so an out-of-scope edit returns a
+    # diff-less summary — the surrounding old-content context must not leak
+    # there. The diff the human reviewed at approval rides the UI-only
+    # display_diff (never projected to the LLM) so replay can still show it.
     ws = tmp_path / "ws"
     ws.mkdir()
     configure(mode="host", workspace=[str(ws)])
@@ -483,11 +484,33 @@ def test_out_of_scope_update_result_excludes_diff_and_old_content(tmp_path):
 
     assert outside.read_text(encoding="utf-8") == "SECRET_CONTEXT_LINE\nbaz bar\nANOTHER_SECRET\n"
     assert result.filesystem_effect.kind == FilesystemEffectKind.UNTRACKED
-    assert result.display_diff == ""
+    assert "-foo bar" in result.display_diff
+    assert "+baz bar" in result.display_diff
+    assert " SECRET_CONTEXT_LINE" in result.display_diff
     assert result.full_display_diff is None
     assert "SECRET_CONTEXT_LINE" not in result.text
     assert "ANOTHER_SECRET" not in result.text
+    assert "SECRET_CONTEXT_LINE" not in result.data
     assert "outside the workspace; not auto-reversible" in result.text
+
+
+def test_out_of_scope_update_large_diff_is_capped_without_diff_file(tmp_path):
+    # Out of scope the diff is capped at preparation, so no full_display_diff is
+    # handed to the preparer and no separate diff file is written.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "large.txt"
+    old = "x" * (_MAX_PERSISTED_DIFF_CHARS * 2)
+    outside.write_text(old, encoding="utf-8")
+
+    result = update_file(str(outside), old, "small")
+
+    assert outside.read_text(encoding="utf-8") == "small"
+    assert result.filesystem_effect.kind == FilesystemEffectKind.UNTRACKED
+    assert len(result.display_diff) == _MAX_PERSISTED_DIFF_CHARS
+    assert result.display_diff.endswith(f"... [diff truncated to {_MAX_PERSISTED_DIFF_CHARS} chars]")
+    assert result.full_display_diff is None
 
 
 def test_out_of_scope_write_failure_does_not_truncate_target(tmp_path):
