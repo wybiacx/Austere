@@ -1,9 +1,15 @@
 # Windows PowerShell 环境下 Shift+Enter 换行失效
 
+> **结案（2026-10-17）**：Windows VT 读取路径丢失 Shift 标记的代码缺口已修复并通过 Windows 自动化验证。
+> 修复 commit：与本结案说明同一提交（父提交 `c98f7163`）。原始事件到主输入框换行/提交接线及相关测试共
+> `238 passed`；全量 `6438 passed, 258 skipped`，Ruff 通过。修复在事件转成字符之前保留 Shift，
+> 不改变普通 Enter、Ctrl+J、扩展编码及粘贴行为。用户实际终端的物理按键和非 Windows 实测仍未验证；
+> 结案范围是已复现的代码缺口，不代表所有终端链路均支持 Shift+Enter。原诊断保留如下，修复详情见文末。
+
 - 状态：未修复。已复现 Windows VT 读取路径丢失 Shift 标记，用户现场是否走这条路径还需确认。
 - 记录日期：2026-10-17。
 - 诊断基线：commit `1de93dcf6382e97c98ac3ae6330cb0192043be60`，Windows AMD64，Python 3.12，当前虚拟环境 `prompt_toolkit 3.0.53`。
-- 本文记录诊断时的情况；当前输入行为以 [TUI 契约](../../tui_contract.md)为准。
+- 下方原诊断保留当时的代码行号、复现及验证边界；后续进展见文末修复记录。当前输入行为以 [TUI 契约](../../tui_contract.md)为准。
 
 ## 现象与影响
 
@@ -99,3 +105,24 @@ Windows VT 路径在把事件转成字符时丢失了修饰位，而 Austere 保
 - 目标终端是否支持扩展键盘协议、协商是否成功，均未确认。仅凭 PowerShell 或终端名称无法判断。
 - 现有 [`keyboard_probe.py:28-32`](../../../tests/playground/keyboard_probe.py#L28) 要求 POSIX VT 输入，不能直接用来验证 Windows 物理按键。
 - 本次只运行了最小复现和 177 项相关测试，未运行全量测试，也未修改生产代码。
+
+## 修复记录（2026-10-17）
+
+本节是后续修复进展；上文的“本次”及代码行号仍指原诊断基线。
+
+### 修改
+
+- `austere/tui/controls/input_compat.py` 在现有 VT 适配中为 Windows VT reader 增加实例级 `_get_keys` 包装，在字符提取之前识别带 Shift、无 Ctrl/Alt 的 Enter 按下事件（字符为 `\r`），发出 `NativeShiftEnter`，不重复发送普通回车。
+- 按原 reader 的逐项读取顺序处理事件，发出标记前清理普通待决输入并保留协议响应隔离；括号粘贴内仍传递原字符，未增加合成转义序列。其他事件继续交给原提取器；退出、取消、异常及嵌套使用恢复原实例挂钩。
+- 原生 reader、主输入框绑定、扩展序列 decoder 和终端协议协商均未改动。
+- `tests/tui/test_input_compat_win32.py` 增加原始事件回归、修饰位及事件过滤、同批/跨批顺序、粘贴边界分片、待决输入及协议响应隔离、挂钩恢复和主输入框 KeyProcessor 接线测试。测试调用真实依赖 reader，只替换控制台系统调用，不读取物理键盘。
+- 当前行为边界补充到 [TUI 契约](../../tui_contract.md#主输入框的-shiftenter-与键盘协议)。
+
+### 验证与剩余边界
+
+- 修复前新增回归按预期失败：只有普通 `ControlM`，没有 `NativeShiftEnter` 标记；同文件既有 17 项测试通过。
+- 修复后，原诊断列出的五个相关测试文件共 `238 passed`，包括新增的 Windows 原始事件到主输入框换行/提交接线。
+- 全量 `uv run pytest -q --tb=short`：`6438 passed, 258 skipped in 394.74s`。保留原有平台和能力跳过条件，未为本次修改新增跳过规则。
+- `uv run ruff check .` 通过，`git diff --check` 通过。
+- 尚未验证用户实际终端的物理按键，也未在非 Windows 平台重新运行测试。现场仍需确认终端产品、版本、启动方式及实际输入路径；不能以模拟事件测试替代现场验收。
+- 现场验收输入 `A`、Shift+Enter、`B`、Ctrl+J、`C`，应在最后按 Enter 前保持草稿，随后提交一条 `A\nB\nC`；另检查多行粘贴。若事件进入应用前已经丢失 Shift 信息，仍使用 Ctrl+J 回退。

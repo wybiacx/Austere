@@ -29,7 +29,7 @@
 | 文件 | 状态与摘要 |
 |---|---|
 | [windows_input_surrogate_pairs](open/2026-10-17-windows_input_surrogate_pairs.md) | 未修复（2026-10-17）。Windows VT 普通输入和括号粘贴未合并 UTF-16 代理对，保存消息历史时报 UTF-8 编码错误。已复现，原窗口的输入路径尚未确认。 |
-| [windows_shift_enter](open/2026-10-17-windows_shift_enter.md) | 未修复（2026-10-17）。已复现 Windows VT 读取路径丢失 Shift+Enter 修饰位；相关测试 177 项通过但缺少此路径用例，用户物理终端现场待确认。 |
+| [windows_shift_enter](closed/2026-10-17-windows_shift_enter.md) | 已修复并通过 Windows 自动化验证（2026-10-17）。VT 原始事件保留 Shift+Enter 修饰位；相关测试 238 通过，全量 6438 通过、258 跳过。用户物理终端及非 Windows 实测缺口保留。 |
 | [windows_verification](closed/2026-10-16-windows_verification.md) | 验证任务已结案（2026-10-16）。原关联组 514 通过、26 跳过；Windows 全量 6248 通过、241 跳过。shell 乱码已于 2026-10-17 独立结案，其他约定覆盖缺口保留。 |
 | [windows_output_newline_pagination](closed/2026-10-16-windows_output_newline_pagination.md) | 已修复并通过 Windows 验证（2026-10-16）。原文换行与文件字节保真，摘要一致；旧文件不迁移，POSIX 实机待补验。 |
 | [windows_shell_utf8_output](closed/2026-10-16-windows_shell_utf8_output.md) | 已修复并通过 Windows 验证（2026-10-17）。独立控制台统一 UTF-8，非法字节明确提示；全量 6361 通过、258 跳过，两种 wheel 安装后检查通过。 |

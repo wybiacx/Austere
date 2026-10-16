@@ -195,7 +195,9 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
 - 查询响应（含迟到响应）不交给 KeyProcessor，协议前缀跨 Escape flush 隔离，
   有 128 字符上限和 250ms 前缀期限；过期响应尾部消费到终止字符。普通 VT 序列
   仍交原解析器处理，保留 Escape 超时。括号粘贴正文完全绕过协议解码，Windows
-  原生输入仍从原事件保留 Shift，合批粘贴不得含合成序列。
+  原生及 VT 输入均保留原事件中可用的 Shift 信息。VT 路径仅将带 Shift、无 Ctrl/Alt
+  的 Enter 按下事件（字符为回车）转成独立标记；括号粘贴中的回车仍是正文，原生
+  合批粘贴不得含合成序列。若终端在生成事件前已丢失修饰位，仍不能从普通回车恢复 Shift。
 - `/help` 说明自动探测与 Ctrl+J 回退。无法传输不同编码的终端无法识别 Shift；
   macOS Terminal 不承诺原生 Shift+Enter。tmux/SSH 根据最终输入链路实测，不能
   根据外层终端或设置 SSH 环境变量就声称支持；不使用透传绕过中间层。

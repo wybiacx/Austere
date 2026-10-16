@@ -9,6 +9,7 @@ recognition and ordinary VT parser state.
 from __future__ import annotations
 
 import re
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -78,6 +79,7 @@ def compatible_input(input: Input, response: Callable[[str, int | None], None] |
             stack.enter_context(_replace_method(parser, "_call_handler", handler))
             stack.enter_context(_replace_method(parser, "feed", adapter.feed))
             stack.enter_context(_replace_method(parser, "flush", adapter.flush))
+            stack.enter_context(_win32_vt_input(reader, adapter))
             try:
                 yield
             finally:
@@ -105,6 +107,52 @@ def compatible_input(input: Input, response: Callable[[str, int | None], None] |
         with _replace_method(reader, "_event_to_key_presses", convert):
             yield
     else:
+        yield
+
+
+@contextmanager
+def _win32_vt_input(reader: Any, adapter: _PacketInput) -> Iterator[None]:
+    if sys.platform != "win32" or reader is None:
+        yield
+        return
+
+    from ctypes.wintypes import DWORD
+
+    from prompt_toolkit.input.win32 import ConsoleInputReader, Vt100ConsoleInputReader
+
+    if not isinstance(reader, Vt100ConsoleInputReader):
+        yield
+        return
+
+    original_get_keys = reader._get_keys
+    ctrl_alt = (
+        ConsoleInputReader.LEFT_CTRL_PRESSED
+        | ConsoleInputReader.RIGHT_CTRL_PRESSED
+        | ConsoleInputReader.LEFT_ALT_PRESSED
+        | ConsoleInputReader.RIGHT_ALT_PRESSED
+    )
+
+    def get_keys(read, input_records):
+        for index in range(read.value):
+            record = input_records[index]
+            if record.EventType == 0x0001:
+                event = record.Event.KeyEvent
+                if (
+                    event.KeyDown
+                    and event.VirtualKeyCode == 0x0D
+                    and event.uChar.UnicodeChar == "\r"
+                    and event.ControlKeyState & ConsoleInputReader.SHIFT_PRESSED
+                    and not event.ControlKeyState & ctrl_alt
+                    and not adapter.parser._in_bracketed_paste
+                ):
+                    # read() feeds each yielded character before resuming this
+                    # generator, so pending input and paste state stay in order.
+                    adapter.flush()
+                    adapter.parser.feed_key_callback(NativeShiftEnter(Keys.ControlM, "\r"))
+                    continue
+            yield from original_get_keys(DWORD(1), (record,))
+
+    with _replace_method(reader, "_get_keys", get_keys):
         yield
 
 
