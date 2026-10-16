@@ -387,7 +387,7 @@ def refresh_read_batch_history(*, content=False) -> None:
         for label, count in view.summary
     )
     lines = view.recent + ((messages.text("live.more", count=view.overflow),) if view.overflow else ())
-    body = ToolActivity(heading, elapsed, lines=lines, shimmer=True)
+    body = ToolActivity(heading, elapsed, lines=lines, shimmer=True, lines_style="muted")
     style, glyph = pulse_bullet_fragment(elapsed)
     details = Group(Text(heading, style="muted"), _read_batch_details(state.read_only_batch))
     if state.read_batch_block_id is None:

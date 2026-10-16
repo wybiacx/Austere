@@ -6,6 +6,7 @@ from austere.core.runtime.event import EventKind
 from austere.tui.stream import flush_event_stream_v2, on_event_v2
 from austere.tui.stream.retained import refresh_retained_tools
 from austere.tui.stream.state import get_event_stream_state
+from austere.tui.theme import PALETTE
 from austere.tui.transcript.model import TranscriptStore
 from austere.tui.transcript.render import render_block
 from tests.helpers.tui_events import _event
@@ -84,6 +85,37 @@ def test_repeated_identical_calls_do_not_reuse_history(recording_console):
         _call(EventKind.TOOL_CALL_COMPLETED, "bash", args, key, status="ok", text="[exit code: 0]")
     assert len(set(ids)) == 2
     assert all(identity in store.positions for identity in ids)
+
+
+@pytest.mark.parametrize("width", [100, 24])
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("read_file", {"file_path": "directory/long-file-name.py"}),
+        ("grep", {"path": "directory", "pattern": "long-search-pattern"}),
+        ("git_status", {"repo_path": "directory"}),
+        ("skill", {"name": "long-skill-name"}),
+        ("write_plan", {"name": "long-plan-name", "content": "draft"}),
+        ("update_plan", {"name": "long-plan-name", "old_string": "draft", "new_string": "updated"}),
+    ],
+)
+def test_read_batch_recent_operations_and_overflow_render_muted(recording_console, monkeypatch, name, args, width):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    store = recording_console.transcript = TranscriptStore()
+    for index in range(3):
+        _call(EventKind.TOOL_CALL_STARTED, name, args, str(index))
+        _call(EventKind.TOOL_CALL_COMPLETED, name, args, str(index), status="ok", text="ok")
+
+    rows = render_block(store.blocks[0], width)
+    detail_start = next(index for index, row in enumerate(rows) if any("⎿" in text for _, text in row))
+    details = rows[detail_start:]
+    assert "+1 more" in "".join(text for row in details for _, text in row)
+    # Inspect final terminal fragments, including wrapped/cropped text, rather
+    # than just the style passed to ToolActivity before ClampedOutput renders.
+    colors = [style for row in details for style, text in row if text.strip(" ⎿")]
+    assert colors and all(style == PALETTE["muted"] for style in colors)
+    head_colors = {style for row in rows[:detail_start] for style, text in row if text.strip(" ●")}
+    assert len(head_colors) > 1  # The heading still has its shimmer gradient.
 
 
 def test_read_batch_seals_in_place_and_retains_every_operation(recording_console):

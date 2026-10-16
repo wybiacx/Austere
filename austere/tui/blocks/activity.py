@@ -25,6 +25,7 @@ class ToolActivity:
     separate_lines: bool = False
     output_max_lines: int | None = 6
     styled_lines: tuple[Text, ...] | None = None
+    lines_style: str = "body"
 
     def __rich_console__(self, console, options):
         head = Text(self.heading, style="tool_text")
@@ -46,9 +47,9 @@ class ToolActivity:
             lines = self.lines if self.output_max_lines is None else self.lines[-self.output_max_lines :]
             for line in lines:
                 body = (
-                    Text(line, style="body")
+                    Text(line, style=self.lines_style)
                     if self.output_max_lines is None
-                    else ClampedOutput((line,), max_lines=1, bounded=True)
+                    else ClampedOutput((line,), max_lines=1, style=self.lines_style, bounded=True)
                 )
                 yield branch_row(body)
             return
@@ -56,8 +57,10 @@ class ToolActivity:
         if self.lines:
             lines = self.styled_lines if self.styled_lines is not None else self.lines
             body = (
-                Text("\n", style="body").join(lines)
+                Text("\n", style=self.lines_style).join(lines)
                 if self.output_max_lines is None
-                else ClampedOutput(lines, max_lines=self.output_max_lines, tail=True, bounded=True)
+                else ClampedOutput(
+                    lines, max_lines=self.output_max_lines, style=self.lines_style, tail=True, bounded=True
+                )
             )
         yield block(head, body)
