@@ -828,6 +828,12 @@ class TerminalAdapter(TerminalScreens):
             return subagent_detail_view(detail, gone=gone, armed=armed)
         return background_panel_view(view)
 
+    def _open_task_detail(self, key: str, task_id: str) -> bool:
+        """Whether a detail page can open for this task. Reading it here takes
+        the snapshot at open time, so the page survives the task leaving the
+        registry before its first frame."""
+        return self._task_detail(key, task_id)[0] is not None
+
     def _task_detail(self, key: str, task_id: str) -> tuple[ShellTaskDetail | SubagentPanelRow | None, bool]:
         """The task's current snapshot, or its last one marked gone once the
         registry has dropped it (a kill or the agent's drain pops it)."""

@@ -30,6 +30,7 @@ PLURALS: dict[str, dict[str, str]] = {
     "exploration": {"one": "exploration", "other": "explorations"},
     "file": {"one": "file", "other": "files"},
     "glob": {"one": "glob", "other": "globs"},
+    "image": {"one": "image", "other": "images"},
     "item": {"one": "item", "other": "items"},
     "key": {"one": "key", "other": "keys"},
     "line": {"one": "line", "other": "lines"},

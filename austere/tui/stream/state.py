@@ -27,6 +27,9 @@ class _ReadOnlyToolCall:
     display_arguments: dict[str, Any]
     status: str = "started"
     approval_requested: bool = False
+    # An image read's display metadata (format, size): counted apart from files
+    # in the summary and named in the expanded row.
+    image: dict[str, Any] | None = None
 
 
 @dataclass

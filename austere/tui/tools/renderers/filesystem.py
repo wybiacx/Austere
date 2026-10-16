@@ -76,17 +76,20 @@ class ReadFileRenderer(PathToolRenderer):
         ok = ctx.status == "ok" or ctx.status == ""
         if ok and isinstance(image, dict):
             path = str(ctx.arguments_for_display.get("file_path", ""))
-            mime = str(image.get("mime_type", "") or "image")
-            size = format_byte_size(int(image.get("size_bytes", 0) or 0))
-            width, height = image.get("width"), image.get("height")
-            if width and height:
-                extra = messages.text(
-                    "tools.filesystem.read.image", path=path, mime=mime, width=width, height=height, size=size
-                )
-            else:
-                extra = messages.text("tools.filesystem.read.image_no_dims", path=path, mime=mime, size=size)
+            extra = messages.text("tools.filesystem.read.image", path=path, summary=image_summary(image))
             return info_line(self.name, extra=extra)
         return super().render_result(ctx)
+
+
+def image_summary(image: dict) -> str:
+    """What an image read handed the model: `image/png 1024x768, 2.0 MB`, or
+    without dimensions when the reader could not tell them."""
+    mime = str(image.get("mime_type", "") or "image")
+    size = format_byte_size(int(image.get("size_bytes", 0) or 0))
+    width, height = image.get("width"), image.get("height")
+    if width and height:
+        return messages.text("tools.filesystem.read.image_summary", mime=mime, width=width, height=height, size=size)
+    return messages.text("tools.filesystem.read.image_summary_no_dims", mime=mime, size=size)
 
 
 class FindFilesRenderer(PathToolRenderer):

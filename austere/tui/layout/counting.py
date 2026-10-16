@@ -67,6 +67,8 @@ def count_phrase(count: int | str, noun: str | None = None, *, grouped: bool = F
 # the word forms themselves live in the catalog.
 _READ_ONLY_TALLY = {
     "Read": ("read", "file"),
+    # Not a display label: the tally key `read_batch` gives an image read.
+    "ReadImage": ("read", "image"),
     "FileInfo": ("inspect", "file"),
     "List": ("list", "dir"),
     "Find": ("find", "glob"),

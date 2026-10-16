@@ -363,8 +363,9 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   显示 shell 日志末尾（经与工具尾巴相同的 ANSI 解码与裁剪）或 subagent 最近几条动作，
   始终停在最新一行；高度最多占终端一半。上下、数字键与 → 在详情页无效，Tab 换组时退出详情，
   `x` 只作用于该任务且仅在其仍运行时。Esc 逐层撤销：确认 → 详情 → 面板 → chip；← 与 Enter 在
-  详情页同样返回列表（← 是移动键，同时撤销待确认的 kill，不单独占一次按键）。任务（乃至整个分组）在查看期间结束时，详情页保留最后一次快照，
-  离开详情时若分组已空则一并关闭面板。
+  详情页同样返回列表（← 是移动键，同时撤销待确认的 kill，不单独占一次按键）。快照在打开详情时即取得；任务（乃至整个分组）在查看期间结束时，详情页保留最后一次快照，
+  离开详情时若分组已空则一并关闭面板。打开时任务已移出注册表、取不到快照的，不进入详情而留在列表，
+  分组已空则关闭面板、恢复输入框（D57）。
 - x 两次确认以 task_id 而非行号绑定；移动、换组、Esc 或两秒过期撤销。
   动态列表变化时重新校准焦点、选择与 armed kill，不能杀掉滑入同一行的新任务。
 - 面板吞掉向隐藏 buffer 的文字输入、括号粘贴和 yank；Esc 每次撤销一层（确认、面板、chip），
@@ -378,7 +379,7 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
 - 普通消息、Read 批次、Bash／shell、Web 活动及同步 Explore 都属于同一滚动历史。
   执行块在发生处建立稳定 ID；shell 等需等待授权的执行块先显示 pending，Read／Web
   活动沿用原提示语义。运行中原地更新，完成后替换为既有最终摘要，不再另追加副本。
-  审批、失败、拒绝、中断及图片读取保留原有分流。Web 人工取消必须原位结束运行块；
+  审批、失败、拒绝及中断保留原有分流；成功的图片读取留在 Read 批次（D57）。Web 人工取消必须原位结束运行块；
   拒绝文案被抑制不等于跳过活动状态清理，轮次收尾不能把 canceled 再记成 interrupted。
 - 运行中输出摘要按视觉行预算裁剪（默认六行，工具可覆盖）；送入 Rich 的超长单行
   先按预算截取有界首／尾窗口，保留字形边界，省略明确标示。仅限制派生预览，不修改
@@ -410,8 +411,9 @@ AUSTERE_OSC52=tmux,screen uv run python -m austere
   状态判断；回退帧上新建选区复制的是摘要，不能从隐藏详情借用同一行号。
 - Read 详情保留批次全部操作的展示目标、参数与状态，不展开文件正文、技能手册或 Git
   返回正文（D49）：首行仍是摘要，其下每次调用一行挂在 `⎿` 下，工具名按显示宽度对齐，
-  后跟完整目标（文件路径、`pattern · 路径`、目录与通配、Git 仓库与参数），未成功的调用
-  标出状态词；计划草稿在其行下列出正文，修订以 `-`／`+` 行列出前后文本。不输出原始 JSON。Bash 详情展示完整命令与可用结果；运行中只能展开现有缓冲，省略明确提示。
+  后跟完整目标（文件路径、`pattern · 路径`、目录与通配、Git 仓库与参数），目标未体现的其余参数
+  以 `key=value` 按原顺序列在其后（如 `offset=100 limit=20`、`glob=*.py`），图片读取再附格式、尺寸与大小，
+  未成功的调用标出状态词；摘要中成功的图片读取单独计为 `Read N images`（D57）；计划草稿在其行下列出正文，修订以 `-`／`+` 行列出前后文本。不输出原始 JSON。Bash 详情展示完整命令与可用结果；运行中只能展开现有缓冲，省略明确提示。
   `bash_output`／`shell_output` 详情表示该次读取的片段，不冒充后台命令从启动至今的完整日志；
   持久化正文须与该次读取的 `background_status` 组合展示，保留运行状态及退出码，且不随后续任务进展更新。
   详情正文只规范化一次：inline／错误回退正文已经处理完毕，前台原始落盘结果首次
@@ -697,6 +699,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D54 | 停靠模态留白与命令行宽度上限（2026-10-15）。① 停靠审批框内的正文与顶边标题之间空一行：D53 把头行移上顶边后，bash 的底色命令块与写入说明都紧贴边框；正文为空时不留孤立空行。② 聊天区与停靠模态之间留一行间隔（`input_app` 的 `modal_spacer`）：最后一个聊天块——常是同一调用的 `● Bash · pending` 占位——不再紧贴框的顶边；占位块本身保留（自动批准与安全审查等待时它说明工具已被调用）。全屏模态没有聊天区，少于 10 行的终端把这一行让给操作项。③ 命令行（`ClampedCommand`）折行宽度上限 `COMMAND_MAX_WIDTH = 100` 列，行数仍为 2：宽屏下命令不再铺满整行。上限住在实时区域与历史记录共用的原语里，交接仍不重排。Ctrl+O 详情（`ExecutionDetails`）与运行中的展开态保留完整命令、不限行数，但按同一上限折行（Rich `Constrain`）：切换展开只多出行，右边界不动；多出的折行是软折行，复制按源文本出处接回原命令。输出部分不受影响。由 `test_approval_frame_body.py`、`test_modal_host.py`、`test_approval_bash_layout.py`、`test_blocks_result.py`、`test_input_app_exec_region.py`、`test_transcript_copy_map.py` 与 fullscreen 族快照覆盖。 |
 | D55 | 后台面板层级导航、内容留白与 Explore 派发绿点（2026-10-15），修订 D7 与 D48。① ←/→ 从「左右换组」改为层级移动：← 返回一层（详情 → 列表 → 关闭面板，焦点留在 chip），→ 打开所选任务的详情页（同 Enter，详情页里无效），h/l 随之；面板是「列表 → 详情」两层结构，← 退出比只靠 Esc 更顺手。← 是移动键，与 ↑↓ 一样顺手撤销待确认的 kill，不像 Esc 那样单独占一次按键。这与 select 翻页、wizard 切题里 ←/→ 的「同层前后」含义不同，取舍是面板的主要动作是进出详情而非翻同层。② 分组切换改用 Tab，且循环而非钳位（D7 的例外）：Tab 是唯一的切组键、只向前，钳位会让它按一次就失效；最多两组时循环即来回切换。Shift+Tab 仍归审批模式。③ 面板主体至少 3 行，放得下时最后一个任务下留一行空白：此前主体高度等于内容行数，任务行紧贴带图例的底边；到达上限时空白先让出，从不挤掉任务行。④ Explore 后台派发（单个与批量）的 ● 由 `muted` 改为绿色：与 Bash 后台启动一致，表示这次调用成功；运行状态归面板，结局归完成通知。图例：列表 `↑↓ select · enter open · x kill · tab switch · ← / esc close`，详情 `x kill · ← / esc back`；→ 打开只写进 /help。由 `test_panel_kill.py`、`test_panel_detail.py`、`test_background_panel.py`、`test_status_chips.py`、`test_events_background_blocks.py`、`test_renderer_replay_*` 与 `fullscreen/background-*` 快照覆盖。 |
 | D56 | 用户可见输出只有一个来源（2026-10-15）。此前 REPL 在 app 层拼英文句子经 `print_info/print_error` 上屏，日志以 `时间 级别 logger 消息` 加 ANSI 与整段 traceback 原样进入聊天记录（启动前后直接写终端），MCP stdio 服务器的 stderr 经继承的 fd 2 绕过 TUI 直写终端，节点失败则既画 `NODE_FAILED` 块又由 REPL 再打一行同样的错误。① app 只交结构化提示 `NoticeView`，文案进目录 `notice.<code>`；否决「app 继续出英文、TUI 只统一样式」——文案归属仍在两层，也无从本地化。`SessionCommandResult.message` 与 SDK 共用，保持自由文本，由同一组单行样式渲染。② 日志在终端只留一行 `warning` 提示，细节写日志文件；否决「原样显示但去掉颜色」——traceback 不是给读聊天记录的人看的。前提是文件确实打开了：打不开时终端是诊断唯一的去处，提示保留完整消息与 traceback，并在启动时说明日志未启用。③ MCP stdio 子进程的 stderr 由 CLI 指向 `<run-store>/logs/mcp.log`；SDK 与 host 不设置时不覆盖 SDK 的默认 `errlog`（导入时绑定的进程 stderr fd）——宿主把 `sys.stderr` 换成内存对象时它没有 fd，传给子进程会连接失败。④ 节点失败以 `NODE_FAILED` 块为唯一错误展示，REPL 经 `AgentSession.failure_already_shown` 识别后只补下一步提示（如 `/resume`）。判断按异常对象本身（engine 在发出事件时给该异常打标，`node_failure_emitted`），不看「最后一步带 error」：节点失败后的 checkpoint 抛出的保存异常会在途中替换节点异常，它从未展示过，必须照常打印。未经节点失败抛出的错误（`StepLimitExceeded` 等）同样打一条 error 提示。由 `test_messages.py`（目录与 `NOTICE_SPECS` 同步）、`test_notice_rendering.py`、`tests/app/test_notices.py`、`test_logging_setup.py`、`test_transcript_session.py`、`test_repl_session_basics.py` 与 `test_mcp_provider.py` 覆盖。 |
+| D57 | Read 详情补回参数、图片读取并入批次、详情页在打开时取快照（2026-10-16），修订 D35 中「图片独立保留」的部分并补全 D48/D49。① D49 的块语法只保留了目标，同一文件不同 `offset/limit` 的读取、`rg` 的 `glob`、`grep` 的 `include`、`git_show` 的 `path` 在 Ctrl+O 下展开成相同的行；现在目标未体现的参数一律以 `key=value`（JSON 拼写，同 D52）列在目标后。否决按工具手写格式（如 `config.py:100-119`）——只覆盖列出来的参数，新参数仍会丢。显式传入的默认值照实列出。② 成功的图片读取不再离开批次单独成行：摘要以独立计数 `Read N images` 说明有图片进入上下文，路径与格式、尺寸、大小只在展开详情中给出；图片性质到调用完成才知道，运行中先计入 `files`。失败的图片读取仍走失败分流。live 与 replay 共用事件路径，两边一致。③ 详情快照原本只在渲染时记录，任务若在打开与首帧之间被 drain/kill 移出注册表，详情无内容可画、面板为空，而输入框仍被隐藏、按键被吞；现在打开详情时即取快照，取不到则不进入详情。由 `test_events_read_only_batch.py`、`test_approval_read_only.py`、`test_panel_detail.py` 覆盖。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

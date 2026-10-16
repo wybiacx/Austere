@@ -135,6 +135,7 @@ class ReplInputController:
         panel_task_ids: Callable[[str], tuple[str, ...]] | None = None,
         request_kill: Callable[[str, str], None] | None = None,
         background_panel: Callable[[], PanelView | None] | None = None,
+        open_task_detail: Callable[[str, str], bool] | None = None,
         transcript: TranscriptStore | None = None,
         on_first_render: Callable[[], None] | None = None,
         read_tool_output: OutputReader | None = None,
@@ -196,11 +197,14 @@ class ReplInputController:
         # (same source the panel renders from); `request_kill` fires the actual
         # kill (fire-and-forget — the panel never blocks on the outcome).
         # `background_panel` is the open group's framed view (D48), rendered in
-        # place of the input sandwich.
+        # place of the input sandwich. `open_task_detail` is asked before a
+        # detail page opens: it captures the task's snapshot then, and says
+        # False when there is none to show (the task already left the registry).
         self._nav_chips = nav_chips or (lambda: ())
         self._panel_task_ids = panel_task_ids or (lambda key: ())
         self._request_kill = request_kill or (lambda key, task_id: None)
         self._background_panel = background_panel or (lambda: None)
+        self._open_task_detail = open_task_detail or (lambda key, task_id: True)
         self._focused_chip: str | None = None
         self._expanded_chip: str | None = None
         self._panel_selected = 0
@@ -478,14 +482,21 @@ class ReplInputController:
         self._disarm_kill_confirm()
 
     def _open_detail(self) -> None:
-        """Open the selected task's detail page; a no-op on an empty group."""
+        """Open the selected task's detail page; a no-op on an empty group.
+
+        A task that left the registry before its snapshot was taken has no
+        page to show: the list stays, and `panel_state` closes the panel if
+        the group is now empty — never a hidden input with no panel in its place.
+        """
         state = self.panel_state()
         if state.expanded_chip is None:
             return
         ids = self._panel_task_ids(state.expanded_chip)
         if ids:
             self._disarm_kill_confirm()
-            self._panel_detail = ids[min(state.selected_index, len(ids) - 1)]
+            task_id = ids[min(state.selected_index, len(ids) - 1)]
+            if self._open_task_detail(state.expanded_chip, task_id):
+                self._panel_detail = task_id
 
     def _close_detail(self) -> None:
         """Back to the list — or out of the panel if the group ended meanwhile."""

@@ -537,29 +537,49 @@ def test_subagent_action_with_unusable_arguments_falls_back_to_the_raw_line():
         assert format_subagent_action(line) == line
 
 
-def test_image_read_result_leaves_batch_and_prints_info_line(recording_console):
-    """图片读取不能被 "Read N files" 聚合吞掉:几 MB 的 wire 负载进上下文必须
-    在 live transcript 可见(渲染器 info 行是 replay 输出的 live 对应物)。"""
+_SHOT = {"image": {"mime_type": "image/png", "width": 1024, "height": 768, "size_bytes": 2097152}}
+
+
+def _completed_image(arguments):
+    _completed(
+        "read_file",
+        arguments,
+        "Read image file: /repo/shot.png (image/png, 1024x768, 2097152 bytes)",
+        display_metadata=_SHOT,
+    )
+
+
+def test_image_read_joins_the_batch_as_its_own_chip(recording_console):
+    """D57: 图片读取并入 Read 批次但单独计数——摘要仍说明有图片进了上下文,
+    格式/尺寸/大小留给 Ctrl+O 详情。"""
+    from austere.tui.transcript.model import TranscriptStore
+    from austere.tui.transcript.render import render_block
+
+    store = recording_console.transcript = TranscriptStore()
     text_args = {"file_path": "/repo/a.py"}
     _started("read_file", text_args)
     _completed("read_file", text_args, "1\thello")
     image_args = {"file_path": "/repo/shot.png"}
     _started("read_file", image_args)
-    _completed(
-        "read_file",
-        image_args,
-        "Read image file: /repo/shot.png (image/png, 1024x768, 2097152 bytes)",
-        display_metadata={"image": {"mime_type": "image/png", "width": 1024, "height": 768, "size_bytes": 2097152}},
-    )
+    _completed_image(image_args)
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
-    out = recording_console.export_text()
-    # 前面的纯文本读仍聚合;图片读单独成行,带格式/尺寸/大小。
-    assert "Read 1 file" in out
-    assert "shot.png" in out
-    assert "image/png" in out
-    assert "1024x768" in out
-    assert "2.0 MB" in out
+    assert len(store.blocks) == 1
+    summary = ["".join(t for _s, t in row).rstrip() for row in render_block(store.blocks[0].for_display(False), 100)]
+    assert [row.strip() for row in summary] == ["Read 1 file · Read 1 image"]
+    rows = ["".join(t for _s, t in row).rstrip() for row in render_block(store.blocks[0].for_display(True), 100)]
+    assert rows[1:] == [
+        "    ⎿ Read  /repo/a.py",
+        "      Read  /repo/shot.png · image/png 1024x768, 2.0 MB",
+    ]
+
+
+def test_lone_image_read_is_a_one_image_summary(recording_console):
+    image_args = {"file_path": "/repo/shot.png"}
+    _started("read_file", image_args)
+    _completed_image(image_args)
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+    assert recording_console.export_text().strip() == "Read 1 image"
 
 
 def test_expanded_read_batch_lists_each_call_under_its_summary(recording_console):
@@ -587,3 +607,34 @@ def test_expanded_read_batch_lists_each_call_under_its_summary(recording_console
     assert rows[2] == "      Search  timeout · src"
     assert rows[3] == "      GitLog  /work/repo · main"
     assert not any("{" in row or "· ok" in row for row in rows)
+
+
+def test_expanded_read_batch_keeps_arguments_outside_the_target(recording_console):
+    # D49 keeps a call's arguments: two reads of one file at different ranges,
+    # or one search under two filters, must not expand to identical rows.
+    from austere.tui.transcript.model import TranscriptStore
+    from austere.tui.transcript.render import render_block
+
+    store = recording_console.transcript = TranscriptStore()
+    calls = [
+        ("read_file", {"file_path": "src/config.py", "offset": 100, "limit": 20}),
+        ("read_file", {"file_path": "src/config.py", "offset": 900, "limit": 20}),
+        ("rg", {"pattern": "TODO", "path": "src", "glob": "*.py", "ignore_case": True}),
+        ("grep", {"pattern": "TODO", "path": "src", "include": "*.md"}),
+        ("git_show", {"ref": "HEAD", "path": "a.py"}),
+    ]
+    for name, arguments in calls:
+        _started(name, arguments)
+        _completed(name, arguments, "ok")
+    on_event_v2(_event(EventKind.RUN_PAUSED))
+
+    rows = [
+        "".join(text for _style, text in row).rstrip() for row in render_block(store.blocks[0].for_display(True), 100)
+    ]
+    assert rows[1:] == [
+        "    ⎿ Read     src/config.py · offset=100 limit=20",
+        "      Read     src/config.py · offset=900 limit=20",
+        "      Search   TODO · src · glob=*.py ignore_case=true",
+        "      Search   TODO · src · include=*.md",
+        "      GitShow  HEAD · path=a.py",
+    ]

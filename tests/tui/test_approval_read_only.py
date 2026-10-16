@@ -212,7 +212,11 @@ async def test_canceled_read_keeps_one_record_after_prior_success(recording_cons
 
 
 @pytest.mark.asyncio
-async def test_approved_image_has_only_its_result_line(recording_console, monkeypatch):
+async def test_approved_image_joins_the_batch_as_an_image(recording_console, monkeypatch):
+    # D57: an approved image read is counted in the batch like any approved
+    # read (D35), as its own `image` chip; its path and format live in Ctrl+O.
+    store = recording_console.transcript = TranscriptStore()
+
     async def select(self, *a, **kw):
         return "approve"
 
@@ -224,11 +228,14 @@ async def test_approved_image_has_only_its_result_line(recording_console, monkey
     await _frontend().request_tool_approval(_invocation("read_file", args))
     _emit(EventKind.TOOL_CALL_COMPLETED, arguments=args, status="ok", display_metadata=_IMAGE)
     flush_event_stream_v2()
-    out = recording_console.export_text()
-    assert out.count("Read · /outside/shot.png") == 1
-    assert "approval ·" not in out
-    assert "2557x1437" in out
-    assert "2.0 MB" in out
+    summary = _transcript_text(store)
+    assert "Read 1 image" in summary
+    assert "approval ·" not in summary
+    assert "shot.png" not in summary
+
+    store.set_expanded(True)
+    expanded = _transcript_text(store)
+    assert expanded.count("/outside/shot.png · image/png 2557x1437, 2.0 MB") == 1
 
 
 def test_auto_approved_reads_keep_batch_until_completion(recording_console):
@@ -295,7 +302,7 @@ def test_semantic_replay_cancel_without_approval_request_reads_like_live(recordi
     assert "denied" not in out
 
 
-def test_repeated_approval_request_is_idempotent_and_image_replaces_call(recording_console):
+def test_repeated_approval_request_is_idempotent_and_images_count_once_each(recording_console):
     args = {"file_path": "/outside/shot.png"}
     for _ in range(2):
         _request("read_file", args)
@@ -303,7 +310,7 @@ def test_repeated_approval_request_is_idempotent_and_image_replaces_call(recordi
         _emit(EventKind.TOOL_CALL_COMPLETED, arguments=args, status="ok", display_metadata=_IMAGE)
     flush_event_stream_v2()
     out = recording_console.export_text()
-    assert out.count("Read · /outside/shot.png") == 2
+    assert out.strip() == "Read 2 images"
     assert "interrupted" not in out
     assert "approval ·" not in out
 
@@ -518,6 +525,7 @@ def test_semantic_replay_keeps_image_without_reconstructing_approval(recording_c
     from austere.core.tools.contracts.result import ToolResult
     from austere.tui.stream import print_run_replay
 
+    store = recording_console.transcript = TranscriptStore()
     history = HistoryStore()
     history.append_tool_observation(
         ToolObservation(
@@ -526,7 +534,11 @@ def test_semantic_replay_keeps_image_without_reconstructing_approval(recording_c
         metadata=node_metadata("r", "tools", "s"),
     )
     print_run_replay(build_replay_view(Run(id="r", history=history)))
-    out = recording_console.export_text()
-    assert out.count("/outside/shot.png") == 1
-    assert "2557x1437" in out
-    assert "approval" not in out
+    summary = _transcript_text(store)
+    assert "Read 1 image" in summary
+    assert "approval" not in summary
+
+    store.set_expanded(True)
+    expanded = _transcript_text(store)
+    assert expanded.count("/outside/shot.png · image/png 2557x1437, 2.0 MB") == 1
+    assert "approval" not in expanded

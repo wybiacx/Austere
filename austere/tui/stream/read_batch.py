@@ -35,6 +35,8 @@ from austere.tui.stream.paths import _split_display_path, _tree_root
 from austere.tui.stream.state import _ReadOnlyToolCall, get_event_stream_state
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
+from austere.tui.tools.base import preview_value
+from austere.tui.tools.renderers.filesystem import image_summary
 
 _READ_ONLY_BATCH_TOOLS = frozenset(
     {
@@ -55,6 +57,28 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
     }
 )
 _PATH_GROUP_TOOLS = frozenset({"read_file", "file_info"})
+
+# Arguments a call's expanded target (`_expanded_target`, `_draft_lines`)
+# already spells out. Everything else is listed after it as `key=value`, so a
+# range or filter (`offset`, `glob`, `git_show`'s `path`) is never dropped.
+_GIT_REPO_KEYS = frozenset({"repo_path"})
+_TARGET_KEYS: dict[str, frozenset[str]] = {
+    "read_file": frozenset({"file_path", "path"}),
+    "file_info": frozenset({"file_path", "path"}),
+    "grep": frozenset({"pattern", "path"}),
+    "rg": frozenset({"pattern", "path"}),
+    "list_directory": frozenset({"path", "depth"}),
+    "find_files": frozenset({"path", "include"}),
+    "skill": frozenset({"name"}),
+    "write_plan": frozenset({"name", "content"}),
+    "update_plan": frozenset({"name", "old_string", "new_string"}),
+    "git_status": _GIT_REPO_KEYS,
+    "git_log": _GIT_REPO_KEYS | {"ref", "max_count", "include_body"},
+    "git_diff": _GIT_REPO_KEYS | {"staged", "from_ref", "to_ref", "stat", "path"},
+    "git_show": _GIT_REPO_KEYS | {"ref", "stat"},
+    "git_refs": _GIT_REPO_KEYS | {"ref_type"},
+}
+_DEFAULT_TARGET_KEYS = frozenset({"file_path", "path"})
 
 
 @dataclass
@@ -166,7 +190,8 @@ def _read_batch_details(entries: list[_ReadOnlyToolCall]) -> Text:
             text.append("\n")
         text.append(f"  {GLYPHS['sub_item']} " if index == 0 else "    ", style="tool_text")
         text.append(label + " " * (width - cell_len(label)), style="muted")
-        target = _expanded_target(entry)
+        image = image_summary(entry.image) if entry.image is not None else ""
+        target = LABEL_SEP.join(part for part in (_expanded_target(entry), _extra_arguments(entry), image) if part)
         if target:
             text.append(f"  {target}", style="tool_text")
         if entry.status not in _QUIET_STATUSES:
@@ -193,6 +218,14 @@ def _expanded_target(entry: _ReadOnlyToolCall) -> str:
         repo = str(arguments.get("repo_path") or "")
         return LABEL_SEP.join(part for part in (repo if repo not in ("", ".") else "", item.detail) if part)
     return _read_only_target(item)
+
+
+def _extra_arguments(entry: _ReadOnlyToolCall) -> str:
+    """The call's remaining arguments as `key=value`, in the order given:
+    whatever `_expanded_target` does not already show (D49 keeps arguments)."""
+    arguments = entry.display_arguments or entry.arguments
+    shown = _TARGET_KEYS.get(entry.name, _DEFAULT_TARGET_KEYS)
+    return " ".join(f"{key}={preview_value(value)}" for key, value in arguments.items() if key not in shown)
 
 
 def _draft_lines(entry: _ReadOnlyToolCall) -> list[tuple[str, str, str]]:
@@ -235,9 +268,15 @@ def _read_only_tally(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, int]]:
     """
     counts: dict[str, int] = {}
     for entry in entries:
-        label = display_tool_name(entry.name)
+        label = _tally_label(entry)
         counts[label] = counts.get(label, 0) + 1
     return list(counts.items())
+
+
+def _tally_label(entry: _ReadOnlyToolCall) -> str:
+    # An image read is its own chip (`Read 1 image`): it put a picture, not
+    # text, into the context (D57). Known only once the call completes.
+    return "ReadImage" if entry.image is not None else display_tool_name(entry.name)
 
 
 def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:

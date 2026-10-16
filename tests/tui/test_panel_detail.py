@@ -7,7 +7,7 @@ import pytest
 from austere.app.views import ShellTaskDetail, ShellTaskRow, SubagentPanelRow
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui.adapter import TerminalAdapter
-from tests.helpers.tui_input_app import _ChipNavController, _controller, _press
+from tests.helpers.tui_input_app import _active, _ChipNavController, _controller, _press
 
 
 def _panel_controller(task_lists: dict[str, list[str]], kills: list[tuple[str, str]] | None = None):
@@ -185,6 +185,68 @@ def test_a_task_the_registry_dropped_keeps_its_last_snapshot():
     assert _text(view.title) == "run the tests · ended"
     assert _rows(view)[-1] == "  3 passed"
     assert view.legend == (("← / esc", "back"),)
+
+
+def _wired(tasks: dict[str, list[str]]):
+    """A real prompt controller wired to a real adapter over a mutable registry."""
+    frontend = TerminalAdapter(PolicySet())
+    frontend.shell_rows_provider = lambda: tuple(ShellTaskRow(t, "uv run pytest -q", 12.0, t) for t in tasks["shell"])
+    frontend.shell_detail_provider = lambda task_id: (
+        _detail(task_id=task_id, explanation=task_id) if task_id in tasks["shell"] else None
+    )
+    controller = _controller(
+        nav_chips=lambda: tuple(key for key, ids in tasks.items() if ids),
+        panel_task_ids=lambda key: tuple(tasks.get(key, ())),
+        background_panel=frontend._background_panel,
+        open_task_detail=frontend._open_task_detail,
+    )
+    frontend._controller = controller
+    return frontend, controller
+
+
+def test_a_task_gone_before_its_page_opens_gives_the_input_back():
+    # The last task leaves the registry between the list frame and the Enter:
+    # there is no snapshot to show, so no page opens and the empty group closes
+    # — the input box must not vanish with no panel in its place.
+    tasks = {"shell": ["s0"]}
+    frontend, controller = _wired(tasks)
+    _press(controller, "down")
+    _press(controller, "c-m")  # open the group
+    frontend.shell_detail_provider = lambda task_id: None  # drained, not yet off the list
+    _press(controller, "c-m")
+    tasks["shell"].clear()
+
+    state = controller.panel_state()
+    assert (state.expanded_chip, state.detail_task_id) == (None, None)
+    assert not controller._panel_open()
+    assert [b.handler.__name__ for b in _active(controller, "<any>")] != ["_panel_swallow"]
+
+
+def test_a_task_gone_before_its_page_opens_leaves_the_list_up():
+    tasks = {"shell": ["s0", "s1"]}
+    frontend, controller = _wired(tasks)
+    _press(controller, "down")
+    _press(controller, "c-m")
+    frontend.shell_detail_provider = lambda task_id: None if task_id == "s0" else _detail(task_id=task_id)
+    _press(controller, "c-m")  # s0 is selected but already drained
+    state = controller.panel_state()
+    assert (state.expanded_chip, state.detail_task_id) == ("shell", None)
+    assert frontend._background_panel() is not None
+
+
+def test_the_snapshot_is_taken_when_the_page_opens():
+    # Opened, then the task leaves the registry before the first frame: the
+    # page still has the snapshot taken at open time.
+    tasks = {"shell": ["s0"]}
+    frontend, controller = _wired(tasks)
+    _press(controller, "down")
+    _press(controller, "c-m")
+    _press(controller, "c-m")
+    tasks["shell"].clear()
+
+    assert controller.panel_state().detail_task_id == "s0"
+    view = frontend._background_panel()
+    assert _text(view.title) == "s0 · ended"
 
 
 def test_empty_log_says_so():
