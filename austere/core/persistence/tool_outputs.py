@@ -48,7 +48,7 @@ class ToolOutputStore:
         encoded = text.encode("utf-8")
         digest = hashlib.sha256(encoded).hexdigest()
         path = output_dir / f"{_safe_filename(label=label, unique=invocation_id)}.txt"
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(encoded)
         return StoredToolOutput(path=path, uri=tool_output_uri(path.name), chars=len(text), sha256=digest)
 
     def resolve_output_path(self, run_id: str, filename: str) -> Path:

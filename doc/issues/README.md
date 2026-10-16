@@ -28,10 +28,10 @@
 
 | 文件 | 状态与摘要 |
 |---|---|
-| [windows_verification](open/2026-10-16-windows_verification.md) | 已复核归档，问题待修复（2026-10-16）。定向运行 525 个用例：456 通过、51 失败、10 跳过、7 个准备／清理报错、1 个硬超时；全量测试待运行。 |
-| [windows_output_newline_pagination](open/2026-10-16-windows_output_newline_pagination.md) | 已确认，未修复。Windows 落盘转换换行，分页内容偏离原文，摘要也与文件字节不符；5 个原测试失败。 |
-| [windows_shell_utf8_output](open/2026-10-16-windows_shell_utf8_output.md) | 已确认，未修复。三个 Windows shell 后端均出现中文乱码；记录同时核对了旧包装方案的兼容性问题。 |
-| [windows_subagent_shell_output_filter](open/2026-10-16-windows_subagent_shell_output_filter.md) | 已确认，未修复。Windows 子代理遗漏 `shell_output`，影响工具表和直接派发；命令执行和跨 run 读取能力未验证。 |
-| [windows_host_transport_test_deadlock](open/2026-10-16-windows_host_transport_test_deadlock.md) | 已确认，未修复。水位测试向无人读取的 4096 字节管道写入 4476 字节，写满后阻塞。 |
-| [windows_test_portability](open/2026-10-16-windows_test_portability.md) | 待处理。八类测试兼容性和环境问题已复现，共 45 个失败、7 个报错用例，涉及测试写法、符号链接权限与依赖缺失。 |
+| [windows_verification](closed/2026-10-16-windows_verification.md) | 验证任务已结案（2026-10-16）。原关联组 514 通过、26 跳过；Windows 全量 6248 通过、241 跳过。shell 乱码仍单独待修，约定覆盖缺口保留。 |
+| [windows_output_newline_pagination](closed/2026-10-16-windows_output_newline_pagination.md) | 已修复并通过 Windows 验证（2026-10-16）。原文换行与文件字节保真，摘要一致；旧文件不迁移，POSIX 实机待补验。 |
+| [windows_shell_utf8_output](open/2026-10-16-windows_shell_utf8_output.md) | 已确认，未修复，按用户要求暂缓。三个 Windows shell 后端均出现中文乱码；记录同时核对了旧包装方案的兼容性问题。 |
+| [windows_subagent_shell_output_filter](closed/2026-10-16-windows_subagent_shell_output_filter.md) | 已修复并通过 Windows 验证（2026-10-16）。补齐 `shell_output` 排除，工具表及双平台名称的直接派发拒绝测试通过。 |
+| [windows_host_transport_test_deadlock](closed/2026-10-16-windows_host_transport_test_deadlock.md) | 已修复并通过 Windows 验证（2026-10-16）。测试增加并发消费者、有界等待和清理，保留原水位与模式断言，不修改生产背压。 |
+| [windows_test_portability](closed/2026-10-16-windows_test_portability.md) | 按约定 Windows 验收范围结案（2026-10-16）。修正平台假设；Windows TS 外部验证按用户决定跳过，符号链接安全、POSIX 和物理终端覆盖缺口保留。 |
 | [submit_echo_latency](closed/2026-10-16-submit_echo_latency.md) | 已修复（2026-10-16）。长上下文下回车后用户消息延迟上屏：回合在首次 LLM 请求前同步执行三次全量 checkpoint 与两次全量 token 计数。修复为提交时同步重绘、token 计数缓存、checkpoint 实体缓存与 refs 增量写入；160 轮 `pre_llm` 从 314ms 降到 18ms。 |

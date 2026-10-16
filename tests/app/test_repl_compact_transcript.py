@@ -35,7 +35,7 @@ async def test_manual_compact_transcript_uses_attachment_summary_not_payload(tmp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("budget", [0, 1000, 200000])
-@pytest.mark.parametrize("text", ["small result", "beta " * 8000])
+@pytest.mark.parametrize("text", ["small result", "beta " * 8000], ids=["small", "large"])
 async def test_manual_compact_always_summarizes_full_tool_results(tmp_path, budget, text):
     runtime = _runtime(tmp_path)
     runtime.models.token_budget = budget

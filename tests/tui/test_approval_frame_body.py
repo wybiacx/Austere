@@ -105,19 +105,26 @@ def _outside_read(requested: str, target: str) -> ToolInvocation:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("windows_paths", [False, True], ids=["posix", "windows"])
 @pytest.mark.parametrize(
-    ("requested", "target", "shown"),
+    ("requested", "target", "posix_shown", "windows_shown"),
     [
-        ("/tmp/austere/sample.txt", "/private/tmp/austere/sample.txt", False),
-        ("/var/log/app.log", "/private/var/log/app.log", False),
-        ("/tmp/link/sample.txt", "/elsewhere/sample.txt", True),
-        ("/outside/link/target", "/outside/target", True),
+        ("/tmp/austere/sample.txt", "/private/tmp/austere/sample.txt", False, True),
+        ("/var/log/app.log", "/private/var/log/app.log", False, True),
+        ("/tmp/link/sample.txt", "/elsewhere/sample.txt", True, True),
+        ("/outside/link/target", "/outside/target", True, True),
     ],
     ids=["tmp-alias", "var-alias", "tmp-symlink-elsewhere", "plain-symlink"],
 )
-async def test_resolved_target_skips_system_aliases_only(recording_console, monkeypatch, requested, target, shown):
+async def test_resolved_target_skips_system_aliases_only(
+    recording_console, monkeypatch, requested, target, posix_shown, windows_shown, windows_paths
+):
+    # Model path syntax locally; the POSIX aliases are not Windows aliases.
+    separators = ("\\", "/") if windows_paths else ("/",)
+    monkeypatch.setattr("austere.tui.layout.paths._display_path_separators", lambda: separators)
     captured = await _framed(recording_console, monkeypatch, _outside_read(requested, target))
     text = to_plain_text(captured["header"].at_width(120))
+    shown = windows_shown if windows_paths else posix_shown
     assert ("Resolved target" in text) is shown
     if shown:
         assert target in text

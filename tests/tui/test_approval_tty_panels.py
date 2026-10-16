@@ -361,9 +361,7 @@ async def _approve_file_history(monkeypatch, name="write_file", *, outside=False
         args = {"file_path": "x.py", "content": "new", "old_string": "old", "new_string": "new"}
         invocation = _invocation(name, args)
     invocation = replace(invocation, tool_call_id=call_id)
-    on_event_v2(
-        _event(EventKind.TOOL_CALL_STARTED, name=name, arguments=invocation.arguments, tool_call_id=call_id)
-    )
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, name=name, arguments=invocation.arguments, tool_call_id=call_id))
     on_event_v2(_event(EventKind.POLICY_DECIDED, name=name, decision="require_approval", auto_approved=False))
     await _frontend().request_tool_approval(invocation)
     return invocation

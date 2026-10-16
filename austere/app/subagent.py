@@ -83,8 +83,9 @@ def resolve_subagent_max_concurrent(settings: Settings | None) -> int:
 
 # Listing-layer read-only surface. Beyond the write/execution cuts this also
 # drops ask_user_question (USER_INPUT would stall a headless run), web
-# (NETWORK), and bash_kill (MANAGES_PROCESS). bash_output must be denied by
-# name: its static risk is READS_FS, but without bash/run_in_background the
+# (NETWORK), and bash_kill/shell_kill (MANAGES_PROCESS). bash_output and
+# shell_output must be denied by name: their static risk is READS_FS, but
+# without bash/shell with run_in_background the
 # sub-run has no tasks to read — it would be a dead tool inviting misuse.
 # The task tools (SAFE) are denied by name too: they track user-visible work
 # units, and an exploration is a single bounded task with no user — four
@@ -97,6 +98,7 @@ SUBAGENT_TOOL_SELECTION = ToolSelection(
         {
             SUBAGENT_TOOL_NAME,
             "bash_output",
+            "shell_output",
             "skill",
             "task_create",
             "task_list",

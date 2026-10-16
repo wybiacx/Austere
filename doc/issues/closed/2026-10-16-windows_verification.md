@@ -1,5 +1,11 @@
 # Windows 历史问题复核与归档报告
 
+> **验证任务结案（2026-10-16）**：除明确暂缓的 shell 乱码外，本轮修复与 Windows 验收已完成。
+> 修复 commit：与本结案说明同一提交（父提交 `67833c06`）。原关联组为 `514 passed, 26 skipped`，最终全量为
+> `6248 passed, 241 skipped`；Ruff 和 TS 生成检查通过。详细结果见文末。
+> 本报告归档不代表所有关联问题关闭：[shell 乱码](../open/2026-10-16-windows_shell_utf8_output.md)
+> 仍在 `open/`。符号链接安全实测、POSIX 和物理终端等约定缺口继续保留。原诊断保留如下。
+
 - 状态：验证与归档完成，关联问题保留在 `open/` 待修复。本报告汇总验证结果。
 - 来源发现日／本次记录日期：2026-10-16。
 - 诊断基线：`fa941b7f202aba939a8843eb8270aa0730d2de32`，开始验证时工作区干净。
@@ -15,7 +21,7 @@
 | 旧来源（相对于旧 issues 目录） | 本次结论与新记录 |
 |---|---|
 | `windows-output-newline-pagination.md` | 5 个原测试失败，落盘字节和摘要差异复现；详见[输出换行](2026-10-16-windows_output_newline_pagination.md)。旧记录中的 pytest diff 卡顿未重新验证。 |
-| `windows-shell-utf8-output.md` | 三个真实后端均出现中文编码错配；详见[shell UTF-8 输出](2026-10-16-windows_shell_utf8_output.md)。当前实现未采用旧文中的包装方案。 |
+| `windows-shell-utf8-output.md` | 三个真实后端均出现中文编码错配；详见[shell UTF-8 输出](../open/2026-10-16-windows_shell_utf8_output.md)。当前实现未采用旧文中的包装方案。 |
 | `windows-subagent-shell-output-filter.md` | 工具表和直接 invoke 均遗漏 `shell_output`；详见[子代理过滤](2026-10-16-windows_subagent_shell_output_filter.md)。命令执行和跨 run 读取能力未验证。 |
 | `windows-host-transport-test-deadlock.md` | 原用例 15 秒超时，工作线程阻塞在 `os.write`；详见[Host 管道测试](2026-10-16-windows_host_transport_test_deadlock.md)。加入消费者后，诊断对照正常结束。 |
 | `windows-test-portability.md` | 八类现象均复现，涵盖测试写法、能力缺失和依赖前提；详见[测试兼容性与环境前提](2026-10-16-windows_test_portability.md)。 |
@@ -94,3 +100,17 @@ uv run --no-sync python -c "import subprocess,sys; subprocess.run([sys.executabl
 - 真实物理终端、剪贴板、PTY、OS sandbox、Chromium 和 POSIX 实机均未验证；相关 skip 按覆盖缺口记录。
 - shell 完整语义、相对模块解析和进程树清理等缺项见对应记录。
 - 本次仅新增六份诊断记录、更新索引，未修改产品代码、测试、依赖或旧来源，未提交 Git。
+
+## 2026-10-16 修复与验收进展
+
+以上为修复前的历史诊断，以下单独记录后续工作，不覆盖原始基线。
+
+- 已实施输出持久化换行保真、子代理 `shell_output` 排除及 Host 管道测试消费者修复。
+- 已修正大参数 ID、真实执行命令、缓存原生环境、源码编码、writer 字节输入、Rich 终端模式和符号链接能力处理；原大输入与行为断言保留。
+- 用户明确允许 Windows 跳过 Node／TS 外部验证：仅跳过严格 TS 检查及两个 Node 运行测试，保留生成文件一致性及协议结构测试；非 Windows 门禁不变。当前规则见 [Host TS 验证说明](../../host_protocol.md#host-typescript)。
+- shell 乱码按用户要求暂缓；未安装依赖、调整系统权限或使用 WSL。符号链接安全断言和 POSIX 实机回归仍有覆盖缺口。
+- 原报告的 20 个关联文件使用默认断言模式完整复跑：`514 passed, 26 skipped in 72.85s (0:01:12)`，无失败、准备／清理错误或阻塞；新增矩阵后共 540 个用例。跳过包括 12 个符号链接能力用例（其中 1 个原已跳过）、4 个 POSIX 缓存环境、4 个 sandbox、3 个 POSIX bash、3 个 Windows Node／TS 外部验证用例。
+- Windows TS 测试文件独立验证为 `3 passed, 3 skipped`；`uv run python scripts/generate_host_protocol_ts.py --check`、`uv run ruff check .`、`git diff --check` 均通过；新增文档链接 7 处目标和锚点有效。
+- 首次 Windows 全量运行得到 `3 failed, 6241 passed, 241 skipped in 333.56s`。三处失败不在原定向组：`tests/app/test_notices.py` 固定预期 POSIX Path 字符串；`tests/tui/test_approval_frame_body.py` 两个系统别名用例未固定路径平台语义。补充修复仅涉及这两个测试文件：通知比较本机 Path 的字符串形式；审批测试显式覆盖 POSIX／Windows 分隔符，保留 POSIX 隐藏别名及 Windows 显示不同目标的断言，不改产品实现或新增跳过。
+- 补充测试及相邻路径展示文件得到 `57 passed, 1 skipped in 0.35s`。再次执行 `uv run pytest -q --tb=short -rN`，最终为 **`6248 passed, 241 skipped in 335.48s (0:05:35)`**，默认断言模式，无失败或报错。再次运行全量 Ruff 通过。
+- 各批次统计有交集，不累加。241 个跳过仍代表平台／能力或明确验收例外，不证明对应功能已实测；POSIX、符号链接安全与物理终端缺口保留。修复与结案记录的提交说明见本文顶部；本轮临时测试日志在提取结果后已清理。

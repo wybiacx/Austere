@@ -257,7 +257,11 @@ def test_ansi_output_is_opt_in_not_applied_to_file_details():
         assert not get_renderer(name).ansi_output
 
 
-@pytest.mark.parametrize("payload", ["x" * 100000, "\x1b[31mx" * 10000, "\x1b]52;" + "x" * 100000])
+@pytest.mark.parametrize(
+    "payload",
+    ["x" * 100000, "\x1b[31mx" * 10000, "\x1b]52;" + "x" * 100000],
+    ids=["plain", "sgr", "unfinished-osc"],
+)
 def test_decoder_checks_cancellation_inside_large_inputs(payload):
     from austere.tui.transcript.copy_map import CopyCancelled
 

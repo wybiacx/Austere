@@ -5,7 +5,7 @@
 - 诊断基线：`fa941b7f202aba939a8843eb8270aa0730d2de32`；Windows 11 AMD64（10.0.26200），Python 3.12.11，默认文本编码 cp936、UTF-8 模式关闭。
 - 实测后端：PowerShell 7.6.6、Windows PowerShell 5.1.26100.9711、`cmd.exe`。
 - 来源：`issues/windows-shell-utf8-output.md`。旧目录已弃用且被 Git 忽略，原文件保留。
-- 汇总：[Windows 验证报告](2026-10-16-windows_verification.md)。
+- 汇总：[Windows 验证报告](../closed/2026-10-16-windows_verification.md)。
 
 ## 已测量的事实
 

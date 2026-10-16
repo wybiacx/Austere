@@ -45,6 +45,7 @@ def test_typescript_preserves_deferred_field_qualifiers():
     assert "  note?: string;" in rendered
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Node/TypeScript external verification runs on non-Windows hosts")
 def test_protocol_and_example_pass_strict_typescript_check():
     node = shutil.which("node")
     assert node is not None, "Install Node.js to check the Host TypeScript example."
@@ -72,6 +73,7 @@ def _node() -> tuple[str, list[str]]:
     return node, ([] if (major, minor) >= (23, 6) else ["--experimental-strip-types"])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Node/TypeScript external verification runs on non-Windows hosts")
 def test_protocol_ts_loads_in_node():
     node, flags = _node()
     code = f"const m = await import({json.dumps(generator.OUTPUT.as_uri())}); console.log(m.PROTOCOL_VERSION);"
@@ -82,6 +84,7 @@ def test_protocol_ts_loads_in_node():
     assert result.stdout.strip() == str(protocol.PROTOCOL_VERSION)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Node/TypeScript external verification runs on non-Windows hosts")
 def test_typescript_example_runs_a_turn_against_the_host(tmp_path):
     node, flags = _node()
     script = tmp_path / "llm_script.json"

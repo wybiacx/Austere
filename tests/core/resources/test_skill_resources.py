@@ -107,11 +107,11 @@ def test_malformed_skill_uris_are_rejected(tmp_path, suffix):
         SkillResourceHandler(registry).resolve("austere://skills/" + suffix, ResourceCapability.READ_TEXT)
 
 
-def test_symlink_escape_is_not_resolved_or_advertised(tmp_path):
+def test_symlink_escape_is_not_resolved_or_advertised(tmp_path, create_symlink):
     directory = skill(tmp_path / "builtin")
     outside = tmp_path / "outside.txt"
     outside.write_text("outside")
-    (directory / "escape.md").symlink_to(outside)
+    create_symlink(directory / "escape.md", outside)
     registry = SkillRegistry(builtin_root=directory.parent)
     with pytest.raises(ResourceError, match="escapes"):
         SkillResourceHandler(registry).resolve("austere://skills/demo/escape.md", ResourceCapability.READ_TEXT)
@@ -132,14 +132,14 @@ def test_script_listing_has_uri_real_path_and_interpreter(tmp_path):
     assert Path(script).read_text() == "print('example')"
 
 
-def test_skill_body_cannot_redirect_outside_selected_directory(tmp_path):
+def test_skill_body_cannot_redirect_outside_selected_directory(tmp_path, create_symlink):
     directory = skill(tmp_path / "builtin")
     registry = SkillRegistry(builtin_root=directory.parent)
     descriptor = registry.get("demo")
     outside = tmp_path / "outside.md"
     outside.write_text("---\ndescription: redirected\n---\nnot a skill resource")
     (directory / "SKILL.md").unlink()
-    (directory / "SKILL.md").symlink_to(outside)
+    create_symlink(directory / "SKILL.md", outside)
     with pytest.raises(OSError, match="escape"):
         load_skill_body(descriptor)
     registry.reload()

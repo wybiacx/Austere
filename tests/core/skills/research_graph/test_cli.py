@@ -46,7 +46,7 @@ def test_standalone_copy_create_help_and_no_runtime_dependency(tmp_path):
         script=script,
     )
     assert (tmp_path / "data" / (result["graph_id"] + ".json")).exists()
-    assert not any("austere.core" in p.read_text() for p in (copied / "scripts").rglob("*.py"))
+    assert not any("austere.core" in p.read_text(encoding="utf-8") for p in (copied / "scripts").rglob("*.py"))
 
 
 def test_patch_preserves_fields_and_empty_edit_is_not_a_revision(tmp_path):

@@ -217,7 +217,9 @@ def test_custom_voice_controls_and_utf8_file(tts, tmp_path):
     assert payload["language_boost"] == "Chinese"
 
 
-@pytest.mark.parametrize("text", ["", " \n\t", "字" * 10000, "\ud800"])
+@pytest.mark.parametrize(
+    "text", ["", " \n\t", "字" * 10000, "\ud800"], ids=["empty", "whitespace", "too-long", "surrogate"]
+)
 def test_invalid_text(tts, options, text):
     options.text = text
     with pytest.raises(tts.TtsError, match="Text must"):

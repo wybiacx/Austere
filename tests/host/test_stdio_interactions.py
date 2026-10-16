@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import pytest
+
 from austere.host import protocol
+from tests.helpers.execution_commands import EXECUTION_TOOL_NAME, python_arguments
 from tests.helpers.host_process import HostProcess
 
-BASH = {"tools": [{"name": "bash", "args": {"command": "echo approved-run", "explanation": "print"}}]}
+
+@pytest.fixture
+def execution_turn(tmp_path):
+    args = python_arguments(tmp_path / "approval output.py", "print('approved-run')")
+    return {"tools": [{"name": EXECUTION_TOOL_NAME, "args": args}]}
+
+
 QUESTION = {
     "tools": [
         {
@@ -26,15 +35,15 @@ def _respond(host: HostProcess, interaction_id: str, response: dict) -> dict:
     return host.response(host.request("interaction.respond", {"interaction_id": interaction_id, "response": response}))
 
 
-def test_approval_round_trip_and_duplicate_answers(tmp_path):
-    with HostProcess(tmp_path, [BASH, {"text": "ran"}]) as host:
+def test_approval_round_trip_and_duplicate_answers(tmp_path, execution_turn):
+    with HostProcess(tmp_path, [execution_turn, {"text": "ran"}]) as host:
         host.open()
         accepted = host.call("turn.start", {"text": "run it"})
         requested = host.next_event("interaction.requested")
         assert protocol.validate(requested, protocol.InteractionRequestedEvent) == []
         assert (requested["kind"], requested["turn_id"]) == ("approval", accepted["turn_id"])
-        assert requested["request"]["tool_name"] == "bash"
-        assert requested["request"]["arguments"]["command"] == "echo approved-run"
+        assert requested["request"]["tool_name"] == EXECUTION_TOOL_NAME
+        assert requested["request"]["arguments"]["command"] == execution_turn["tools"][0]["args"]["command"]
 
         state = host.call("session.get_state")
         assert (state["state"], state["interaction"], state["interaction_id"]) == (
@@ -64,8 +73,8 @@ def test_approval_round_trip_and_duplicate_answers(tmp_path):
         assert host.call("session.get_state")["interaction"] is None
 
 
-def test_denied_approval_stops_the_turn(tmp_path):
-    with HostProcess(tmp_path, [BASH]) as host:
+def test_denied_approval_stops_the_turn(tmp_path, execution_turn):
+    with HostProcess(tmp_path, [execution_turn]) as host:
         host.open()
         host.call("turn.start", {"text": "run it"})
         requested = host.next_event("interaction.requested")
@@ -107,8 +116,8 @@ def test_canceled_question_stops_the_turn(tmp_path):
         assert result["finish_reason"] == "question_unanswered"
 
 
-def test_stop_ends_a_pending_interaction(tmp_path):
-    with HostProcess(tmp_path, [BASH]) as host:
+def test_stop_ends_a_pending_interaction(tmp_path, execution_turn):
+    with HostProcess(tmp_path, [execution_turn]) as host:
         host.open()
         host.call("turn.start", {"text": "run it"})
         requested = host.next_event("interaction.requested")
@@ -121,8 +130,8 @@ def test_stop_ends_a_pending_interaction(tmp_path):
         assert (_reason(late), late["data"]["outcome"]) == ("interaction_resolved", "canceled")
 
 
-def test_close_ends_a_pending_interaction(tmp_path):
-    with HostProcess(tmp_path, [BASH]) as host:
+def test_close_ends_a_pending_interaction(tmp_path, execution_turn):
+    with HostProcess(tmp_path, [execution_turn]) as host:
         host.open()
         host.call("turn.start", {"text": "run it"})
         host.next_event("interaction.requested")

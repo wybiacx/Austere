@@ -129,7 +129,8 @@ def test_console_styles_do_not_share_ansi_between_color_systems(systems, style_k
             assert all("bold" in value for value in styles)
 
 
-def test_console_serialization_preserves_source_segments_and_style_data(monkeypatch):
+@pytest.mark.parametrize("legacy_windows", [False, True], ids=["modern", "legacy"])
+def test_console_serialization_preserves_source_segments_and_style_data(monkeypatch, legacy_windows):
     style = Style(color=PALETTE["subtle"], bold=True, link="https://example.com", meta={"copy": False})
     style.render("seed", color_system=ColorSystem.EIGHT_BIT)
     before = style.render("sample", color_system=ColorSystem.TRUECOLOR)
@@ -143,7 +144,9 @@ def test_console_serialization_preserves_source_segments_and_style_data(monkeypa
         return original(self, buffer)
 
     monkeypatch.setattr(Console, "_render_buffer", inspect_buffer)
-    console = create_console(file=StringIO(), force_terminal=True, color_system="truecolor", no_color=False)
+    console = create_console(
+        file=StringIO(), force_terminal=True, color_system="truecolor", no_color=False, legacy_windows=legacy_windows
+    )
     output = console._render_buffer(segments)
     first, second, last = captured
     assert first.text == "first" and second.text == "second"
@@ -153,7 +156,9 @@ def test_console_serialization_preserves_source_segments_and_style_data(monkeypa
     assert last == segments[-1]
     assert segments[0].style is style and segments[1].style is style
     assert style.render("sample", color_system=ColorSystem.TRUECOLOR) == before
-    assert "https://example.com" in output and "\x1b[H" in output
+    assert ("https://example.com" in output) is not legacy_windows
+    assert ("\x1b]8;" in output) is not legacy_windows
+    assert "\x1b[H" in output
     assert ";".join(Color.parse(PALETTE["subtle"]).get_ansi_codes()) in output
 
 

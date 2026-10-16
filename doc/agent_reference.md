@@ -693,6 +693,9 @@ layout 管计数/时长/截断规则；工具显示名及模型/审计文本不�
 - 保存 cwd、workspaces、有效工具模式。latest 优先匹配当前工作区，找不到才全局回退并提示。
   SavedRunRecord 区分 done/waiting/incomplete/corrupted，含解码/版本错误。
 - SQLite 删除/prune 不保证文件缩小；需 `compact()` / `vacuum()` 才回收高水位空间。
+- `ToolOutputStore` 与 `SubagentOutputStore` 新写入文件保留原文 UTF-8 字节（包括 LF、CRLF 和裸 CR），
+  不随平台转换换行；工具输出摘要对应实际落盘字节，子代理答案保留同目录临时文件加原子替换。
+  `AgentSession.read_tool_output` 按字节偏移分页，拼接正文保留原文，不归一化换行；旧文件不自动迁移。
 
 ### 事件与 journal
 
@@ -1061,7 +1064,8 @@ explore 的 core 只依赖 SubagentExecutor 协议，app 通过 FirstPartyToolCo
 #### 工具面、配置与预算
 
 - 子 runtime 是 host/manual、memory run store、deny-continue 交互端口；审批调用自动拒绝但反馈给模型继续探索。
-  SAFE/READS_FS 面还排除 explore 自身、无任务的 bash_output、skill、task tools 与所有计划工具。
+  SAFE/READS_FS 面还排除 explore 自身、无任务的 bash_output/shell_output、skill、task tools 与所有计划工具；
+  名称过滤同时作用于模型工具表和直接 invoke。
 - explorer 构造器 fail-closed 验证只读面、无 memory/skills/嵌套/提醒/vision；Git 根限制 workspace。
   第一方 Git 工具在装配时启用，注册与范围限制分别控制；详见[只读 Git](#git-read-only-tools)。
   指令只有环境、项目文件、实际 read/git 指导，不带不存在的 shell/审批操作建议。

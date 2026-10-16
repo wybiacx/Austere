@@ -4,8 +4,8 @@
 会自动继承什么、什么可以删、什么必须留。
 
 执行规模见 [AGENTS 验证规范](../AGENTS.md#verification-policy)，发布产物验证见
-[CI 文档](gitlab_ci.md)。首次运行全量测试前，按 [Host TS 验证说明](host_protocol.md#host-typescript)
-安装固定版本的 TypeScript 检查依赖。
+[CI 文档](gitlab_ci.md)。非 Windows 首次运行全量测试前，按 [Host TS 验证说明](host_protocol.md#host-typescript)
+安装固定版本的 TypeScript 检查依赖。Windows 的 Node／TS 外部验证例外及仍须运行的生成检查也以该说明为准。
 
 ## 目录结构
 

@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from austere.app.notices import NOTICE_SPECS, notice
 
 
-def test_notice_takes_level_from_the_registry_and_stringifies_params():
-    view = notice("attach.not_found", path=Path("/tmp/x.png"))
+def test_notice_takes_level_from_the_registry_and_stringifies_params(tmp_path):
+    path = tmp_path / "x.png"
+    view = notice("attach.not_found", path=path)
 
     assert view.code == "attach.not_found"
     assert view.level == NOTICE_SPECS["attach.not_found"].level == "error"
-    assert dict(view.params) == {"path": "/tmp/x.png"}
+    assert dict(view.params) == {"path": str(path)}
 
 
 def test_notice_rejects_unregistered_codes():

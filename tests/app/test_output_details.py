@@ -7,11 +7,12 @@ from austere.app.session import AgentSession
 from austere.core.persistence.tool_outputs import ToolOutputStore
 
 
-def test_subagent_pages_preserve_utf8_and_are_run_scoped(tmp_path):
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r", "\n\r\n\r"], ids=["lf", "crlf", "cr", "mixed"])
+def test_subagent_pages_preserve_utf8_and_are_run_scoped(tmp_path, newline):
     from austere.core.persistence.subagent_outputs import SubagentOutputStore
 
     store = SubagentOutputStore(tmp_path)
-    text = "x" * (OUTPUT_PAGE_BYTES - 1) + "中文\n" * 30_000
+    text = "x" * (OUTPUT_PAGE_BYTES - 1) + ("中文" + newline) * 30_000
     store.write_text("run-1", "answer", text)
     store.write_text("run-2", "answer", "another run")
     reference = ToolOutputReference("run-1", "austere://subagent/answer.md")
@@ -30,7 +31,7 @@ def test_subagent_pages_preserve_utf8_and_are_run_scoped(tmp_path):
     assert AgentSession(runtime).read_tool_output(reference).text == pieces[0]
 
 
-def test_subagent_reader_rejects_escape_and_missing_reads_do_not_create_store(tmp_path):
+def test_subagent_reader_rejects_escape_and_missing_reads_do_not_create_store(tmp_path, create_symlink):
     from austere.core.persistence.subagent_outputs import SubagentOutputStore
 
     store = SubagentOutputStore(None)
@@ -41,7 +42,7 @@ def test_subagent_reader_rejects_escape_and_missing_reads_do_not_create_store(tm
     path = store.write_text("run-1", "answer", "answer")
     outside = tmp_path / "outside.md"
     outside.write_text("not an answer")
-    (path.parent / "escape.md").symlink_to(outside)
+    create_symlink(path.parent / "escape.md", outside)
     for name in ("../outside.md", "escape.md", "answer.md?x=1", "%2e%2e%2foutside.md"):
         ref = ToolOutputReference("run-1", f"austere://subagent/{name}")
         assert read_output_page(None, "run-1", ref, subagent_store=store).error == "invalid_reference"
@@ -49,7 +50,7 @@ def test_subagent_reader_rejects_escape_and_missing_reads_do_not_create_store(tm
 
 @pytest.mark.parametrize("link_component", ["subagents", "run"])
 @pytest.mark.parametrize("outside_store", [False, True])
-def test_subagent_reader_rejects_directory_symlink_escape(tmp_path, link_component, outside_store):
+def test_subagent_reader_rejects_directory_symlink_escape(tmp_path, link_component, outside_store, create_symlink):
     from austere.core.persistence.subagent_outputs import SubagentOutputStore
 
     store = SubagentOutputStore(tmp_path / "runs")
@@ -58,10 +59,10 @@ def test_subagent_reader_rejects_directory_symlink_escape(tmp_path, link_compone
     run_directory = store.output_dir("run-1").parent
     if link_component == "subagents":
         run_directory.mkdir(parents=True)
-        (run_directory / "subagents").symlink_to(target.parent, target_is_directory=True)
+        create_symlink(run_directory / "subagents", target.parent, target_is_directory=True)
     else:
         run_directory.parent.mkdir(parents=True, exist_ok=True)
-        run_directory.symlink_to(target.parent.parent, target_is_directory=True)
+        create_symlink(run_directory, target.parent.parent, target_is_directory=True)
     reference = ToolOutputReference("run-1", "austere://subagent/answer.md")
     runtime = SimpleNamespace(run=SimpleNamespace(id="run-1"), tool_output_store=None, subagent_output_store=store)
     page = AgentSession(runtime).read_tool_output(reference)
@@ -69,21 +70,22 @@ def test_subagent_reader_rejects_directory_symlink_escape(tmp_path, link_compone
     assert page.error == "invalid_reference"
 
 
-def test_subagent_reader_allows_file_alias_within_its_output_directory(tmp_path):
+def test_subagent_reader_allows_file_alias_within_its_output_directory(tmp_path, create_symlink):
     from austere.core.persistence.subagent_outputs import SubagentOutputStore
 
     store = SubagentOutputStore(tmp_path)
     target = store.write_text("run-1", "answer", "this run's answer")
-    (target.parent / "alias.md").symlink_to(target.name)
+    create_symlink(target.parent / "alias.md", target.name)
     reference = ToolOutputReference("run-1", "austere://subagent/alias.md")
     page = read_output_page(None, "run-1", reference, subagent_store=store)
     assert not page.error
     assert page.text == "this run's answer"
 
 
-def test_output_pages_preserve_utf8_and_all_content(tmp_path):
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r", "\n\r\n\r"], ids=["lf", "crlf", "cr", "mixed"])
+def test_output_pages_preserve_utf8_and_all_content(tmp_path, newline):
     store = ToolOutputStore(tmp_path)
-    text = "x" * (OUTPUT_PAGE_BYTES - 1) + "中文\n" * 30_000
+    text = "x" * (OUTPUT_PAGE_BYTES - 1) + ("中文" + newline) * 30_000
     saved = store.write_text(run_id="run-1", invocation_id="call-1", text=text)
     reference = ToolOutputReference("run-1", saved.uri)
     pieces = []
@@ -137,13 +139,13 @@ def test_output_reader_rejects_other_runs_and_arbitrary_paths(tmp_path):
     )
 
 
-def test_output_reader_rejects_symlink_escape(tmp_path):
+def test_output_reader_rejects_symlink_escape(tmp_path, create_symlink):
     store = ToolOutputStore(tmp_path / "runs")
     directory = store.output_dir("run-1")
     directory.mkdir(parents=True)
     outside = tmp_path / "outside.txt"
     outside.write_text("not a tool output")
-    (directory / "escape.txt").symlink_to(outside)
+    create_symlink(directory / "escape.txt", outside)
     assert (
         read_output_page(store, "run-1", ToolOutputReference("run-1", "austere://tool-output/escape.txt")).error
         == "invalid_reference"

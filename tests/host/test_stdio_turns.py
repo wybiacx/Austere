@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from austere.host import protocol
+from tests.helpers.execution_commands import EXECUTION_TOOL_NAME, python_arguments
 from tests.helpers.host_process import HostProcess
 
 PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
@@ -50,7 +51,8 @@ def test_typical_turn_streams_events_then_finishes(tmp_path):
 
 
 def test_tool_turn_maps_tool_events(tmp_path):
-    responses = [{"tools": [{"name": "bash", "args": {"command": "echo tool-out", "explanation": "print"}}]}]
+    args = python_arguments(tmp_path / "tool output.py", "print('tool-out')")
+    responses = [{"tools": [{"name": EXECUTION_TOOL_NAME, "args": args}]}]
     with HostProcess(tmp_path, [*responses, {"text": "ran it"}]) as host:
         host.open({"approval": "auto"})
         host.call("turn.start", {"text": "run echo"})
@@ -58,7 +60,7 @@ def test_tool_turn_maps_tool_events(tmp_path):
 
         started = host.next_event("tool.started")
         completed = host.next_event("tool.completed")
-        assert started["name"] == "bash" and started["arguments"]["command"] == "echo tool-out"
+        assert started["name"] == EXECUTION_TOOL_NAME and started["arguments"]["command"] == args["command"]
         assert completed["tool_call"]["id"] == started["tool_call_id"]
         assert "tool-out" in completed["tool_call"]["result_text"]
         assert finished["result"]["answer"] == "ran it"

@@ -127,7 +127,7 @@ def test_foreground_incremental_reads_do_not_move_the_writers_offset(tmp_path):
     child = (
         "import sys, time\n"
         f"for _ in range({lines}):\n"
-        "    sys.stdout.write('x' * 499 + '\\n'); sys.stdout.flush(); time.sleep(0.002)\n"
+        "    sys.stdout.buffer.write(b'x' * 499 + b'\\n'); sys.stdout.buffer.flush(); time.sleep(0.002)\n"
     )
     stop = threading.Event()
 

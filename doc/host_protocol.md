@@ -236,6 +236,9 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 - 契约测试在 `tests/host/`：真实子进程经 stdio 驱动 Host，只把模型替换成脚本（`tests/helpers/host_fake_llm.py`、
   `tests/helpers/host_process.py`）。生成类型与示例还使用固定版本的 TypeScript 编译器和 Node 类型执行
   `strict`、`noEmit` 检查；Node 剥离类型后的加载与运行测试仍独立保留。
-- 运行测试前，用 `npm ci --prefix tests/host/typescript` 安装锁定的测试依赖；随后可运行
+- 非 Windows 环境运行测试前，用 `npm ci --prefix tests/host/typescript` 安装锁定的测试依赖；随后可运行
   `npm run typecheck --prefix tests/host/typescript`，或 `uv run pytest tests/host/test_typescript_types.py`。
-  全量 pytest 也需要这些依赖；CI 在运行 pytest 前安装。类型检查不依赖全局 `tsc`。
+  非 Windows 全量 pytest 也需要这些依赖；CI 在运行 pytest 前安装。类型检查不依赖全局 `tsc`。
+- Windows pytest 跳过严格 TS 检查及两个 Node 加载／运行测试，不要求安装 Node.js 或 npm 依赖；
+  纯 Python 的生成文件一致性、协议名称覆盖及字段限定符检查仍运行。该平台例外不表示 TS 已通过验证，
+  不改变非 Windows 的严格检查门禁及 Node 运行测试的版本条件。

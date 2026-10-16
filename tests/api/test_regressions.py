@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import json
-import shlex
 
 import pytest
 
 import austere
 from austere.core.llm import LLMFactory, StreamChunk
+from tests.helpers.execution_commands import EXECUTION_TOOL_NAME, python_arguments
 from tests.helpers.sdk_api import ToolThenAnswer
+
+
+def _append_arguments(tmp_path, value):
+    return python_arguments(
+        tmp_path / f"append {value}.py",
+        f"with open({str(tmp_path / 'counter.txt')!r}, 'ab') as target:\n    target.write({value.encode()!r})\n",
+    )
 
 
 @pytest.mark.asyncio
@@ -16,7 +23,7 @@ from tests.helpers.sdk_api import ToolThenAnswer
 @pytest.mark.parametrize("failures", [1, 2])
 async def test_resume_does_not_repeat_completed_batch_calls(monkeypatch, tmp_path, mode, interaction, failures):
     counter = tmp_path / "counter.txt"
-    commands = [f"printf {value} >> {shlex.quote(str(counter))}" for value in ("x", "y")]
+    arguments = [_append_arguments(tmp_path, value) for value in ("x", "y")]
     question_args = {"questions": [{"text": "Which?", "choices": ["A", "B"]}]}
     middle = (
         ("ask_user_question", question_args)
@@ -31,17 +38,17 @@ async def test_resume_does_not_repeat_completed_batch_calls(monkeypatch, tmp_pat
             self.calls += 1
             if self.calls == 1:
                 batch = [
-                    ("bash", {"command": commands[0], "prefix": "printf", "explanation": "test append x"}),
+                    (EXECUTION_TOOL_NAME, arguments[0]),
                     middle,
-                    ("bash", {"command": commands[1], "prefix": "printf", "explanation": "test append y"}),
+                    (EXECUTION_TOOL_NAME, arguments[1]),
                 ]
-                for index, (name, arguments) in enumerate(batch):
+                for index, (name, tool_arguments) in enumerate(batch):
                     yield StreamChunk(
                         delta_type="tool_call",
                         tool_index=index,
                         tool_id=f"call-{index}",
                         tool_name=name,
-                        tool_args=json.dumps(arguments),
+                        tool_args=json.dumps(tool_arguments),
                     )
             else:
                 yield StreamChunk(delta_type="text", text="done")
@@ -214,10 +221,7 @@ async def test_invalid_json_stream_matches_final_tool_result(monkeypatch, tmp_pa
 @pytest.mark.parametrize("mode", ["memory", "sqlite", "reload", "stream"])
 async def test_resume_reused_id_keeps_completed_and_pending_calls(monkeypatch, tmp_path, mode):
     counter = tmp_path / "counter.txt"
-    arguments = [
-        {"command": f"printf {value} >> {shlex.quote(str(counter))}", "prefix": "printf", "explanation": "test append"}
-        for value in ("x", "y")
-    ]
+    arguments = [_append_arguments(tmp_path, value) for value in ("x", "y")]
 
     class ReusingLLM:
         calls = 0
@@ -229,7 +233,7 @@ async def test_resume_reused_id_keeps_completed_and_pending_calls(monkeypatch, t
                     delta_type="tool_call",
                     tool_index=0,
                     tool_id="reused",
-                    tool_name="bash",
+                    tool_name=EXECUTION_TOOL_NAME,
                     tool_args=json.dumps(arguments[self.calls - 1]),
                 )
             else:
@@ -311,12 +315,8 @@ async def test_resume_reused_id_keeps_completed_and_pending_calls(monkeypatch, t
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])
 async def test_repeated_resume_approval_failure_keeps_started_call(monkeypatch, tmp_path, backend):
     counter = tmp_path / "counter.txt"
-    arguments = {
-        "command": f"printf x >> {shlex.quote(str(counter))}",
-        "prefix": "printf",
-        "explanation": "test append once",
-    }
-    llm = ToolThenAnswer("bash", arguments)
+    arguments = _append_arguments(tmp_path, "x")
+    llm = ToolThenAnswer(EXECUTION_TOOL_NAME, arguments)
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: llm))
     attempts = 0
 
@@ -347,7 +347,7 @@ async def test_repeated_resume_approval_failure_keeps_started_call(monkeypatch, 
             assert not any(event.type == "tool_completed" for event in events)
             [pending] = partial.tool_calls
             assert pending.id == started.tool_call_id == "call-1"
-            assert pending.name == started.name == "bash"
+            assert pending.name == started.name == EXECUTION_TOOL_NAME
             assert pending.arguments == started.arguments == arguments
             assert pending.node_id == "tools"
             assert pending.status == pending.result_text == ""

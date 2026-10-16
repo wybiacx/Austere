@@ -45,11 +45,11 @@ def test_incomplete_write_never_publishes_cache(tmp_path, monkeypatch):
     assert store.lookup("run_a", page.original_url) is None
 
 
-def test_resource_path_cannot_escape_store(tmp_path):
+def test_resource_path_cannot_escape_store(tmp_path, create_symlink):
     store = WebPageStore(tmp_path)
     root = store.output_dir("run_a")
     root.mkdir(parents=True)
-    (root / ("a" * 64 + ".md")).symlink_to(tmp_path / "outside")
+    create_symlink(root / ("a" * 64 + ".md"), tmp_path / "outside")
     with pytest.raises(ValueError):
         store.resolve_path("run_a", "a" * 64 + ".md")
 

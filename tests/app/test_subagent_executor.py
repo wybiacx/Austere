@@ -257,6 +257,31 @@ async def test_subagent_tool_surface_is_readonly_and_spawnless(monkeypatch, tmp_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["bash_output", "shell_output"])
+async def test_subagent_rejects_direct_background_output_invocation(name):
+    from austere.core.tools.providers import RiskLevel
+    from austere.core.tools.providers.filtered import FilteredToolProvider
+    from austere.core.tools.providers.local import LocalToolProvider
+
+    def unexpected_dispatch(task_id):
+        pytest.fail("disabled background output reached the underlying provider")
+
+    inner = LocalToolProvider()
+    inner.register(
+        name,
+        "Read background output.",
+        {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
+        unexpected_dispatch,
+        risk=RiskLevel.READS_FS,
+    )
+    provider = FilteredToolProvider(inner, SUBAGENT_TOOL_SELECTION)
+    assert provider.list() == []
+    result = await provider.invoke(name, {"task_id": "nonexistent"})
+    assert result.status == "denied"
+    assert "disabled by tool selection" in result.text
+
+
+@pytest.mark.asyncio
 async def test_subagent_system_prompt_is_explorer_resident_profile(monkeypatch, tmp_path):
     """子 runtime 的 system prompt 端到端锁:explorer 常驻 profile + 最小指令带,
     react 身份与不可执行能力的指导(写/shell/memory/skills)绝不出现。"""

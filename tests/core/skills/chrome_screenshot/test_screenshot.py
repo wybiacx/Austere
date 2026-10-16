@@ -448,12 +448,12 @@ def test_invalid_numbers(screenshot, options, extra):
 
 
 @pytest.mark.parametrize("kind", ["existing", "symlink", "directory", "missing_parent", "not_png"])
-def test_output_preflight(screenshot, options, tmp_path, kind):
+def test_output_preflight(screenshot, options, tmp_path, kind, create_symlink):
     output = options.output
     if kind == "existing":
         output.write_text("existing")
     elif kind == "symlink":
-        output.symlink_to(tmp_path / "missing-target")
+        create_symlink(output, tmp_path / "missing-target")
     elif kind == "directory":
         output.mkdir()
     elif kind == "missing_parent":

@@ -242,12 +242,39 @@ async def test_modes_leave_only_below_half_the_soft_limit(monkeypatch):
     for index in range(4):
         transport.send(event_message("host.note", {"index": index, "pad": "x" * 1050}))
     assert transport.mode == "trimming"
-    writer = asyncio.create_task(transport.run_writer())
-    await transport.flush()
-    writer.cancel()
-    os.close(read_fd)
-    os.close(write_fd)
+    expected = transport.pending_bytes
+    received = bytearray()
+    os.set_blocking(read_fd, False)
 
+    async def consume() -> None:
+        # Drain while writing: the messages may exceed the OS pipe capacity.
+        while len(received) < expected:
+            try:
+                chunk = os.read(read_fd, 65536)
+            except BlockingIOError:
+                await asyncio.sleep(0.001)
+                continue
+            assert chunk, "output pipe closed before all messages arrived"
+            received.extend(chunk)
+
+    reader = asyncio.create_task(consume())
+    writer = asyncio.create_task(transport.run_writer())
+    try:
+        async with asyncio.timeout(5):
+            await asyncio.gather(transport.flush(), reader)
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
+        # Closing the reader also releases an os.write still running in a thread.
+        os.close(read_fd)
+        writer.cancel()
+        await asyncio.gather(writer, return_exceptions=True)
+        os.close(write_fd)
+
+    assert len(received) == expected
+    messages = [json.loads(line)["params"] for line in received.splitlines()]
+    assert messages == [{"index": index, "pad": "x" * 1050} for index in range(4)]
+    assert transport.pending_bytes == 0
     # Under the soft limit but above half of it, trimming continues.
     assert [mode for _, mode in seen] == ["trimming", "trimming", "trimming", "normal"]
     assert 2000 < seen[2][0] < 4000

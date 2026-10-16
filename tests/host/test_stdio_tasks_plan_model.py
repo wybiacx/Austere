@@ -5,16 +5,9 @@ from __future__ import annotations
 import json
 
 from austere.host import protocol
+from tests.helpers.execution_commands import EXECUTION_TOOL_NAME, python_arguments
 from tests.helpers.host_process import HostProcess
 
-BACKGROUND = {
-    "tools": [
-        {
-            "name": "bash",
-            "args": {"command": "sleep 30", "explanation": "long job", "run_in_background": True},
-        }
-    ]
-}
 PLAN = [
     {"tools": [{"name": "write_plan", "args": {"content": "# Plan\n\n1. Do it\n"}}]},
     {"tools": [{"name": "exit_plan_mode", "args": {}}]},
@@ -38,11 +31,13 @@ def _catalog(tmp_path) -> str:
 
 
 def test_list_and_kill_a_background_task(tmp_path):
-    with HostProcess(tmp_path, [BACKGROUND, {"text": "started it"}, {"text": "noted the kill"}]) as host:
+    args = python_arguments(tmp_path / "long job.py", "import time\ntime.sleep(30)\n", background=True)
+    background = {"tools": [{"name": EXECUTION_TOOL_NAME, "args": args}]}
+    with HostProcess(tmp_path, [background, {"text": "started it"}, {"text": "noted the kill"}]) as host:
         host.open({"approval": "auto"})
         host.call("turn.start", {"text": "start a long job"})
         started = host.next_event("task.started")
-        assert (started["kind"], started["description"]) == ("shell", "sleep 30")
+        assert (started["kind"], started["description"]) == ("shell", args["command"])
         first = host.next_event("turn.finished")
         assert first["result"]["answer"] == "started it"
 
