@@ -13,12 +13,14 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 from prompt_toolkit.input import Input
 from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 
 from austere.tui.controls.input_keyboard import ShiftEnter, decode_keyboard
 from austere.tui.keys import SHIFT_ENTER_SEQUENCES
@@ -79,7 +81,7 @@ def compatible_input(input: Input, response: Callable[[str, int | None], None] |
             stack.enter_context(_replace_method(parser, "_call_handler", handler))
             stack.enter_context(_replace_method(parser, "feed", adapter.feed))
             stack.enter_context(_replace_method(parser, "flush", adapter.flush))
-            stack.enter_context(_win32_vt_input(reader, adapter))
+            stack.enter_context(_win32_vt_input(input, reader, adapter))
             try:
                 yield
             finally:
@@ -110,15 +112,48 @@ def compatible_input(input: Input, response: Callable[[str, int | None], None] |
         yield
 
 
+class _Win32ConsoleMode:
+    def __init__(self, handle):
+        from ctypes import POINTER, WinDLL
+        from ctypes.wintypes import BOOL, DWORD, HANDLE
+
+        self.handle = handle
+        self.kernel = WinDLL("kernel32", use_last_error=True)
+        self.kernel.GetConsoleMode.argtypes = [HANDLE, POINTER(DWORD)]
+        self.kernel.GetConsoleMode.restype = BOOL
+        self.kernel.SetConsoleMode.argtypes = [HANDLE, DWORD]
+        self.kernel.SetConsoleMode.restype = BOOL
+
+    def get(self) -> int:
+        from ctypes import WinError, byref, get_last_error
+        from ctypes.wintypes import DWORD
+
+        value = DWORD()
+        if not self.kernel.GetConsoleMode(self.handle, byref(value)):
+            raise WinError(get_last_error())
+        return value.value
+
+    def set(self, value: int) -> None:
+        from ctypes import WinError, get_last_error
+
+        if not self.kernel.SetConsoleMode(self.handle, value):
+            raise WinError(get_last_error())
+
+
 @contextmanager
-def _win32_vt_input(reader: Any, adapter: _PacketInput) -> Iterator[None]:
+def _win32_vt_input(input: Input, reader: Any, adapter: _PacketInput) -> Iterator[None]:
     if sys.platform != "win32" or reader is None:
         yield
         return
 
     from ctypes.wintypes import DWORD
 
-    from prompt_toolkit.input.win32 import ConsoleInputReader, Vt100ConsoleInputReader
+    from prompt_toolkit.input.win32 import (
+        ENABLE_VIRTUAL_TERMINAL_INPUT,
+        ConsoleInputReader,
+        Vt100ConsoleInputReader,
+        Win32Input,
+    )
 
     if not isinstance(reader, Vt100ConsoleInputReader):
         yield
@@ -131,6 +166,48 @@ def _win32_vt_input(reader: Any, adapter: _PacketInput) -> Iterator[None]:
         | ConsoleInputReader.LEFT_ALT_PRESSED
         | ConsoleInputReader.RIGHT_ALT_PRESSED
     )
+
+    # Reuse the library's stateless conversion tables without opening CONIN$
+    # or constructing a second reader. Its read()/paste heuristics are not used.
+    native = SimpleNamespace(
+        **{
+            name: getattr(ConsoleInputReader, name)
+            for name in (
+                "mappings",
+                "keycodes",
+                "LEFT_CTRL_PRESSED",
+                "RIGHT_CTRL_PRESSED",
+                "LEFT_ALT_PRESSED",
+                "RIGHT_ALT_PRESSED",
+                "SHIFT_PRESSED",
+            )
+        }
+    )
+    native_active = False
+
+    @contextmanager
+    def raw_mode():
+        nonlocal native_active
+        with original_raw_mode():
+            mode = _Win32ConsoleMode(reader.handle)
+            previous = mode.get()
+            was_active = native_active
+            try:
+                # Console VT conversion can erase Shift before ReadConsoleInputW.
+                mode.set(previous & ~ENABLE_VIRTUAL_TERMINAL_INPUT)
+                if mode.get() & ENABLE_VIRTUAL_TERMINAL_INPUT:
+                    raise OSError("Windows console did not disable VT input conversion")
+                native_active = True
+                yield
+            finally:
+                native_active = was_active
+                mode.set(previous)
+
+    def emit(keys):
+        if keys:
+            adapter.flush()
+            for key in keys:
+                adapter.parser.feed_key_callback(ConsoleInputReader._insert_key_data(native, key))
 
     def get_keys(read, input_records):
         for index in range(read.value):
@@ -150,9 +227,56 @@ def _win32_vt_input(reader: Any, adapter: _PacketInput) -> Iterator[None]:
                     adapter.flush()
                     adapter.parser.feed_key_callback(NativeShiftEnter(Keys.ControlM, "\r"))
                     continue
+                if native_active and event.KeyDown and not adapter.parser._in_bracketed_paste:
+                    char = event.uChar.UnicodeChar
+                    modifiers = event.ControlKeyState
+                    if event.VirtualKeyCode and (
+                        (char == "\x00" and event.VirtualKeyCode in native.keycodes)
+                        or (event.VirtualKeyCode == 9 and modifiers & native.SHIFT_PRESSED)
+                    ):
+                        keys = ConsoleInputReader._event_to_key_presses(native, event)
+                        ctrl = modifiers & (native.LEFT_CTRL_PRESSED | native.RIGHT_CTRL_PRESSED)
+                        if 112 <= event.VirtualKeyCode <= 123:
+                            # PTK's VT model names Shift+F1..F12 as F13..F24;
+                            # its native converter otherwise drops F-key modifiers.
+                            number = event.VirtualKeyCode - 111
+                            if modifiers & native.SHIFT_PRESSED:
+                                number += 12
+                            keys[-1].key = Keys(f"{'c-' if ctrl else ''}f{number}")
+                        elif event.VirtualKeyCode == 46 and ctrl and modifiers & native.SHIFT_PRESSED:
+                            # PTK's native Ctrl+Shift table omits Delete.
+                            keys[-1].key = Keys.ControlShiftDelete
+                        emit(keys)
+                        continue
+                    if char != "\x00":
+                        # Text/VT packets must still cross the parser: direct
+                        # callbacks would leak replies and paste delimiters.
+                        # AltGr uses right Alt and must not become a Meta key.
+                        if (
+                            event.VirtualKeyCode
+                            and modifiers & native.LEFT_ALT_PRESSED
+                            and not modifiers & native.RIGHT_ALT_PRESSED
+                        ):
+                            yield "\x1b"
+                        yield char
+                        continue
+            elif native_active and record.EventType == 0x0002 and not adapter.parser._in_bracketed_paste:
+                keys = ConsoleInputReader._handle_mouse(native, record.Event.MouseEvent)
+                fields = keys[0].data.split(";")
+                if fields[:2] == [MouseButton.NONE.value, MouseEventType.MOUSE_UP.value]:
+                    # Win32 reports buttons still held, not which one was
+                    # released. This is an unknown release, not a no-button move.
+                    fields[0] = MouseButton.UNKNOWN.value
+                    keys[0].data = ";".join(fields)
+                emit(keys)
+                continue
             yield from original_get_keys(DWORD(1), (record,))
 
-    with _replace_method(reader, "_get_keys", get_keys):
+    with ExitStack() as stack:
+        if isinstance(input, Win32Input):
+            original_raw_mode = input.raw_mode
+            stack.enter_context(_replace_method(input, "raw_mode", raw_mode))
+        stack.enter_context(_replace_method(reader, "_get_keys", get_keys))
         yield
 
 

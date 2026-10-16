@@ -195,9 +195,16 @@ flag）。**目前没有接线**：`resolve_locale(None)` 恒返回默认 `en`�
 - 查询响应（含迟到响应）不交给 KeyProcessor，协议前缀跨 Escape flush 隔离，
   有 128 字符上限和 250ms 前缀期限；过期响应尾部消费到终止字符。普通 VT 序列
   仍交原解析器处理，保留 Escape 超时。括号粘贴正文完全绕过协议解码，Windows
-  原生及 VT 输入均保留原事件中可用的 Shift 信息。VT 路径仅将带 Shift、无 Ctrl/Alt
-  的 Enter 按下事件（字符为回车）转成独立标记；括号粘贴中的回车仍是正文，原生
-  合批粘贴不得含合成序列。若终端在生成事件前已丢失修饰位，仍不能从普通回车恢复 Shift。
+  原生及 VT reader 路径均保留原事件中可用的 Shift 信息。Windows VT reader 在当前
+  输入实例的 raw-mode 生命周期内清除 `ENABLE_VIRTUAL_TERMINAL_INPUT`，防止控制台
+  在读取前把原生按键转换为丢失修饰位的字符；输出侧 VT、Kitty 协商及现有 parser
+  保留。原生文字和 VT 字符序列仍经 parser，原生导航键、功能键及鼠标事件有序进入
+  同一分发链；Ctrl+Shift+Delete 不得降为 Ctrl+Delete。原生鼠标松开记录的“当前无按钮”
+  按未知按钮的释放分发，与无按钮移动（取消拖选）区分，保证拖选释放触发自动复制。
+  不新增控制台读取者、不使用原生 reader 的合批粘贴启发式替代括号粘贴。
+  仅带 Shift、无 Ctrl/Alt 的 Enter 按下事件（字符为回车）转成独立标记；括号粘贴中的
+  回车仍是正文，原生合批粘贴不得含合成序列。模式设置失败明确报错；退出、异常、
+  取消及暂停恢复时按进入顺序恢复模式和实例挂钩。已丢失修饰位的普通回车不猜测为 Shift。
 - `/help` 说明自动探测与 Ctrl+J 回退。无法传输不同编码的终端无法识别 Shift；
   macOS Terminal 不承诺原生 Shift+Enter。tmux/SSH 根据最终输入链路实测，不能
   根据外层终端或设置 SSH 环境变量就声称支持；不使用透传绕过中间层。
