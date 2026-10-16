@@ -5,16 +5,19 @@ from dataclasses import replace
 from io import StringIO
 
 import pytest
+from rich.cells import cell_len
 from rich.console import Console
 
 from austere.tui.blocks import ClampedOutput
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
 from austere.tui.theme import GLYPHS
 from austere.tui.tools import ToolRenderContext, get_renderer
 from tests.helpers.tui_tool_renderers import _render_to_text, _syntax_blocks
 
 
 @pytest.mark.parametrize("details", [False, True])
-def test_bash_colored_panel_fits_available_width(details):
+@pytest.mark.parametrize("panel_width", [90, 140])
+def test_bash_colored_panel_obeys_output_width(details, panel_width, monkeypatch):
     from rich.panel import Panel
     from rich.text import Text
 
@@ -22,8 +25,9 @@ def test_bash_colored_panel_fits_available_width(details):
     from austere.tui.transcript.model import TranscriptBlock
     from austere.tui.transcript.render import render_block
 
+    monkeypatch.delenv("NO_COLOR", raising=False)
     output = StringIO()
-    Console(file=output, width=140, force_terminal=True, color_system="truecolor").print(
+    Console(file=output, width=panel_width, force_terminal=True, color_system="truecolor").print(
         Panel(
             "[green]PASS[/green]  [yellow]RUNNING[/yellow]  [cyan]INFO[/cyan]  " + "preview " * 10,
             title="TUI preview",
@@ -33,15 +37,54 @@ def test_bash_colored_panel_fits_available_width(details):
     )
     raw = output.getvalue()
     visible = Text.from_ansi(raw).plain.splitlines()
-    assert len(visible) == 3
+    assert len(visible) == (4 if panel_width == 90 else 3)
     renderer = get_renderer("bash")
     ctx = ToolRenderContext("bash", status="ok", result_text=raw, arguments={"command": "preview"})
     body = renderer.render_result(ctx)
     if details:
         body = replace(renderer.render_details(ctx), ready=True, chunks=(raw,))
     rows = render_block(TranscriptBlock(1, 0, (OutputMargin(body, 2),), {}), 152)[2:]
-    assert ["".join(value for _, value in row)[6:] for row in rows] == visible
+    text_rows = ["".join(value for _, value in row)[6:] for row in rows]
+    assert all(cell_len(row) <= COMMAND_MAX_WIDTH for row in text_rows)
+    if panel_width <= COMMAND_MAX_WIDTH:
+        assert text_rows == visible
+    elif details:
+        assert len(text_rows) == 6  # Each of the three source rows wraps once.
+        assert "".join(text_rows) == "".join(visible)
+    else:
+        assert len(text_rows) == 5  # Four preview rows and one omitted-line notice.
+        assert "more line" in text_rows[-1]
     assert any("ansigreen" in style or "#008000" in style for row in rows for style, _ in row)
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+@pytest.mark.parametrize("width", [80, 200])
+def test_bash_output_width_preserves_head_and_preview_direction(recording_console, exit_code, width):
+    from austere.tui.console import OutputMargin
+    from austere.tui.transcript.model import TranscriptBlock
+    from austere.tui.transcript.render import render_block
+
+    explanation = "H" * 130
+    content = "BEGIN" + "x" * 600 + "END"
+    ctx = ToolRenderContext(
+        "bash",
+        status="ok",
+        arguments={"command": "printf test", "explanation": explanation},
+        result_text=f"{content}\n[exit code: {exit_code}]",
+    )
+    body = get_renderer("bash").render_result(ctx)
+    rows = render_block(TranscriptBlock(1, 0, (OutputMargin(body, 2),), {}), width)
+    text_rows = ["".join(value for _, value in row) for row in rows]
+    start = next(index for index, row in enumerate(text_rows) if "⎿" in row)
+    output = text_rows[start:]
+    assert all(cell_len(row[6:]) <= min(COMMAND_MAX_WIDTH, width - 8) for row in output)
+    assert len(output) <= 5
+    if width == 200:
+        assert explanation in text_rows[0]  # The head does not inherit the cap.
+    if exit_code:
+        assert "END" in "".join(output) and "BEGIN" not in "".join(output)
+    else:
+        assert "BEGIN" in "".join(output) and "END" not in "".join(output)
 
 
 def test_run_bash_result_extracts_exit_code(recording_console):

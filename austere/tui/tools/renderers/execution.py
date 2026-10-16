@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from rich.console import Group, RenderableType
+from rich.constrain import Constrain
 from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
@@ -10,6 +11,7 @@ from rich.text import Text
 from austere.app.output_details import ToolOutputReference
 from austere.tui import messages
 from austere.tui.blocks import ClampedCommand, ClampedOutput, branch_row, result_block
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
 from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.layout import LABEL_SEP, format_duration
 from austere.tui.theme import GLYPHS, PALETTE
@@ -29,6 +31,7 @@ class RunBashRenderer(ToolRenderer):
     merged_execution = True
     syntax_lang = "bash"
     ansi_output = True
+    output_max_width = COMMAND_MAX_WIDTH
 
     def render_call(self, ctx):
         return Group(
@@ -143,6 +146,7 @@ class RunBashRenderer(ToolRenderer):
             reference,
             reference_exit_code=True,
             ansi_output=self.ansi_output,
+            output_max_width=self.output_max_width,
         )
 
     def render_result(self, ctx):
@@ -179,7 +183,7 @@ class RunBashRenderer(ToolRenderer):
                 tail=not ok,
                 ansi_output=self.ansi_output,
             )
-            rows.append(branch_row(body, rule_style=glyph_style))
+            rows.append(branch_row(Constrain(body, self.output_max_width), rule_style=glyph_style))
         return Group(*rows)
 
 

@@ -4,6 +4,7 @@ import asyncio
 import threading
 
 import pytest
+from rich.cells import cell_len
 
 from austere.app.output_details import ToolOutputPage, ToolOutputReference, read_output_page
 from austere.app.replay import build_replay_view
@@ -18,6 +19,7 @@ from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult,
 from austere.core.tools.flow.audit_events import _result_payload
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.flow.result_preparer import ToolResultPreparer
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
 from austere.tui.console import create_console
 from austere.tui.controls.details import DetailController
 from austere.tui.controls.select import build_select_panel
@@ -794,7 +796,8 @@ async def test_detail_pages_match_full_render_across_blank_lines_and_unicode():
 
 
 @pytest.mark.asyncio
-async def test_ansi_details_keep_cross_chunk_color_and_copy_after_resize():
+async def test_ansi_details_keep_cross_chunk_color_and_copy_after_resize(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
     content = "\n".join(f"  line {index:04d} 中文 " + "word " * 20 for index in range(200))
     raw = "\x1b[38;2;12;34;56m" + content + "\x1b[0m"
     store = TranscriptStore()
@@ -810,6 +813,9 @@ async def test_ansi_details_keep_cross_chunk_color_and_copy_after_resize():
             assert len(source.chunks) > 1
             rows = list(block.detail_layout.rows())
             assert rows == render_block(block.for_display(True), width)
+            assert all(
+                cell_len("".join(text for _, text in row)[6:]) <= min(COMMAND_MAX_WIDTH, width - 8) for row in rows[2:]
+            )
             assert all("#0c2238" in style for row in rows[2:] for style, text in row if "line" in text)
             chosen = SelectedRange(
                 store.snapshot(), width, Position(block_id, 2, 0), Position(block_id, len(rows) - 1, 1000)

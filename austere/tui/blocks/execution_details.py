@@ -37,6 +37,7 @@ class ExecutionDetails:
     language: str = "text"
     truncated: bool = False
     ansi_output: bool = False
+    output_max_width: int | None = None
 
     def parts(self, *, check: Callable[[], None] | None = None) -> tuple[RenderableType, ...]:
         # The full command wraps at the same cap as its folded two-line form
@@ -54,7 +55,12 @@ class ExecutionDetails:
                 value = chunk.removesuffix("\n")
                 text = decoder.feed(value) if decoder is not None else Text(value)
                 text.style = "body"
-                result.append(branch_row(text) if index == 0 else Padding(text, (0, 0, 0, 4)))
+                body = Constrain(text, self.output_max_width) if self.output_max_width is not None else text
+                result.append(
+                    branch_row(body)
+                    if index == 0
+                    else Padding(body, (0, 0, 0, 4), expand=self.output_max_width is None)
+                )
         elif self.chunks:
             text = "".join(self.chunks)
             if self.body_format == "markdown":
@@ -70,6 +76,8 @@ class ExecutionDetails:
                     line_numbers=True,
                     word_wrap=True,
                 )
+            if self.output_max_width is not None:
+                body = Constrain(body, self.output_max_width)
             result.append(branch_row(body))
         if self.truncated:
             result.append(branch_row(Text(messages.text("transcript.details.truncated"), style="warning")))

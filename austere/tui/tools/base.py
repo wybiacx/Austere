@@ -164,6 +164,9 @@ class ToolRenderer:
     # (the subagent's `→ tool(args)` trail) takes a shorter one so the box does
     # not dominate the space above the input.
     live_output_max_lines: int | None = None
+    # Content width shared by running output, completed previews and details.
+    # None leaves other tools at the available terminal width.
+    output_max_width: int | None = None
     # Prefix marking one tool call in this tool's live output, or None when its
     # stream has nothing countable. The live box tallies matching lines into its
     # head (`N tools`) — renderer-owned like the rest of the box's content, so

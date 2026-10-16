@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import pytest
+from rich.cells import cell_len
 
 from austere.core.runtime.event import EventKind
+from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
 from austere.tui.stream import flush_event_stream_v2, on_event_v2
 from austere.tui.stream.retained import refresh_retained_tools
 from austere.tui.stream.state import get_event_stream_state
 from austere.tui.theme import PALETTE
+from austere.tui.transcript.copy_map import render_copy_layout
 from austere.tui.transcript.model import TranscriptStore
 from austere.tui.transcript.render import render_block
 from tests.helpers.tui_events import _event
@@ -48,6 +51,32 @@ def test_execution_updates_and_finishes_the_same_block(recording_console, name):
     assert "partial" not in text
     assert text.count("printf hello") == 1
     assert text.index("hello") < text.index("independent notice") < text.index("todo")
+
+
+@pytest.mark.parametrize("name", ["bash", "shell", "run_bash"])
+@pytest.mark.parametrize("expanded", [False, True])
+@pytest.mark.parametrize("width", [80, 200])
+def test_running_execution_output_wraps_at_command_width(recording_console, name, expanded, width):
+    store = recording_console.transcript = TranscriptStore()
+    explanation = "H" * 130
+    args = {"command": "printf test", "explanation": explanation}
+    content = "BEGIN" + "中文" * 160 + "END"
+    _call(EventKind.TOOL_CALL_STARTED, name, args)
+    _call(EventKind.POLICY_DECIDED, name, args, decision="allow")
+    _call(EventKind.TOOL_OUTPUT_DELTA, name, args, stream="stdout", text=content + "\n")
+    block = store.blocks[0].for_display(expanded)
+    rows = render_block(block, width)
+    text_rows = ["".join(text for _, text in row) for row in rows]
+    start = next(index for index, row in enumerate(text_rows) if "⎿" in row)
+    assert all(cell_len(row[6:]) <= min(COMMAND_MAX_WIDTH, width - 8) for row in text_rows[start:])
+    assert "END" in "".join(row[6:] for row in text_rows[start:])
+    if width == 200:
+        assert explanation in text_rows[0]
+    if expanded:
+        copied = render_copy_layout(block, width)
+        assert copied.extract((start, 0), (len(rows) - 1, 1000)) == content
+    else:
+        assert len(text_rows[start:]) <= 7  # Six live rows and an optional notice.
 
 
 def test_sync_exploration_keeps_action_grammar_and_count(recording_console):

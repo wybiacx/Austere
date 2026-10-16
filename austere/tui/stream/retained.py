@@ -61,6 +61,7 @@ def _activity(record: _RetainedTool, elapsed: float, *, expanded=False) -> ToolA
         separate_lines=ctx.name == "explore",
         output_max_lines=None if expanded else (renderer.live_output_max_lines or 6),
         styled_lines=record.styled_detail_lines if expanded else record.styled_lines,
+        output_max_width=renderer.output_max_width,
     )
 
 
