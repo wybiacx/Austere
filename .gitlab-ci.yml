@@ -99,6 +99,17 @@ verify:version:
     - if: $CI_COMMIT_TAG
   script:
     - python scripts/check_version_tag.py "$CI_COMMIT_TAG"
+    # 发布说明目录按版本前两段命名：v0.9.261017 -> release_note/v0.9.0/。
+    - |
+      VERSION="${CI_COMMIT_TAG#v}"
+      NOTES_DIR="release_note/v${VERSION%.*}.0"
+      for notes in changelog.md changelog.zh.md user_guide.md; do
+        if [ ! -f "${NOTES_DIR}/${notes}" ]; then
+          echo "missing ${NOTES_DIR}/${notes}" >&2
+          exit 1
+        fi
+      done
+      echo "release notes found in ${NOTES_DIR}"
 
 build:wheel:
   stage: build
@@ -167,6 +178,7 @@ release:upload:
     - PACKAGE_BASE="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/austere/${VERSION}"
     - |
       : > release.env
+      echo "RELEASE_NOTES_URL=${CI_PROJECT_URL}/-/blob/${CI_COMMIT_TAG}/release_note/v${VERSION%.*}.0" >> release.env
       for wheel in dist/*.whl; do
         name="$(basename "${wheel}")"
         echo "uploading ${name}"
@@ -201,6 +213,10 @@ release:create:
       （CPython 3.12 / manylinux_2_28）；实际类型以附件文件名为准。
 
       本地默认构建：`uv run python scripts/build_wheel.py`；编译构建追加 `--cython`。
+
+      发布说明：[中文更新日志]($RELEASE_NOTES_URL/changelog.zh.md) ·
+      [English changelog]($RELEASE_NOTES_URL/changelog.md) ·
+      [用户指南与升级说明]($RELEASE_NOTES_URL/user_guide.md)
     assets:
       links:
         - name: $WHEEL_NAME
@@ -211,6 +227,6 @@ release:create:
 #   curl --fail --request POST --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
 #        --header "Content-Type: application/json" \
 #        --data "{\"name\":\"Austere ${CI_COMMIT_TAG}\",\"tag_name\":\"${CI_COMMIT_TAG}\",
-#                 \"description\":\"Linux x86_64 wheel\",
+#                 \"description\":\"Release notes: ${CI_PROJECT_URL}/-/blob/${CI_COMMIT_TAG}/release_note/v${VERSION%.*}.0/changelog.md\",
 #                 \"assets\":{\"links\":[{\"name\":\"${name}\",\"url\":\"${PACKAGE_BASE}/${name}\"}]}}" \
 #        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"

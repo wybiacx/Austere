@@ -28,7 +28,7 @@ CI 默认产出 **`py3-none-any` 纯 Python wheel**，不绑定构建 runner 的
 | --- | --- | --- | --- |
 | verify | `verify:static` | 全部 | 版本格式与日期校验 + `ruff check` + `ruff format --check` + `uv lock --check` |
 | verify | `verify:test` | 全部 | 全量 `pytest` |
-| verify | `verify:version` | 仅 tag | tag 与 `[project].version` 一致性 |
+| verify | `verify:version` | 仅 tag | tag 与 `[project].version` 一致性；对应发布说明目录存在 |
 | build | `build:wheel` | tag 自动；MR 手动 | 默认纯 Python、可选 Cython wheel + 产物门禁 + 安装运行验证 |
 | release | `release:upload` | 仅 tag | wheel 上传 generic package registry |
 | release | `release:create` | 仅 tag | 建 GitLab Release 并挂下载链接 |
@@ -221,10 +221,12 @@ volumes = ["/srv/gitlab-runner/cache:/cache"]
 **发版**：
 
 1. 按[版本机制](#project-version)更新版本，并同步 `uv.lock`
-2. 完成提交前检查，提交并合入默认分支
-3. `git tag v<version> && git push origin v<version>`
+2. 编写 `release_note/v<aaa>.<bbb>.0/` 下的 `changelog.md`、`changelog.zh.md` 与 `user_guide.md`
+3. 完成提交前检查，提交并合入默认分支
+4. `git tag v<version> && git push origin v<version>`
 
-tag pipeline 会先校验版本号，再编译、上传、建 Release。版本号写错时 `verify:version` 会在**编译开始之前**就失败。
+tag pipeline 会先校验版本号与发布说明，再编译、上传、建 Release。版本号写错或缺少发布说明时，
+`verify:version` 会在**编译开始之前**就失败。Release 描述附带指向该 tag 下发布说明的链接。
 
 CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关测试自带 repo-local 的 `user.email` / `user.name`（见 `tests/helpers/git_tools.py`），镜像里有 `git` 二进制即可。
 
@@ -241,6 +243,7 @@ CI **不需要任何 API key**：没有测试依赖真实 provider，git 相关�
 2026 年 10 月 11 日生成 `0.8.261011`，2027 年 1 月 1 日生成 `0.8.270101`。
 各段使用无前导零的十进制整数；六位日期对应 2010–2099 年，并且必须是有效日历日期。
 CLI、Python 包元数据与 wheel 使用同一版本，Git tag 使用 `v<version>`。
+发布说明目录只取前两段，命名为 `release_note/v<aaa>.<bbb>.0/`，例如 `v0.9.261017` 对应 `release_note/v0.9.0/`。
 
 在提交前运行（脚本仅依赖 Python 3.12 标准库；更新还需要 `uv`）：
 
@@ -280,7 +283,7 @@ CI 使用 `python scripts/project_version.py check` 检查格式和日历日期�
 austere-0.6.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
 ```
 
-所以 `release:upload` 用 `basename` 动态取名，再通过 dotenv 把 `WHEEL_NAME` / `WHEEL_URL` 传给 `release:create` —— `release:` 关键字读不到 script 里的 shell 变量，这是必须拆成两个 job 的原因。
+所以 `release:upload` 用 `basename` 动态取名，再通过 dotenv 把 `WHEEL_NAME` / `WHEEL_URL` 传给 `release:create` —— `release:` 关键字读不到 script 里的 shell 变量，这是必须拆成两个 job 的原因。发布说明链接前缀 `RELEASE_NOTES_URL` 也经同一 dotenv 传递。
 
 <a id="本地验证编译后的运行行为"></a>
 ## 本地构建与安装后运行验证
@@ -358,7 +361,7 @@ AUSTERE_BUILD_CYTHON=0 uv build --wheel --out-dir dist/pure
 
 **`release-cli` 镜像拉不到**：`.gitlab-ci.yml` 末尾注释里给了等价的纯 curl 写法（直接调 Releases API）。删掉 `release:create`，把那段追加到 `release:upload` 的 script 末尾即可，不依赖任何外部镜像。
 
-**`verify:version` 失败**：核对 tag 与 `pyproject.toml`，按正常版本流程修复，不默认重写已发布 tag。
+**`verify:version` 失败**：核对 tag 与 `pyproject.toml`，以及 `missing release_note/...` 提示的发布说明文件，按正常版本流程修复，不默认重写已发布 tag。
 本地先将 `TAG` 设为待校验的 tag，再运行同一检查：
 
 ```bash
