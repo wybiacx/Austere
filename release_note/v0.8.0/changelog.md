@@ -2,6 +2,8 @@
 
 Status: release preparation; not yet released. The release date and platform artifacts are pending.
 
+> 0.8 was never released on its own; its content is included in [v0.9.0](../v0.9.0/changelog.md). This file is kept as a historical snapshot.
+
 This release covers changes since `v0.7.0` (2026-08-15). The feature comparison ends at
 `master` commit `f5f03b23`: 78 commits and 538 changed files. The subsequent release preparation
 updates the project version to `0.8.0`.
