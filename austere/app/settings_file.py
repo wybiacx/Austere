@@ -62,6 +62,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
 from austere.app.reasoning import parse_reasoning_options
@@ -77,7 +78,10 @@ __all__ = [
     "SandboxSettings",
     "Settings",
     "SubagentEntry",
+    "DeepSeekSearchEntry",
+    "TavilySearchEntry",
     "WebFetchEntry",
+    "WebSearchEntry",
     "SettingsError",
     "load_settings",
     "resolve_api_key",
@@ -153,6 +157,39 @@ class WebFetchEntry:
 
 
 @dataclass(frozen=True)
+class TavilySearchEntry:
+    api_key_env: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+    base_url: str | None = None
+    timeout_seconds: int | None = None
+    include_answer: str | bool | None = None
+    search_depth: str | None = None
+
+
+@dataclass(frozen=True)
+class DeepSeekSearchEntry:
+    api_key_env: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+    base_url: str | None = None
+    timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class WebSearchEntry:
+    """Optional web_search backend selection and per-backend settings.
+
+    ``backend`` chooses the adapter; the ``tavily`` / ``deepseek`` blocks hold
+    connection overrides for each adapter independently. Absent fields fall
+    back to the built-in defaults in the core search config.
+    """
+
+    backend: str | None = None
+    max_results: int | None = None
+    tavily: TavilySearchEntry | None = None
+    deepseek: DeepSeekSearchEntry | None = None
+
+
+@dataclass(frozen=True)
 class SubagentEntry:
     """Model and budget overrides for spawned read-only subagents.
 
@@ -207,6 +244,7 @@ class Settings:
     safety_review: SafetyReviewEntry | None = None
     subagent: SubagentEntry | None = None
     web_fetch: WebFetchEntry | None = None
+    web_search: WebSearchEntry | None = None
     sandbox: SandboxSettings | None = None
     prompts: PromptsSettings | None = None
 
@@ -242,6 +280,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
         subagent=_parse_subagent(raw.get("subagent"), providers, settings_path),
         web_fetch=_parse_web_fetch(raw.get("web_fetch"), providers, settings_path),
+        web_search=_parse_web_search(raw.get("web_search"), settings_path),
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
         prompts=_parse_prompts(raw.get("prompts"), settings_path),
     )
@@ -473,6 +512,87 @@ def _parse_web_fetch(raw: object, providers: dict[str, ProviderEntry], settings_
     return WebFetchEntry(provider=provider, model=model, timeout_seconds=timeout)
 
 
+def _parse_web_search(raw: object, settings_path: Path) -> WebSearchEntry | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'web_search' in {settings_path} must be an object")
+
+    backend = _opt_str(raw.get("backend"), "web_search.backend", settings_path)
+    if backend is not None:
+        backend = backend.lower()
+        if backend not in {"tavily", "deepseek"}:
+            raise SettingsError(
+                f"'web_search.backend' in {settings_path} must be one of 'tavily', 'deepseek'"
+            )
+
+    max_results = _opt_int(raw.get("max_results"), "web_search.max_results", settings_path)
+    if max_results is not None and not 1 <= max_results <= 10:
+        raise SettingsError(f"'web_search.max_results' in {settings_path} must be between 1 and 10")
+
+    return WebSearchEntry(
+        backend=backend,
+        max_results=max_results,
+        tavily=_parse_tavily_search(raw.get("tavily"), settings_path),
+        deepseek=_parse_deepseek_search(raw.get("deepseek"), settings_path),
+    )
+
+
+def _parse_tavily_search(raw: object, settings_path: Path) -> TavilySearchEntry | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'web_search.tavily' in {settings_path} must be an object")
+
+    common = _parse_search_common(raw, "web_search.tavily", settings_path)
+
+    include_answer = raw.get("include_answer")
+    if include_answer is not None and not isinstance(include_answer, bool):
+        if not isinstance(include_answer, str) or include_answer not in {"basic", "advanced"}:
+            raise SettingsError(
+                f"'web_search.tavily.include_answer' in {settings_path} must be "
+                "'basic', 'advanced', true, or false"
+            )
+
+    search_depth = raw.get("search_depth")
+    if search_depth is not None and (
+        not isinstance(search_depth, str) or search_depth not in {"basic", "advanced"}
+    ):
+        raise SettingsError(
+            f"'web_search.tavily.search_depth' in {settings_path} must be 'basic' or 'advanced'"
+        )
+
+    return TavilySearchEntry(
+        **common,
+        timeout_seconds=_opt_tavily_timeout(
+            raw.get("timeout_seconds"), "web_search.tavily.timeout_seconds", settings_path
+        ),
+        include_answer=include_answer,
+        search_depth=search_depth,
+    )
+
+
+def _parse_deepseek_search(raw: object, settings_path: Path) -> DeepSeekSearchEntry | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'web_search.deepseek' in {settings_path} must be an object")
+    return DeepSeekSearchEntry(
+        **_parse_search_common(raw, "web_search.deepseek", settings_path),
+        timeout_seconds=_opt_positive_float(
+            raw.get("timeout_seconds"), "web_search.deepseek.timeout_seconds", settings_path
+        ),
+    )
+
+
+def _parse_search_common(raw: dict, where: str, settings_path: Path) -> dict:
+    return {
+        "api_key_env": _opt_non_empty_str(raw.get("api_key_env"), f"{where}.api_key_env", settings_path),
+        "api_key": _opt_non_empty_str(raw.get("api_key"), f"{where}.api_key", settings_path),
+        "base_url": _opt_http_url(raw.get("base_url"), f"{where}.base_url", settings_path),
+    }
+
+
 def _parse_sandbox(raw: object, settings_path: Path) -> SandboxSettings | None:
     if raw is None:
         return None
@@ -553,6 +673,51 @@ def _opt_str(value: object, where: str, settings_path: Path) -> str | None:
     if not isinstance(value, str):
         raise SettingsError(f"'{where}' in {settings_path} must be a string")
     return value
+
+
+def _opt_non_empty_str(value: object, where: str, settings_path: Path) -> str | None:
+    parsed = _opt_str(value, where, settings_path)
+    if parsed is not None and not parsed.strip():
+        raise SettingsError(f"'{where}' in {settings_path} must be a non-empty string")
+    return parsed
+
+
+def _opt_http_url(value: object, where: str, settings_path: Path) -> str | None:
+    parsed = _opt_str(value, where, settings_path)
+    if parsed is None:
+        return None
+    try:
+        url = urlparse(parsed)
+        hostname = url.hostname
+    except ValueError as exc:
+        raise SettingsError(f"'{where}' in {settings_path} must be a valid HTTP(S) URL: {exc}") from exc
+    if url.scheme not in {"http", "https"} or not hostname or url.username or url.password:
+        raise SettingsError(
+            f"'{where}' in {settings_path} must be an HTTP(S) URL with a host and no credentials"
+        )
+    if url.query or url.fragment:
+        raise SettingsError(f"'{where}' in {settings_path} must not contain a query or fragment")
+    return parsed
+
+
+def _opt_positive_float(value: object, where: str, settings_path: Path) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise SettingsError(f"'{where}' in {settings_path} must be a finite positive number")
+    return float(value)
+
+
+def _opt_tavily_timeout(value: object, where: str, settings_path: Path) -> int | None:
+    if value is None:
+        return None
+    # Tavily's SDK expects integer seconds and clamps above 120. Reject values
+    # it cannot honor instead of silently flooring or capping them.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SettingsError(f"'{where}' in {settings_path} must be an integer between 1 and 120")
+    if not 1 <= value <= 120 or (isinstance(value, float) and not value.is_integer()):
+        raise SettingsError(f"'{where}' in {settings_path} must be an integer between 1 and 120")
+    return int(value)
 
 
 def _as_bool(value: object, where: str, settings_path: Path) -> bool:

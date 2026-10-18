@@ -1,6 +1,6 @@
 # 配置 `~/.austere/setting.json`
 
-用这个文件选择模型，设置模型参数，并配置审查、网页阅读、探索子代理和角色等可选功能。
+用这个文件选择模型，设置模型参数，并配置审查、网页阅读、网页搜索、探索子代理和角色等可选功能。
 **首次使用只需阅读“快速开始”。** 其他设置可以在需要时添加。
 
 - [快速开始](#快速开始)：配置 DeepSeek 主模型和辅助模型。
@@ -132,6 +132,7 @@ austere
 | 调整推理强度 | 会话内用 `/effort`；配置菜单见[自定义可选推理档位](#自定义可选推理档位)。 |
 | 调整上下文或自动压缩 | 设置模型顶层的 `token_budget` 和 `compact_threshold`，见[运行参数](#运行参数)。 |
 | 为审查、网页阅读或探索选择独立模型 | 见[辅助模型](#辅助模型)。 |
+| 切换网页搜索后端或配置搜索密钥 | 见[网页搜索](#网页搜索)。 |
 | 更换助手角色 | 见[角色设置](#角色设置)。 |
 | 允许 shell 写入工作区外的目录 | 见[沙箱可写目录](#沙箱可写目录)。 |
 | 从 SDK 使用或忽略配置文件 | 见[SDK](#sdk)。 |
@@ -207,6 +208,7 @@ austere --provider deepseek --model pro-high
 | `llm_user_agent` | LLM SDK 请求的 `User-Agent`。 | 回退到 `LLM_USER_AGENT`。 | 字符串，如 `austere/0.1`。 |
 | `safety_review` | `auto_edits` 模式的命令审查模型。 | 使用主会话模型配置。 | 见[命令审查](#命令审查)。 |
 | `web_fetch` | 网页阅读模型与时限。 | 使用调用开始时的主模型配置。 | 见[网页阅读](#网页阅读)。 |
+| `web_search` | 网页搜索后端、凭据与默认结果数。 | Tavily，`max_results=5`。 | 见[网页搜索](#网页搜索)。 |
 | `subagent` | 探索子代理的模型、时限和并发数。 | 跟随主会话的模型选择。 | 见[探索子代理](#探索子代理)。 |
 | `sandbox` | shell 沙箱的额外可写目录。 | 不添加目录。 | 见[沙箱可写目录](#沙箱可写目录)。 |
 | `prompts` | 默认角色与自定义角色文件。 | 内置 `react` 工程助手。 | 见[角色设置](#角色设置)。 |
@@ -686,6 +688,77 @@ host/sandbox 对应的提示配置及审批边界见[审批契约](../agent_refe
 - 超时或失败时，已完成的探索可作为部分结果返回，并附带失败原因。
 
 后台运行条件、配置快照和结果保存机制见[探索参考](../agent_reference.md#explore)。
+
+<a id="web-search--网页搜索后端与凭据"></a>
+### 网页搜索
+
+`web_search` 始终只有一个工具入口；`web_search.backend` 选择内部适配器，启动时确定，切换后需要重启。
+默认使用 Tavily；不配置本节时行为与旧版本一致。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `backend` | 搜索后端。 | `tavily`。 | `tavily` 或 `deepseek`。 |
+| `max_results` | 默认返回条数。 | `5`。 | 整数 `1..10`；工具调用参数可覆盖。 |
+| `tavily.api_key_env` | Tavily 密钥的环境变量名。 | `TAVILY_API_KEY`。 | 非空字符串；不检查变量是否存在。 |
+| `tavily.api_key` | 直接提供 Tavily 密钥。 | 未设置。 | 非空字符串；不推荐，环境变量优先。 |
+| `tavily.base_url` | Tavily API 地址。 | `https://api.tavily.com`。 | HTTP(S)，有 host，无凭据、query 或 fragment。 |
+| `tavily.timeout_seconds` | 单次搜索时限。 | `60` 秒。 | 整数 `1..120` 秒；`60.0` 这类整数值浮点按整数接受；带小数部分或越界值在启动时报错。上限来自 Tavily SDK。 |
+| `tavily.include_answer` | 是否附带 Tavily 答案摘要。 | `basic`。 | `basic`、`advanced`、`true`（等同 `basic`）或 `false`。 |
+| `tavily.search_depth` | Tavily 搜索深度。 | `advanced`。 | `basic` 或 `advanced`。 |
+| `deepseek.api_key_env` | DeepSeek 密钥的环境变量名。 | `DEEPSEEK_API_KEY`。 | 非空字符串；不检查变量是否存在。 |
+| `deepseek.api_key` | 直接提供 DeepSeek 密钥。 | 未设置。 | 非空字符串；不推荐，环境变量优先。 |
+| `deepseek.base_url` | DeepSeek API 地址。 | `https://api.deepseek.com/v1`。 | HTTP(S)，有 host，无凭据、query 或 fragment；需包含版本前缀。 |
+| `deepseek.timeout_seconds` | 单次搜索时限。 | `20` 秒。 | 有限正数。 |
+
+**配置片段：保留默认 Tavily。**
+
+```json
+{
+  "web_search": {
+    "backend": "tavily",
+    "max_results": 5
+  }
+}
+```
+
+**配置片段：切换到 DeepSeek。**
+
+```json
+{
+  "web_search": {
+    "backend": "deepseek",
+    "max_results": 5,
+    "deepseek": {
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "base_url": "https://api.deepseek.com/v1"
+    }
+  }
+}
+```
+
+**凭据与优先级：**
+
+- 每个后端独立解析密钥，不复用 `providers` 中的模型提供方配置。
+- `api_key_env` 对应变量非空时优先；否则使用 `api_key`。两者都没有时，只在调用 `web_search` 时报错，不阻断启动。
+- 错误信息只报变量名，不显示密钥内容或长度。
+- 不读取 `DEEPSEEK_BASE_URL` 作为搜索地址；它可能指向只代理 chat completions 的地址。需要代理时显式设置 `web_search.deepseek.base_url`。
+- 不做自动回退：选中的后端缺少密钥、限流或请求失败时直接返回错误，不会悄悄改用另一个服务商。
+
+**工具契约：**
+
+- Tavily 后端保留 `include_answer` 和 `search_depth` 两个工具参数；DeepSeek 后端只暴露 `query` 和 `max_results`。
+- DeepSeek 查询限制为 128 个 Unicode 字符，支持 `site:`、`-site:`、`lang:`、`after:`、`before:`、精确短语和关键词排除。
+- DeepSeek 结果使用 `summary`（为空时回退 `snippet`）作为给模型阅读的正文，并附带 `date` / `authority`；不请求网页全文。需要深读时让模型对具体 URL 调用 `web_fetch`。
+- 无匹配结果返回 `No results found.`，不伪造空结果条目。
+- `web_search` 仍然不设置输出持久化；成功结果直接进入上下文。
+
+**计费与隐私：**
+
+- Tavily 和 DeepSeek 各自计费；选择 DeepSeek 后，查询会发往 DeepSeek 搜索服务。DeepSeek 官方指南写明搜索按成功请求计费，账号级 QPS 为 5；具体价格和配额以服务商文档为准。
+- 并行子代理可能同时触发搜索；DeepSeek 后端对 408/429/5xx 做有界重试，但不做全局限流。
+- 查询内容可能包含工作区信息。切换后端前确认数据流向符合你的要求。
+
+配置在启动时读取一次；修改后需要重启 Austere。结构错误或非法取值会在启动时报错，缺少密钥不会。
 
 <a id="sandbox--沙箱工具模式的额外可写目录"></a>
 ### 沙箱可写目录

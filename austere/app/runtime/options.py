@@ -23,6 +23,7 @@ from austere.core.tools.flow import ToolInvocationJournal
 from austere.core.tools.flow.policy import PolicySet, build_default_tool_policy
 from austere.core.tools.implementations.shell import execution_tool_name
 from austere.core.tools.implementations.subagent import SubagentExecutor
+from austere.core.tools.implementations.web import WebSearchConfig
 from austere.core.tools.providers import MCPServerConfig, ToolSelection
 
 
@@ -103,6 +104,7 @@ class RuntimeOptions:
     safety_review_timeout: float | None = None
     web_fetch_llm_config: dict | Callable[[], dict | None] | None = None
     web_fetch_timeout: float | None = None
+    web_search_config: WebSearchConfig | None = None
     # Executor for the spawn tool (explore). None = the tool is not
     # registered; subagent runtimes are built with None, which is what caps
     # spawn nesting at one level.

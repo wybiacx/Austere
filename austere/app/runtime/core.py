@@ -98,6 +98,7 @@ class AgentRuntimeV2:
     safety_review_timeout = _option("safety_review_timeout")
     web_fetch_llm_config = _option("web_fetch_llm_config")
     web_fetch_timeout = _option("web_fetch_timeout")
+    web_search_config = _option("web_search_config")
     subagent_executor = _option("subagent_executor")
     subagent_background = _option("subagent_background")
     reminder_tools = _option("reminder_tools")

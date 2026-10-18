@@ -20,6 +20,12 @@ from austere.core.prompts import (
     PromptProfile,
     custom_profile,
 )
+from austere.core.tools.implementations.web import (
+    DEFAULT_MAX_RESULTS,
+    DeepSeekSearchConfig,
+    TavilySearchConfig,
+    WebSearchConfig,
+)
 
 __all__ = [
     "DEFAULT_COMPACT_THRESHOLD",
@@ -37,6 +43,7 @@ __all__ = [
     "resolve_runtime_settings",
     "resolve_sandbox_writable",
     "resolve_token_budget",
+    "resolve_web_search_config",
 ]
 
 SUPPORTED_PROVIDERS = BUILTIN_PROVIDER_PRESETS
@@ -546,6 +553,53 @@ def resolve_web_fetch_llm_config(settings: Settings | None) -> dict | None:
     if entry is None or entry.provider is None:
         return None
     return resolve_config(entry.provider, entry.model, settings=settings)
+
+
+def resolve_web_search_config(settings: Settings | None) -> WebSearchConfig:
+    """Map the optional setting.json ``web_search`` block into core tool config.
+
+    This deliberately does not read API keys: the adapter resolves the key at
+    call time, so a missing search key never blocks session startup.
+    """
+    entry = settings.web_search if settings is not None else None
+    if entry is None:
+        return WebSearchConfig()
+
+    backend = entry.backend or "tavily"
+    max_results = entry.max_results if entry.max_results is not None else DEFAULT_MAX_RESULTS
+
+    tavily = TavilySearchConfig()
+    if entry.tavily is not None:
+        tavily = TavilySearchConfig(
+            api_key_env=entry.tavily.api_key_env or "TAVILY_API_KEY",
+            api_key=entry.tavily.api_key,
+            base_url=entry.tavily.base_url or "https://api.tavily.com",
+            timeout_seconds=(
+                entry.tavily.timeout_seconds if entry.tavily.timeout_seconds is not None else 60
+            ),
+            include_answer=(
+                entry.tavily.include_answer if entry.tavily.include_answer is not None else "basic"
+            ),
+            search_depth=entry.tavily.search_depth or "advanced",
+        )
+
+    deepseek = DeepSeekSearchConfig()
+    if entry.deepseek is not None:
+        deepseek = DeepSeekSearchConfig(
+            api_key_env=entry.deepseek.api_key_env or "DEEPSEEK_API_KEY",
+            api_key=entry.deepseek.api_key,
+            base_url=entry.deepseek.base_url or "https://api.deepseek.com/v1",
+            timeout_seconds=(
+                entry.deepseek.timeout_seconds if entry.deepseek.timeout_seconds is not None else 20.0
+            ),
+        )
+
+    return WebSearchConfig(
+        backend=backend,
+        max_results=max_results,
+        tavily=tavily,
+        deepseek=deepseek,
+    )
 
 
 def resolve_subagent_selection(

@@ -90,6 +90,7 @@ class ToolingService:
                     timeout_seconds=options.web_fetch_timeout or DEFAULT_WEB_FETCH_TIMEOUT,
                     retry_delays=lambda: models.retry_delays,
                 ),
+                web_search_config=options.web_search_config,
                 tool_mode=tool_mode,
                 workspace=[str(path) for path in self._workspace_dirs()],
                 minimal_env=options.minimal_env,

@@ -16,6 +16,7 @@ from austere.app.config import (
     resolve_safety_review_llm_config,
     resolve_sandbox_writable,
     resolve_web_fetch_llm_config,
+    resolve_web_search_config,
 )
 from austere.app.model_selection import ModelSelection
 from austere.app.runtime import AgentRuntimeV2
@@ -223,6 +224,7 @@ def assemble_runtime(
         ),
         web_fetch_llm_config=lambda: resolve_web_fetch_llm_config(settings),
         web_fetch_timeout=(settings.web_fetch.timeout_seconds if settings and settings.web_fetch else None),
+        web_search_config=resolve_web_search_config(settings),
         mcp_workspace=list(workspaces),
         max_auto_steps=setup.max_steps,
         token_budget=setup.token_budget,

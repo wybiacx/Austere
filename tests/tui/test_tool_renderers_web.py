@@ -189,6 +189,28 @@ def test_web_search_result_is_compact_summary(recording_console):
     assert "Repo · github.com" in out
 
 
+def test_web_search_deepseek_style_result_without_answer(recording_console):
+    text = (
+        "[Results]\n"
+        "1. First result\n"
+        "   URL: https://example.com/1\n"
+        "   Summary text\n"
+        "   Date: 2026-06-01T00:00:00+00:00\n"
+        "   Authority: 3"
+    )
+    ctx = ToolRenderContext(
+        name="web_search",
+        status="ok",
+        result_text=text,
+        arguments={"query": "latest news", "max_results": 5},
+    )
+    out = _render_to_text(recording_console, get_renderer("web_search").render_result(ctx))
+
+    assert 'WebSearch · "latest news" · 1 result' in out
+    assert "First result · example.com" in out
+    assert "answer ·" not in out
+
+
 def test_web_search_merges_query_into_head_and_uses_branch(recording_console):
     # The call block is suppressed, so the merged result head carries the query;
     # the body hangs under a ⎿ branch (no │), like the bash execution block.

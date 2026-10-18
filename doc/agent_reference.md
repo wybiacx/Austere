@@ -1197,6 +1197,22 @@ list 纯查看，cancel 取消 timer 及未投递通知；正整数间隔/次数
 资源 handler 定义文件/目录能力与路径校验，filesystem 工具复用 resolver，不自造 URI 转路径规则。
 真实路径访问仍走工具范围策略；只读根保护不等于所有真实路径自动免审批。
 
+<a id="web-search-adapters"></a>
+### 网页搜索与适配器
+
+`web_search` 只有一个工具入口；启动时按 `setting.json` 的 `web_search.backend` 选择 Tavily 或 DeepSeek 适配器。
+后端在装配时固定，调用中不切换；修改配置需要重启。未配置时默认 Tavily。
+
+- 两个适配器共享 `[Answer]` / `[Results]` 输出契约；Tavily 成功结果保留原格式，DeepSeek 不产生 `[Answer]`。
+- DeepSeek 请求 `POST {base_url}/tools/search`，`count` 来自 `max_results`（上限 10）；不发送 `need_content`、`ori_question`、`localization`。
+- Tavily 超时是整数 `1..120` 秒；整数值浮点会归一为整数，带小数部分或越界值在配置加载时拒绝，不静默取整或截断。DeepSeek 超时仍为有限正数。
+- DeepSeek 的结果正文取 `summary`（为空回退 `snippet`），可附 `date` / `authority`；标题与摘要折成单行，避免 TUI 按 `\n(?=\d+\. )` 切分时误判。
+- 每个后端独立解析 `api_key_env` / `api_key` / `base_url`；密钥在调用时读取，缺失只使该次调用失败。错误只报变量名，不报值。
+- 无自动回退；408/429/5xx 有界重试，其他 4xx 不重试。`web_search` 仍不设置输出持久化。
+- 工具风险仍为 `NETWORK`，分类仍为 `WEB`；审批与 TUI 入口不变。
+
+配置与默认值见[网页搜索](setting_json/README.md#网页搜索)。
+
 <a id="web-page-questions-and-cache"></a>
 ### 网页问答与缓存
 
