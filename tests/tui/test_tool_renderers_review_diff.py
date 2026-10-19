@@ -33,6 +33,22 @@ def test_review_diff_colors_whole_rows_without_word_emphasis(recording_console):
     assert seen == grounds
 
 
+def test_review_diff_gutter_and_sign_carry_change_color(recording_console):
+    # D60: the line number and +/- read in success/danger; the code keeps the
+    # default foreground.
+    diff = "@@ -7 +7 @@\n-old\n+new\n"
+    lines = recording_console.render_lines(render_review_diff(diff), recording_console.options.update_width(40))
+    expected = [("-", "old", PALETTE["danger"].lower()), ("+", "new", PALETTE["success"].lower())]
+    assert len(lines) == len(expected)
+    for line, (sign, code, color) in zip(lines, expected, strict=True):
+        foreground = {
+            segment.text.strip(): segment.style.color.triplet.hex if segment.style.color.triplet else None
+            for segment in line
+            if segment.text.strip()
+        }
+        assert foreground == {"7": color, sign: color, code: None}
+
+
 def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):
     recording_console.width = 32
     diff = "@@ -1 +1 @@\n-" + ("old_" * 20) + "\n+" + ("new_" * 20)

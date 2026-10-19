@@ -60,6 +60,7 @@ from austere.tui.controls import (
     build_question_wizard_app,
     build_select_app,
     create_input_history,
+    prompt_color_depth,
     question_wizard_view,
     run_question_wizard_fallback,
 )
@@ -302,6 +303,7 @@ class TerminalAdapter(TerminalScreens):
             auto_suggest=AutoSuggestFromHistory(),
             complete_while_typing=True,
             style=PROMPT_STYLE,
+            color_depth=prompt_color_depth,
             bottom_toolbar=None if label else self._bottom_toolbar,
             erase_when_done=True,
             # Shown only while the buffer is empty: discoverability for the

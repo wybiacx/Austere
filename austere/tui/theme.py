@@ -30,9 +30,10 @@ PALETTE = {
     # Low-key highlight background shared by the echoed user message and the
     # focused background-task chip — one vocabulary, one token.
     "highlight_bg": "#2a2622",
-    # diff: 增删行低饱和整行底色；不做行内词级强调（D53）。
-    "diff_add_bg": "#003806",
-    "diff_remove_bg": "#590000",
+    # diff: 增删行低饱和整行底色；不做行内词级强调（D53）。取值见 D60：
+    # 需 truecolor 才能显示，256 色下会量化成灰。
+    "diff_add_bg": "#0b3a0b",
+    "diff_remove_bg": "#3d0000",
     # Live-region shimmer endpoints (the light sweeping the spinner/tally text):
     # a dim readable base and a soft warm peak.
     "shimmer_base": "#78736a",
@@ -80,11 +81,12 @@ THEME_STYLES = {
     "left_rule.accent": PALETTE["accent"],
     "left_rule.warning": PALETTE["warning"],
     "left_rule.danger": PALETTE["danger"],
-    # diff: 增删行用低饱和整行背景，行内不再做词级强调（D53）。
+    # diff: 增删行用低饱和整行背景，行内不再做词级强调（D53）；行号与 +/-
+    # 取 success/danger 色（D60），正文保持默认前景。
     "diff.add": f"default on {PALETTE['diff_add_bg']}",
-    "diff.add.gutter": f"{PALETTE['muted']} on {PALETTE['diff_add_bg']}",
+    "diff.add.gutter": f"{PALETTE['success']} on {PALETTE['diff_add_bg']}",
     "diff.remove": f"default on {PALETTE['diff_remove_bg']}",
-    "diff.remove.gutter": f"{PALETTE['muted']} on {PALETTE['diff_remove_bg']}",
+    "diff.remove.gutter": f"{PALETTE['danger']} on {PALETTE['diff_remove_bg']}",
     # diff.gap：跳段/省略的 ⋮ 标记（@@ 头在解析期即被丢弃，从不渲染），与
     # 相邻的省略脚注同族灰。
     "diff.gap": PALETTE["muted"],

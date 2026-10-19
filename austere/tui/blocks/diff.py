@@ -110,7 +110,7 @@ def render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text
         body = _highlight_diff_text(text, lang)
         table.add_row(
             Text(_line_no(old_no, new_no, sign), style=gutter_style),
-            Text(sign, style=body_style),
+            Text(sign, style=gutter_style),
             body,
             style=row_style,
         )

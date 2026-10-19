@@ -12,6 +12,7 @@
     .accent { fill: #e88a6a; }
     .tool { fill: #8aaabe; }
     .danger { fill: #d07060; }
+    .success { fill: #8ab57a; }
     .white { fill: #f2efe6; }
   </style>
 
@@ -54,27 +55,23 @@
   <text x="46" y="443"><tspan class="tool">│</tspan><tspan class="muted">  1 occurrence</tspan></text>
   <text x="46" y="461" class="tool">│</text>
 
-  <!-- 删除行：整行 diff.remove 底色 #590000，行内变化片段用更亮 #a81818 强调；行号 gutter 也在带内 -->
-  <rect x="62" y="465" width="810" height="24" fill="#590000"/>
-  <rect x="312" y="465" width="84" height="24" fill="#a81818"/>
+  <!-- 删除行：整行 diff.remove 底色 #3d0000，无词级强调；行号与 - 取 danger 色（diff.remove.gutter） -->
+  <rect x="62" y="465" width="810" height="24" fill="#3d0000"/>
   <text x="46" y="482" class="tool">│</text>
-  <text x="68" y="482"><tspan class="muted">52</tspan><tspan class="body"> - assert "OPENAI_API_KEY" not in env</tspan></text>
+  <text x="68" y="482"><tspan class="danger">52 -</tspan><tspan class="body"> assert "OPENAI_API_KEY" not in env</tspan></text>
 
-  <rect x="62" y="489" width="810" height="24" fill="#590000"/>
-  <rect x="295" y="489" width="84" height="24" fill="#a81818"/>
+  <rect x="62" y="489" width="810" height="24" fill="#3d0000"/>
   <text x="46" y="506" class="tool">│</text>
-  <text x="68" y="506"><tspan class="muted">53</tspan><tspan class="body"> - assert "DATABASE_URL" not in env</tspan></text>
+  <text x="68" y="506"><tspan class="danger">53 -</tspan><tspan class="body"> assert "DATABASE_URL" not in env</tspan></text>
 
-  <!-- 新增行：diff.add 底色 #003806，强调 #0a7a17 -->
-  <rect x="62" y="513" width="810" height="24" fill="#003806"/>
-  <rect x="362" y="513" width="92" height="24" fill="#0a7a17"/>
+  <!-- 新增行：整行 diff.add 底色 #0b3a0b；行号与 + 取 success 色（diff.add.gutter） -->
+  <rect x="62" y="513" width="810" height="24" fill="#0b3a0b"/>
   <text x="46" y="530" class="tool">│</text>
-  <text x="68" y="530"><tspan class="muted">52</tspan><tspan class="body"> + assert env["OPENAI_API_KEY"] == "secret"</tspan></text>
+  <text x="68" y="530"><tspan class="success">52 +</tspan><tspan class="body"> assert env["OPENAI_API_KEY"] == "secret"</tspan></text>
 
-  <rect x="62" y="537" width="810" height="24" fill="#003806"/>
-  <rect x="345" y="537" width="244" height="24" fill="#0a7a17"/>
+  <rect x="62" y="537" width="810" height="24" fill="#0b3a0b"/>
   <text x="46" y="554" class="tool">│</text>
-  <text x="68" y="554"><tspan class="muted">53</tspan><tspan class="body"> + assert env["DATABASE_URL"] == "postgres://localhost/dev"</tspan></text>
+  <text x="68" y="554"><tspan class="success">53 +</tspan><tspan class="body"> assert env["DATABASE_URL"] == "postgres://localhost/dev"</tspan></text>
 
   <!-- 审批菜单（_build_select_app）：灰/白配色，光标 › ，选中项白色加粗 -->
   <text x="36" y="596"><tspan class="white bold">›  approve · execute the tool</tspan></text>

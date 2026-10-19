@@ -22,7 +22,7 @@ from austere.tui.controls.history import INPUT_HISTORY_PATH, create_input_histor
 from austere.tui.controls.input_app import PanelNavState, ReplInputController
 from austere.tui.controls.input_keys import build_input_key_bindings
 from austere.tui.controls.select import build_select_app
-from austere.tui.controls.style import PROMPT_STYLE
+from austere.tui.controls.style import PROMPT_STYLE, prompt_color_depth
 from austere.tui.controls.wizard import (
     build_question_wizard_app,
     option_id,
@@ -43,6 +43,7 @@ __all__ = [
     "create_input_history",
     "option_id",
     "option_label",
+    "prompt_color_depth",
     "question_wizard_view",
     "run_question_wizard_fallback",
 ]

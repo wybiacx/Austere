@@ -15,9 +15,32 @@
 
 from __future__ import annotations
 
+import os
+
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import Style
 
 from austere.tui.theme import PALETTE
+
+_TRUECOLOR_TERMS = frozenset({"truecolor", "24bit"})
+
+
+def prompt_color_depth() -> ColorDepth | None:
+    """Color depth for every prompt_toolkit app (D60).
+
+    prompt_toolkit defaults to 256 colors and maps each truecolor style to the
+    nearest palette entry, which turns the low-saturation dark grounds (diff
+    rows, highlights) gray. Explicit overrides (NO_COLOR,
+    PROMPT_TOOLKIT_COLOR_DEPTH) win; otherwise COLORTERM opts into truecolor,
+    the same signal Rich uses. None defers to the output's own default.
+    """
+    from_env = ColorDepth.from_env()
+    if from_env is not None:
+        return from_env
+    if os.environ.get("COLORTERM", "").strip().lower() in _TRUECOLOR_TERMS:
+        return ColorDepth.TRUE_COLOR
+    return None
+
 
 # 选择菜单 / 向导共用的三档配色：聚焦读白、未聚焦读灰、容器压平背景。
 # 不指定背景 = 用终端默认背景；noreverse/noinherit 清掉库默认的反色继承。
