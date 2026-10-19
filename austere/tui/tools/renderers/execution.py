@@ -14,7 +14,7 @@ from austere.tui.blocks import ClampedCommand, ClampedOutput, branch_row, result
 from austere.tui.blocks.clamp import COMMAND_MAX_WIDTH
 from austere.tui.blocks.execution_details import ExecutionDetails
 from austere.tui.layout import LABEL_SEP, format_duration
-from austere.tui.theme import GLYPHS, PALETTE
+from austere.tui.theme import GLYPHS, PALETTE, syntax_theme
 from austere.tui.tools.base import ToolRenderContext, ToolRenderer, strip_exit_code, tool_head
 from austere.tui.tools.registry import register
 
@@ -109,7 +109,7 @@ class RunBashRenderer(ToolRenderer):
         return Syntax(
             command,
             self.syntax_lang,
-            theme="ansi_dark",
+            theme=syntax_theme(),
             background_color=PALETTE["code_bg"],
             line_numbers=False,
             word_wrap=True,

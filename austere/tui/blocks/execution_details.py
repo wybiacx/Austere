@@ -19,6 +19,7 @@ from austere.tui.blocks.diff import render_review_diff
 from austere.tui.blocks.result import branch_row
 from austere.tui.layout.ansi import OutputDecoder
 from austere.tui.markdown import CompactMarkdown
+from austere.tui.theme import syntax_theme
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class ExecutionDetails:
                 body = Syntax(
                     text,
                     self.language,
-                    theme="ansi_dark",
+                    theme=syntax_theme(),
                     background_color="default",
                     line_numbers=True,
                     word_wrap=True,

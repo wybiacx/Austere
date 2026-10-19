@@ -110,6 +110,7 @@ SDK 的环境加载行为由 ClientConfig 控制，不应把 CLI 自动加载 cw
 | `--no-auto-wake` | 不因后台完成自动唤醒；也不提供会话提醒工具 |
 | `--no-memory` | 关闭记忆资源与相关指令 |
 | `--run-store memory` | 临时会话，不用于跨进程恢复 |
+| `--theme auto\|dark\|light` | 终端配色；默认 `auto` 读取 `COLORFGBG`，无法判断则用暗色，见[终端主题](setting_json/README.md#终端主题) |
 
 完整开关以 `austere --help` 为准。配置优先级：显式参数 > model > provider defaults > 内置默认；
 模型选择还受文件 `active` 控制。细节只在[配置参考](setting_json/README.md)维护。

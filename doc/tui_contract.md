@@ -48,6 +48,7 @@ austere/tui/
 │         ↓
 ├── approval.py           ⑥ 审批面板、选单分支与决策记录
 ├── rollback.py           ⑥ /rollback 范围选单：预览作为瞬态 header
+├── terminal_background.py ⑥ 启动时读取 COLORFGBG，为 auto 主题选色板
 ├── session.py            ⑥ 终端接管、输出路由与展示替换
 └── adapter.py            ⑥ TerminalAdapter：协议实现与 turn 生命周期编排
 ```
@@ -87,12 +88,26 @@ agent）应该只读那一个文件，而不是把整个 renderer 注册表连�
 
 | 模块 | 拥有什么 | 守卫 |
 |---|---|---|
-| `theme.py` | `PALETTE`（颜色）、`GLYPHS`（字形/分隔符/省略号）、Rich 主题 | 代码评审与外观快照检查，不锁定色值、字形同值组及字面量位置 |
+| `theme.py` | `DARK_PALETTE` / `LIGHT_PALETTE` 与当前 `PALETTE`（颜色）、`GLYPHS`（字形/分隔符/省略号）、Rich 主题与语法高亮主题 | 代码评审与外观快照检查，不锁定色值、字形同值组及字面量位置；`test_theme_palettes.py` 检查两套色板键集合一致与亮色对比度 |
 | `keys.py` | `KEY_NAMES`（写法）+ `KEY_BINDINGS`（按键序列）、`KEY_ALTERNATIVE_SEP`、`digit_range()` | `test_keys.py` 检查表的键集合一致；结构测试检查提示与真实绑定 |
 | `messages/` | 每个 locale 一个包：`catalog.py` 整句条目 + `wordforms.py` 词形数据 | 见下节 |
 
 `controls/style.py`（prompt_toolkit 样式表）**由 `PALETTE` 派生**，不并列手写；
 两套样式表的命名与取色一致性由代码评审维护。
+
+### 主题选择
+
+暗色与亮色两套色板键集合相同，进程启动时选定一套、会话中途不切换（D61）。
+模式取 `--theme`，其次 `setting.json` 的 `tui.theme`（见[配置](setting_json/README.md#终端主题)），
+都没有时为 `auto`。`auto` 只读取环境变量 `COLORFGBG` 的最后一个分号分隔字段：
+背景索引 0–6、8 选暗色，7、9–15 选亮色；未设置、无法解析或超出此范围时用暗色。
+所有平台与交互／非交互入口采用同一规则。主题选择不查询终端、不读写输入通道；
+`NO_COLOR` 由输出层处理，不改变色板选择。
+
+`PALETTE` 是当前色板，`apply_theme` 原地替换其内容，只能在首个 console 创建前调用
+（`TerminalAdapter(theme=...)` 构造时）。派生物——Rich 主题（`rich_theme()`）、
+prompt_toolkit 样式表（`PROMPT_STYLE` 是按主题名缓存的 `DynamicStyle`）、语法高亮
+主题（`syntax_theme()`）与动画端点——都在使用时取，不得在导入期固化颜色。
 
 键位名的排版约定（D34 修订 D22）：全小写、`+` 连接修饰键、裸箭头对——`esc` / `enter` /
 `ctrl+j` / `shift+tab` / `alt+v` / `↑↓` / `←→`。目录条目只写占位符（`{esc}`），
@@ -722,6 +737,7 @@ PTY 需要系统终端设备权限；macOS 沙箱禁止 `openpty` 时必须单�
 | D58 | Read 批次运行中明细降为暗色（2026-10-16）。最近操作行与折叠计数的颜色规则见[动态工具历史、末尾状态与详情](#动态工具历史末尾状态与详情)；顶部动画保持原样。共享 `ToolActivity` 默认正文颜色不变，仅批次调用指定 `muted`。由 `test_retained_tools.py` 的宽屏／窄屏渲染颜色断言及全屏快照覆盖。 |
 | D59 | Bash 历史结果与命令共用宽度上限（2026-10-16），修订 D54 中「输出部分不受影响」的范围。规则见[动态工具历史、末尾状态与详情](#动态工具历史末尾状态与详情)。仅执行族启用，其他工具仍沿用可用宽度。由 `test_retained_tools.py`、`test_tool_renderers_bash_result.py`、`test_output_details.py` 验证运行态、完成态、展开、缩放、颜色与复制。 |
 | D60 | prompt_toolkit 输出按终端启用 truecolor，diff 换底色、行号着色（2026-10-19）。① 三个 prompt_toolkit 入口（常驻 `input_app`、`ModalPanel.standalone`、一次性 `PromptSession`）统一传 `color_depth=prompt_color_depth`（`controls/style.py`）：`NO_COLOR` 与 `PROMPT_TOOLKIT_COLOR_DEPTH` 优先，其次 `COLORTERM` 为 `truecolor`／`24bit` 时取 truecolor，否则交回输出端默认值（256 色）。此前 prompt_toolkit 默认 256 色，按最近距离量化 Rich 的 truecolor 片段，低饱和暗色会落到灰阶，调色板实际显示值偏离设计值（`#003806` 显示为 `#005f00`）。② `diff_add_bg`→`#0b3a0b`、`diff_remove_bg`→`#3d0000`；这两个值依赖 truecolor，256 色终端下分别量化为 `#1c1c1c` 与 `#5f0000`。③ 增删行的行号与 `+`／`-` 取 `success`／`danger`（`diff.*.gutter`），正文保持默认前景；对新底色的对比度为 5.52 与 5.15。D53 ③ 的「不做词级强调」不变。由 `test_color_depth.py` 与 `test_tool_renderers_review_diff.py` 验证。 |
+| D61 | 暗色／亮色两套色板，启动时选定（2026-10-19），修订 D17 的「不随终端主题浮动」。① 两套色板都是固定的 truecolor 值、键集合相同；控件色仍不用具名 ANSI 色（D17 否决的理由不变），浮动的只是「选哪一套」。亮色沿用 Atelier 暖色调，正文类 token 对白底 ≥ 4.5:1、结构类 ≥ 3:1（D30 口径）；`control_bright` 的角色是高对比前景，亮色下取深色；新增 `pulse_base` 取代「峰值 ×0.45」，亮色脉冲向白底淡出。语法高亮按主题取 Rich 的 `ansi_dark`／`ansi_light`。② 只在启动时判断一次。否决「会话中途跟随系统外观」：需要 DEC 2031 通知、输入层解析与全量重渲染，终端支持不齐，收益不抵复杂度。③ 优先级 `--theme` > `tui.theme` > `auto`；`auto` 只读 `COLORFGBG`，无法判断时用暗色。环境变量解析规则见[主题选择](#主题选择)；主题选择不查询终端、不接管输入。否决「启动时用 OSC 11 查询终端背景」（曾实现后撤回）：超时后迟到或分片的回复只能由共享的输入层隔离——OSC 文本会混进草稿，欠下的 DA1 会被键盘协议探测当成应答而误判回落；分片可落在 `ESC` 之后、分号之前、终止符中间或跨越查询与输入层的交接，每处都要额外状态，评审连续多轮仍有新边界。读 `COLORFGBG` 的最坏结果只是回落暗色（此前外观），代价是 Terminal.app、Ghostty、kitty 等不设置该变量的终端及默认 SSH 需显式配置 `tui.theme`。④ 未传主题（测试、嵌入方）时不读取环境变量、不改色板。由 `test_theme_palettes.py`、`test_terminal_background.py`（环境变量、回退与无终端 I/O）、`test_settings_sections.py` 与 `test_logging_setup.py` 验证。 |
 
 **一条已登记、未认领的**：T5「大小写没有统一约定」只收敛了键位名那一半（随 D22
 进 `keys.py`）。`DANGEROUS` 全大写、section rule 与状态词小写、工具标签

@@ -14,7 +14,7 @@ from rich.text import Text
 
 from austere.tui.console import AustereConsole
 from austere.tui.layout.copying import text_clusters
-from austere.tui.theme import ATELIER_THEME
+from austere.tui.theme import rich_theme
 from austere.tui.transcript.detail_page import PreparedDetailPage
 from austere.tui.transcript.model import TranscriptBlock
 from austere.tui.transcript.render import Row, ansi_rows
@@ -104,7 +104,7 @@ class _CopyConsole(AustereConsole):
             width=max(1, width),
             force_terminal=True,
             color_system="truecolor",
-            theme=ATELIER_THEME,
+            theme=rich_theme(),
             markup=False,
             highlight=False,
         )

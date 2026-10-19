@@ -29,13 +29,14 @@ from austere.app.config import (
     resolve_prompt_profile,
     resolve_reasoning_display,
     resolve_sandbox_writable,
+    resolve_tui_theme,
 )
 from austere.app.factory import assemble_runtime, build_run_store, resolve_model_setup
 from austere.app.model_selection import ModelSelection
 from austere.app.notices import notice
 from austere.app.repl import repl_v2
 from austere.app.session import AgentSession
-from austere.app.settings_file import Settings, load_settings
+from austere.app.settings_file import TUI_THEMES, Settings, load_settings
 from austere.app.subagent import build_subagent_spawn_executor
 from austere.app.views import build_shell_task_detail, build_shell_task_rows, build_subagent_panel_rows
 from austere.core.persistence import RunStore
@@ -100,6 +101,15 @@ def build_parser() -> argparse.ArgumentParser:
             "(Seatbelt on macOS, bwrap on Linux): writes confined to the workspace and /tmp; network is not "
             "isolated (host 127.0.0.1 services and external hosts reachable). An explicit --tool-mode sandbox "
             "on a host without a backend errors instead of degrading."
+        ),
+    )
+    parser.add_argument(
+        "--theme",
+        default=None,
+        choices=TUI_THEMES,
+        help=(
+            "Terminal color theme. auto reads COLORFGBG at startup and falls back to dark. "
+            "Default: setting.json tui.theme, else auto"
         ),
     )
     parser.add_argument(
@@ -289,17 +299,25 @@ async def _run(
     # a single owner here prevents the frontend and executor from ever
     # diverging on which PolicySet is "live".
     policy = build_default_tool_policy()
-    adapter = TerminalAdapter(policy, log_file=log_file)
+    # Settings load before the adapter: the theme must be chosen before the
+    # first console exists (output_session creates it).
+    settings = load_settings()
+    adapter = TerminalAdapter(policy, log_file=log_file, theme=resolve_tui_theme(args.theme, settings))
     with adapter.output_session():
         if log_file is None:
             adapter.print_notice(notice("logging.file_unavailable", path=_log_dir(args) / "austere.log"))
         await _run_configured(
-            args, adapter, policy, workspace=workspace, env_allow=env_allow, sandbox_writable=sandbox_writable
+            args,
+            adapter,
+            policy,
+            settings,
+            workspace=workspace,
+            env_allow=env_allow,
+            sandbox_writable=sandbox_writable,
         )
 
 
-async def _run_configured(args, adapter, policy, *, workspace, env_allow, sandbox_writable) -> None:
-    settings = load_settings()
+async def _run_configured(args, adapter, policy, settings, *, workspace, env_allow, sandbox_writable) -> None:
     # Precedence: CLI arg > setting.json (model > provider defaults) > default.
     setup = resolve_model_setup(
         settings,

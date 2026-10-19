@@ -19,7 +19,7 @@ from rich.style import Style
 
 from austere.tui import messages
 from austere.tui.layout.copying import COPY_DECORATION
-from austere.tui.theme import ATELIER_THEME
+from austere.tui.theme import rich_theme
 from austere.tui.transcript.model import TranscriptStore
 
 OUTPUT_MARGIN_COLUMNS = 2
@@ -219,7 +219,7 @@ def _real_stdout_is_tty() -> bool:
 
 
 def create_console(**kwargs: Any) -> AustereConsole:
-    kwargs.setdefault("theme", ATELIER_THEME)
+    kwargs.setdefault("theme", rich_theme())
     kwargs.setdefault("force_terminal", None)
     kwargs.setdefault("soft_wrap", False)
     kwargs.setdefault("highlight", False)

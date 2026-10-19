@@ -63,8 +63,9 @@ async def _noop() -> None:
 class _Adapter:
     instances: list[_Adapter] = []
 
-    def __init__(self, _policy, *, log_file=None):
+    def __init__(self, _policy, *, log_file=None, theme=None):
         self.log_file = log_file
+        self.theme = theme
         self.notices = []
         _Adapter.instances.append(self)
 
@@ -81,6 +82,7 @@ async def test_cli_tells_the_terminal_whether_the_log_file_holds_the_details(tmp
     _Adapter.instances.clear()
     monkeypatch.setattr(cli, "TerminalAdapter", _Adapter)
     monkeypatch.setattr(cli, "_run_configured", lambda *args, **kwargs: _noop())
+    monkeypatch.setattr(cli, "load_settings", lambda: None)
     args = cli.build_parser().parse_args(["--run-store-path", str(tmp_path / "store")])
     log_file = tmp_path / "store" / "logs" / "austere.log" if available else None
 
@@ -94,3 +96,39 @@ async def test_cli_tells_the_terminal_whether_the_log_file_holds_the_details(tmp
         [view] = adapter.notices
         assert view.code == "logging.file_unavailable"
         assert view.params["path"] == str(tmp_path / "store" / "logs" / "austere.log")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("argv", "file_theme", "expected"),
+    [([], None, "auto"), ([], "light", "light"), (["--theme", "dark"], "light", "dark")],
+)
+async def test_cli_hands_the_theme_mode_to_the_adapter_before_the_session(
+    tmp_path, monkeypatch, argv, file_theme, expected
+):
+    from austere.app.settings_file import Settings, TuiSettings
+
+    _Adapter.instances.clear()
+    settings = Settings(tui=TuiSettings(theme=file_theme))
+    seen = []
+    monkeypatch.setattr(cli, "TerminalAdapter", _Adapter)
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+
+    def run_configured(_args, _adapter, _policy, received, **_kwargs):
+        seen.append(received)
+        return _noop()
+
+    monkeypatch.setattr(cli, "_run_configured", run_configured)
+    args = cli.build_parser().parse_args([*argv, "--run-store-path", str(tmp_path / "store")])
+
+    await cli._run(args, workspace=[str(tmp_path)], env_allow=None, log_file=tmp_path / "austere.log")
+
+    [adapter] = _Adapter.instances
+    assert adapter.theme == expected
+    # Loaded once, before the adapter, and reused by the session setup.
+    assert seen == [settings]
+
+
+def test_cli_rejects_unknown_theme():
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--theme", "solarized"])

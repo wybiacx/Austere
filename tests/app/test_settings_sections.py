@@ -5,8 +5,10 @@ import pytest
 from austere.app.config import (
     resolve_sandbox_writable,
     resolve_subagent_selection,
+    resolve_tui_theme,
 )
 from austere.app.settings_file import (
+    TUI_THEMES,
     SettingsError,
     load_settings,
 )
@@ -267,3 +269,39 @@ def test_prompts_active_accepts_shipped_name_without_file_mapping(tmp_path, name
 def test_prompts_rejects_malformed_sections(tmp_path, section):
     with pytest.raises(SettingsError, match="prompts"):
         load_settings(_write(tmp_path, {"prompts": section}))
+
+
+# ── tui section ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("theme", TUI_THEMES)
+def test_tui_theme_parses_each_mode(tmp_path, theme):
+    settings = load_settings(_write(tmp_path, {"tui": {"theme": theme}}))
+    assert settings.tui.theme == theme
+
+
+def test_tui_absent_or_empty_leaves_theme_unset(tmp_path):
+    assert load_settings(_write(tmp_path, {})).tui is None
+    assert load_settings(_write(tmp_path, {"tui": {}})).tui.theme is None
+
+
+@pytest.mark.parametrize("section", ["light", [], {"theme": 1}, {"theme": "solarized"}, {"theme": "Light"}])
+def test_tui_rejects_malformed_sections(tmp_path, section):
+    with pytest.raises(SettingsError, match="tui"):
+        load_settings(_write(tmp_path, {"tui": section}))
+
+
+def test_tui_theme_precedence_is_cli_then_file_then_auto(tmp_path):
+    settings = load_settings(_write(tmp_path, {"tui": {"theme": "light"}}))
+    assert resolve_tui_theme("dark", settings) == "dark"
+    assert resolve_tui_theme(None, settings) == "light"
+    assert resolve_tui_theme(None, load_settings(_write(tmp_path, {"tui": {}}))) == "auto"
+    assert resolve_tui_theme(None, None) == "auto"
+
+
+def test_tui_themes_match_the_terminal_modes():
+    # The app layer keeps its own list (it must not import the TUI); the two
+    # vocabularies have to stay the same.
+    from austere.tui.terminal_background import THEME_MODES
+
+    assert set(TUI_THEMES) == set(THEME_MODES)

@@ -85,6 +85,15 @@ def reset_v2_display():
 
 
 @pytest.fixture(autouse=True)
+def default_theme():
+    """`apply_theme` mutates the shared palette; never let a switch outlive its test."""
+    from austere.tui.theme import DEFAULT_THEME, apply_theme
+
+    yield
+    apply_theme(DEFAULT_THEME)
+
+
+@pytest.fixture(autouse=True)
 def in_memory_input_history(monkeypatch):
     """Keep tests away from the real ~/.austere/input_history file."""
     from prompt_toolkit.history import InMemoryHistory

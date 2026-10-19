@@ -43,6 +43,7 @@ __all__ = [
     "resolve_runtime_settings",
     "resolve_sandbox_writable",
     "resolve_token_budget",
+    "resolve_tui_theme",
     "resolve_web_search_config",
 ]
 
@@ -341,6 +342,15 @@ def resolve_sandbox_writable(
     if settings is not None and settings.sandbox is not None:
         return list(settings.sandbox.writable)
     return []
+
+
+def resolve_tui_theme(cli_value: str | None, settings: Settings | None) -> str:
+    """Resolve the terminal theme mode (precedence: CLI > file > ``auto``)."""
+    if cli_value is not None:
+        return cli_value
+    if settings is not None and settings.tui is not None and settings.tui.theme is not None:
+        return settings.tui.theme
+    return "auto"
 
 
 @dataclass(frozen=True)

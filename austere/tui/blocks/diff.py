@@ -11,6 +11,7 @@ from rich.text import Text
 
 from austere.tui import messages
 from austere.tui.layout import omitted_more_note
+from austere.tui.theme import syntax_theme
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
@@ -127,7 +128,7 @@ def _highlight_diff_text(text: str, lang: str) -> Text:
     highlighted = Syntax(
         text,
         lang,
-        theme="ansi_dark",
+        theme=syntax_theme(),
         background_color=None,
         line_numbers=False,
         word_wrap=True,

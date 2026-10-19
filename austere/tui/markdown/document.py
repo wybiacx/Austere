@@ -24,7 +24,7 @@ from rich.table import Table
 
 from austere.tui.layout.copying import COPY_DECORATION
 from austere.tui.markdown.wrap import CJKText
-from austere.tui.theme import GLYPHS
+from austere.tui.theme import GLYPHS, syntax_theme
 
 
 class CompactParagraph(Paragraph):
@@ -179,7 +179,7 @@ class CompactMarkdown(Markdown):
     def __init__(
         self,
         markup: str,
-        code_theme: str = "ansi_dark",
+        code_theme: str | None = None,
         justify: str | None = None,
         style: str = "none",
         hyperlinks: bool = True,
@@ -188,7 +188,7 @@ class CompactMarkdown(Markdown):
     ) -> None:
         super().__init__(
             markup,
-            code_theme=code_theme,
+            code_theme=syntax_theme() if code_theme is None else code_theme,
             justify=justify,
             style=style,
             hyperlinks=hyperlinks,

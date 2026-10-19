@@ -93,7 +93,8 @@ from austere.tui.stream import (
     refresh_retained_tools,
     reset_event_stream_v2,
 )
-from austere.tui.theme import GLYPHS
+from austere.tui.terminal_background import resolve_theme
+from austere.tui.theme import GLYPHS, apply_theme
 
 # Live-region repaint cadence. The fast rate drives everything that animates
 # between frames; the slow one only has to notice a background chip's count
@@ -140,7 +141,13 @@ class TerminalAdapter(TerminalScreens):
         display_path_mapper: DisplayPathMapper | None = None,
         *,
         log_file: Path | None = None,
+        theme: str | None = None,
     ):
+        # `theme` is a mode (auto/dark/light), applied once before anything is
+        # rendered; None keeps the current palette and never queries the
+        # terminal (tests and embedders construct adapters freely).
+        if theme is not None:
+            apply_theme(resolve_theme(theme))
         self.policy = policy
         self.presentation = terminal_session.TerminalPresentation(log_file=log_file)
         self.session: AgentSession | None = None

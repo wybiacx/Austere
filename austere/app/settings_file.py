@@ -26,6 +26,9 @@ Structure::
         "active": "<name>",
         "presets": {"<name>": "~/.austere/prompts/reviewer.md"}
       },
+      "tui": {
+        "theme": "auto|dark|light"
+      },
       "providers": {
         "<alias>": {
           "type": "chat_completions|anthropic_messages|openai_responses",
@@ -78,6 +81,8 @@ __all__ = [
     "SandboxSettings",
     "Settings",
     "SubagentEntry",
+    "TUI_THEMES",
+    "TuiSettings",
     "DeepSeekSearchEntry",
     "TavilySearchEntry",
     "WebFetchEntry",
@@ -91,6 +96,11 @@ DEFAULT_SETTINGS_PATH = Path.home() / ".austere" / "setting.json"
 
 # LLM API adapter shapes a file alias may reference via ``type``.
 _KNOWN_TYPES = frozenset({"chat_completions", "anthropic_messages", "openai_responses"})
+
+# Terminal color themes (``tui.theme`` / ``--theme``). The app layer does not
+# import the TUI; the TUI's own list (``austere.tui.terminal_background``) is
+# kept equal to this one by a test.
+TUI_THEMES = ("auto", "dark", "light")
 
 
 class SettingsError(ValueError):
@@ -236,6 +246,17 @@ class PromptsSettings:
 
 
 @dataclass(frozen=True)
+class TuiSettings:
+    """Terminal UI options.
+
+    ``theme`` is one of :data:`TUI_THEMES`; ``auto`` (the default when unset)
+    reads COLORFGBG once at startup and falls back to dark.
+    """
+
+    theme: str | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     providers: dict[str, ProviderEntry] = field(default_factory=dict)
     active_provider: str | None = None
@@ -247,6 +268,7 @@ class Settings:
     web_search: WebSearchEntry | None = None
     sandbox: SandboxSettings | None = None
     prompts: PromptsSettings | None = None
+    tui: TuiSettings | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
         return self.providers.get(alias)
@@ -283,6 +305,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         web_search=_parse_web_search(raw.get("web_search"), settings_path),
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
         prompts=_parse_prompts(raw.get("prompts"), settings_path),
+        tui=_parse_tui(raw.get("tui"), settings_path),
     )
 
 
@@ -638,6 +661,18 @@ def _parse_prompts(raw: object, settings_path: Path) -> PromptsSettings | None:
             f"prompts.active '{active}' is not a built-in preset or defined under 'prompts.presets' in {settings_path}"
         )
     return PromptsSettings(presets=presets, active=active)
+
+
+def _parse_tui(raw: object, settings_path: Path) -> TuiSettings | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'tui' in {settings_path} must be an object")
+
+    theme = _opt_str(raw.get("theme"), "tui.theme", settings_path)
+    if theme is not None and theme not in TUI_THEMES:
+        raise SettingsError(f"'tui.theme' in {settings_path} must be one of {', '.join(TUI_THEMES)}")
+    return TuiSettings(theme=theme)
 
 
 def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:

@@ -19,6 +19,7 @@ from rich.text import Text
 
 from austere.tui.blocks.clamp import ClampedOutput, ClampedRenderable
 from austere.tui.layout import branch_body_options, branch_ruled, info_line, left_ruled, status_line
+from austere.tui.theme import syntax_theme
 
 _RESULT_PREVIEW_LINES = 12
 
@@ -150,7 +151,7 @@ def result_block(
             Syntax(
                 body_text,
                 lang,
-                theme="ansi_dark",
+                theme=syntax_theme(),
                 background_color="default",
                 line_numbers=False,
                 word_wrap=False,
@@ -186,7 +187,7 @@ def capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType:
     code = Syntax(
         "\n".join(shown),
         lang,
-        theme="ansi_dark",
+        theme=syntax_theme(),
         background_color="default",
         line_numbers=True,
         word_wrap=False,
