@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from austere.core.context.history_metadata import node_metadata
@@ -23,7 +25,7 @@ from austere.core.tools.contracts.result import ToolResult, ToolTerminationKind
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import ToolInvocationRecord
 from austere.core.tools.flow.policy import PolicyDecision, PolicyResult
-from austere.core.tools.implementations.user_question import ASK_USER_QUESTION_TOOL
+from austere.core.tools.implementations.user_question import ASK_USER_QUESTION_TOOL, planned_tool_arguments
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.helpers.runtime_recovery import _runtime_for_sqlite_journal, _save_pending_tool_run
 
@@ -328,6 +330,35 @@ def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
     assert runtime.run.state.current_node is None
     assert runtime.run.state.done is True
     assert runtime.can_resume() is False
+
+
+@pytest.mark.parametrize(("journaled_text", "completes"), [("Which market?", True), ("Another question?", False)])
+def test_runtime_load_matches_compact_question_against_its_normalized_journal_record(
+    tmp_path, journaled_text, completes
+):
+    # The model declares the compact form; the tool node journals the normalized one.
+    compact = {"questions": [{"text": "Which market?", "choices": ["Stocks", "Futures"]}]}
+    journaled = planned_tool_arguments(
+        ASK_USER_QUESTION_TOOL, {"questions": [{**compact["questions"][0], "text": journaled_text}]}
+    )
+    assert journaled != compact
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_compact_question", history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="call_1", name=ASK_USER_QUESTION_TOOL, arguments=json.dumps(compact))]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_compact_question:step_tools:call_1:0"
+    _plan(journal, invocation_id, "run_compact_question", ASK_USER_QUESTION_TOOL, journaled, RiskLevel.USER_INPUT)
+    journal.record_started(invocation_id)
+    journal.record_finished(invocation_id, ToolResult(status="ok", text="Which market? -> Futures"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_compact_question")
+
+    # The recorded answer closes the pending call, so a resume does not ask again;
+    # a record for a different question never closes it.
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ([] if completes else ["call_1"])
 
 
 def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):

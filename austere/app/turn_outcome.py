@@ -19,6 +19,7 @@ from austere.core.context import HistoryItem, HistoryItemKind
 from austere.core.llm import llm_message_text
 from austere.core.runtime import EventKind, Run, Step, is_awaiting_human, is_waiting_for_human
 from austere.core.tools.contracts import ToolObservation
+from austere.core.tools.implementations.user_question import planned_tool_arguments
 
 TurnOutcomeStatus = Literal["completed", "paused", "stopped", "error"]
 
@@ -216,7 +217,8 @@ def _owner(
     if not positions:
         return None
     call = current.calls[positions[0]]
-    return current if (call.name, call.arguments) == (observation.tool_name, observation.arguments) else None
+    planned = planned_tool_arguments(call.name, call.arguments)
+    return current if (call.name, planned) == (observation.tool_name, observation.arguments) else None
 
 
 def observed_tool_call(observation: ToolObservation, *, node_id: str, step_id: str) -> TurnToolCall:

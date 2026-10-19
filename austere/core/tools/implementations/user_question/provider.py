@@ -109,6 +109,13 @@ def normalize_ask_user_question_arguments(arguments: dict[str, Any]) -> dict[str
     return {**arguments, "questions": normalize_ask_user_questions(questions)}
 
 
+def planned_tool_arguments(tool_name: str, arguments: Any) -> Any:
+    """Decoded call arguments as the tool node plans, journals and observes them."""
+    if tool_name == ASK_USER_QUESTION_TOOL and isinstance(arguments, dict):
+        return normalize_ask_user_question_arguments(arguments)
+    return arguments
+
+
 def normalize_ask_user_questions(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for index, question in enumerate(questions, start=1):

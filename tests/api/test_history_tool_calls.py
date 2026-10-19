@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from austere.api.results import ResultCursor, history_from_run, result_from_run
@@ -21,6 +23,7 @@ from austere.core.tools.contracts.result import (
     ToolTerminationKind,
 )
 from austere.core.tools.flow.journal import ToolInvocationRecord
+from austere.core.tools.implementations.user_question import ASK_USER_QUESTION_TOOL, planned_tool_arguments
 from tests.helpers.runtime_recovery import _runtime_for_sqlite_journal
 
 
@@ -306,3 +309,47 @@ def test_recovered_result_survives_later_batches_and_reloads(tmp_path, later_id)
     runtime.load_run("run_continue")
 
     assert _batch_results(runtime.run) == expected
+
+
+@pytest.mark.parametrize(("journaled_text", "shown"), [("Which market?", True), ("Another question?", False)])
+def test_recovered_question_result_matches_its_compact_declaration(tmp_path, journaled_text, shown):
+    # The model declares the compact form; the tool node journals the normalized one.
+    compact = {"questions": [{"text": "Which market?", "choices": ["Stocks", "Futures"]}]}
+    asked = {"questions": [{**compact["questions"][0], "text": journaled_text}]}
+    journaled = planned_tool_arguments(ASK_USER_QUESTION_TOOL, asked)
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_question", history=HistoryStore())
+    message = LLMMessage(
+        role="assistant", content=[], tool_calls=[LLMToolCall(id="q", name=ASK_USER_QUESTION_TOOL, arguments=compact)]
+    )
+    run.history.append_message(message, metadata=node_metadata(run.id, "llm", "llm-1"))
+    declared = ToolCall(id="q", name=ASK_USER_QUESTION_TOOL, arguments=json.dumps(compact))
+    run.state.steps.append(
+        Step(id="llm-1", node_id="llm", inputs=ContextWindow(), output=StepOutput(tool_calls=[declared]), usage=Usage())
+    )
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [declared]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_question:tools-1:q:0"
+    record = ToolInvocationRecord(
+        invocation_id=invocation_id,
+        run_id="run_question",
+        step_id="tools-1",
+        node_id="tools",
+        tool_call_id="q",
+        batch_index=0,
+        tool_name=ASK_USER_QUESTION_TOOL,
+        arguments=journaled,
+        risk=RiskLevel.USER_INPUT,
+        provider="first_party",
+    )
+    journal.record_planned(record)
+    journal.record_started(invocation_id)
+    journal.record_finished(invocation_id, ToolResult(status="ok", text="Which market? -> Futures"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_question")
+
+    expected = ("ok", "Which market? -> Futures", "tools-1") if shown else ("", "", "")
+    assert _batch_results(runtime.run) == [[expected]]

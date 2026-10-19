@@ -50,6 +50,7 @@ from austere.core.tools.flow import (
 )
 from austere.core.tools.flow.policy import PolicyDecision
 from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, EXIT_PLAN_MODE_TOOL
+from austere.core.tools.implementations.user_question import planned_tool_arguments
 from austere.core.tools.providers import RiskLevel
 
 
@@ -63,7 +64,7 @@ def _record_matches_pending_tool_call(record: ToolInvocationRecord, call: ToolCa
     return (
         record.tool_call_id == call.id
         and record.tool_name == call.name
-        and record.arguments == _tool_call_arguments(call)
+        and record.arguments == planned_tool_arguments(call.name, _tool_call_arguments(call))
     )
 
 

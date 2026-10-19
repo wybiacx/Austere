@@ -18,6 +18,7 @@ from austere.core.tools.implementations.user_question.provider import (
     build_user_question_provider,
     normalize_ask_user_question_arguments,
     normalize_ask_user_questions,
+    planned_tool_arguments,
     preflight_ask_user_question,
 )
 from austere.core.tools.implementations.user_question.types import AskUserQuestionResult
@@ -39,5 +40,6 @@ __all__ = [
     "build_user_question_provider",
     "normalize_ask_user_question_arguments",
     "normalize_ask_user_questions",
+    "planned_tool_arguments",
     "preflight_ask_user_question",
 ]

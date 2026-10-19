@@ -19,10 +19,7 @@ from austere.core.tools.flow.journal import (
 )
 from austere.core.tools.flow.outcome import ToolAuditEvent, ToolAuditKind
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
-from austere.core.tools.implementations.user_question import (
-    ASK_USER_QUESTION_TOOL,
-    normalize_ask_user_question_arguments,
-)
+from austere.core.tools.implementations.user_question import planned_tool_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +100,7 @@ class ToolNode:
                     },
                 )
             else:
-                if name == ASK_USER_QUESTION_TOOL:
-                    arguments = normalize_ask_user_question_arguments(arguments)
+                arguments = planned_tool_arguments(name, arguments)
                 invocation = ToolInvocation(
                     tool_name=name,
                     arguments=arguments,
