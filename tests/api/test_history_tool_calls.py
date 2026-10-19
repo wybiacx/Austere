@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import pytest
+
 from austere.api.results import ResultCursor, history_from_run, result_from_run
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
+from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage, LLMToolCall, TextBlock
+from austere.core.persistence import SQLiteRunStore, SQLiteToolInvocationJournal, snapshot_run
 from austere.core.runtime.run import Run
-from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.observation import ToolObservation, ToolRecovery
+from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import (
     PersistedToolOutput,
     ToolResult,
@@ -13,6 +20,8 @@ from austere.core.tools.contracts.result import (
     ToolTermination,
     ToolTerminationKind,
 )
+from austere.core.tools.flow.journal import ToolInvocationRecord
+from tests.helpers.runtime_recovery import _runtime_for_sqlite_journal
 
 
 def _user(run: Run, text: str) -> None:
@@ -161,3 +170,139 @@ def test_turn_result_messages_scope_results_to_the_turn():
         ("assistant", "", [("a", "ok", "A", "tools-1")]),
         ("assistant", "", [("b", "ok", "B", "tools-2")]),
     ]
+
+
+def _step(step_id: str, node_id: str, *calls: tuple[str, str]) -> Step:
+    declared = [ToolCall(id=call_id, name="echo", arguments=f'{{"n": "{n}"}}') for call_id, n in calls]
+    return Step(
+        id=step_id, node_id=node_id, inputs=ContextWindow(), output=StepOutput(tool_calls=declared), usage=Usage()
+    )
+
+
+def _echo_batch(run: Run, step_id: str, n: str) -> None:
+    message = LLMMessage(
+        role="assistant", content=[], tool_calls=[LLMToolCall(id="c", name="echo", arguments={"n": n})]
+    )
+    run.history.append_message(message, metadata=node_metadata(run.id, "llm", step_id))
+
+
+def _recovered(run: Run, step_id: str, n: str, text: str) -> None:
+    invocation_id = f"{run.id}:{step_id}:c:0"
+    observation = ToolObservation(
+        tool_call_id="c",
+        tool_name="echo",
+        arguments={"n": n},
+        result=ToolResult(status="ok", text=text),
+        invocation_id=invocation_id,
+        recovery=ToolRecovery(source="journal", invocation_id=invocation_id),
+    )
+    run.history.append_tool_observation(observation, metadata=node_metadata(run.id, "tools", step_id))
+
+
+def _batch_results(run: Run) -> list[list[tuple[str, str, str]]]:
+    return [[(c.status, c.result_text, c.step_id) for c in m.tool_calls] for m in history_from_run(run).messages]
+
+
+def _saved_run_with_two_batches(tmp_path, run_id: str, *, old_step_persisted: bool):
+    """Batch 1 declared call ``c``; its tool step's result reached only the journal. Batch 2 reuses ``c``."""
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id=run_id, history=HistoryStore())
+    _echo_batch(run, "llm-1", "old")
+    _echo_batch(run, "llm-2", "new")
+    run.state.steps.extend([_step("llm-1", "llm", ("c", "old")), _step("llm-2", "llm", ("c", "new"))])
+    if old_step_persisted:
+        run.state.steps.insert(1, _step("tools-old", "tools"))
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="c", name="echo", arguments='{"n": "new"}')]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    return store, SQLiteToolInvocationJournal(store.db_path)
+
+
+def _journal_result(journal, run_id: str, step_id: str, n: str, text: str) -> None:
+    invocation_id = f"{run_id}:{step_id}:c:0"
+    record = ToolInvocationRecord(
+        invocation_id=invocation_id,
+        run_id=run_id,
+        step_id=step_id,
+        node_id="tools",
+        tool_call_id="c",
+        batch_index=0,
+        tool_name="echo",
+        arguments={"n": n},
+        risk=RiskLevel.SAFE,
+        provider="local",
+    )
+    journal.record_planned(record)
+    journal.record_started(invocation_id)
+    journal.record_finished(invocation_id, ToolResult(status="ok", text=text))
+
+
+def test_recovered_result_of_an_earlier_batch_never_fills_a_reused_id(tmp_path):
+    store, journal = _saved_run_with_two_batches(tmp_path, "run_old", old_step_persisted=True)
+    _journal_result(journal, "run_old", "tools-old", "old", "old result")
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_old")
+
+    # Recovery appends the old result after batch 2 and keeps batch 2 pending.
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["c"]
+    assert _batch_results(runtime.run) == [[("ok", "old result", "tools-old")], [("", "", "")]]
+
+
+def test_recovered_result_of_the_open_batch_completes_it(tmp_path):
+    store, journal = _saved_run_with_two_batches(tmp_path, "run_open", old_step_persisted=False)
+    _journal_result(journal, "run_open", "tools-new", "new", "new result")
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_open")
+
+    assert runtime.run.state.pending_tool_calls == []
+    assert _batch_results(runtime.run) == [[("", "", "")], [("ok", "new result", "tools-new")]]
+
+
+def test_recovered_result_keeps_the_later_batch_result_of_a_reused_id():
+    run = Run(id="run", history=HistoryStore())
+    run.state.steps.extend(
+        [_step("llm-1", "llm", ("c", "old")), _step("tools-1", "tools"), _step("tools-1b", "tools")]
+        + [_step("llm-2", "llm", ("c", "new")), _step("tools-2", "tools")]
+    )
+    _echo_batch(run, "llm-1", "old")
+    _recovered(run, "tools-1b", "old", "rerun")
+    _echo_batch(run, "llm-2", "new")
+    _recovered(run, "tools-1", "old", "stale")
+    _observe(run, "tools-2", "c", "echo", ToolResult(status="ok", text="fresh"))
+
+    assert _batch_results(run) == [[("ok", "rerun", "tools-1b")], [("ok", "fresh", "tools-2")]]
+
+
+def test_unpersisted_recovered_result_needs_the_planned_call():
+    run = Run(id="run", history=HistoryStore())
+    run.state.steps.append(_step("llm-1", "llm", ("c", "new")))
+    _echo_batch(run, "llm-1", "new")
+    _recovered(run, "tools-other", "other", "unrelated")
+
+    assert _batch_results(run) == [[("", "", "")]]
+
+
+@pytest.mark.parametrize("later_id", ["d", "c"])
+def test_recovered_result_survives_later_batches_and_reloads(tmp_path, later_id):
+    store, journal = _saved_run_with_two_batches(tmp_path, "run_continue", old_step_persisted=False)
+    _journal_result(journal, "run_continue", "tools-new", "new", "new result")
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_continue")
+
+    # The run continues with a later batch, with a new or a reused call id.
+    run = runtime.run
+    run.state.steps.extend([_step("llm-3", "llm", (later_id, "next")), _step("tools-3", "tools")])
+    message = LLMMessage(
+        role="assistant", content=[], tool_calls=[LLMToolCall(id=later_id, name="echo", arguments={"n": "next"})]
+    )
+    run.history.append_message(message, metadata=node_metadata(run.id, "llm", "llm-3"))
+    _observe(run, "tools-3", later_id, "echo", ToolResult(status="ok", text="next result"))
+    expected = [[("", "", "")], [("ok", "new result", "tools-new")], [("ok", "next result", "tools-3")]]
+    assert _batch_results(run) == expected
+
+    runtime.save_run()
+    runtime.load_run("run_continue")
+
+    assert _batch_results(runtime.run) == expected

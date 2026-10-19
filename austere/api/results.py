@@ -125,7 +125,7 @@ def history_from_run(run: Run) -> HistorySnapshot:
 
 def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
     messages = []
-    tool_calls = history_tool_calls(items)
+    tool_calls = history_tool_calls(items, run.state.steps)
     for item in items:
         if not visible_message(item):
             continue

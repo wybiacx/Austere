@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from itertools import islice
@@ -135,17 +136,27 @@ def turn_tool_calls(steps: list[Step]) -> list[TurnToolCall]:
     return calls
 
 
-def history_tool_calls(items: list[HistoryItem]) -> dict[str, list[TurnToolCall]]:
+@dataclass
+class _Batch:
+    step_id: str
+    calls: list[TurnToolCall]
+    pending: dict[str, deque[int]]
+
+
+def history_tool_calls(items: list[HistoryItem], steps: Sequence[Step] = ()) -> dict[str, list[TurnToolCall]]:
     """Tool calls declared by each visible assistant message, keyed by history item id.
 
     History records a batch as an assistant message declaring the calls,
     followed by their observations before the next model message, so an
-    observation belongs to the latest declaring message. Calls declared by a
-    hidden message stay hidden together with their observations.
+    observation belongs to the latest declaring message. Journal recovery is
+    the exception: it appends results of any earlier batch at load time, so a
+    recovered result is placed by its tool step instead (see ``_owner``).
+    Calls declared by a hidden message stay hidden together with their observations.
     """
+    owners = _batch_owners(steps)
     calls: dict[str, list[TurnToolCall]] = {}
-    batch: list[TurnToolCall] | None = None
-    pending: dict[str, deque[int]] = {}
+    batches: dict[str, _Batch] = {}
+    current: _Batch | None = None
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE and item.content.role == "assistant":
             # Any model message closes the previous batch.
@@ -153,20 +164,59 @@ def history_tool_calls(items: list[HistoryItem]) -> dict[str, list[TurnToolCall]
                 TurnToolCall(id=call.id, name=call.name, arguments=deepcopy(call.arguments))
                 for call in item.content.tool_calls
             ]
-            pending = {}
+            current = _Batch(item.metadata.step_id, declared, {})
             for index, call in enumerate(declared):
-                pending.setdefault(call.id, deque()).append(index)
-            batch = declared
+                current.pending.setdefault(call.id, deque()).append(index)
+            if current.step_id:
+                batches[current.step_id] = current
             if declared and visible_message(item):
                 calls[item.id] = declared
-        elif item.kind == HistoryItemKind.TOOL_RESULT and batch is not None and not item.metadata.plan_internal:
+        elif item.kind == HistoryItemKind.TOOL_RESULT and not item.metadata.plan_internal:
             observation = item.content
-            positions = pending.get(observation.tool_call_id)
-            if positions:
-                batch[positions.popleft()] = observed_tool_call(
+            batch = _owner(item, current, batches, owners)
+            positions = batch.pending.get(observation.tool_call_id) if batch is not None else None
+            if batch is not None and positions:
+                batch.calls[positions.popleft()] = observed_tool_call(
                     observation, node_id=item.metadata.node_id, step_id=item.metadata.step_id
                 )
     return calls
+
+
+def _batch_owners(steps: Sequence[Step]) -> dict[str, str]:
+    """Map each step to the model step that declared its batch."""
+    owners: dict[str, str] = {}
+    declaring = ""
+    for step in steps:
+        if step.output.tool_calls:
+            declaring = step.id
+        elif declaring:
+            owners[step.id] = declaring
+    return owners
+
+
+def _owner(
+    item: HistoryItem,
+    current: _Batch | None,
+    batches: dict[str, _Batch],
+    owners: dict[str, str],
+) -> _Batch | None:
+    metadata = item.metadata
+    if not (metadata.recovered_from_journal and metadata.step_id):
+        return current
+    # Same rule as JournalRecovery: a persisted tool step belongs to the batch
+    # declared before it. An unpersisted one belongs to the batch that was the
+    # run's trailing batch when recovery appended it, which is the batch
+    # preceding it in history, and only for the call it was planned for.
+    if metadata.step_id in owners:
+        return batches.get(owners[metadata.step_id])
+    if current is None:
+        return None
+    observation = item.content
+    positions = current.pending.get(observation.tool_call_id)
+    if not positions:
+        return None
+    call = current.calls[positions[0]]
+    return current if (call.name, call.arguments) == (observation.tool_name, observation.arguments) else None
 
 
 def observed_tool_call(observation: ToolObservation, *, node_id: str, step_id: str) -> TurnToolCall:

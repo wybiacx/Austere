@@ -475,6 +475,11 @@ history、本次执行新增的条目、该 llm 步骤的条目。所以 `Messag
 - 数据源是 history 条目，不是步骤：每条 assistant 消息开启一个新批次，随后的 `TOOL_RESULT` 按 `tool_call_id`
   配给本批中第一个还没配对的同 ID 调用。这样与回滚截断后的可见历史一致，也包含只写进 history 的合成取消结果和
   崩溃恢复结果（如实显示为 `denied` + `canceled` 等）。`TurnResult.tool_calls` 仍由步骤推导。
+- 例外是加载时从日志恢复的结果（`recovered_from_journal` 且带 `step_id`）：它们追加在 history 末尾，可能属于更早的批次，
+  所以按工具步骤归属，规则与日志恢复相同。如果该步骤已持久化，结果归属它之前最近一个声明调用的模型步骤那一批，
+  只补全该批中还没有结果的同 ID 调用；如果该步骤没有持久化，结果只能补全它被追加时 run 末尾的那一批，也就是 history 中它前面最近的一批，
+  并且 ID、工具名、参数都要与声明一致。这种归属不随 run 后续追加的批次改变。
+  不满足条件的结果不公开，不会配给后面复用同一 ID 的调用。
 - 隐藏消息（`plan_internal` 等）声明的调用及其结果、带 `plan_internal` 的结果、没有配上声明的结果都不公开。
   公开字段与 `TurnResult.tool_calls` 相同，不含 data、display/provider 元数据或图片字节。
 - 存档格式不变，旧存档里本来就有 assistant `tool_calls` 和 `TOOL_RESULT`，读取时直接推导；缺失的观察字段
