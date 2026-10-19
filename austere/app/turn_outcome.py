@@ -50,6 +50,9 @@ class TurnToolCall:
     invocation_id: str = ""
     termination: ToolCallTermination | None = None
     filesystem_effect: ToolCallFilesystemEffect | None = None
+    step_id: str = ""
+    result_truncated: bool = False
+    result_omitted_chars: int = 0
 
 
 @dataclass(frozen=True)
@@ -110,14 +113,18 @@ def turn_tool_calls(steps: list[Step]) -> list[TurnToolCall]:
                 positions = started_positions.get(call_id)
                 index = next(positions, None) if positions is not None else None
                 if index is not None:
-                    calls[index] = replace(calls[index], node_id=event.node_id)
+                    calls[index] = replace(calls[index], node_id=event.node_id, step_id=event.step_id)
                 else:
                     # A resumed approval can fail before producing an observation;
                     # keep its start and let a later observation complete this slot.
                     pending.setdefault(call_id, deque()).append(len(calls))
-                    calls.append(tool_call_from_payload({**event.payload, "status": ""}, node_id=event.node_id))
+                    calls.append(
+                        tool_call_from_payload(
+                            {**event.payload, "status": ""}, node_id=event.node_id, step_id=event.step_id
+                        )
+                    )
         for observation in step.output.tool_observations:
-            projected = _observed_call(observation, step.node_id)
+            projected = observed_tool_call(observation, node_id=step.node_id, step_id=step.id)
             positions = pending.get(observation.tool_call_id)
             if positions:
                 calls[positions.popleft()] = projected
@@ -128,8 +135,44 @@ def turn_tool_calls(steps: list[Step]) -> list[TurnToolCall]:
     return calls
 
 
-def _observed_call(observation: ToolObservation, node_id: str) -> TurnToolCall:
+def history_tool_calls(items: list[HistoryItem]) -> dict[str, list[TurnToolCall]]:
+    """Tool calls declared by each visible assistant message, keyed by history item id.
+
+    History records a batch as an assistant message declaring the calls,
+    followed by their observations before the next model message, so an
+    observation belongs to the latest declaring message. Calls declared by a
+    hidden message stay hidden together with their observations.
+    """
+    calls: dict[str, list[TurnToolCall]] = {}
+    batch: list[TurnToolCall] | None = None
+    pending: dict[str, deque[int]] = {}
+    for item in items:
+        if item.kind == HistoryItemKind.MESSAGE and item.content.role == "assistant":
+            # Any model message closes the previous batch.
+            declared = [
+                TurnToolCall(id=call.id, name=call.name, arguments=deepcopy(call.arguments))
+                for call in item.content.tool_calls
+            ]
+            pending = {}
+            for index, call in enumerate(declared):
+                pending.setdefault(call.id, deque()).append(index)
+            batch = declared
+            if declared and visible_message(item):
+                calls[item.id] = declared
+        elif item.kind == HistoryItemKind.TOOL_RESULT and batch is not None and not item.metadata.plan_internal:
+            observation = item.content
+            positions = pending.get(observation.tool_call_id)
+            if positions:
+                batch[positions.popleft()] = observed_tool_call(
+                    observation, node_id=item.metadata.node_id, step_id=item.metadata.step_id
+                )
+    return calls
+
+
+def observed_tool_call(observation: ToolObservation, *, node_id: str, step_id: str) -> TurnToolCall:
     result = observation.result
+    output = result.output
+    persisted = output.persisted
     return tool_call_from_payload(
         {
             "tool_call_id": observation.tool_call_id,
@@ -141,14 +184,34 @@ def _observed_call(observation: ToolObservation, node_id: str) -> TurnToolCall:
             "invocation_id": observation.invocation_id,
             "termination": asdict(result.termination) if result.termination else None,
             "filesystem_effect": asdict(result.filesystem_effect) if result.filesystem_effect else None,
+            # Same shape as the completed event's output payload.
+            "output": {
+                "context_truncated": output.context_truncated,
+                "visible_output_chars": output.visible_output_chars,
+                "persisted": {"chars": persisted.chars} if persisted is not None else None,
+            },
         },
         node_id=node_id,
+        step_id=step_id,
     )
 
 
-def tool_call_from_payload(payload: dict[str, Any], *, node_id: str) -> TurnToolCall:
+def _result_truncation(output: Any) -> tuple[bool, int]:
+    """Whether result text was cut for context, and how many characters it dropped (0 when unknown)."""
+    if not isinstance(output, dict) or not output.get("context_truncated"):
+        return False, 0
+    persisted = output.get("persisted")
+    total = persisted.get("chars") if isinstance(persisted, dict) else None
+    visible = output.get("visible_output_chars")
+    if isinstance(total, int) and isinstance(visible, int):
+        return True, max(total - visible, 0)
+    return True, 0
+
+
+def tool_call_from_payload(payload: dict[str, Any], *, node_id: str, step_id: str = "") -> TurnToolCall:
     termination = payload.get("termination")
     effect = payload.get("filesystem_effect")
+    truncated, omitted = _result_truncation(payload.get("output"))
     return TurnToolCall(
         id=str(payload.get("tool_call_id", "")),
         name=payload["name"],
@@ -170,6 +233,9 @@ def tool_call_from_payload(payload: dict[str, Any], *, node_id: str) -> TurnTool
         )
         if effect
         else None,
+        step_id=step_id,
+        result_truncated=truncated,
+        result_omitted_chars=omitted,
     )
 
 

@@ -105,7 +105,7 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 | `session.open` | 见上文 | `{state, session, recovery}` | — |
 | `session.close` | — | `{saved, save_error, close_error}` | 是 |
 | `session.get_state` | — | 会话状态 | 是 |
-| `session.history` | — | `{run_id, messages, artifacts, usage}` | 否 |
+| `session.history` | — | `{run_id, messages, artifacts, usage}`，工具调用在 `messages[].tool_calls`，见[历史中的工具调用](#host-history-tools) | 否 |
 | `session.load_run` / `new_run` / `save_run` | `run_id` / `discard_unsaved?` / — | `{session, recovery}` | 否 |
 | `session.notify` | `source`、`text` | `{}` | 是 |
 | `turn.start` | `text`、`plan?`、`context?`、`attachments?`、`timeout?` | `{turn_id, run_id, trigger}` | 否 |
@@ -160,6 +160,25 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
   `tool.output`（同一工具调用和 stream）会合并成一条，合并后的事件带最后一条的 `sequence` 和 `ts`，所以 `sequence`
   可能不连续。正常模式下合并不丢文本；自带 `omitted_chars` 的增量不并入前一条。
 - `session.error` 的 `reason`：`auto_wake_suspended`（唤醒回合失败，自动唤醒已暂停）、`internal_error`（事件泵故障）。
+
+<a id="host-history-tools"></a>
+### 历史中的工具调用
+
+`Message.tool_calls` 是 assistant 消息声明的调用，按调用顺序排列，元素是与 `tool.completed.tool_call` 相同的
+`ToolCall`；user 消息上恒为空列表。`session.history`、`turn.finished.result.messages` 和 `message.completed.message`
+都按同一规则填充，`message.completed` 时调用还没有执行，`status` 为空字符串。配对、可见范围和旧存档行为见
+[SDK 历史中的工具调用](agent_reference.md#sdk-history-tool-calls)。
+
+- 还原视图：按 `messages` 的顺序，先显示消息正文（只调用工具的消息 `content` 为空），再显示它的 `tool_calls`，然后显示下一条消息。
+- 与实时事件对应：消息 `id` 等于 `text.delta` / `message.completed` 的 `message_id`；调用的 `(step_id, id)` 等于
+  `tool.*` 的 `(step_id, tool_call_id)`，`invocation_id` 与 `tool.completed.tool_call.invocation_id` 相同。调用 ID 可以跨批复用，单看 `id` 不唯一。
+- `ToolCall` 新增的字段：`step_id`（处理该调用的工具步骤，尚未处理时为空），`result_truncated` 和 `result_omitted_chars`，后两者
+  表示 `result_text` 是否被工具层截断以及省略了多少字符。history 不另做截断，`result_text` 与实时的 `tool.completed` 逐字相同。
+- 有的调用没有实时 `tool.started` / `tool.completed`，但会出现在 history 和 `TurnResult.tool_calls` 里：同一批中，
+  前一个调用被拒绝、停止或要求停批后，后面还没开始的调用会被跳过或取消（`status: "denied"`，`termination.kind` 为
+  `skipped_after_denial` 或 `canceled`）；开新回合时，挂起的调用也会被取消，这类调用的 `step_id` 为空。
+- 这些都是新增字段，按[版本规则](#host-envelope)协议版本仍为 `1`。history 返回整段会话，工具输出很多的长会话可能逼近
+  32 MiB 的单行上限。
 
 <a id="host-interactions"></a>
 ## 交互

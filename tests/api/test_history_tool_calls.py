@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from austere.api.results import ResultCursor, history_from_run, result_from_run
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
+from austere.core.context.history_store import HistoryStore
+from austere.core.llm.messages import LLMMessage, LLMToolCall, TextBlock
+from austere.core.runtime.run import Run
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import (
+    PersistedToolOutput,
+    ToolResult,
+    ToolResultOutput,
+    ToolTermination,
+    ToolTerminationKind,
+)
+
+
+def _user(run: Run, text: str) -> None:
+    run.history.append_message(LLMMessage(role="user", content=[TextBlock(text)]))
+
+
+def _assistant(run: Run, step_id: str, text: str, *calls: tuple[str, str], metadata: HistoryMetadata | None = None):
+    message = LLMMessage(
+        role="assistant",
+        content=[TextBlock(text)] if text else [],
+        tool_calls=[LLMToolCall(id=call_id, name=name, arguments={"n": call_id}) for call_id, name in calls],
+    )
+    meta = node_metadata(run.id, "llm", step_id)
+    run.history.append_message(message, metadata=meta.merge(metadata))
+
+
+def _observe(run: Run, step_id: str, call_id: str, name: str, result: ToolResult, *, metadata=None) -> None:
+    observation = ToolObservation(
+        tool_call_id=call_id,
+        tool_name=name,
+        arguments={"n": call_id},
+        result=result,
+        invocation_id=f"{run.id}:{step_id}:{call_id}:0" if step_id else "",
+    )
+    run.history.append_tool_observation(observation, metadata=metadata or node_metadata(run.id, "tools", step_id))
+
+
+def _summary(message):
+    return (message.role, message.content, [(c.id, c.status, c.result_text, c.step_id) for c in message.tool_calls])
+
+
+def test_history_interleaves_text_and_tool_calls_in_order():
+    run = Run(id="run", history=HistoryStore())
+    _user(run, "go")
+    _assistant(run, "llm-1", "looking", ("a", "read"), ("b", "grep"))
+    _observe(run, "tools-1", "a", "read", ToolResult(status="ok", text="A"))
+    _observe(run, "tools-1", "b", "grep", ToolResult(status="error", text="B failed", error="boom"))
+    _assistant(run, "llm-2", "", ("c", "bash"))
+    _observe(run, "tools-2", "c", "bash", ToolResult(status="timeout", text="slow"))
+    _assistant(run, "llm-3", "done")
+
+    messages = history_from_run(run).messages
+
+    assert [_summary(m) for m in messages] == [
+        ("user", "go", []),
+        ("assistant", "looking", [("a", "ok", "A", "tools-1"), ("b", "error", "B failed", "tools-1")]),
+        ("assistant", "", [("c", "timeout", "slow", "tools-2")]),
+        ("assistant", "done", []),
+    ]
+    failed = messages[1].tool_calls[1]
+    assert (failed.name, failed.arguments, failed.error, failed.node_id) == ("grep", {"n": "b"}, "boom", "tools")
+    assert failed.invocation_id == "run:tools-1:b:0"
+    assert messages[1].id == "llm-1"
+
+
+def test_reused_call_ids_pair_within_their_batch():
+    run = Run(id="run", history=HistoryStore())
+    _assistant(run, "llm-1", "", ("same", "echo"), ("same", "echo"))
+    _observe(run, "tools-1", "same", "echo", ToolResult(status="ok", text="first"))
+    _observe(run, "tools-1", "same", "echo", ToolResult(status="ok", text="second"))
+    _assistant(run, "llm-2", "", ("same", "echo"))
+    _observe(run, "tools-2", "same", "echo", ToolResult(status="ok", text="third"))
+
+    calls = [[c.result_text for c in m.tool_calls] for m in history_from_run(run).messages]
+
+    assert calls == [["first", "second"], ["third"]]
+
+
+def test_denied_canceled_and_unanswered_outcomes_are_reported():
+    run = Run(id="run", history=HistoryStore())
+    _assistant(run, "llm-1", "", ("w", "write_file"), ("x", "bash"), ("p", "read"))
+    _observe(run, "tools-1", "w", "write_file", ToolResult(status="denied", text="denied: not now"))
+    skipped = ToolTermination(kind=ToolTerminationKind.SKIPPED_AFTER_DENIAL)
+    _observe(run, "", "x", "bash", ToolResult(status="denied", text="skipped", termination=skipped))
+    canceled = ToolTermination(kind=ToolTerminationKind.CANCELED, reason="user_stop", canceled_by="runtime")
+    synthetic = HistoryMetadata(run_id=run.id, node_id="tools", synthetic=True)
+    _observe(
+        run, "", "p", "read", ToolResult(status="denied", text="canceled", termination=canceled), metadata=synthetic
+    )
+
+    calls = history_from_run(run).messages[0].tool_calls
+
+    assert [(c.status, c.termination.kind if c.termination else None) for c in calls] == [
+        ("denied", None),
+        ("denied", "skipped_after_denial"),
+        ("denied", "canceled"),
+    ]
+    assert calls[2].termination.canceled_by == "runtime"
+    assert calls[2].step_id == ""
+
+
+def test_declared_call_without_result_stays_pending():
+    run = Run(id="run", history=HistoryStore())
+    _assistant(run, "llm-1", "", ("a", "write_file"))
+
+    [call] = history_from_run(run).messages[0].tool_calls
+
+    assert (call.id, call.name, call.arguments, call.status, call.step_id) == ("a", "write_file", {"n": "a"}, "", "")
+
+
+def test_truncated_result_reports_omitted_characters():
+    run = Run(id="run", history=HistoryStore())
+    _assistant(run, "llm-1", "", ("a", "bash"), ("b", "bash"))
+    stored = PersistedToolOutput(path="/tmp/out.txt", uri="austere://tool-output/out.txt", chars=50_123, sha256="")
+    spilled = ToolResultOutput(context_truncated=True, visible_output_chars=50_000, persisted=stored)
+    unsaved = ToolResultOutput(context_truncated=True, visible_output_chars=50_000, persist_error="disk full")
+    _observe(run, "tools-1", "a", "bash", ToolResult(status="ok", text="head [output truncated]", output=spilled))
+    _observe(run, "tools-1", "b", "bash", ToolResult(status="ok", text="head [output truncated]", output=unsaved))
+
+    calls = history_from_run(run).messages[0].tool_calls
+
+    assert [(c.result_truncated, c.result_omitted_chars) for c in calls] == [(True, 123), (True, 0)]
+
+
+def test_hidden_declarations_and_plan_internal_results_stay_hidden():
+    run = Run(id="run", history=HistoryStore())
+    _assistant(run, "llm-1", "plan", ("a", "write_plan"), metadata=HistoryMetadata(plan_internal=True))
+    _observe(run, "tools-1", "a", "write_plan", ToolResult(status="ok", text="hidden"))
+    _assistant(run, "llm-2", "", ("b", "read"))
+    _observe(
+        run,
+        "tools-2",
+        "b",
+        "read",
+        ToolResult(status="ok", text="internal"),
+        metadata=HistoryMetadata(run_id=run.id, node_id="plan_tools", plan_internal=True),
+    )
+
+    messages = history_from_run(run).messages
+
+    assert [_summary(m) for m in messages] == [("assistant", "", [("b", "", "", "")])]
+
+
+def test_turn_result_messages_scope_results_to_the_turn():
+    run = Run(id="run", history=HistoryStore())
+    _assistant(run, "llm-1", "", ("a", "read"))
+    cursor = ResultCursor.capture(run)
+    _observe(run, "tools-1", "a", "read", ToolResult(status="ok", text="A"))
+    _assistant(run, "llm-2", "", ("b", "read"))
+    _observe(run, "tools-2", "b", "read", ToolResult(status="ok", text="B"))
+
+    result = result_from_run(run, cursor=cursor)
+
+    assert [_summary(m) for m in result.messages] == [("assistant", "", [("b", "ok", "B", "tools-2")])]
+    assert [_summary(m) for m in history_from_run(run).messages] == [
+        ("assistant", "", [("a", "ok", "A", "tools-1")]),
+        ("assistant", "", [("b", "ok", "B", "tools-2")]),
+    ]

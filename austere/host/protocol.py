@@ -148,15 +148,6 @@ class Artifact(TypedDict):
     metadata: dict[str, Any]
 
 
-class Message(TypedDict):
-    role: Literal["user", "assistant"]
-    content: str
-    id: str
-    attachments: list[Artifact]
-    partial: bool
-    context: list[HostContextItem]
-
-
 class Usage(TypedDict):
     prompt_tokens: int
     completion_tokens: int
@@ -189,6 +180,19 @@ class ToolCall(TypedDict):
     invocation_id: str
     termination: Termination | None
     filesystem_effect: FilesystemEffect | None
+    step_id: str
+    result_truncated: bool
+    result_omitted_chars: int
+
+
+class Message(TypedDict):
+    role: Literal["user", "assistant"]
+    content: str
+    id: str
+    attachments: list[Artifact]
+    partial: bool
+    context: list[HostContextItem]
+    tool_calls: list[ToolCall]
 
 
 class TurnError(TypedDict):

@@ -22,6 +22,7 @@ from austere.app.attachments import render_host_context
 from austere.app.turn_outcome import (
     TurnToolCall,
     final_answer,
+    history_tool_calls,
     tool_call_from_payload,
     turn_outcome,
     turn_tool_calls,
@@ -124,6 +125,7 @@ def history_from_run(run: Run) -> HistorySnapshot:
 
 def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
     messages = []
+    tool_calls = history_tool_calls(items)
     for item in items:
         if not visible_message(item):
             continue
@@ -155,13 +157,14 @@ def _messages(run: Run, items: list[HistoryItem]) -> list[SDKMessage]:
                 attachments=tuple(refs),
                 partial=item.metadata.partial or item.metadata.interrupted,
                 context=context,
+                tool_calls=tuple(_sdk_tool_call(call) for call in tool_calls.get(item.id, ())),
             )
         )
     return messages
 
 
-def _tool_call_from_payload(payload: dict[str, Any], *, node_id: str) -> SDKToolCall:
-    return _sdk_tool_call(tool_call_from_payload(payload, node_id=node_id))
+def _tool_call_from_payload(payload: dict[str, Any], *, node_id: str, step_id: str) -> SDKToolCall:
+    return _sdk_tool_call(tool_call_from_payload(payload, node_id=node_id, step_id=step_id))
 
 
 def _sdk_tool_call(call: TurnToolCall) -> SDKToolCall:
@@ -184,6 +187,9 @@ def _sdk_tool_call(call: TurnToolCall) -> SDKToolCall:
         filesystem_effect=SDKFilesystemEffect(kind=effect.kind, path=effect.path, reason=effect.reason)
         if effect
         else None,
+        step_id=call.step_id,
+        result_truncated=call.result_truncated,
+        result_omitted_chars=call.result_omitted_chars,
     )
 
 

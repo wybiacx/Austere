@@ -168,6 +168,7 @@ export interface Message {
   attachments: Artifact[];
   partial: boolean;
   context: HostContextItem[];
+  tool_calls: ToolCall[];
 }
 
 export interface Artifact {
@@ -183,6 +184,34 @@ export interface HostContextItem {
   label: string;
   content: string;
   ref?: string;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  status: string;
+  result_text: string;
+  error: string | null;
+  node_id: string;
+  invocation_id: string;
+  termination: Termination | null;
+  filesystem_effect: FilesystemEffect | null;
+  step_id: string;
+  result_truncated: boolean;
+  result_omitted_chars: number;
+}
+
+export interface Termination {
+  kind: string;
+  reason: string;
+  canceled_by: string;
+}
+
+export interface FilesystemEffect {
+  kind: string;
+  path: string;
+  reason: string;
 }
 
 export interface Usage {
@@ -465,31 +494,6 @@ export interface ToolCompletedEvent {
   ts: number;
   step_id: string;
   tool_call: ToolCall;
-}
-
-export interface ToolCall {
-  id: string;
-  name: string;
-  arguments: Record<string, unknown>;
-  status: string;
-  result_text: string;
-  error: string | null;
-  node_id: string;
-  invocation_id: string;
-  termination: Termination | null;
-  filesystem_effect: FilesystemEffect | null;
-}
-
-export interface Termination {
-  kind: string;
-  reason: string;
-  canceled_by: string;
-}
-
-export interface FilesystemEffect {
-  kind: string;
-  path: string;
-  reason: string;
 }
 
 export interface TurnRetryingEvent {

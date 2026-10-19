@@ -305,7 +305,7 @@ class TurnStream:
             self._emit(
                 ToolCompleted,
                 step_id=event.step_id,
-                tool_call=_tool_call_from_payload(p, node_id=event.node_id),
+                tool_call=_tool_call_from_payload(p, node_id=event.node_id, step_id=event.step_id),
             )
             if self._background is not None:
                 for kind, fields in self._background.completed(p, step_id=event.step_id):

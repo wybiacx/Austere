@@ -463,6 +463,22 @@ TurnResult 的 messages/tool_calls/artifacts/usage 是本次执行增量；histo
 保留附件引用、partial、termination、filesystem_effect，不公开图片字节或内部提示。
 工具 node_id 表示实际处理节点，未进入处理时为空；不代表已批准或产生副作用。
 调用 ID 可以跨批复用，观察按批次/步骤关联，不能把恢复的旧结果配到新同名 ID。
+`SDKToolCall.step_id` 是处理该调用的工具步骤（即 `ToolStarted` / `ToolCompleted.step_id`），未进入处理时为空。
+`result_text` 是写入模型上下文的文本：前台输出超过 50,000 字符时，工具层会截断并在文本内标注，全文另存。
+此时 `result_truncated` 为真，`result_omitted_chars = persisted.chars - visible_output_chars`；全文没有存下来、总长未知时为 0。
+
+<a id="sdk-history-tool-calls"></a>
+`SDKMessage.tool_calls` 是该 assistant 消息声明的调用（按声明顺序），附带同一投影范围内已记录的结果，没有结果的
+`status` 为空。`history()`、`TurnResult.messages` 和 `MessageCompleted.message` 都用同一套规则，只是范围不同：分别是全部
+history、本次执行新增的条目、该 llm 步骤的条目。所以 `MessageCompleted` 里的调用都还没有结果；续跑回合里，如果
+声明在本次之前，结果只出现在 `TurnResult.tool_calls` 里。只调用工具、没有正文的 assistant 消息以 `content == ""` 保留。
+- 数据源是 history 条目，不是步骤：每条 assistant 消息开启一个新批次，随后的 `TOOL_RESULT` 按 `tool_call_id`
+  配给本批中第一个还没配对的同 ID 调用。这样与回滚截断后的可见历史一致，也包含只写进 history 的合成取消结果和
+  崩溃恢复结果（如实显示为 `denied` + `canceled` 等）。`TurnResult.tool_calls` 仍由步骤推导。
+- 隐藏消息（`plan_internal` 等）声明的调用及其结果、带 `plan_internal` 的结果、没有配上声明的结果都不公开。
+  公开字段与 `TurnResult.tool_calls` 相同，不含 data、display/provider 元数据或图片字节。
+- 存档格式不变，旧存档里本来就有 assistant `tool_calls` 和 `TOOL_RESULT`，读取时直接推导；缺失的观察字段
+  （invocation_id、termination 等）取默认值。
 
 | 结束情况 | status / finish_reason |
 |---|---|

@@ -169,6 +169,11 @@ class HostProcess:
 
         return self._take(match, f"event {method}", timeout)["params"]
 
+    def next_event_of(self, methods: set[str], *, timeout: float = TIMEOUT) -> tuple[str, dict]:
+        """The earliest unconsumed event among ``methods``, as ``(method, params)``."""
+        message = self._take(lambda m: m.get("method") in methods, f"one of {sorted(methods)}", timeout)
+        return message["method"], message["params"]
+
     def events(self, method: str) -> list[dict]:
         return [message["params"] for message in self.messages if message.get("method") == method]
 

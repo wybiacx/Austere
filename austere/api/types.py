@@ -48,17 +48,6 @@ class SDKArtifact:
 
 
 @dataclass(frozen=True)
-class SDKMessage:
-    role: Literal["user", "assistant"]
-    content: str
-    id: str = ""
-    attachments: tuple[SDKArtifact, ...] = ()
-    partial: bool = False
-    # Host context sent with a user message; ``content`` excludes it.
-    context: tuple[HostContext, ...] = ()
-
-
-@dataclass(frozen=True)
 class SDKTermination:
     kind: str
     reason: str = ""
@@ -86,6 +75,25 @@ class SDKToolCall:
     invocation_id: str = ""
     termination: SDKTermination | None = None
     filesystem_effect: SDKFilesystemEffect | None = None
+    # Tool step that processed the call, the step_id of its tool.* events; empty before processing.
+    step_id: str = ""
+    # result_text was cut for the model context; omitted counts the dropped characters, 0 when unknown.
+    result_truncated: bool = False
+    result_omitted_chars: int = 0
+
+
+@dataclass(frozen=True)
+class SDKMessage:
+    role: Literal["user", "assistant"]
+    content: str
+    id: str = ""
+    attachments: tuple[SDKArtifact, ...] = ()
+    partial: bool = False
+    # Host context sent with a user message; ``content`` excludes it.
+    context: tuple[HostContext, ...] = ()
+    # Calls this assistant message declared, in call order, with the results
+    # recorded within the same projection; a call without one has status "".
+    tool_calls: tuple[SDKToolCall, ...] = ()
 
 
 @dataclass(frozen=True)
