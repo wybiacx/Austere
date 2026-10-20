@@ -545,9 +545,7 @@ def _parse_web_search(raw: object, settings_path: Path) -> WebSearchEntry | None
     if backend is not None:
         backend = backend.lower()
         if backend not in {"tavily", "deepseek"}:
-            raise SettingsError(
-                f"'web_search.backend' in {settings_path} must be one of 'tavily', 'deepseek'"
-            )
+            raise SettingsError(f"'web_search.backend' in {settings_path} must be one of 'tavily', 'deepseek'")
 
     max_results = _opt_int(raw.get("max_results"), "web_search.max_results", settings_path)
     if max_results is not None and not 1 <= max_results <= 10:
@@ -573,17 +571,12 @@ def _parse_tavily_search(raw: object, settings_path: Path) -> TavilySearchEntry 
     if include_answer is not None and not isinstance(include_answer, bool):
         if not isinstance(include_answer, str) or include_answer not in {"basic", "advanced"}:
             raise SettingsError(
-                f"'web_search.tavily.include_answer' in {settings_path} must be "
-                "'basic', 'advanced', true, or false"
+                f"'web_search.tavily.include_answer' in {settings_path} must be 'basic', 'advanced', true, or false"
             )
 
     search_depth = raw.get("search_depth")
-    if search_depth is not None and (
-        not isinstance(search_depth, str) or search_depth not in {"basic", "advanced"}
-    ):
-        raise SettingsError(
-            f"'web_search.tavily.search_depth' in {settings_path} must be 'basic' or 'advanced'"
-        )
+    if search_depth is not None and (not isinstance(search_depth, str) or search_depth not in {"basic", "advanced"}):
+        raise SettingsError(f"'web_search.tavily.search_depth' in {settings_path} must be 'basic' or 'advanced'")
 
     return TavilySearchEntry(
         **common,
@@ -727,9 +720,7 @@ def _opt_http_url(value: object, where: str, settings_path: Path) -> str | None:
     except ValueError as exc:
         raise SettingsError(f"'{where}' in {settings_path} must be a valid HTTP(S) URL: {exc}") from exc
     if url.scheme not in {"http", "https"} or not hostname or url.username or url.password:
-        raise SettingsError(
-            f"'{where}' in {settings_path} must be an HTTP(S) URL with a host and no credentials"
-        )
+        raise SettingsError(f"'{where}' in {settings_path} must be an HTTP(S) URL with a host and no credentials")
     if url.query or url.fragment:
         raise SettingsError(f"'{where}' in {settings_path} must not contain a query or fragment")
     return parsed

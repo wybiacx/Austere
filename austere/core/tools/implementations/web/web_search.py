@@ -161,9 +161,13 @@ def web_search(
     can fall back to setting.json defaults; this wrapper keeps its historical
     defaults for callers that import it directly.
     """
-    return TavilySearchBackend().search(
-        query=query,
-        max_results=max_results,
-        include_answer=include_answer,
-        search_depth=search_depth,
-    ).text
+    return (
+        TavilySearchBackend()
+        .search(
+            query=query,
+            max_results=max_results,
+            include_answer=include_answer,
+            search_depth=search_depth,
+        )
+        .text
+    )

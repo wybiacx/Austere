@@ -584,12 +584,8 @@ def resolve_web_search_config(settings: Settings | None) -> WebSearchConfig:
             api_key_env=entry.tavily.api_key_env or "TAVILY_API_KEY",
             api_key=entry.tavily.api_key,
             base_url=entry.tavily.base_url or "https://api.tavily.com",
-            timeout_seconds=(
-                entry.tavily.timeout_seconds if entry.tavily.timeout_seconds is not None else 60
-            ),
-            include_answer=(
-                entry.tavily.include_answer if entry.tavily.include_answer is not None else "basic"
-            ),
+            timeout_seconds=(entry.tavily.timeout_seconds if entry.tavily.timeout_seconds is not None else 60),
+            include_answer=(entry.tavily.include_answer if entry.tavily.include_answer is not None else "basic"),
             search_depth=entry.tavily.search_depth or "advanced",
         )
 
@@ -599,9 +595,7 @@ def resolve_web_search_config(settings: Settings | None) -> WebSearchConfig:
             api_key_env=entry.deepseek.api_key_env or "DEEPSEEK_API_KEY",
             api_key=entry.deepseek.api_key,
             base_url=entry.deepseek.base_url or "https://api.deepseek.com/v1",
-            timeout_seconds=(
-                entry.deepseek.timeout_seconds if entry.deepseek.timeout_seconds is not None else 20.0
-            ),
+            timeout_seconds=(entry.deepseek.timeout_seconds if entry.deepseek.timeout_seconds is not None else 20.0),
         )
 
     return WebSearchConfig(

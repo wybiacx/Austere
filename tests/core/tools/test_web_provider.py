@@ -45,9 +45,7 @@ def test_first_party_assembly_forwards_web_search_config(tmp_path):
         backend="deepseek",
         deepseek=DeepSeekSearchConfig(api_key_env="MY_DEEPSEEK_KEY"),
     )
-    provider = build_first_party_provider(
-        FirstPartyToolConfig(workspace=[str(tmp_path)], web_search_config=config)
-    )
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(tmp_path)], web_search_config=config))
     definition = _web_search(provider)
 
     assert set(definition.schema["properties"]) == {"query", "max_results"}

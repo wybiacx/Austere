@@ -87,9 +87,7 @@ def test_tavily_backend_uses_config_and_maps_results():
     assert "[Answer]\nA" in result.text
     assert "1. T\n   URL: https://example.com/\n   C" in result.text
     assert seen == {"api_key": "test-key", "base_url": "https://tavily.example.com", "timeout": 12}
-    assert client.calls == [
-        {"query": "q", "max_results": 5, "include_answer": "advanced", "search_depth": "basic"}
-    ]
+    assert client.calls == [{"query": "q", "max_results": 5, "include_answer": "advanced", "search_depth": "basic"}]
 
 
 @pytest.mark.parametrize("value", [0, 0.5, 12.9, 121, 180, True, "60", None])
