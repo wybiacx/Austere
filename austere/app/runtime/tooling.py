@@ -156,10 +156,9 @@ class ToolingService:
                 plan_state_provider=lambda: slot.run.state,
             )
         except BaseException:
-            # Until assembly commits, this task owns every acquired provider.
-            # MCP retains AnyIO scopes: close here, in reverse order, never in a
-            # new task/shield. A secondary cleanup error must not replace the
-            # startup error or prevent cleanup of earlier providers.
+            # Until assembly commits, this task owns every acquired provider:
+            # close them here, in reverse order. A secondary cleanup error must
+            # not replace the startup error or prevent cleanup of earlier providers.
             for acquired in reversed(providers):
                 try:
                     closable = closable_provider(acquired)

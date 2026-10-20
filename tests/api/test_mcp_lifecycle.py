@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import mcp.client.stdio as stdio
@@ -10,6 +11,7 @@ import pytest
 import pytest_asyncio
 
 import austere
+import austere.core.tools.providers.mcp as mcp_provider_module
 from austere.app.factory import build_headless_runtime
 from austere.app.runtime import tooling as assembly
 from austere.core.llm import LLMFactory, StreamChunk
@@ -18,25 +20,31 @@ from austere.core.tools.providers.mcp import MCPToolProvider
 
 @pytest_asyncio.fixture
 async def mcp_environment(monkeypatch, tmp_path):
+    # `entered` / `exited` record the tasks that enter and exit each stdio
+    # transport. AnyIO cancel scopes require them to match; the provider runs
+    # each server's transport in its own connection task.
     processes = []
     entered = []
     exited = []
     create_process = stdio._create_platform_compatible_process
-    close_provider = MCPToolProvider.close
+    open_stdio = mcp_provider_module.stdio_client
 
     async def observe_process(**kwargs):
         process = await create_process(**kwargs)
         processes.append(process)
-        entered.append(asyncio.current_task())
         return process
 
-    async def observe_close(provider):
-        if provider.connected:
+    @asynccontextmanager
+    async def observe_stdio(*args, **kwargs):
+        entered.append(asyncio.current_task())
+        try:
+            async with open_stdio(*args, **kwargs) as streams:
+                yield streams
+        finally:
             exited.append(asyncio.current_task())
-        await close_provider(provider)
 
     monkeypatch.setattr(stdio, "_create_platform_compatible_process", observe_process)
-    monkeypatch.setattr(MCPToolProvider, "close", observe_close)
+    monkeypatch.setattr(mcp_provider_module, "stdio_client", observe_stdio)
     path = tmp_path / "mcp.json"
     path.write_text(
         json.dumps(
@@ -114,6 +122,7 @@ async def test_real_stdio_mcp_lifecycle(monkeypatch, mcp_environment, one_shot, 
         assert result.tool_calls[0].result_text == "mcp:hello"
     assert len(processes) == len(entered) == len(exited) == 1
     assert entered[0] is exited[0]
+    assert entered[0].get_name() == "mcp-server:lifecycle"
     assert processes[0].returncode is not None
 
 
@@ -225,14 +234,15 @@ async def test_canceled_mcp_startup_closes_in_owner_and_can_retry(monkeypatch, m
         assert client.run_id is None
         assert len(processes) == server_count
         assert all(p.returncode is not None for p in processes)
-        assert all(task is exited[0] for task in entered)
+        assert len(exited) == server_count
+        assert set(entered) == set(exited)
         path.write_text(json.dumps(original_config))
         monkeypatch.setattr(MCPToolProvider, "_discover_tools", original_discover)
         await asyncio.wait_for(client.start(), 10)
         assert (await client.ask("retry startup")).answer == "done"
         await asyncio.wait_for(client.close(), 10)
         assert len(processes) == server_count + 1
-        assert len(exited) == 2
+        assert len(exited) == server_count + 1
         assert all(p.returncode is not None for p in processes)
         assert entered[-1] is exited[-1]
     finally:
@@ -264,9 +274,8 @@ async def test_second_server_failure_closes_both_real_processes(monkeypatch, mcp
     with pytest.raises(austere.AustereConfigurationError, match="Duplicate MCP tool name"):
         await asyncio.wait_for(client.start(), 15)
     assert client.run_id is None
-    assert len(processes) == 2
-    assert len(exited) == 1
-    assert all(task is exited[0] for task in entered)
+    assert len(processes) == len(exited) == 2
+    assert set(entered) == set(exited)
     assert all(p.returncode is not None for p in processes)
     await client.close()
 
@@ -330,6 +339,72 @@ async def test_cross_provider_duplicate_closes_real_process_in_owner(monkeypatch
         assert (await client.ask("retry after failed startup")).answer == "done"
     assert all(process.returncode is not None for process in processes)
     assert entered == exited
+
+
+class ToolThenAnswerLLM:
+    """Each turn: call the tool named by the user message, then answer."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls % 2:
+            tool = "slow" if self.calls == 1 else "echo"
+            args = '{"seconds": 3}' if tool == "slow" else '{"value": "after"}'
+            yield StreamChunk(
+                delta_type="tool_call", tool_index=0, tool_id=f"call-{self.calls}", tool_name=tool, tool_args=args
+            )
+        else:
+            yield StreamChunk(delta_type="text", text="done")
+        yield StreamChunk(delta_type="done")
+
+
+@pytest.mark.asyncio
+async def test_slow_http_mcp_tool_fails_alone_and_the_session_continues(monkeypatch, tmp_path):
+    from tests.helpers.mcp_http_server import running_http_server
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: ToolThenAnswerLLM()))
+    async with running_http_server() as server:
+        path = tmp_path / "mcp.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "servers": [
+                        {
+                            "name": "http",
+                            "transport": "streamable-http",
+                            "url": server.url,
+                            "default_risk": "safe",
+                            "timeout": {"read": 1},
+                        }
+                    ]
+                }
+            )
+        )
+        config = austere.ClientConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            mcp_config=path,
+            run_store="memory",
+            memory_enabled=False,
+            read_settings=False,
+        )
+        client = austere.Client(config)
+        try:
+            await asyncio.wait_for(client.start(), 15)
+            first = await asyncio.wait_for(client.ask("slow"), 15)
+            assert (first.status, first.finish_reason) == ("completed", "final_answer")
+            assert first.tool_calls[0].name == "slow"
+            assert first.tool_calls[0].status == "error"
+            assert "was lost during 'slow'" in first.tool_calls[0].result_text
+            assert "may have started on the server" in first.tool_calls[0].result_text
+
+            second = await asyncio.wait_for(client.ask("echo"), 15)
+            assert second.finish_reason == "final_answer"
+            assert (second.tool_calls[0].status, second.tool_calls[0].result_text) == ("ok", "mcp:after")
+        finally:
+            await asyncio.wait_for(client.close(), 15)
 
 
 @pytest.mark.asyncio

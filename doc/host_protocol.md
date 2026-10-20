@@ -79,6 +79,7 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
   因此 Host 不会读写用户的 `~/.austere`。给出 `settings_file` 时，Host 以 `read_settings=True` 读取应用自己的
   设置文件（文件不存在时报 `configuration_error`）；不给时为 `read_settings=False`。`tool_selection` 写成
   `{allow_names?, deny_names?, allow_risks?, deny_risks?}`。给出 `run_id` 时加载该 run。
+  `mcp_config` 指向的 MCP 服务的时限与调用失败语义见 [超时与调用失败](../config/README.md#mcp-timeouts)。
   结果为 `{state, session, recovery}`：`session` 是加载的 run 的 `SessionInfo`（未给 run_id 时为 null），
   `recovery` 是当前 run 最近的回滚记录。打开失败时 Host 清理 Client，保持未打开状态，可以重试。
 - `session.get_state` 任何时候都可调用，返回 `ClientStatus` 的全部字段，另加 `session_id`、

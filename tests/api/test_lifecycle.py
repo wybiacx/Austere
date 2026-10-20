@@ -85,6 +85,25 @@ async def test_close_stops_active_turn_and_is_terminal(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_unexpected_lifecycle_end_is_an_execution_error_not_client_closed(monkeypatch, tmp_path):
+    llm = BlockingLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: llm))
+    client = Client(config(tmp_path))
+    await client.start()
+    task = asyncio.create_task(client.ask("hello"))
+    await llm.entered.wait()
+    # Stands in for a failure that tears down the lifecycle task without close().
+    client._lifecycle_task.cancel()
+    with pytest.raises(AustereExecutionError) as raised:
+        await asyncio.wait_for(task, 10)
+    assert raised.value.code == "execution_error"
+    partial = raised.value.partial_result
+    assert (partial.status, partial.finish_reason) == ("error", "execution_error")
+    assert llm.exited.is_set()
+    await asyncio.gather(client.close(), return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_saved_run_resume_and_separate_history(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kw: _FinalOnlyLLM()))
     common = dict(provider="deepseek", workspace=tmp_path, run_store_path=tmp_path / "runs.sqlite", autosave=False)

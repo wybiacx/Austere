@@ -202,8 +202,9 @@ class Client:
             await await_cleanup(self._lifecycle_task)
 
     async def _run_lifecycle(self, ready: asyncio.Event, closing: asyncio.Event) -> None:
-        # MCP transports retain AnyIO cancel scopes across start/close. Both
-        # must run here, not in whichever task calls the public methods.
+        # runtime.start/close pair in this owned task, not in whichever task
+        # calls the public methods. MCP transports keep their AnyIO cancel
+        # scopes in per-server connection tasks, so their failures stay there.
         runtime = None
         failure: BaseException | None = None
         try:
@@ -238,7 +239,14 @@ class Client:
                 try:
                     if self._active is not None:
                         active = self._active
-                        active.request_stop("SDK Client closed", finish_reason="client_closed")
+                        if closing.is_set():
+                            active.request_stop("SDK Client closed", finish_reason="client_closed")
+                        else:
+                            # client_closed means the consumer closed the Client.
+                            logger.warning("SDK Client lifecycle ended unexpectedly", exc_info=failure)
+                            active.request_stop(
+                                "SDK Client lifecycle ended unexpectedly", finish_reason="execution_error"
+                            )
                         if active.task is not None:
                             await asyncio.shield(active.task)
                 finally:

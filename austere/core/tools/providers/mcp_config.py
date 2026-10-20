@@ -85,7 +85,10 @@ def _parse_user_server_config(server: dict[str, Any], index: int) -> MCPServerCo
     parsed["env"] = _expand_env_mapping(server.get("env"), server_name=name)
     parsed["headers"] = _build_headers(server)
     parsed.pop("auth", None)
-    return MCPServerConfig.from_mapping(parsed, default_risk=RiskLevel.DANGEROUS)
+    try:
+        return MCPServerConfig.from_mapping(parsed, default_risk=RiskLevel.DANGEROUS)
+    except ValueError as exc:
+        raise ValueError(f"MCP server {name!r}: {exc}") from exc
 
 
 def _build_headers(server: dict[str, Any]) -> dict[str, str] | None:

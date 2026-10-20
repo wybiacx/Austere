@@ -425,8 +425,9 @@ Responses 只计 `wire_format="openai_responses"` 的 raw reasoning item，重�
   宿主上下文（见[宿主上下文](#host-context)），校验失败在回合开始前抛 `AustereConfigurationError`。
 - start/close 可显式使用，close 幂等，先停止当前执行再释放资源。忙碌、未启动、关闭后重启或不可恢复
   抛 `AustereStateError`；启动失败/取消清理完后可重试 start，显式 close 后不可重启。
-- 内部单个生命周期 task 配对 runtime.start/close，让 MCP AnyIO cancel scope 在创建 task 内逆序退出。
-  取消 close 等待者不打断收尾，真实清理错误仍传播。
+- 内部单个生命周期 task 配对 runtime.start/close；每个 MCP 服务的传输在自己的连接 task 内进出 AnyIO
+  cancel scope，传输故障只结束该连接，不取消生命周期 task。取消 close 等待者不打断收尾，真实清理错误仍传播。
+  生命周期 task 未经 close 意外结束时，进行中的回合以 error / execution_error 结束，不使用 client_closed。
 
 <a id="sdk-steer"></a>
 ### 回合中补充指示
@@ -493,7 +494,7 @@ history、本次执行新增的条目、该 llm 步骤的条目。所以 `Messag
 | 用户 stop / timeout | stopped / user_stop、timeout |
 | 拒绝 / 取消 / 问答未完成 | stopped / approval_denied、approval_canceled、question_unanswered |
 | 步数上限 / 其他暂停 | paused / step_limit、awaiting_input、paused |
-| 消费者退出 / Client 关闭 | stopped / consumer_closed、client_closed |
+| 消费者退出 / 消费者关闭 Client | stopped / consumer_closed、client_closed |
 | 流中断 / 执行 / 交互 / 缓冲错误 | error / stream_interrupted、execution_error、interaction_error、event_buffer_overflow |
 
 completed 只表示本次执行完成，`can_resume` 独立判断可续跑节点。
@@ -1036,7 +1037,8 @@ bash/shell 关闭 stdin，临时文件捕获 stdout/stderr，超时有界清理�
 
 MCP 仅显式配置启用；支持 stdio、streamable-http、legacy sse，HTTP 需 URL。
 外部工具与内置共用名字空间，重名启动失败。bearer/env 占位、默认风险/逐工具覆盖、TLS/代理配置
-见 [config/README.md](../config/README.md)，不在本章复制 JSON 模板。
+见 [config/README.md](../config/README.md)，不在本章复制 JSON 模板。单次 MCP 调用的超时与传输故障只让该调用
+返回工具错误，下一次调用自动重连；时限配置与错误文本见 [超时与调用失败](../config/README.md#mcp-timeouts)。
 Windows 使用 shell/output/kill 对应工具族，不假定 POSIX 命令可移植。
 
 <a id="windows-shell-encoding"></a>

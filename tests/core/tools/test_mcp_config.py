@@ -9,6 +9,7 @@ from austere.core.tools.providers import (
     load_mcp_server_configs,
 )
 from austere.core.tools.providers.mcp import MCPServerConfig
+from austere.core.tools.providers.mcp_server_config import MCPTimeouts
 
 
 def test_m2_mcp_server_config_from_mapping_ignores_unknown_fields():
@@ -85,6 +86,82 @@ def test_m2_mcp_server_config_from_mapping_rejects_non_bool_trust_env():
                 "trust_env": "false",
             }
         )
+
+
+def test_mcp_server_config_timeout_defaults_align_with_mcp_sdk():
+    from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
+
+    config = MCPServerConfig.from_mapping({"name": "remote", "transport": "streamable-http", "url": "http://x/mcp"})
+
+    assert config.timeout == MCPTimeouts(connect=MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT)
+    assert config.timeout.tool_call is None
+
+
+def test_mcp_server_config_parses_timeout_object():
+    http = MCPServerConfig.from_mapping(
+        {
+            "name": "remote",
+            "transport": "streamable-http",
+            "url": "http://x/mcp",
+            "timeout": {"connect": 10, "read": 600, "tool_call": 590.5},
+        }
+    )
+    stdio = MCPServerConfig.from_mapping({"name": "local", "command": "python", "timeout": {"tool_call": 5}})
+
+    assert http.timeout == MCPTimeouts(connect=10.0, read=600.0, tool_call=590.5)
+    assert stdio.timeout == MCPTimeouts(tool_call=5.0)
+
+
+@pytest.mark.parametrize(
+    ("server", "message"),
+    [
+        ({"transport": "sse", "url": "http://x/sse", "timeout": 30}, "must be an object"),
+        ({"transport": "sse", "url": "http://x/sse", "timeout": {"total": 3}}, "unknown keys: total"),
+        ({"transport": "sse", "url": "http://x/sse", "timeout": {"read": True}}, "timeout.read.*positive"),
+        ({"transport": "sse", "url": "http://x/sse", "timeout": {"connect": 0}}, "timeout.connect.*positive"),
+        ({"transport": "sse", "url": "http://x/sse", "timeout": {"tool_call": "5"}}, "timeout.tool_call.*positive"),
+        ({"command": "python", "timeout": {"read": 30}}, "timeout.read.*streamable-http and sse"),
+        ({"command": "python", "timeout": {"connect": 30}}, "timeout.connect.*streamable-http and sse"),
+        (
+            {"transport": "streamable-http", "url": "http://x/mcp", "timeout": {"tool_call": 301}},
+            "tool_call.*301s.*must not exceed.*read.*300s",
+        ),
+        (
+            {"transport": "sse", "url": "http://x/sse", "timeout": {"read": 10, "tool_call": 20}},
+            "tool_call.*must not exceed",
+        ),
+    ],
+)
+def test_mcp_server_config_rejects_invalid_timeout(server, message):
+    with pytest.raises(ValueError, match=message):
+        MCPServerConfig.from_mapping({"name": "bad", **server})
+
+
+def test_load_mcp_server_configs_reads_timeout_and_names_the_server_on_error(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "osgx",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "timeout": {"read": 600, "tool_call": 590},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_mcp_server_configs(path)[0].timeout == MCPTimeouts(read=600.0, tool_call=590.0)
+
+    path.write_text(
+        json.dumps({"servers": [{"name": "osgx", "transport": "stdio", "command": "x", "timeout": {"read": 1}}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="MCP server 'osgx': .*timeout.read"):
+        load_mcp_server_configs(path)
 
 
 def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
