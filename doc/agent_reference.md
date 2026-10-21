@@ -943,6 +943,32 @@ reviewer 只是减少摩擦，不是安全边界：
   持久引用在 UI-only display_metadata.diff_output，不能用会进入模型的 output.persisted。
   区外不生成 diff 文件，保存失败不撤销成功写入；回滚清理相关 diff 输出。
 
+<a id="filesystem-search"></a>
+#### 文本搜索结果与执行替代
+
+主 agent 与 explorer 均保留 rg/grep；工具名称、参数与后端选择不随输出格式改变。
+常规定位、有限上下文及已支持的内部资源查询使用专用搜索。对普通文件，若需要更细的命令参数、
+不同匹配语义、跨行匹配、完整枚举、计数或管道/命令组合，主 agent 可以直接使用 bash/shell，
+不要求先尝试专用搜索，也不要求委派 explorer。现有策略、审批及沙箱约束继续适用。
+没有执行工具的表面不注入该建议；`austere://` 不能交给 shell，只能通过资源感知工具收窄查询或按行读取。
+
+rg/grep 返回 `ToolResult`：
+
+- `text` 为模型可见的紧凑文本，先列返回数量、范围与覆盖警告，再按文件分组；每个文件路径只列一次。
+  `N:` 标记匹配行，`N-` 标记上下文，`--` 分隔不连续片段。重叠上下文去重，匹配行标记优先。
+  路径/摘要值和正文中的控制字符以转义形式显示，不产生伪造的标题或行；普通正文保持可辨认。
+- `data` 保存结构化结果，包括原有 matches/context、实际参数、计数与跳过字段。程序消费者读取 data，
+  不再对 text 做 JSON 解码。模型投影不携带 data，持久化仍分别保存 text/data；旧历史正文不迁移。
+- 成功和无匹配为 `status="ok"`；参数、正则、路径及后端错误为 `status="error"`，不能当作无匹配。
+- 既有结果数量、深度及上下文限制不变。达到数量上限时明确提示覆盖可能不完整，返回数量不是全部数量；
+  `data.truncated` 仍采用原有保守判定。匹配或上下文正文超过 500 字符时仍裁剪，并添加 `text_truncated`
+  元数据及可见的 `[text truncated]` 标记。
+- grep 的二进制/过大文件跳过计数与过大文件列表保持可见；超过列表上限时明确提示还有未列出的文件。
+  无匹配不证明被跳过、未覆盖或被裁剪的内容不存在目标；输出不会额外承诺搜索遍历完整。
+
+实现：`core/tools/implementations/filesystem/search.py`、`search_result.py`、`toolset.py`；
+指导：同目录 `instruction.py`。`find_files` 等其他工具仍保持各自原有返回格式。
+
 <a id="filesystem-images"></a>
 #### 图片读取、恢复与 wire shape
 

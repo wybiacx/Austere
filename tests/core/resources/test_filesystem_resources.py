@@ -53,8 +53,11 @@ async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path, monk
     info_result = await provider.invoke("file_info", {"file_path": first.uri})
 
     assert "2\tneedle one" in read_result.text
-    assert json.loads(grep_file_result.text)["match_count_returned"] == 1
-    assert json.loads(grep_root_result.text)["match_count_returned"] == 2
+    assert grep_file_result.status == grep_root_result.status == "ok"
+    assert grep_file_result.data["match_count_returned"] == 1
+    assert grep_root_result.data["match_count_returned"] == 2
+    assert "2: needle one" in grep_file_result.text
+    assert "1: needle two" in grep_root_result.text
     assert {item["path"] for item in json.loads(find_result.text)["results"]} == {str(first.path), str(second.path)}
     assert json.loads(find_file_result.text)["results"] == [
         {"path": str(first.path), "relative_path": first.path.name, "type": "file"}
@@ -86,7 +89,8 @@ async def test_ripgrep_tool_maps_memory_resource_uris_back_to_display(tmp_path):
 
     rg_result = await provider.invoke("rg", {"path": "austere://memory/projects/project123/", "pattern": "needle"})
 
-    rg_data = json.loads(rg_result.text)
+    assert rg_result.status == "ok"
+    rg_data = rg_result.data
     assert rg_data["match_count_returned"] == 1
     assert rg_data["matches"][0]["file"] == "austere://memory/projects/project123/facts.md"
     assert str(memory_root) not in rg_result.text
@@ -198,7 +202,7 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
     assert "austere://memory/projects/project123/facts.md" in update_result.text
     assert str(memory_root) not in outcome.result.text
     assert str(memory_root) not in update_result.text
-    grep_data = json.loads(grep_result.text)
+    grep_data = grep_result.data
     assert grep_data["matches"][0]["file"] == uri
     find_data = json.loads(find_result.text)
     assert find_data["results"] == [

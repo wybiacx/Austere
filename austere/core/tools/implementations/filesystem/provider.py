@@ -122,7 +122,8 @@ def build_filesystem_provider(
     if ripgrep_available():
         provider.register(
             "rg",
-            "Search text files with ripgrep (respects .gitignore by default).",
+            "Search text files with ripgrep (respects .gitignore by default). Results are grouped by file:"
+            " N: marks matches, N- marks context. Check visible limit and truncation warnings.",
             {
                 "type": "object",
                 "properties": {
@@ -148,9 +149,9 @@ def build_filesystem_provider(
     else:
         provider.register(
             "grep",
-            "Search text files for a regular expression. Binary files and files over 10MB are"
-            " skipped: check skipped_binary, skipped_too_large, and skipped_too_large_files in"
-            " the result before treating no matches as conclusive.",
+            "Search text files for a regular expression. Results are grouped by file: N: marks matches,"
+            " N- marks context. Binary files and files over 10MB are skipped; check visible skip, limit"
+            " and truncation warnings before treating no matches as conclusive.",
             {
                 "type": "object",
                 "properties": {

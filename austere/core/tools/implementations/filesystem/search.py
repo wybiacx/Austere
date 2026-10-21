@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from austere.core.resources import ResourceCapability
+from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.implementations.filesystem import common
 from austere.core.tools.implementations.filesystem.common import (
     _json_result,
@@ -22,6 +23,7 @@ from austere.core.tools.implementations.filesystem.paths import (
     _is_memory_resource_uri,
     _resolve,
 )
+from austere.core.tools.implementations.filesystem.search_result import search_error, search_result
 
 _FIND_FILES_MAX_RESULTS = 500
 _FIND_FILES_MAX_DEPTH = 10
@@ -175,7 +177,7 @@ def grep(
     literal: bool = False,
     context_lines: int = 0,
     no_default_exclude: bool = False,
-) -> str:
+) -> ToolResult:
     """Search workspace files with bounded, structured results.
 
     Binary files (NUL byte in the first 8KB) and files over 10MB are skipped and counted in the
@@ -197,16 +199,16 @@ def grep(
             __pycache__, and similar VCS/dependency/cache directories).
     """
     if max_depth < 1:
-        return "Error: max_depth must be >= 1"
+        return search_error("Error: max_depth must be >= 1")
     if context_lines < 0:
-        return "Error: context_lines must be >= 0"
+        return search_error("Error: context_lines must be >= 0")
 
     try:
         safe_path = _resolve(
             path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.SEARCH_TEXT
         )
     except PermissionError as e:
-        return f"Error: {e}"
+        return search_error(f"Error: {e}")
     display_resource_paths = _is_memory_resource_uri(path)
 
     max_matches = max(1, min(max_matches, 100))
@@ -218,7 +220,7 @@ def grep(
 
     compiled = _compile_patterns(pattern, literal, flags)
     if isinstance(compiled, str):
-        return compiled
+        return search_error(compiled)
     text_pattern, bytes_pattern, per_line = compiled
 
     matches: list[dict] = []
@@ -261,7 +263,7 @@ def grep(
         )
     else:
         display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
-        return f"Error: path not found: {display_path}"
+        return search_error(f"Error: path not found: {display_path}")
 
     truncated = len(matches) >= max_matches
     display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
@@ -308,7 +310,7 @@ def grep(
             f"not evidence of no match — {remedy}."
         )
     payload["matches"] = matches
-    return _json_result(payload)
+    return search_result(payload)
 
 
 _GREP_MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -479,15 +481,18 @@ def _grep_file(
 
 
 def _line_item(lineno: int, line: str) -> dict:
-    return {"line": lineno, "text": line.rstrip("\n")[:500]}
+    text = line.rstrip("\n")
+    item = {"line": lineno, "text": text[:500]}
+    if len(text) > 500:
+        item["text_truncated"] = True
+    return item
 
 
 def _match_item(filepath: str, root: str, lineno: int, line: str) -> dict:
     return {
         "file": filepath,
         "relative_path": _relative_posix(filepath, root),
-        "line": lineno,
-        "text": line.rstrip("\n")[:500],
+        **_line_item(lineno, line),
     }
 
 
@@ -666,7 +671,7 @@ def ripgrep(
     context_lines: int = 0,
     no_ignore: bool = False,
     hidden: bool = True,
-) -> str:
+) -> ToolResult:
     """Search workspace files with ripgrep, returning bounded, structured results.
 
     Args:
@@ -685,22 +690,22 @@ def ripgrep(
             skipped). Enabled by default; set false to skip all dotfiles.
     """
     if max_depth < 1:
-        return "Error: max_depth must be >= 1"
+        return search_error("Error: max_depth must be >= 1")
     if context_lines < 0:
-        return "Error: context_lines must be >= 0"
+        return search_error("Error: context_lines must be >= 0")
     if not pattern:
-        return "Error: pattern must not be empty"
+        return search_error("Error: pattern must not be empty")
 
     rg_path = common._RG_PATH
     if rg_path is None:
-        return "Error: ripgrep (rg) is not available"
+        return search_error("Error: ripgrep (rg) is not available")
 
     try:
         safe_path = _resolve(
             path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.SEARCH_TEXT
         )
     except PermissionError as e:
-        return f"Error: {e}"
+        return search_error(f"Error: {e}")
     display_resource_paths = _is_memory_resource_uri(path)
 
     max_matches = max(1, min(max_matches, _RIPGREP_MAX_MATCHES))
@@ -711,7 +716,7 @@ def ripgrep(
 
     if not os.path.exists(safe_path):
         display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
-        return f"Error: path not found: {display_path}"
+        return search_error(f"Error: path not found: {display_path}")
 
     root = safe_path if os.path.isdir(safe_path) else os.path.dirname(safe_path) or safe_path
 
@@ -741,9 +746,9 @@ def ripgrep(
     try:
         matches, error = _run_ripgrep(cmd, root, max_matches, context_lines)
     except FileNotFoundError:
-        return "Error: ripgrep (rg) is not available"
+        return search_error("Error: ripgrep (rg) is not available")
     if error is not None:
-        return error
+        return search_error(error)
 
     truncated = len(matches) >= max_matches
     display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
@@ -751,7 +756,7 @@ def ripgrep(
         for match in matches:
             if isinstance(match.get("file"), str):
                 match["file"] = _display_path_for_resource(match["file"], path)
-    return _json_result(
+    return search_result(
         {
             "pattern": pattern,
             "path": display_path,
@@ -795,17 +800,10 @@ def _flush_ripgrep_file(
     for lineno in match_lines:
         if len(matches) >= max_matches:
             return True
-        item = {
-            "file": filepath,
-            "relative_path": _relative_posix(filepath, root),
-            "line": lineno,
-            "text": lines.get(lineno, "")[:500],
-        }
+        item = _match_item(filepath, root, lineno, lines.get(lineno, ""))
         if context_lines > 0:
             item["context"] = [
-                {"line": n, "text": lines[n][:500]}
-                for n in sorted(lines)
-                if lineno - context_lines <= n <= lineno + context_lines
+                _line_item(n, lines[n]) for n in sorted(lines) if lineno - context_lines <= n <= lineno + context_lines
             ]
         matches.append(item)
     return len(matches) >= max_matches

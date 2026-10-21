@@ -56,40 +56,33 @@ def filesystem_read_instruction(
     family_order = ("read_file", "list_directory", "find_files", search_tool, "file_info")
     present = [name for name in family_order if tool_names is None or name in tool_names]
     lines = ["Filesystem read/search guidance:"]
-    if present:
+    file_tools = [name for name in present if name != search_tool]
+    if file_tools:
+        preference = " rather than bash/shell commands such as cat, ls, find, or sed" if execution_available else ""
+        lines.append(
+            wrap_bullet(f"- Prefer {oxford_join(file_tools, 'or')} for their supported file operations{preference}.")
+        )
+    if search_tool in present:
+        lines.append(
+            wrap_bullet(
+                f"- Use the `{search_tool}` tool for routine text search, bounded context, "
+                "and supported austere:// resources."
+            )
+        )
         if execution_available:
-            lines.append(
-                wrap_bullet(
-                    "- For file reads, directory listings, file searches, text searches, "
-                    f"and metadata, prefer {oxford_join(present, 'or')} over bash/shell "
-                    "commands such as cat, ls, find, grep, or sed."
-                )
-            )
-            if search_tool in present:
-                lines.append(
-                    wrap_bullet(f"- For text search, prefer the `{search_tool}` tool over slower broad shell commands.")
-                )
-        else:
-            lines.append(
-                wrap_bullet(
-                    f"- Use {oxford_join(present, 'and')} for file reads, directory "
-                    "listings, file searches, text searches, and metadata."
-                )
-            )
-    # Escape hatch (mirrors the git-family fallback bullet): the preference
-    # above is a default, not a prohibition — without this, capability gaps
-    # (multiline patterns, result caps, mtime/size discovery, non-UTF-8
-    # content) leave the model no sanctioned path. Examples render per listed
-    # tool so the bullet never claims a gap of an absent tool, and the
-    # enumeration commands name whichever search binary is actually on PATH.
-    # Gated on `present` like every other bullet: "the dedicated tools" must
-    # not be referenced on a surface that lists none of them.
-    if execution_available and present:
-        gap_examples: list[str] = []
-        if search_tool in present:
             count_commands = "`rg -l` / `rg -c`" if search_tool == "rg" else "`grep -rl` / `grep -c`"
-            gap_examples.append("patterns spanning multiple lines")
-            gap_examples.append(f"exhaustive match or file enumeration beyond the result caps ({count_commands})")
+            lines.append(
+                wrap_bullet(
+                    "- For ordinary filesystem paths, use bash/shell directly for finer command options, "
+                    "different matching semantics, multiline patterns, exhaustive enumeration/counts "
+                    f"({count_commands}, where available), or pipelines and command combinations. "
+                    "No prior search-tool attempt or delegation is required; existing policy, approval "
+                    "and sandbox rules still apply."
+                )
+            )
+    # Non-search file operations keep their dedicated-tool preference.
+    if execution_available and file_tools:
+        gap_examples: list[str] = []
         if "find_files" in present:
             gap_examples.append("file discovery by modification time or size")
         if "read_file" in present:
@@ -97,7 +90,7 @@ def filesystem_read_instruction(
         example_text = f" — e.g. {oxford_join(gap_examples, 'or')}" if gap_examples else ""
         lines.append(
             wrap_bullet(
-                "- Use bash/shell for reads and searches only when the dedicated "
+                "- Use bash/shell for other file operations only when the dedicated "
                 f"tools do not cover the needed operation{example_text}."
             )
         )
@@ -119,20 +112,24 @@ def filesystem_read_instruction(
                 "scoped query comes back truncated or inconclusive."
             )
         )
-    # Incomplete-coverage semantics: truncation (and, for the pure-Python
-    # grep, the skipped_too_large_files listing) must not be read as "no
-    # match". The clauses render per listed tool, and the shell fallback tail
-    # only where a shell exists.
+    # The model sees grouped text, not the structured data used by programmatic consumers.
     if search_tool in present:
-        skipped_clause = ", or any file listed in skipped_too_large_files," if search_tool == "grep" else ""
+        lines.append(
+            wrap_bullet(
+                "- Search output groups evidence by file: `N:` marks a matching line, `N-` "
+                "marks context, and `--` separates noncontiguous blocks. Overlapping context "
+                "appears once; `[text truncated]` marks a clipped line."
+            )
+        )
+        skipped_clause = ", including skipped-file warnings," if search_tool == "grep" else ""
         coverage_tail = ""
         if "read_file" in present:
             coverage_tail += ", or inspect specific files with read_file (offset/limit)"
         if execution_available:
-            coverage_tail += ", or fall back to a bash/shell search for the uncovered files"
+            coverage_tail += ", or use bash/shell for uncovered ordinary files (never austere:// URIs)"
         lines.append(
             wrap_bullet(
-                f"- A search result with truncated=true{skipped_clause} means "
+                f"- Search limit and truncation warnings{skipped_clause} mean "
                 "incomplete coverage, not absence of matches: re-query with a "
                 f"narrower path or file filter{coverage_tail}."
             )
