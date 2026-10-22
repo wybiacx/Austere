@@ -168,7 +168,7 @@ wheels = [
 
 [[package]]
 name = "austere"
-version = "0.9.261021"
+version = "0.9.261022"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },

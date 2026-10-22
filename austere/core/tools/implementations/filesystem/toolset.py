@@ -237,7 +237,7 @@ class FilesystemToolset:
         literal: bool = False,
         context_lines: int = 0,
         no_default_exclude: bool = False,
-    ) -> str:
+    ) -> ToolResult:
         return self._call(
             grep,
             pattern=pattern,
@@ -265,7 +265,7 @@ class FilesystemToolset:
         context_lines: int = 0,
         no_ignore: bool = False,
         hidden: bool = True,
-    ) -> str:
+    ) -> ToolResult:
         return self._call(
             ripgrep,
             pattern=pattern,

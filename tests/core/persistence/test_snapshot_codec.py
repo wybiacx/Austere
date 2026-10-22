@@ -289,6 +289,32 @@ def test_m5_snapshot_round_trips_llm_tool_call_wire_arguments_and_legacy_default
     assert restored_legacy_message.tool_calls[0].wire_arguments == ""
 
 
+def test_search_text_and_structured_data_round_trip_independently():
+    text = 'Search: 1 match in 1 file\nFile: "austere://memory/global/facts.md"\n2: needle'
+    data = {
+        "matches": [{"file": "austere://memory/global/facts.md", "line": 2, "text": "needle", "text_truncated": True}],
+        "match_count_returned": 1,
+        "truncated": True,
+    }
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="search_1",
+            tool_name="grep",
+            arguments={"pattern": "needle"},
+            result=ToolResult(status="ok", text=text, data=data),
+        )
+    )
+    encoded = snapshot_to_dict(snapshot_run(Run(id="search_result", history=history)))
+
+    restored = restore_run(json.loads(json.dumps(encoded)))
+    observation = next(restored.history.items(kind=HistoryItemKind.TOOL_RESULT)).content
+
+    assert observation.result.text == text
+    assert observation.result.data == data
+    assert llm_message_text(tool_observation_to_llm_message(observation)) == text
+
+
 def test_m5_unserializable_tool_data_degrades_to_none():
     history = HistoryStore()
     observation = ToolObservation(

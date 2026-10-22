@@ -45,6 +45,29 @@ async def test_filesystem_provider_registers_expected_tools_with_risk_and_catego
 
 
 @pytest.mark.asyncio
+async def test_search_result_text_data_and_errors_pass_through_provider(tmp_path, monkeypatch):
+    monkeypatch.setattr(fs_common, "_RG_PATH", None)
+    (tmp_path / "data.txt").write_text("before\nneedle\nafter\n", encoding="utf-8")
+    provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
+
+    result = await provider.invoke("grep", {"path": "data.txt", "pattern": "needle", "context_lines": 1})
+    absent = await provider.invoke("grep", {"path": "data.txt", "pattern": "absent"})
+    invalid = await provider.invoke("grep", {"path": "data.txt", "pattern": "["})
+
+    assert result.status == "ok"
+    assert result.data["match_count_returned"] == 1
+    assert result.data["matches"][0]["line"] == 2
+    assert "1- before\n2: needle\n3- after" in result.text
+    assert "relative_path" not in result.text
+    assert absent.status == "ok"
+    assert absent.data["matches"] == []
+    assert "no matches returned" in absent.text
+    assert invalid.status == "error"
+    assert invalid.error == invalid.text
+    assert invalid.data is None
+
+
+@pytest.mark.asyncio
 async def test_filesystem_provider_registers_preview_and_preflight_hooks(tmp_path):
     provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
     target = tmp_path / "note.txt"

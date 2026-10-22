@@ -69,6 +69,35 @@ def test_phase0_tool_observation_to_message_appends_artifact_summaries():
     }
 
 
+def test_search_observation_projects_only_compact_text_not_structured_data():
+    text = 'Search: 1 match in 1 file\nFile: "/workspace/app.py"\n2: needle'
+    observation = ToolObservation(
+        tool_call_id="search_1",
+        tool_name="rg",
+        arguments={"pattern": "needle"},
+        result=ToolResult(
+            status="ok",
+            text=text,
+            data={
+                "matches": [{"file": "/workspace/app.py", "relative_path": "app.py", "line": 2, "text": "needle"}],
+                "match_count_returned": 1,
+                "truncated": False,
+            },
+        ),
+    )
+
+    message = tool_observation_to_llm_message(observation)
+
+    assert message.content == [TextBlock(text)]
+    assert serialize_llm_message_to_openai_chat(message) == {
+        "role": "tool",
+        "tool_call_id": "search_1",
+        "content": text,
+    }
+    assert "data" not in message.metadata
+    assert "data" not in message.tool_result.metadata
+
+
 def test_tool_observation_image_artifact_projects_image_block():
     # Image-mime artifacts additionally project as ImageBlocks (capability
     # gating lives at the tool layer); the text summary line stays as the

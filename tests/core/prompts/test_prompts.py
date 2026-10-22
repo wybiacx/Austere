@@ -178,8 +178,8 @@ def test_filesystem_read_instruction_names_the_registered_search_tool(monkeypatc
 
     # The instruction must name whichever search tool was actually registered.
     other = "grep" if search_tool == "rg" else "rg"
-    assert f"prefer the `{search_tool}` tool" in content
-    assert f"prefer the `{other}` tool" not in content
+    assert f"the `{search_tool}` tool" in content
+    assert f"the `{other}` tool" not in content
 
 
 def test_filesystem_read_guidance_scopes_searches_per_listed_tool(monkeypatch):
@@ -228,34 +228,80 @@ def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
     monkeypatch.setattr(fs_common, "_RG_PATH", "/usr/bin/rg")
     full = read_content({"read_file", "find_files", "rg", "bash"})
     assert "`rg -l` / `rg -c`" in full
-    assert "truncated=true" in full
-    assert "skipped_too_large_files" not in full
+    assert "[text truncated]" in full
+    assert "`N:`" in full and "`N-`" in full and "`--`" in full
+    assert "skipped-file warnings" not in full
     assert "read_file (offset/limit)" in full
+    assert "For text search over ordinary files" in full
+    assert "both normal choices" in full
+    assert "where available" not in full
+    assert "delegation" not in full
+    assert "never austere:// URIs" in full
 
     search_and_bash = read_content({"rg", "bash"})
     assert "`rg -l` / `rg -c`" in search_and_bash
-    assert "truncated=true" in search_and_bash
+    assert "[text truncated]" in search_and_bash
     assert "read_file" not in search_and_bash
     assert "find_files" not in search_and_bash
 
     no_exec = read_content({"read_file", "rg"})
-    assert "truncated=true" in no_exec
+    assert "[text truncated]" in no_exec
+    assert "both normal choices" not in no_exec
     assert "read_file (offset/limit)" in no_exec
     assert "bash" not in no_exec.lower()
     assert "shell" not in no_exec.lower()
     assert "`rg -l`" not in no_exec
 
     mismatched = read_content({"grep", "bash"})
-    assert "truncated=true" not in mismatched
+    assert "[text truncated]" not in mismatched
     assert "`rg -l`" not in mismatched
     assert "`grep -rl`" not in mismatched
 
     monkeypatch.setattr(fs_common, "_RG_PATH", None)
     grep_variant = read_content({"read_file", "grep", "bash"})
-    assert "truncated=true" in grep_variant
-    assert "skipped_too_large_files" in grep_variant
+    assert "[text truncated]" in grep_variant
+    assert "skipped-file warnings" in grep_variant
+    assert "both normal choices" in grep_variant
+    assert "where available" in grep_variant
+    assert "skipped_too_large_files" not in grep_variant
+    assert "truncated=true" not in grep_variant
     assert "`grep -rl` / `grep -c`" in grep_variant
     assert not re.search(r"\brg\b", grep_variant)
+
+
+@pytest.mark.parametrize("search_tool", ["rg", "grep"])
+@pytest.mark.parametrize("execution_tool", [None, "bash", "shell"])
+def test_search_escape_follows_actual_execution_surface(monkeypatch, search_tool, execution_tool):
+    import austere.core.tools.implementations.filesystem.common as fs_common
+
+    monkeypatch.setattr(fs_common, "_RG_PATH", "/usr/bin/rg" if search_tool == "rg" else None)
+    names = {"read_file", search_tool}
+    if execution_tool is not None:
+        names.add(execution_tool)
+    content = {s.name: s.content for s in first_party_tool_instruction_sources(names)}["filesystem_read"]
+    normalized = " ".join(content.split())
+
+    assert f"`{search_tool}`" in content
+    assert "austere://" in content
+    assert "[text truncated]" in content
+    assert "truncated=true" not in content
+    assert "skipped_too_large_files" not in content
+    assert "delegation" not in normalized
+    if execution_tool is None:
+        assert "bash" not in content and "shell" not in content
+        assert "both normal choices" not in normalized
+    else:
+        assert "both normal choices" in normalized
+        assert "never pass `austere://...`" in normalized
+        assert "never austere:// URIs" in normalized
+
+
+def test_base_tool_use_treats_text_search_as_equal_shell_choice():
+    normalized = " ".join(REACT_TOOL_USE_PROMPT.split())
+
+    assert "read/search tools before command execution" not in normalized
+    assert "Text search is the exception" in normalized
+    assert "filesystem read/search guidance" in normalized
 
 
 def test_react_profile_keeps_split_layer_order_available():
