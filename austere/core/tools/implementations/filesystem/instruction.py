@@ -22,6 +22,13 @@ _AUSTERE_URI_BULLET_NO_EXECUTION = """\
   paths; read, list, or search them only through resource-aware filesystem
   tools."""
 
+_FILE_TOOL_OPERATIONS = {
+    "read_file": "reading files",
+    "list_directory": "listing directories",
+    "find_files": "finding files by name or path",
+    "file_info": "metadata",
+}
+
 _URI_NAMESPACE_BULLET = "- Only use URI namespaces whose tool schema or tool results make them available."
 
 _FILESYSTEM_WRITE_GUIDANCE = """\
@@ -58,35 +65,39 @@ def filesystem_read_instruction(
     lines = ["Filesystem read/search guidance:"]
     file_tools = [name for name in present if name != search_tool]
     if file_tools:
-        preference = " rather than bash/shell commands such as cat, ls, find, or sed" if execution_available else ""
+        operations = [_FILE_TOOL_OPERATIONS[name] for name in file_tools]
+        preference = ", rather than bash/shell commands such as cat, ls, find, or sed" if execution_available else ""
         lines.append(
-            wrap_bullet(f"- Prefer {oxford_join(file_tools, 'or')} for their supported file operations{preference}.")
+            wrap_bullet(f"- Prefer {oxford_join(file_tools, 'or')} for {oxford_join(operations, 'and')}{preference}.")
         )
+    # Text search is the one read operation where shell is an equal choice, not
+    # a fallback: the dedicated tool trades flexibility for compact capped output.
     if search_tool in present:
-        lines.append(
-            wrap_bullet(
-                f"- Use the `{search_tool}` tool for routine text search, bounded context, "
-                "and supported austere:// resources."
-            )
-        )
         if execution_available:
-            count_commands = "`rg -l` / `rg -c`" if search_tool == "rg" else "`grep -rl` / `grep -c`"
+            count_commands = "`rg -l` / `rg -c`" if search_tool == "rg" else "`grep -rl` / `grep -c`, where available"
             lines.append(
                 wrap_bullet(
-                    "- For ordinary filesystem paths, use bash/shell directly for finer command options, "
-                    "different matching semantics, multiline patterns, exhaustive enumeration/counts "
-                    f"({count_commands}, where available), or pipelines and command combinations. "
-                    "No prior search-tool attempt or delegation is required; existing policy, approval "
-                    "and sandbox rules still apply."
+                    f"- For text search over ordinary files, the `{search_tool}` tool and shell search are "
+                    "both normal choices; you need not try the tool first. The tool returns compact, "
+                    "grouped, capped results; shell search fits when you want options or matching the "
+                    f"tool lacks, multiline patterns, exhaustive lists/counts ({count_commands}), or "
+                    "pipelines. Keep shell searches scoped and their output capped; existing policy, "
+                    "approval and sandbox rules still apply."
+                )
+            )
+        else:
+            lines.append(
+                wrap_bullet(
+                    f"- Use the `{search_tool}` tool for text search, including supported austere:// resources."
                 )
             )
     # Non-search file operations keep their dedicated-tool preference.
     if execution_available and file_tools:
         gap_examples: list[str] = []
         if "find_files" in present:
-            gap_examples.append("file discovery by modification time or size")
+            gap_examples.append("finding files by modification time/size")
         if "read_file" in present:
-            gap_examples.append("binary or non-UTF-8 content read_file cannot decode")
+            gap_examples.append("reading binary or non-UTF-8 content that read_file cannot decode")
         example_text = f" — e.g. {oxford_join(gap_examples, 'or')}" if gap_examples else ""
         lines.append(
             wrap_bullet(

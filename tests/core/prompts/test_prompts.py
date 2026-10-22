@@ -178,8 +178,8 @@ def test_filesystem_read_instruction_names_the_registered_search_tool(monkeypatc
 
     # The instruction must name whichever search tool was actually registered.
     other = "grep" if search_tool == "rg" else "rg"
-    assert f"Use the `{search_tool}` tool" in content
-    assert f"Use the `{other}` tool" not in content
+    assert f"the `{search_tool}` tool" in content
+    assert f"the `{other}` tool" not in content
 
 
 def test_filesystem_read_guidance_scopes_searches_per_listed_tool(monkeypatch):
@@ -232,7 +232,10 @@ def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
     assert "`N:`" in full and "`N-`" in full and "`--`" in full
     assert "skipped-file warnings" not in full
     assert "read_file (offset/limit)" in full
-    assert "No prior search-tool attempt" in full
+    assert "For text search over ordinary files" in full
+    assert "both normal choices" in full
+    assert "where available" not in full
+    assert "delegation" not in full
     assert "never austere:// URIs" in full
 
     search_and_bash = read_content({"rg", "bash"})
@@ -243,7 +246,7 @@ def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
 
     no_exec = read_content({"read_file", "rg"})
     assert "[text truncated]" in no_exec
-    assert "No prior search-tool attempt" not in no_exec
+    assert "both normal choices" not in no_exec
     assert "read_file (offset/limit)" in no_exec
     assert "bash" not in no_exec.lower()
     assert "shell" not in no_exec.lower()
@@ -258,7 +261,8 @@ def test_filesystem_read_fallback_and_incomplete_coverage_bullets(monkeypatch):
     grep_variant = read_content({"read_file", "grep", "bash"})
     assert "[text truncated]" in grep_variant
     assert "skipped-file warnings" in grep_variant
-    assert "No prior search-tool attempt" in grep_variant
+    assert "both normal choices" in grep_variant
+    assert "where available" in grep_variant
     assert "skipped_too_large_files" not in grep_variant
     assert "truncated=true" not in grep_variant
     assert "`grep -rl` / `grep -c`" in grep_variant
@@ -282,13 +286,22 @@ def test_search_escape_follows_actual_execution_surface(monkeypatch, search_tool
     assert "[text truncated]" in content
     assert "truncated=true" not in content
     assert "skipped_too_large_files" not in content
+    assert "delegation" not in normalized
     if execution_tool is None:
         assert "bash" not in content and "shell" not in content
-        assert "No prior search-tool attempt" not in normalized
+        assert "both normal choices" not in normalized
     else:
-        assert "No prior search-tool attempt" in normalized
+        assert "both normal choices" in normalized
         assert "never pass `austere://...`" in normalized
         assert "never austere:// URIs" in normalized
+
+
+def test_base_tool_use_treats_text_search_as_equal_shell_choice():
+    normalized = " ".join(REACT_TOOL_USE_PROMPT.split())
+
+    assert "read/search tools before command execution" not in normalized
+    assert "Text search is the exception" in normalized
+    assert "filesystem read/search guidance" in normalized
 
 
 def test_react_profile_keeps_split_layer_order_available():
