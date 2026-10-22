@@ -28,8 +28,8 @@ class ToolInvocation:
     # unknown execution providers. Attached by ToolExecutor; never persisted.
     execution_sandboxed: bool | None = None
     # Transient, approval-only: the LLM safety-review verdict for execution
-    # commands in the manual/auto_edits modes. Attached by ToolExecutor before
-    # the approval prompt; never persisted.
+    # commands in the auto_edits mode (the only reviewing tier). Attached by
+    # ToolExecutor before the approval prompt; never persisted.
     safety_review: SafetyReviewResult | None = None
     # Transient, approval-only: never journaled or projected to the model.
     risk_resolution: RiskResolution | None = None

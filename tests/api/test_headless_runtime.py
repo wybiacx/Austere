@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from austere.core.llm import LLMFactory
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode
 from tests.helpers.sdk_api import _FinalOnlyLLM, _write_settings
+from tests.helpers.shell_sandbox import requires_sandbox
 
 
 def _alias_settings(tmp_path) -> Path:
@@ -406,6 +408,59 @@ def test_headless_runtime_drops_sandbox_writable_in_host_mode(monkeypatch, tmp_p
     )
 
     assert runtime.sandbox_writable == []
+
+
+@requires_sandbox
+@pytest.mark.asyncio
+async def test_sandboxed_runtime_hands_extra_writable_roots_to_reviewer(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _FinalOnlyLLM()))
+    # POSIX-only 模块:仅在有沙箱后端时才会走到这里。
+    from austere.core.tools.implementations.shell import posix as bash_server
+
+    # pytest 的 tmp_path 位于 macOS 每用户临时目录(本身就是沙箱 scratch 区)下,
+    # 会触发与本测试无关的父目录可写(TOCTOU)拒绝;沿用既有做法把 scratch 区指向别处。
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(bash_server, "_sandbox_scratch_areas", lambda: (str(scratch),))
+    workspace = tmp_path / "ws"
+    extra = tmp_path / "extra"
+    workspace.mkdir()
+    extra.mkdir()
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=workspace,
+            run_store="memory",
+            tool_mode="sandbox",
+            sandbox_writable=[str(extra)],
+            read_settings=False,
+        )
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        # 审查模型看到的是沙箱实际放行的 realpath 拼写。
+        assert runtime.models.safety_reviewer.extra_writable_roots == (os.path.realpath(extra),)
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_unsandboxed_runtime_never_hands_extra_writable_roots_to_reviewer(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _FinalOnlyLLM()))
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", read_settings=False)
+    )
+    # 即便 options 里残留了可写目录，未受沙箱约束的执行也不能让审查模型以为它们可写。
+    runtime.options.sandbox_writable = [str(tmp_path)]
+
+    await runtime.start(approval_callback=None)
+    try:
+        assert runtime.models.safety_reviewer.extra_writable_roots == ()
+    finally:
+        await runtime.close()
 
 
 def test_headless_runtime_sandbox_writable_follows_settings_file(monkeypatch, tmp_path):

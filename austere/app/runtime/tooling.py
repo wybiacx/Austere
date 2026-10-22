@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -140,7 +141,19 @@ class ToolingService:
                     # runtimes never register these tools in the first place.
                     exempt_names=PLAN_MODE_ONLY_TOOLS,
                 )
-            models.safety_reviewer = models.build_safety_reviewer(self._workspace_roots())
+            sandboxed = execution_sandboxed(tool_mode)
+            models.safety_reviewer = models.build_safety_reviewer(
+                self._workspace_roots(),
+                # Extra writable roots only exist inside a real sandbox. The
+                # toolset already rejected invalid entries at construction;
+                # render them with the same expanduser+realpath spelling the
+                # sandbox actually grants.
+                extra_writable_roots=(
+                    [os.path.realpath(os.path.expanduser(p)) for p in options.sandbox_writable or ()]
+                    if sandboxed
+                    else ()
+                ),
+            )
             executor = ToolExecutor(
                 provider,
                 policy=options.policy,
@@ -152,7 +165,7 @@ class ToolingService:
                 output_store=resources.tool_output_store,
                 display_path_mapper=resources.resource_resolver.display_uri_for_path,
                 safety_reviewer=models.safety_reviewer,
-                execution_sandboxed=execution_sandboxed(tool_mode),
+                execution_sandboxed=sandboxed,
                 plan_state_provider=lambda: slot.run.state,
             )
         except BaseException:

@@ -371,6 +371,7 @@ uv run python scripts/check_version_tag.py "$TAG"
 ## 有意不做的事
 
 - **不跑 `scripts/audit_sandbox_writable_set.py`** —— 它是诊断脚本，会真实写 `/tmp`、`/dev/shm` 等路径，不是测试。
+- **不跑 `scripts/safety_review_eval.py`** —— 它调用真实 reviewer 模型并计费，用于改动 safety review 提示词前后手动对比，见 [审批与安全审查](agent_reference.md#approval)。
 - **不跑 integration 测试** —— 需要真实 provider 计费。注意这条目前**没有机制保障**：`verify:test` 跑的是裸 `uv run pytest -q`，`integration` marker 只在 `pyproject.toml` 里声明、当前没有任何测试使用它，所以"不跑"只是空真。一旦真的引入 integration 测试，必须同时给 `verify:test` 加上 `-m "not integration"`，并把它们限制在 protected branch/tag + protected variable 上，绝不能在 fork MR 的 pipeline 里跑（变量会泄露给 fork 作者）。
 - **不用 cibuildwheel + docker-in-docker** —— 那需要 privileged runner。直接用 manylinux 镜像当 job image 效果相同，配置简单得多。
 

@@ -911,8 +911,20 @@ reviewer 只是减少摩擦，不是安全边界：
   失败、超时（默认 12 秒）、非法 JSON 不自动批准。截断的审查输入即便答 safe 也降为 uncertain。
 - command/explanation/prefix 都是不可信输入；原因语言只由 explanation 推断固定语言标签，
   不把 explanation 原文拼入可信指令。categories/evidence 是解释元数据，不改变决策映射。
-- 沙箱审查可接受受约束的常规项目构建/测试/锁定依赖，VCS 状态变化、新包安装、区外读写、
-  凭据读取、批量破坏与外传仍保守处理；没有额外 regex/lexer“证明命令安全”的保证。
+- 两个 profile 由共享规则块加差异块拼装，规则只写一处。沙箱审查可接受受约束的常规项目
+  构建/测试/锁定依赖；VCS 状态变化与丢弃未提交改动、新包安装、区外读写、凭据读取、对外暴露
+  端口或隧道、批量破坏与外传仍保守处理。沙箱只约束文件写入，所以向沙箱外进程或 daemon
+  委托的命令（信号、docker、osascript/open/launchctl、已有 tmux 会话、ssh、本地服务）
+  至少 uncertain。读取 `/tmp` 下非机密文件和私有 `$TMPDIR` 视为区内，删除或覆盖 `/tmp`
+  仍至少 uncertain。没有额外 regex/lexer“证明命令安全”的保证。
+- harness 注入的可信上下文：工作区根目录、执行 shell（沙箱 `bash -c`、POSIX 宿主
+  `/bin/sh -c`、Windows PowerShell/cmd）、仅沙箱 profile 的额外可写目录（expanduser +
+  realpath 后），以及仅当 `run_in_background` 为字面 true 时的固定后台标记行；这些都
+  不拼入任何参数原文。
+- 已知残余风险：auto_edits 自动批准文件写入，而 HOST profile 仍把运行项目测试/构建判为
+  safe，所以“先改测试或构建脚本再运行”可能在宿主机上无人确认地执行代码；reviewer 只看
+  命令文本，无法发现。行为评测用 `scripts/safety_review_eval.py`（调用真实模型，不进
+  pytest）配合 `scripts/safety_review_corpus.jsonl`。
 - reviewer 为独立懒 client，可配置专用模型，默认回退当前主配置；凭据查询也延迟，
   缺 key 在真正审查时降为 unavailable，不阻断不需要 reviewer 的会话。
   settings 形状/别名/timeout 错误仍启动失败。

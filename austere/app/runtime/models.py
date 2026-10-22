@@ -123,7 +123,11 @@ class ModelService:
             config["current_run_id"] = lambda: f"{run_id}:web"
         return LLMFactory.create_llm(**config)
 
-    def build_safety_reviewer(self, workspace_roots: Sequence[Path]) -> CommandSafetyReviewer:
+    def build_safety_reviewer(
+        self,
+        workspace_roots: Sequence[Path],
+        extra_writable_roots: Sequence[str] = (),
+    ) -> CommandSafetyReviewer:
         # Lazy factory: config resolution AND client construction both happen
         # on the first command review, so a missing reviewer API key (or any
         # resolve error) surfaces there as `unavailable` — never as a startup
@@ -144,6 +148,7 @@ class ModelService:
             # Trusted scope context for the review prompt: lets the reviewer
             # judge in-workspace vs out-of-workspace reads.
             workspace_roots=[str(path) for path in workspace_roots],
+            extra_writable_roots=list(extra_writable_roots),
         )
 
     # --- capabilities of the live client ---
