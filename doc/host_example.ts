@@ -1,4 +1,4 @@
-// Minimal Austere Host client: start the process, open a session, run one turn, close.
+// Minimal Austere Host client: start the process, open a session with one host tool, run one turn, close.
 // Contract: doc/host_protocol.md. Types: austere/host/protocol.ts (generated).
 //
 // Run with Node >= 23.6 (or 22.6+ with --experimental-strip-types):
@@ -78,11 +78,17 @@ class HostClient {
   }
 }
 
-// Replace with your UI. Interactions never time out; answer, stop the turn, or close the session.
+// Replace with your UI. Interactions never time out (host tools may declare one); answer, stop the turn, or close.
 async function answer(host: HostClient, request: InteractionRequestedEvent): Promise<void> {
   console.error(`[interaction ${request.kind}]`, JSON.stringify(request.request));
   const response =
-    request.kind === "question" ? { canceled: true } : request.kind === "plan_review" ? { action: "reject" } : { action: "deny" };
+    request.kind === "host_tool"
+      ? { status: "ok", text: new Date().toISOString() } // the declared current_time tool
+      : request.kind === "question"
+        ? { canceled: true }
+        : request.kind === "plan_review"
+          ? { action: "reject" }
+          : { action: "deny" };
   await host.call("interaction.respond", { interaction_id: request.interaction_id, response } as Params<"interaction.respond">);
 }
 
@@ -98,7 +104,13 @@ async function main(): Promise<void> {
   host.on("steer.returned", (event) => console.log(`[returned steers: ${event.texts.join(" | ")}]`));
 
   const home = process.env.AUSTERE_HOST_HOME ?? join(tmpdir(), "austere-host-demo");
-  const opened = await host.call("session.open", { config: { home, workspace: process.cwd() } });
+  const opened = await host.call("session.open", {
+    config: { home, workspace: process.cwd() },
+    // A tool the host implements; the model's calls arrive as host_tool interactions.
+    host_tools: [
+      { name: "current_time", description: "Current time as ISO 8601.", schema: { type: "object", properties: {} }, risk: "safe" },
+    ],
+  });
   console.log(`[session ${opened.state.state}, model ${opened.state.provider}/${opened.state.model}]`);
 
   // The accepted reply always arrives before the turn's first event.

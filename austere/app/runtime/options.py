@@ -18,7 +18,7 @@ from austere.core.instructions import InstructionBundle
 from austere.core.persistence import RunStore
 from austere.core.prompts import RESERVED_PROFILE_NAMES, PromptProfile, contract_layer_violations
 from austere.core.tools.assembly import TASK_TOOL_NAMES
-from austere.core.tools.contracts import RiskLevel
+from austere.core.tools.contracts import RiskLevel, ToolProvider
 from austere.core.tools.flow import ToolInvocationJournal
 from austere.core.tools.flow.policy import PolicySet, build_default_tool_policy
 from austere.core.tools.implementations.shell import execution_tool_name
@@ -56,6 +56,12 @@ class RuntimeOptions:
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
     tool_selection: ToolSelection | None = None
+    # Tool providers the embedding application supplies (SDK tools= /
+    # Host host_tools). Appended after the first-party and MCP providers,
+    # so a duplicate name fails assembly, and filtered by tool_selection
+    # like any other tool. Explorer runtimes reject them (see
+    # _validate_explorer_surface).
+    extra_tool_providers: Sequence[ToolProvider] = ()
     # Register the enter_plan_mode tool so the agent can enter plan mode on
     # its own. Gates only agent-initiated entry: exit_plan_mode is always
     # registered so an entered plan mode always has an exit. Headless assembly
@@ -224,6 +230,8 @@ class RuntimeOptions:
             problems.append("tool_vision=False (image artifacts cannot reach the parent's context)")
         if self.reminder_tools:
             problems.append("reminder_tools=False (explorers cannot schedule reminders)")
+        if self.extra_tool_providers:
+            problems.append("no extra_tool_providers (explorers keep the first-party read-only surface)")
         if problems:
             raise ValueError(
                 "prompt_profile='explorer' claims a read-only, spawnless surface and requires: " + "; ".join(problems)

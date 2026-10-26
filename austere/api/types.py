@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from austere.core.context.history_metadata import HostContext as HostContext
-from austere.core.persistence.rollback_operation import RollbackRecoveryInfo as RollbackRecoveryInfo
+from austere.core.context import HostContext as HostContext
+from austere.core.persistence import RollbackRecoveryInfo as RollbackRecoveryInfo
 
 TurnStatus = Literal["completed", "paused", "stopped", "error"]
 FinishReason = Literal[

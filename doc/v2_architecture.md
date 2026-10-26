@@ -145,8 +145,10 @@ UI-only display_diff/display_metadata 与会投影的 provider_metadata 必须�
 ## MCP Provider
 
 仅显式配置启用，支持 stdio、streamable-http 与 legacy sse。
-CompositeToolProvider 合并第一方与 MCP，工具重名启动失败。外部服务生命周期归 provider，
-headless/SDK 同样必须正确 close。配置操作见 [config/README.md](../config/README.md)。
+CompositeToolProvider 合并第一方、MCP 与应用注册的工具（SDK `Client(tools=)`、Host `session.open.host_tools`，
+经 `extra_tool_providers` 装配），工具重名启动失败。外部服务生命周期归 provider，
+headless/SDK 同样必须正确 close。配置操作见 [config/README.md](../config/README.md)，
+宿主工具契约见[宿主工具](agent_reference.md#sdk-host-tools)。
 
 ## First-party Providers
 

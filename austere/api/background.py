@@ -12,11 +12,10 @@ from typing import Any
 from austere.api.types import BackgroundTask, BackgroundTaskKind
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import build_shell_task_rows
-from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime import Event, EventKind
 from austere.core.tools.implementations.shell import background as shell_background
-from austere.core.tools.implementations.shell.provider import execution_tool_name
-from austere.core.tools.implementations.subagent import SUBAGENT_KILL_TOOL_NAME
-from austere.core.tools.implementations.subagent.contracts import SUBAGENT_TOOL_NAME
+from austere.core.tools.implementations.shell import execution_tool_name
+from austere.core.tools.implementations.subagent import SUBAGENT_KILL_TOOL_NAME, SUBAGENT_TOOL_NAME
 
 SESSION_KINDS: dict[str, str] = {"shell": "shell", "explore": "subagent"}
 _PUBLIC_KINDS: dict[str, BackgroundTaskKind] = {"shell": "shell", "subagent": "explore"}

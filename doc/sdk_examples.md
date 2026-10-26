@@ -163,6 +163,45 @@ if __name__ == "__main__":
 
 一次性 `austere.ask()` 同样接受 `on_approval` 和 `on_question`。
 
+## 注册宿主工具
+
+```python
+import asyncio
+
+import austere
+
+
+async def lookup_order(call: austere.HostToolCall) -> austere.HostToolResult:
+    # 将这里替换为业务查询；call.tool_call_id 与 ToolStarted 事件的 id 相同，便于关联。
+    order_id = call.arguments["order_id"]
+    return austere.HostToolResult(text=f"order {order_id}: shipped", data={"order_id": order_id, "status": "shipped"})
+
+
+ORDER_TOOL = austere.HostTool(
+    name="lookup_order",
+    description="Look up an order by id.",
+    schema={"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]},
+    risk=austere.RiskLevel.NETWORK,
+    handler=lookup_order,
+)
+
+
+async def main():
+    config = austere.ClientConfig(workspace=".", provider="deepseek", approval="auto")
+    async with austere.Client(config, tools=[ORDER_TOOL]) as client:
+        result = await client.ask("订单 A-1 发货了吗？", timeout=120)
+        print(result.answer)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+宿主工具与内建工具走同一条执行流程：声明的 `risk` 决定策略与审批（上例用 `approval="auto"` 免审批；
+`manual` 下 `network` 风险会先经 `on_approval`），`tool_selection` 同样过滤。handler 返回
+`HostToolResult` 或字符串，抛异常记为失败调用；取消、超时与结果语义见[宿主工具契约](agent_reference.md#sdk-host-tools)。
+一次性 `austere.ask()` 同样接受 `tools`。
+
 ## 计划审阅
 
 ```python

@@ -263,7 +263,8 @@ def test_app_and_api_change_run_state_only_through_owning_helpers():
 
 
 # Assembly modules pick concrete tool implementations and providers; they may
-# import core leaf modules directly. Keep this list short.
+# import core leaf modules directly. Keep this list short. The SDK (api) has
+# no assembly module: it only consumes core through package entries.
 _CORE_LEAF_IMPORTERS = {
     "app/cli.py",
     "app/factory.py",
@@ -277,12 +278,13 @@ def _is_core_package(module: str) -> bool:
     return (_PACKAGE_ROOT.parent.joinpath(*module.split(".")) / "__init__.py").is_file()
 
 
-def test_app_imports_core_only_through_package_entries():
+def test_app_and_api_import_core_only_through_package_entries():
     # A core package's __init__ (and its __all__) is the surface the upper
-    # layer may depend on; leaf modules stay free to move inside core.
+    # layers may depend on; leaf modules stay free to move inside core.
     offenders = [
         f"{relative}:{lineno} {module}"
-        for path in sorted((_PACKAGE_ROOT / "app").rglob("*.py"))
+        for layer in ("app", "api")
+        for path in sorted((_PACKAGE_ROOT / layer).rglob("*.py"))
         if (relative := path.relative_to(_PACKAGE_ROOT).as_posix()) not in _CORE_LEAF_IMPORTERS
         for lineno, module in _imported_modules(path)
         if module.startswith("austere.core.") and not _is_core_package(module)
@@ -305,13 +307,13 @@ def _undeclared_core_names(tree: ast.AST, package: tuple[str, ...]) -> list[str]
     return undeclared
 
 
-def test_app_imports_only_names_declared_by_core_package_entries():
+def test_app_and_api_import_only_names_declared_by_core_package_entries():
     # `from <core package> import <leaf module>` would bypass the path check
     # above. Only names in the entry's __all__ count as its surface; a
     # submodule is importable as a namespace once the entry declares it.
     offenders = [
         f"{relative}:{entry}"
-        for relative, tree in _python_files("app")
+        for relative, tree in _python_files("app", "api")
         if relative not in _CORE_LEAF_IMPORTERS
         for entry in _undeclared_core_names(tree, ("austere", *_containing_package(Path(relative))))
     ]

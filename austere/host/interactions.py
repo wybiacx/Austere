@@ -18,6 +18,8 @@ from typing import Any
 from austere.api import (
     ApprovalDecision,
     ApprovalRequest,
+    HostToolCall,
+    HostToolResult,
     QuestionAnswer,
     QuestionRequest,
     QuestionResponse,
@@ -33,6 +35,7 @@ _RESPONSE_SCHEMAS: dict[str, type] = {
     "approval": protocol.ApprovalResponse,
     "plan_review": protocol.PlanReviewResponse,
     "question": protocol.QuestionReply,
+    "host_tool": protocol.HostToolResponse,
 }
 
 
@@ -70,7 +73,7 @@ class _Pending:
     interaction_id: str
     kind: str
     turn_id: str
-    request: ApprovalRequest | QuestionRequest
+    request: ApprovalRequest | QuestionRequest | HostToolCall
     future: asyncio.Future[dict[str, Any]]
 
 
@@ -88,10 +91,10 @@ class InteractionBridge:
         self._resolved: OrderedDict[str, str] = OrderedDict()
         self.closing = False
 
-    def current(self) -> tuple[str, str] | None:
-        """(kind, interaction_id) of the interaction the turn is waiting on, if any."""
+    def current(self) -> tuple[str, str, str] | None:
+        """(kind, interaction_id, tool_call_id) of the interaction the turn is waiting on, if any."""
         for pending in self._pending.values():
-            return pending.kind, pending.interaction_id
+            return pending.kind, pending.interaction_id, pending.request.tool_call_id
         return None
 
     async def on_approval(self, request: ApprovalRequest) -> ApprovalDecision:
@@ -115,8 +118,30 @@ class InteractionBridge:
         }
         return QuestionResponse(answers, canceled=reply.get("canceled", False), feedback=reply.get("feedback", ""))
 
+    async def call_tool(self, call: HostToolCall, timeout: float | None) -> HostToolResult:
+        """Run a host tool through the frontend; a timeout leaves the outcome unknown."""
+        try:
+            reply = await self._ask("host_tool", call, mapping.host_tool_payload(call), timeout=timeout)
+        except TimeoutError:
+            return HostToolResult(
+                status="timeout",
+                text=(
+                    f"Host tool '{call.tool_name}' did not respond within {timeout:g}s; its outcome is unknown. "
+                    "Verify through the application before retrying."
+                ),
+                error="timeout",
+            )
+        return HostToolResult(
+            status=reply["status"], text=reply["text"], data=reply.get("data"), error=reply.get("error")
+        )
+
     async def _ask(
-        self, kind: str, request: ApprovalRequest | QuestionRequest, payload: dict[str, Any]
+        self,
+        kind: str,
+        request: ApprovalRequest | QuestionRequest | HostToolCall,
+        payload: dict[str, Any],
+        *,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         interaction_id = uuid.uuid4().hex
         turn_id = self._turn_id() or ""
@@ -136,7 +161,13 @@ class InteractionBridge:
             },
         )
         try:
-            return await future
+            if timeout is None:
+                return await future
+            return await asyncio.wait_for(future, timeout)
+        except TimeoutError:
+            if interaction_id in self._pending:
+                self._finish(interaction_id, "canceled", "timeout")
+            raise
         except asyncio.CancelledError:
             if interaction_id in self._pending:
                 self._finish(interaction_id, "canceled", "session_closing" if self.closing else "turn_ended")

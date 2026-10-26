@@ -422,7 +422,7 @@ V3 只有一个会话 API，它就是公共 SDK。TUI、Host 和应用都通过�
 
 | 阶段 | 位置 | 内容 | 完成标准 |
 |---|---|---|---|
-| M0 | V2 | Host 增加宿主注册工具，现有宿主应用的业务工具改用它接入；core 导入边界检查扩展到 `api/` | 业务工具不再经过 MCP HTTP；边界测试覆盖 api |
+| M0（已实施 2026-10-26） | V2 | Host 增加宿主注册工具，现有宿主应用的业务工具改用它接入；core 导入边界检查扩展到 `api/` | 业务工具不再经过 MCP HTTP；边界测试覆盖 api |
 | M1 | V3 | 内核全部；内置扩展 `providers`、`workspace` 与 `compaction`；SDK 骨架：Session、回合驱动模块、命令表、配置模型；最小 Host | 只加 `providers`、`workspace`、`compaction` 三个扩展时能完成多轮编码任务；停止、恢复、崩溃恢复、回滚场景通过；宿主应用可经最小 Host 试用 |
 | M2 | V3 | 扩展 API 定稿；迁移 context、toolsmith、reminders、background、web、memory、skills、git | 内置扩展不导入内核私有模块；agent 可声明工具并随回滚撤销 |
 | M3 | V3 | plan、subagent（经注入的子会话工厂） | plan 只用公开 API 实现；subagent 不导入 SDK，子会话无进程级共享状态 |

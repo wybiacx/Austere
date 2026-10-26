@@ -5,6 +5,7 @@ import logging
 import math
 from collections.abc import Sequence
 from copy import deepcopy
+from dataclasses import replace
 from functools import partial
 from typing import Literal
 
@@ -21,6 +22,7 @@ from austere.api.interactions import ApprovalCallback, CallbackInteractions, Que
 from austere.api.notices import HostNoticeQueue
 from austere.api.results import history_from_run
 from austere.api.stream import TurnStream
+from austere.api.tools import HostTool, HostToolProvider
 from austere.api.turn import TurnExecution, await_cleanup
 from austere.api.types import (
     BackgroundKillResult,
@@ -46,9 +48,8 @@ from austere.app.factory import build_headless_runtime_with_selection
 from austere.app.model_selection import ModelSelection
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
-from austere.core.persistence.rollback_operation import RollbackPendingError
-from austere.core.runtime.human import is_waiting_for_human
-from austere.core.runtime.plan import is_plan_active
+from austere.core.persistence import RollbackPendingError
+from austere.core.runtime import is_plan_active, is_waiting_for_human
 from austere.core.tools.implementations.shell import background as shell_background
 
 logger = logging.getLogger(__name__)
@@ -62,13 +63,14 @@ async def ask(
     timeout: float | None = None,
     on_approval: ApprovalCallback | None = None,
     on_question: QuestionCallback | None = None,
+    tools: Sequence[HostTool] | None = None,
 ) -> TurnResult:
     # Closing at the end of ask() would cancel background work and timers
     # before their results could ever reach the caller.
     for name in ("background_explore", "reminders"):
         if config is not None and getattr(config, name):
             raise AustereConfigurationError(f"{name} needs a long-lived Client; ask() closes on return")
-    async with Client(config, on_approval=on_approval, on_question=on_question) as client:
+    async with Client(config, on_approval=on_approval, on_question=on_question, tools=tools) as client:
         return await client.ask(prompt, attachments=attachments, timeout=timeout)
 
 
@@ -96,8 +98,12 @@ class Client:
         *,
         on_approval: ApprovalCallback | None = None,
         on_question: QuestionCallback | None = None,
+        tools: Sequence[HostTool] | None = None,
     ) -> None:
         self._config = deepcopy(config or ClientConfig())
+        # Validated here so a bad declaration fails before any runtime starts;
+        # name clashes with first-party/MCP tools surface from start().
+        self._host_tools = HostToolProvider(tools) if tools else None
         if self._config.auto_plan:
             self._require_plan_reviewer(on_approval, "auto_plan=True")
         self._interactions = CallbackInteractions(on_approval, on_question, self._config.on_denied)
@@ -208,7 +214,10 @@ class Client:
         runtime = None
         failure: BaseException | None = None
         try:
-            runtime, selection = build_headless_runtime_with_selection(self._config.to_runtime_config())
+            runtime_config = self._config.to_runtime_config()
+            if self._host_tools is not None:
+                runtime_config = replace(runtime_config, extra_tool_providers=(self._host_tools,))
+            runtime, selection = build_headless_runtime_with_selection(runtime_config)
             await runtime.start(
                 approval_callback=self._interactions.request_tool_approval,
                 user_question_callback=self._interactions.request_user_questions,
