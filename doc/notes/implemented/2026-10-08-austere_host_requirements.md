@@ -5,6 +5,7 @@
 > 实施时与本文的差异：`session.open` 的 `config` 必须给出 `home`，保证不读写用户的 `~/.austere`；不带 run 标识打开时结果中的 `session` 为 null（SDK 没有公开途径取得新 run 的 `SessionInfo`）；交互结束统一用 `interaction.resolved`（`answered` / `canceled`）报告；`turn.start` 的受理响应保证先于该回合的事件，但交互请求与流事件之间不保证顺序；附件路径由 SDK 在回合内读取，读取失败表现为回合错误，且 SDK 目前只支持图片附件；输出积压不停止也不暂停 Agent，而是分级降级：超过软阈值时实时增量只保留末尾并标出 `omitted_chars`，超过硬上限时丢弃进度事件、回落后发出 `session.resync_required`。
 > 2026-10-12 修订：[会话托管提案](../rejected/2026-10-10-session_hosting_design.md)已否决，Host 直接建立在单会话 SDK 之上；确定首版使用 stdio、一会话一进程，可靠性只做进程内。
 > 2026-10-12 再次修订：SDK 能力实施后，核对了本文与 [SDK 契约](../../agent_reference.md#sdk-api)的差异，并确定了待定事项，见[与 SDK 契约的差异](#与-sdk-契约的差异)和[实施决策](#实施决策)。凡涉及 SDK 接口事实，以契约和代码为准。
+> 2026-10-26 修订：「业务工具接入」一节的 MCP 方案已被宿主注册工具取代（`session.open.host_tools`，见[宿主工具](../../host_protocol.md#host-tools)），这是 V3 提案的 M0；正文不改。
 
 ## 目标与边界
 

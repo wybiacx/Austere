@@ -35,7 +35,9 @@ ApprovalSetting = _CONFIG_HINTS["approval"]
 OnDenied = _CONFIG_HINTS["on_denied"]
 RunStoreSetting = _CONFIG_HINTS["run_store"]
 RiskName = Literal[tuple(level.value for level in RiskLevel)]  # type: ignore[valid-type]
-InteractionKind = Literal["approval", "question", "plan_review"]
+InteractionKind = Literal["approval", "question", "plan_review", "host_tool"]
+# Declared risk of a host tool; user_input belongs to the question protocol.
+HostToolRisk = Literal["safe", "reads_fs", "manages_process", "writes_fs", "runs_code", "network", "dangerous"]
 SessionRunState = Literal["waiting", "resumable", "done", "incomplete"]
 RollbackPhase = Literal["prepared", "restoring", "committed", "abandoned"]
 SteerStatus = Literal["accepted", "closed", "no_turn"]
@@ -44,7 +46,7 @@ ModelSwitchStatus = Literal["changed", "unchanged", "rejected"]
 TaskFinishReason = Literal["exited", "completed", "killed"]
 TaskEndedBy = Literal["", "agent", "host"]
 InteractionOutcome = Literal["answered", "canceled"]
-InteractionEndReason = Literal["answered", "turn_ended", "session_closing"]
+InteractionEndReason = Literal["answered", "turn_ended", "session_closing", "timeout"]
 # How the host is coping with unread output; see doc/host_protocol.md#host-backpressure.
 OutputMode = Literal["normal", "trimming", "resync"]
 
@@ -365,7 +367,32 @@ class QuestionReply(TypedDict):
     feedback: NotRequired[str]
 
 
-InteractionResponse = ApprovalResponse | PlanReviewResponse | QuestionReply
+class HostToolDeclaration(TypedDict):
+    """A tool the host implements; the model's calls arrive as ``host_tool`` interactions."""
+
+    name: str
+    description: str
+    schema: dict[str, Any]
+    risk: HostToolRisk
+    # Seconds the Host waits for ``interaction.respond``; absent means no limit.
+    timeout_seconds: NotRequired[float]
+
+
+class HostToolRequestPayload(TypedDict):
+    tool_name: str
+    arguments: dict[str, Any]
+
+
+class HostToolResponse(TypedDict):
+    """``text`` reaches the model; ``data`` is an optional JSON payload stored with the result."""
+
+    status: Literal["ok", "error"]
+    text: str
+    data: NotRequired[Any]
+    error: NotRequired[str]
+
+
+InteractionResponse = ApprovalResponse | PlanReviewResponse | QuestionReply | HostToolResponse
 
 
 class Capabilities(TypedDict):
@@ -389,6 +416,9 @@ class SessionOpenParams(TypedDict):
     run_id: NotRequired[str]
     auto_wake: NotRequired[bool]
     protocol_version: NotRequired[int]
+    # Tools the host implements; fixed for the session. Names must not clash
+    # with first-party or MCP tools (configuration_error).
+    host_tools: NotRequired[list[HostToolDeclaration]]
 
 
 class SessionOpenResult(TypedDict):
@@ -626,7 +656,7 @@ class InteractionRequestedEvent(TypedDict):
     kind: InteractionKind
     tool_call_id: str
     step_id: str
-    request: ApprovalRequestPayload | PlanReviewRequestPayload | QuestionRequestPayload
+    request: ApprovalRequestPayload | PlanReviewRequestPayload | QuestionRequestPayload | HostToolRequestPayload
 
 
 class InteractionResolvedEvent(TypedDict):
@@ -720,6 +750,7 @@ NAMED_ALIASES: dict[str, Any] = {
     "RunStoreSetting": RunStoreSetting,
     "RiskName": RiskName,
     "InteractionKind": InteractionKind,
+    "HostToolRisk": HostToolRisk,
     "ErrorReason": ErrorReason,
     "OutputMode": OutputMode,
 }

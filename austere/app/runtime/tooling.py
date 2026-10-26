@@ -125,6 +125,9 @@ class ToolingService:
                 providers.append(
                     await build_mcp_provider(options.mcp_server_configs, stderr_log=options.mcp_stderr_log)
                 )
+            # Application-registered tools come last: a name clash with a
+            # first-party or MCP tool fails assembly in the composite below.
+            providers.extend(options.extra_tool_providers)
             provider: ToolProvider = CompositeToolProvider(providers)
             # Restrict the tool surface at the listing layer so filtered tools never
             # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP

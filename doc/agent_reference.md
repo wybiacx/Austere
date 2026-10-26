@@ -32,7 +32,7 @@
 5. [LLM 适配、重试与模型切换](#llm-layer)
    - [模型切换](#model-switching)、[流重试](#stream-retry--restart--pause)
 6. [SDK 与会话接入](#sdk-api)
-   - [steer](#sdk-steer)、[后台任务](#sdk-background-tasks)、[模型切换](#sdk-model-switching)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[资源路径](#sdk-resource-paths)
+   - [steer](#sdk-steer)、[后台任务](#sdk-background-tasks)、[模型切换](#sdk-model-switching)、[通知与唤醒](#sdk-wake)、[状态查询](#sdk-status)、[计划审阅](#sdk-plan-review)、[宿主工具](#sdk-host-tools)、[资源路径](#sdk-resource-paths)
 7. [持久化、journal、恢复与回滚](#persistence-details)
 8. [计划模式与交互](#plan-mode)
 9. [工具、策略与执行隔离](#tools--mcp-details)
@@ -522,6 +522,21 @@ approve 退出计划模式并在同一回合执行；带非空 feedback 的 deny
 宿主主动退出用 `await exit_plan_mode()`，语义同 TUI 的裸 `/plan`：只在空闲时调用，回合中或有未完成
 回滚时抛 `AustereStateError`（先 stop 再退出）；返回 True 表示已退出，不在计划模式时返回 False。
 退出不等于批准：Agent 在下一回合看到计划模式已关闭，`ClientStatus.plan_mode` 随之为 False。
+
+<a id="sdk-host-tools"></a>
+### 宿主工具
+
+`Client(config, tools=[HostTool(...)])` 与 `ask(..., tools=)` 注册宿主自己实现的工具。`HostTool(name, description,
+schema, risk, handler)`：`schema` 必须是 `type: object` 的 JSON Schema，`risk` 取 `RiskLevel` 中除 `USER_INPUT` 外的任一级，
+构造时校验，非法声明和列表内重名抛 `AustereConfigurationError`；与第一方或 MCP 工具重名在 `start()` 抛同一错误。
+`handler(call: HostToolCall)` 是协程，`call` 带 `tool_name`、`arguments` 和 `run_id` / `step_id` / `tool_call_id` /
+`invocation_id`（与 `ToolStarted` 事件同值）；返回 `HostToolResult(status, text, data, error)` 或字符串（视为 ok）。
+handler 抛异常记为 error 结果并继续回合，取消异常原样传播；SDK 不强制超时，需要时在 handler 内自管。
+
+宿主工具与第一方工具走同一条执行流程：按声明的风险经策略与 `on_approval`，`tool_selection` 同样过滤，
+调用记入 journal 并出现在回合结果与 `ToolStarted` / `ToolCompleted` 事件中；不提供预览、流式输出，
+工具表在 Client 生命周期内固定。explorer 子 runtime 不接受宿主工具。Host 协议的映射见
+[宿主工具](host_protocol.md#host-tools)。
 
 ### 保存、恢复与后台任务
 

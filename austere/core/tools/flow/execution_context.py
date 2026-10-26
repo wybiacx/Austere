@@ -26,6 +26,9 @@ class ToolExecutionContext:
     node_id: str
     invocation_id: str
     checkpoint_id: str
+    # The model's tool_call id, so a provider can correlate its own
+    # requests with the tool.started/completed events the frontend sees.
+    tool_call_id: str = ""
     mutation_recorder: WorkspaceMutationRecorder | None = None
     stream_sink: ToolOutputStreamSink | None = None
     # Set when the awaiting caller of this invocation is gone (user stop /

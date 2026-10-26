@@ -28,6 +28,7 @@ from austere.api import (
 from austere.host import mapping, protocol
 from austere.host.dispatch import Dispatcher, Handler, Reply, RpcError, event_message
 from austere.host.interactions import InteractionBridge
+from austere.host.tools import build_host_tools
 from austere.host.transport import StdioTransport
 
 logger = logging.getLogger(__name__)
@@ -189,7 +190,13 @@ class HostSession:
                 supported=[protocol.PROTOCOL_VERSION],
             )
         config = client_config(params["config"])
-        client = Client(config, on_approval=self._bridge.on_approval, on_question=self._bridge.on_question)
+        tools = build_host_tools(params.get("host_tools"), self._bridge)
+        client = Client(
+            config,
+            on_approval=self._bridge.on_approval,
+            on_question=self._bridge.on_question,
+            tools=tools or None,
+        )
         self._opening = True
         try:
             try:
@@ -222,12 +229,13 @@ class HostSession:
 
     def _state(self) -> dict[str, Any]:
         assert self.session_id is not None
-        kind, interaction_id = self._bridge.current() or (None, None)
+        kind, interaction_id, tool_call_id = self._bridge.current() or (None, None, "")
         return mapping.session_state(
             self.session_id,
             self.client.status(),
             interaction_kind=kind,
             interaction_id=interaction_id,
+            interaction_tool_call_id=tool_call_id,
             auto_wake=self._auto_wake,
             auto_wake_suspended=self._wake_suspended,
             output_backlog_bytes=self._outbound.pending_bytes,

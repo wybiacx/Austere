@@ -312,6 +312,8 @@ def test_interaction_payloads_satisfy_their_schema():
     assert protocol.validate(mapping.approval_payload(approval), protocol.ApprovalRequestPayload) == []
     assert mapping.plan_review_payload(approval) == {"plan": "# Plan", "path": "/plans/p.md"}
     assert protocol.validate(mapping.question_payload(question), protocol.QuestionRequestPayload) == []
+    call = austere.HostToolCall("echo", {"text": "hi"}, run_id="r", step_id="s3", tool_call_id="c3")
+    assert protocol.validate(mapping.host_tool_payload(call), protocol.HostToolRequestPayload) == []
 
 
 # --- dispatcher ----------------------------------------------------------------

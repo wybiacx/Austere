@@ -35,7 +35,8 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 | 事件（Host → 前端） | `{"jsonrpc": "2.0", "method": "<事件名>", "params": {...}}` |
 
 - 进程启动后先发出 `host.ready {protocol_version, host_version, capabilities}`。`capabilities` 列出已实现的
-  `methods`、`events`、`interaction_kinds`、`attachment_sources` 与 `features`（`auto_wake`、`rollback_recovery`）。
+  `methods`、`events`、`interaction_kinds`、`attachment_sources` 与 `features`（`auto_wake`、`rollback_recovery`、
+  `host_tools`）。
 - 当前协议版本为 `1`。新增方法、事件或可选字段不提升版本：前端应忽略未知事件和未知字段；Host 对请求严格校验，
   未知参数字段返回 `invalid_params`。`session.open` 可以带 `protocol_version`，与 Host 不一致时返回
   `unsupported_protocol_version`（`data.supported` 列出支持的版本）。
@@ -74,18 +75,19 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 <a id="host-lifecycle"></a>
 ## 会话与生命周期
 
-- `session.open {session_id, config, run_id?, auto_wake?, protocol_version?}`：`session_id` 由宿主分配，
+- `session.open {session_id, config, run_id?, auto_wake?, protocol_version?, host_tools?}`：`session_id` 由宿主分配，
   之后每个请求都必须带同一个值。`config` 对应 `ClientConfig`，但不包含 `read_settings`，且 `home` 必填，
   因此 Host 不会读写用户的 `~/.austere`。给出 `settings_file` 时，Host 以 `read_settings=True` 读取应用自己的
   设置文件（文件不存在时报 `configuration_error`）；不给时为 `read_settings=False`。`tool_selection` 写成
   `{allow_names?, deny_names?, allow_risks?, deny_risks?}`。给出 `run_id` 时加载该 run。
   `mcp_config` 指向的 MCP 服务的时限与调用失败语义见 [超时与调用失败](../config/README.md#mcp-timeouts)。
+  `host_tools` 声明宿主自己实现的工具，见[宿主工具](#host-tools)。
   结果为 `{state, session, recovery}`：`session` 是加载的 run 的 `SessionInfo`（未给 run_id 时为 null），
   `recovery` 是当前 run 最近的回滚记录。打开失败时 Host 清理 Client，保持未打开状态，可以重试。
 - `session.get_state` 任何时候都可调用，返回 `ClientStatus` 的全部字段，另加 `session_id`、
   `interaction_id`、`auto_wake`、`auto_wake_suspended`，以及 `output_backlog_bytes`（尚未写出的输出字节数）和
   `output_mode`（`normal` / `trimming` / `resync`，见[背压与可靠性](#host-backpressure)）。计划审阅时 `interaction`
-  为 `plan_review`。
+  为 `plan_review`；宿主工具执行期间为 `host_tool`，`interaction_tool_call_id` 是该调用的 `tool_call_id`。
 - `session.close`：停止当前回合（待处理交互以 `canceled` 结束，`turn.finished` 照常发出），停止自动唤醒，等待进行中的
   命令，本进程有改动时显式保存，然后关闭 Client，返回 `{saved, save_error, close_error}` 后退出。`saved` 为真表示
   没有未保存的改动；保存或关闭失败时如实报告，退出码为 1。关闭开始后，除 `session.get_state` 和 `session.close`
@@ -184,14 +186,16 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
 <a id="host-interactions"></a>
 ## 交互
 
-审批、问答和计划审阅都由 Host 生成 `interaction_id`，发出 `interaction.requested`，然后不设超时地等待
-`interaction.respond`；等待期间照常处理其他命令。请求绑定会话、回合（`turn_id`）、`tool_call_id` 和 `step_id`。
+审批、问答、计划审阅和宿主工具调用都由 Host 生成 `interaction_id`，发出 `interaction.requested`，然后等待
+`interaction.respond`（只有宿主工具可以声明超时）；等待期间照常处理其他命令。请求绑定会话、回合（`turn_id`）、
+`tool_call_id` 和 `step_id`。
 
 | kind | `request` | `response` |
 |---|---|---|
 | `approval` | `{tool_name, arguments, risk, execution_sandboxed, preview}` | `{action: "approve" \| "deny" \| "cancel", feedback?}` |
 | `plan_review` | `{plan, path}`（计划全文与计划文件路径） | `{action: "approve" \| "revise" \| "reject", feedback?}` |
 | `question` | `{questions: [{id, text, choices: [{id, label}], multiple, why}]}` | `{answers?: {<question id>: {selected?, custom?}}, canceled?, feedback?}` |
+| `host_tool` | `{tool_name, arguments}` | `{status: "ok" \| "error", text, data?, error?}` |
 
 - `plan_review` 来自工具名为 `exit_plan_mode` 的审批。`approve` 退出计划模式并在同一回合执行；`revise` 必须带非空
   `feedback`，同一回合继续修改并再次提交；`reject` 按普通拒绝结束回合。语义见[计划审阅](agent_reference.md#sdk-plan-review)。
@@ -199,9 +203,27 @@ Austere Host 是一个无终端的 Python 进程，通过 stdio 用 JSON-RPC 2.0
   `answers` 必须恰好覆盖全部问题 id；选项 id 必须存在且不重复；单选只能选一项或给一个自定义回答；每题至少一项。
   `canceled: true` 或空 `answers` 表示不回答，回合以 `question_unanswered` 结束。
 - 被接受的回答发出 `interaction.resolved {outcome: "answered"}`。停止回合或关闭会话时，待处理交互以
-  `{outcome: "canceled", reason: "turn_ended" | "session_closing"}` 结束。
+  `{outcome: "canceled", reason: "turn_ended" | "session_closing"}` 结束；宿主工具超时以 `reason: "timeout"` 结束。
 - 未知 id 返回 `interaction_not_found`；重复或过期的回答返回 `interaction_resolved`；形状或内容与该交互不符时返回
   `invalid_params`，交互保持待处理。同一份回答不会被执行两次。进程重启后旧交互全部失效。
+
+<a id="host-tools"></a>
+### 宿主工具
+
+宿主在 `session.open` 的 `host_tools` 里声明自己实现的工具：`{name, description, schema, risk, timeout_seconds?}`。
+`schema` 是 `type: object` 的 JSON Schema；`risk` 取 `safe` / `reads_fs` / `manages_process` / `writes_fs` / `runs_code` /
+`network` / `dangerous`，不接受 `user_input`；`name` 只含字母、数字、`_`、`-`。工具表在会话期间固定。
+声明有误返回 `invalid_params`（`data.errors` 逐条列出）；与第一方或 MCP 工具重名返回 `configuration_error`。
+
+- 调用走 SDK 的完整工具流程：先按声明的风险经策略与审批（`manual` 下 `writes_fs` 等风险先收到 `approval` 交互），
+  再发出 `interaction.requested {kind: "host_tool", request: {tool_name, arguments}}`，`tool_call_id` 与同一调用的
+  `tool.started` / `tool.completed` 事件相同。`tool_selection` 对宿主工具同样生效。
+- 回应 `{status, text, data?, error?}`：`text` 进入模型上下文，`data` 随结果保存，`status: "error"` 记为失败调用。
+  回合结果里该调用的 `status` 与 `result_text` 对应回应。
+- `timeout_seconds` 到期时发出 `interaction.resolved {outcome: "canceled", reason: "timeout"}`，调用结果为 `timeout`，
+  文本告知模型结果未知、重试前先核实；Host 不自动重试，去重与状态查询由宿主应用负责。未声明则不限时。
+- 停止回合或关闭会话时与其他交互一样以 `canceled` 结束，调用记为已取消；之后的回应返回 `interaction_resolved`。
+- 不支持预览、`tool.output` 流式输出和会话中增删工具。
 
 <a id="host-steer-wake"></a>
 ## steer、通知与唤醒

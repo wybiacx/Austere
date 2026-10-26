@@ -8,12 +8,13 @@ from typing import Any, Literal
 from austere.api.errors import AustereExecutionError
 from austere.api.types import FinishReason
 from austere.app.interactions import HEADLESS_AUTO_DENY_REASON
-from austere.core.tools.contracts.approval import ToolApprovalResult
-from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts import ToolApprovalResult, ToolInvocation
 from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
-from austere.core.tools.implementations.user_question import AskUserQuestionResult
-from austere.core.tools.implementations.user_question.answers import build_question_answer
-from austere.core.tools.implementations.user_question.provider import normalize_ask_user_questions
+from austere.core.tools.implementations.user_question import (
+    AskUserQuestionResult,
+    build_question_answer,
+    normalize_ask_user_questions,
+)
 
 
 @dataclass(frozen=True)

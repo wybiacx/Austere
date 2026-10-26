@@ -13,6 +13,7 @@ from austere.api import (
     BackgroundTaskStarted,
     ClientStatus,
     HistorySnapshot,
+    HostToolCall,
     MessageCompleted,
     ModelInfo,
     ModelSwitchResult,
@@ -91,13 +92,19 @@ def session_state(
     *,
     interaction_kind: str | None,
     interaction_id: str | None,
+    interaction_tool_call_id: str = "",
     auto_wake: bool,
     auto_wake_suspended: bool,
     output_backlog_bytes: int,
     output_mode: str,
 ) -> dict[str, Any]:
     data = asdict(status)
-    if data["interaction"] is not None and interaction_kind is not None:
+    if interaction_kind == "host_tool":
+        # A host tool call is a tool executing as far as the SDK knows; the
+        # frontend still owes its result, so it is reported as the pending interaction.
+        data["interaction"] = interaction_kind
+        data["interaction_tool_call_id"] = interaction_tool_call_id
+    elif data["interaction"] is not None and interaction_kind is not None:
         # The SDK only knows approval/question; plan review is an approval of exit_plan_mode.
         data["interaction"] = interaction_kind
     return {
@@ -200,3 +207,7 @@ def plan_review_payload(request: ApprovalRequest) -> dict[str, Any]:
 
 def question_payload(request: QuestionRequest) -> dict[str, Any]:
     return {"questions": jsonable(request.questions)}
+
+
+def host_tool_payload(call: HostToolCall) -> dict[str, Any]:
+    return {"tool_name": call.tool_name, "arguments": jsonable(call.arguments)}

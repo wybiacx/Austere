@@ -45,6 +45,8 @@ class ToolCategory(StrEnum):
     BUILTIN = "builtin"
     MCP = "mcp"
     SUBAGENT = "subagent"
+    # Tools the embedding application registered (SDK tools= / Host host_tools).
+    HOST = "host"
 
 
 class OutputPersistenceKind(StrEnum):

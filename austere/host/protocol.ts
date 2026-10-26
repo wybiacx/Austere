@@ -15,7 +15,8 @@ export type ApprovalSetting = "manual" | "auto_edits" | "auto";
 export type OnDenied = "stop" | "continue";
 export type RunStoreSetting = "sqlite" | "memory";
 export type RiskName = "safe" | "user_input" | "reads_fs" | "manages_process" | "writes_fs" | "runs_code" | "network" | "dangerous";
-export type InteractionKind = "approval" | "question" | "plan_review";
+export type InteractionKind = "approval" | "question" | "plan_review" | "host_tool";
+export type HostToolRisk = "safe" | "reads_fs" | "manages_process" | "writes_fs" | "runs_code" | "network" | "dangerous";
 export type ErrorReason = "parse_error" | "invalid_request" | "method_not_found" | "invalid_params" | "internal_error" | "busy" | "session_not_open" | "session_already_open" | "session_mismatch" | "session_closing" | "state_error" | "recovery_required" | "configuration_error" | "run_not_found" | "persistence_error" | "execution_error" | "interaction_not_found" | "interaction_resolved" | "unsupported_protocol_version" | "message_too_large";
 export type OutputMode = "normal" | "trimming" | "resync";
 
@@ -48,6 +49,7 @@ export interface SessionOpenParams {
   run_id?: string;
   auto_wake?: boolean;
   protocol_version?: number;
+  host_tools?: HostToolDeclaration[];
 }
 
 /** ClientConfig without read_settings; ``home`` is required to keep ~/.austere untouched. */
@@ -89,6 +91,15 @@ export interface ToolSelectionConfig {
   deny_names?: string[];
   allow_risks?: RiskName[] | null;
   deny_risks?: RiskName[];
+}
+
+/** A tool the host implements; the model's calls arrive as ``host_tool`` interactions. */
+export interface HostToolDeclaration {
+  name: string;
+  description: string;
+  schema: Record<string, unknown>;
+  risk: HostToolRisk;
+  timeout_seconds?: number;
 }
 
 /** ``session`` describes the loaded run; null when the session opened a fresh run. */
@@ -296,7 +307,7 @@ export interface SteerResult {
 export interface InteractionRespondParams {
   session_id: string;
   interaction_id: string;
-  response: ApprovalResponse | PlanReviewResponse | QuestionReply;
+  response: ApprovalResponse | PlanReviewResponse | QuestionReply | HostToolResponse;
 }
 
 export interface ApprovalResponse {
@@ -320,6 +331,14 @@ export interface QuestionReply {
 export interface QuestionAnswer {
   selected?: string[];
   custom?: string;
+}
+
+/** ``text`` reaches the model; ``data`` is an optional JSON payload stored with the result. */
+export interface HostToolResponse {
+  status: "ok" | "error";
+  text: string;
+  data?: unknown;
+  error?: string;
 }
 
 export interface TaskListResult {
@@ -593,7 +612,7 @@ export interface InteractionRequestedEvent {
   kind: InteractionKind;
   tool_call_id: string;
   step_id: string;
-  request: ApprovalRequestPayload | PlanReviewRequestPayload | QuestionRequestPayload;
+  request: ApprovalRequestPayload | PlanReviewRequestPayload | QuestionRequestPayload | HostToolRequestPayload;
 }
 
 export interface ApprovalRequestPayload {
@@ -638,12 +657,17 @@ export interface QuestionChoice {
   label: string;
 }
 
+export interface HostToolRequestPayload {
+  tool_name: string;
+  arguments: Record<string, unknown>;
+}
+
 export interface InteractionResolvedEvent {
   session_id: string;
   turn_id: string;
   interaction_id: string;
   outcome: "answered" | "canceled";
-  reason: "answered" | "turn_ended" | "session_closing";
+  reason: "answered" | "turn_ended" | "session_closing" | "timeout";
 }
 
 export interface SessionErrorEvent {

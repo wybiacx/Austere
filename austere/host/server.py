@@ -37,6 +37,7 @@ def capabilities(methods: list[str]) -> dict[str, Any]:
         "features": {
             "auto_wake": "session.notify" in methods,
             "rollback_recovery": "recovery.retry" in methods,
+            "host_tools": "session.open" in methods,
         },
     }
 

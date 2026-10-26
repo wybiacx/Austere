@@ -122,6 +122,7 @@ class ToolProviderInvoker:
                     node_id=invocation.node_id,
                     invocation_id=invocation_id,
                     checkpoint_id=checkpoint_id,
+                    tool_call_id=invocation.tool_call_id,
                     mutation_recorder=mutation_recorder,
                     stream_sink=stream_sink,
                     cancel_event=cancel_event,

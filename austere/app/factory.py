@@ -25,6 +25,7 @@ from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent
 from austere.core.persistence import InMemoryRunStore, RunStore, SQLiteRunStore
 from austere.core.prompts.model import PromptProfile
 from austere.core.prompts.profiles import custom_profile
+from austere.core.tools.contracts import ToolProvider
 from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.implementations.subagent import SubagentExecutor
 from austere.core.tools.providers import ToolSelection, load_mcp_server_configs
@@ -60,6 +61,9 @@ class HeadlessRuntimeConfig:
     sandbox_writable: Sequence[str] | None = None
     mcp_config: str | Path | None = None
     tool_selection: ToolSelection | None = None
+    # Tool providers supplied by the embedding application (the SDK wraps
+    # its HostTool list into one). See RuntimeOptions.extra_tool_providers.
+    extra_tool_providers: Sequence[ToolProvider] = ()
     # enter_plan_mode is off by default in headless assembly: without an
     # approval callback the exit_plan_mode review is denied under
     # manual/auto_edits, so agent-initiated plan mode would stop an
@@ -342,6 +346,7 @@ def _assemble_headless(
         run_store=build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
+        extra_tool_providers=config.extra_tool_providers,
         plan_mode_tool=config.plan_mode_tool,
         prompt_profile=prompt_profile,
         subagent_background=config.subagent_background,

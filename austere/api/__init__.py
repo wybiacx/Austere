@@ -37,6 +37,7 @@ from austere.api.interactions import (
     QuestionResponse,
 )
 from austere.api.stream import TurnStream
+from austere.api.tools import HostTool, HostToolCall, HostToolHandler, HostToolResult
 from austere.api.types import (
     BackgroundKillResult,
     BackgroundTask,
@@ -111,6 +112,10 @@ __all__ = [
     "FinishReason",
     "HistorySnapshot",
     "HostContext",
+    "HostTool",
+    "HostToolCall",
+    "HostToolHandler",
+    "HostToolResult",
     "ModelInfo",
     "ModelSwitchResult",
     "ReasoningOptions",
