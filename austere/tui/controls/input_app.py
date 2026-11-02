@@ -69,7 +69,7 @@ from austere.tui.controls.input_keys import build_input_key_bindings
 from austere.tui.controls.input_terminal import terminal_input
 from austere.tui.controls.modal import ModalHost, ModalPanel
 from austere.tui.controls.panel import PanelView, background_panel
-from austere.tui.controls.style import PROMPT_STYLE, prompt_color_depth
+from austere.tui.controls.style import PROMPT_STYLE, PROMPT_STYLE_TRANSFORMATION, prompt_color_depth
 from austere.tui.controls.transcript import TranscriptControl, execution_cursor
 from austere.tui.layout import count_phrase
 from austere.tui.theme import GLYPHS
@@ -844,6 +844,7 @@ class ReplInputController:
                 ]
             ),
             style=PROMPT_STYLE,
+            style_transformation=PROMPT_STYLE_TRANSFORMATION,
             color_depth=prompt_color_depth,
             full_screen=True,
             mouse_support=True,

@@ -40,7 +40,7 @@ DARK_PALETTE = {
     # focused background-task chip — one vocabulary, one token.
     "highlight_bg": "#2a2622",
     # diff: 增删行低饱和整行底色；不做行内词级强调（D53）。取值见 D60：
-    # 需 truecolor 才能显示，256 色下会量化成灰。
+    # 保留 truecolor 原色；prompt_toolkit 的 256 色输出另用下方绿色降级值。
     "diff_add_bg": "#0b3a0b",
     "diff_remove_bg": "#3d0000",
     # Live-region shimmer endpoints (the light sweeping the spinner/tally text):
@@ -62,6 +62,10 @@ DARK_PALETTE = {
     # 层次不变。
     "control_ghost": "#888277",
 }
+
+# xterm 256-color index 22: nearest-RGB quantization loses the dark add ground's
+# green hue in prompt_toolkit. Keep this fallback out of the truecolor palette.
+DARK_DIFF_ADD_BG_256 = "#005f00"
 
 # 亮色色板（D61）：同一组暖色颜料调深到白底上可读。对比度口径同 D30——正文类
 # token 对白底 ≥ 4.5:1，结构类（subtle、shimmer_base）≥ 3:1；层次反过来读：

@@ -17,7 +17,7 @@ from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, 
 from prompt_toolkit.layout.dimension import Dimension
 
 from austere.tui.controls.frame import framed as framed_container
-from austere.tui.controls.style import PROMPT_STYLE, prompt_color_depth
+from austere.tui.controls.style import PROMPT_STYLE, PROMPT_STYLE_TRANSFORMATION, prompt_color_depth
 from austere.tui.theme import GLYPHS
 
 ModalPresentation = Literal["docked", "fullscreen", "auto"]
@@ -64,6 +64,7 @@ class ModalPanel:
             layout=Layout(self.container, focused_element=self.focus),
             key_bindings=self.key_bindings,
             style=PROMPT_STYLE,
+            style_transformation=PROMPT_STYLE_TRANSFORMATION,
             color_depth=prompt_color_depth,
             full_screen=False,
             erase_when_done=erase_when_done,

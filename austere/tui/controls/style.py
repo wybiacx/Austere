@@ -18,10 +18,11 @@ from __future__ import annotations
 import os
 from functools import cache
 
+from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.output import ColorDepth
-from prompt_toolkit.styles import DynamicStyle, Style
+from prompt_toolkit.styles import Attrs, DynamicStyle, Style, StyleTransformation
 
-from austere.tui.theme import PALETTES, active_theme
+from austere.tui.theme import DARK_DIFF_ADD_BG_256, PALETTES, active_theme
 
 _TRUECOLOR_TERMS = frozenset({"truecolor", "24bit"})
 
@@ -41,6 +42,27 @@ def prompt_color_depth() -> ColorDepth | None:
     if os.environ.get("COLORTERM", "").strip().lower() in _TRUECOLOR_TERMS:
         return ColorDepth.TRUE_COLOR
     return None
+
+
+class _DiffBackgroundTransformation(StyleTransformation):
+    def transform_attrs(self, attrs: Attrs) -> Attrs:
+        app = get_app_or_none()
+        if (
+            app is not None
+            and app.color_depth == ColorDepth.DEPTH_8_BIT
+            and active_theme() == "dark"
+            and attrs.bgcolor == PALETTES["dark"]["diff_add_bg"].removeprefix("#")
+        ):
+            return attrs._replace(bgcolor=DARK_DIFF_ADD_BG_256.removeprefix("#"))
+        return attrs
+
+    def invalidation_hash(self) -> tuple[str, ColorDepth | None]:
+        app = get_app_or_none()
+        return active_theme(), app.color_depth if app is not None else None
+
+
+# Apply after Rich/ANSI parsing, without altering retained or copied content.
+PROMPT_STYLE_TRANSFORMATION = _DiffBackgroundTransformation()
 
 
 # 选择菜单 / 向导共用的三档配色：聚焦读白、未聚焦读灰、容器压平背景。
