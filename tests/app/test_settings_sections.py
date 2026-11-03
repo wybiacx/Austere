@@ -305,3 +305,23 @@ def test_tui_themes_match_the_terminal_modes():
     from austere.tui.terminal_background import THEME_MODES
 
     assert set(TUI_THEMES) == set(THEME_MODES)
+
+
+# ── context section ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_context_time_reminder_parses_booleans(tmp_path, value):
+    settings = load_settings(_write(tmp_path, {"context": {"time_reminder": value}}))
+    assert settings.context.time_reminder is value
+
+
+def test_context_absent_or_empty_leaves_time_reminder_unset(tmp_path):
+    assert load_settings(_write(tmp_path, {})).context is None
+    assert load_settings(_write(tmp_path, {"context": {}})).context.time_reminder is None
+
+
+@pytest.mark.parametrize("section", [True, [], {"time_reminder": "false"}, {"time_reminder": 0}])
+def test_context_rejects_malformed_sections(tmp_path, section):
+    with pytest.raises(SettingsError, match="context"):
+        load_settings(_write(tmp_path, {"context": section}))

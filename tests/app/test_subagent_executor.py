@@ -538,6 +538,7 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
     # instruction band (environment + project files only).
     assert config.prompt_profile == "explorer"
     assert config.memory_enabled is False
+    assert config.time_reminder is False
     assert config.skills_enabled is False
 
 

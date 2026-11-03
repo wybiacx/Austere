@@ -1,6 +1,6 @@
 [project]
 name = "austere"
-version = "0.9.261102"
+version = "0.9.261103"
 description = "Austere LLM agent runtime and REPL"
 readme = "PACKAGE_README.md"
 license = "MIT"

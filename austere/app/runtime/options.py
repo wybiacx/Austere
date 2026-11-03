@@ -127,6 +127,11 @@ class RuntimeOptions:
     subagent_background: bool = False
     # Only enabled by a frontend that consumes idle reminder wakeups.
     reminder_tools: bool = False
+    # Append the current local time as a no-carry runtime reminder behind each
+    # user message, wake opening, steer, and summary. Default OFF for direct
+    # construction; the CLI/SDK assembly resolves it (setting.json
+    # context.time_reminder, default on). Explorer runtimes keep it off.
+    time_reminder: bool = False
     # Concurrency cap for background spawns; a spawn over the cap returns an
     # error tool result (no queueing). Overridable via setting.json subagent
     # section (see app/subagent.py defaults).

@@ -214,6 +214,7 @@ austere --provider deepseek --model pro-high
 | `sandbox` | shell 沙箱的额外可写目录。 | 不添加目录。 | 见[沙箱可写目录](#沙箱可写目录)。 |
 | `prompts` | 默认角色与自定义角色文件。 | 内置 `react` 工程助手。 | 见[角色设置](#角色设置)。 |
 | `tui` | 终端界面选项。 | 主题为 `auto`。 | 见[终端主题](#终端主题)。 |
+| `context` | 运行时上下文选项。 | 注入当前时间。 | 见[时间上下文](#时间上下文)。 |
 
 `active` 的字段：
 
@@ -811,6 +812,25 @@ host/sandbox 对应的提示配置及审批边界见[审批契约](../agent_refe
 - 设置 `NO_COLOR` 可关闭颜色输出。
 
 主题选择与色板规则见 [TUI 契约](../tui_contract.md#主题选择)。
+
+### 时间上下文
+
+`context.time_reminder` 控制是否在每条用户消息后（以及唤醒、steer、压缩后）向模型注入当前本地时间。
+
+| 字段 | 用途 | 默认值或必填条件 | 取值限制 |
+|---|---|---|---|
+| `time_reminder` | 注入当前时间。 | `true`。 | 布尔值。 |
+
+**配置片段：** 合并到文件顶层。
+
+```json
+{
+  "context": { "time_reminder": false }
+}
+```
+
+- SDK 的 `ClientConfig(time_reminder=...)` 与 Host 的 `config.time_reminder` 显式设置时优先于文件值。
+- 注入通道、格式与压缩行为见[时间上下文契约](../agent_reference.md#time-context)。
 
 <a id="prompts--内置与自定义主表面-system-prompt-preset"></a>
 ### 角色设置

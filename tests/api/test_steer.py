@@ -57,7 +57,9 @@ async def test_accepted_steer_continues_the_same_turn(monkeypatch, tmp_path):
     assert (steered.steer_id, steered.text) == (accepted.steer_id, "also check the tests")
     assert [event.type for event in events].count("turn_started") == 1
     assert result.answer == "answer 2" and result.returned_steers == ()
-    assert "also check the tests" in llm_text(llm.calls[1][-1])
+    # The steer lands, then the (default-on) time-context reminder behind it.
+    assert "also check the tests" in llm_text(llm.calls[1][-2])
+    assert "Current local time:" in llm_text(llm.calls[1][-1])
     assert [(m.role, m.content) for m in history.messages] == [
         ("user", "first"),
         ("assistant", "answer 1"),
@@ -152,4 +154,5 @@ async def test_steer_during_approval_lands_after_the_batch(monkeypatch, tmp_path
     assert receipts[0].status == "accepted"
     assert result.returned_steers == ()
     roles = [message.role for message in llm.messages]
-    assert roles[-2:] == ["tool", "user"] and "use tabs" in llm_text(llm.messages[-1])
+    assert roles[-3:] == ["tool", "user", "user"] and "use tabs" in llm_text(llm.messages[-2])
+    assert "Current local time:" in llm_text(llm.messages[-1])

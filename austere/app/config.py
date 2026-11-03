@@ -328,6 +328,15 @@ def resolve_runtime_settings(
     return resolved_budget, resolved_threshold, resolved_max_steps, resolved_delays
 
 
+def resolve_time_reminder(explicit: bool | None, settings: Settings | None) -> bool:
+    """Resolve the time-context reminder toggle (explicit > file > on)."""
+    if explicit is not None:
+        return explicit
+    if settings is not None and settings.context is not None and settings.context.time_reminder is not None:
+        return settings.context.time_reminder
+    return True
+
+
 def resolve_sandbox_writable(
     cli_value: list[str] | None,
     settings: Settings | None,

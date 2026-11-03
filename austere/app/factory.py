@@ -15,6 +15,7 @@ from austere.app.config import (
     resolve_runtime_settings,
     resolve_safety_review_llm_config,
     resolve_sandbox_writable,
+    resolve_time_reminder,
     resolve_web_fetch_llm_config,
     resolve_web_search_config,
 )
@@ -100,6 +101,9 @@ class HeadlessRuntimeConfig:
     # subagent_background: a due reminder only matters when the embedder
     # drives idle wake (the SDK's wait_for_wake loop); explorers reject it.
     reminder_tools: bool = False
+    # Current-local-time runtime reminder. None follows setting.json
+    # context.time_reminder, then defaults on; subagent runtimes set False.
+    time_reminder: bool | None = None
     # Strict git scope: escalate git calls whose discovered repository root
     # lies outside the workspace. Subagent runtimes set True so a workspace
     # nested in a larger repository cannot expose sibling content.
@@ -202,6 +206,7 @@ def assemble_runtime(
     *,
     workspaces: Sequence[str],
     subagent_executor: SubagentExecutor | None,
+    time_reminder: bool | None = None,
     **options: Any,
 ) -> AgentRuntimeV2:
     """Construct the runtime with every settings-derived option filled in.
@@ -236,6 +241,7 @@ def assemble_runtime(
         retry_delays=setup.retry_delays,
         subagent_executor=subagent_executor,
         subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
+        time_reminder=resolve_time_reminder(time_reminder, settings),
         **options,
     )
 
@@ -351,6 +357,7 @@ def _assemble_headless(
         prompt_profile=prompt_profile,
         subagent_background=config.subagent_background,
         reminder_tools=config.reminder_tools,
+        time_reminder=config.time_reminder,
         git_confine_to_workspace=config.git_confine_to_workspace,
         tool_vision=config.tool_vision,
     )

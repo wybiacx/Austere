@@ -197,6 +197,9 @@ def build_subagent_spawn_executor(
                 # own memory store and could never reach the parent's context,
                 # so read_file degrades to image metadata text here.
                 tool_vision=False,
+                # The parent already carries the time; a bounded read-only
+                # exploration gains nothing from a per-turn clock reminder.
+                time_reminder=False,
             ),
             settings=settings,
         )

@@ -9,7 +9,7 @@ import austere
 from austere.api import AustereConfigurationError, AustereExecutionError
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.core.llm import LLMFactory, StreamChunk
-from austere.core.llm.messages import ImageBlock, LLMMessage
+from austere.core.llm.messages import ImageBlock, LLMMessage, llm_message_text
 from austere.core.persistence import snapshot_run, snapshot_to_dict
 from austere.core.prompts import AUSTERE_IDENTITY_PROMPT
 from tests.helpers.sdk_api import _FinalOnlyLLM
@@ -134,11 +134,13 @@ async def test_client_ask_with_image_attachment_pipeline(monkeypatch, tmp_path):
         result = await client.ask("describe", attachments=[image_path])
         runtime = client._runtime
         assert runtime is not None
-        memory_message = list(runtime.history.items())[-2].content
+        # history: user (with image), time-context reminder, assistant answer.
+        memory_message = list(runtime.history.items())[-3].content
         snapshot_text = json.dumps(snapshot_to_dict(snapshot_run(runtime.run)))
 
     assert result.artifacts[0].name == "image.png"
-    llm_image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert "Current local time:" in llm_message_text(llm.messages[-1])
+    llm_image_blocks = [block for block in llm.messages[-2].content if isinstance(block, ImageBlock)]
     assert llm_image_blocks == [
         ImageBlock(
             source="base64",
