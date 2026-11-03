@@ -52,6 +52,9 @@ class ClientConfig:
     # Give the agent reminder_create/list/cancel. Due reminders reach it via
     # wait_for_wake(); in-process only. Rejected by the one-shot ask().
     reminders: bool = False
+    # Current-local-time runtime reminder behind each user message. None
+    # follows setting.json context.time_reminder (when read), then on.
+    time_reminder: bool | None = None
 
     def to_runtime_config(self) -> HeadlessRuntimeConfig:
         if self.on_denied not in {"stop", "continue"}:

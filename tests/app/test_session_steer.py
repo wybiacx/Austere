@@ -317,7 +317,7 @@ async def test_steer_behind_a_summary_lets_the_gate_compact_again(tmp_path):
             ConditionalRoute("gate", lambda _run, _current, result: "compact" if result.outcome == "compact" else "llm")
         ],
     )
-    reminders = ReminderService(None, SimpleNamespace(run=run), None, None)
+    reminders = ReminderService(SimpleNamespace(time_reminder=False), SimpleNamespace(run=run), None, None)
     engine = GraphEngine(
         context_builder=_OverBudgetWhileUserTextFollowsSummary(),
         input_boundary=lambda boundary_run, kind: inbox.boundary(reminders, boundary_run, kind),

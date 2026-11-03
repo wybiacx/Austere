@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from austere.core.context import ReminderDisplayEvent, inject_user_message
+from austere.core.context import PendingReminders, ReminderDisplayEvent, inject_reminders, inject_user_message
 from austere.core.llm import LLMMessage, TextBlock
 from austere.core.orchestration import InputBoundary
 from austere.core.runtime import Event, EventKind, Run, clear_compact_completed, is_user_stop_requested
@@ -110,6 +110,17 @@ class SteerInbox:
                     kind=EventKind.USER_STEERED.value,
                     payload={"steer_id": ticket.id, "text": ticket.text},
                 ),
+                display=display,
+            )
+        # One time reminder behind the whole steer batch, written to the same
+        # run as the steer; the guard above guarantees a closed tool batch.
+        time_reminders = reminders.time_context_reminders()
+        if time_reminders:
+            inject_reminders(
+                run.history,
+                PendingReminders(time_reminders),
+                run_id=run.id,
+                batch_open=False,
                 display=display,
             )
         return True

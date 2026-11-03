@@ -38,7 +38,7 @@
 9. [工具、策略与执行隔离](#tools--mcp-details)
    - [审批](#approval)、[文件系统](#filesystem)、[Git](#git-read-only-tools)、[沙箱](#sandbox)、[执行与 MCP](#execution-and-mcp)
 10. [后台任务、探索与会话提醒](#background-work)
-    - [后台读取与取消](#background-output)、[探索](#explore)、[用户终止](#background-chips)、[提醒](#session-reminders)
+    - [时间上下文](#time-context)、[后台读取与取消](#background-output)、[探索](#explore)、[用户终止](#background-chips)、[提醒](#session-reminders)
 11. [资源、网页问答、skills 与 memory](#resources)
     - [网页问答](#web-page-questions-and-cache)、[Skills](#skills)、[Memory](#memory)
 12. [构建、发布与验证入口](#build-and-release)
@@ -1137,6 +1137,24 @@ wake 中可唤醒来源收集失败时直接抛出，不写入、不 mark，不�
 工具通道只在批次第一个 observation 的占位处收集一次。
 checkpoint 先于任何写入；失败不能吞通知。doorbell 只降低延迟，正确性依赖 drain。
 `--no-auto-wake` 关闭空闲唤醒，不关闭下一正常注入点的 bash/explore 通知；排队用户输入优先于 wake。
+
+<a id="time-context"></a>
+### 时间上下文
+
+system prompt 不含日期（否则每回合都会让 prompt cache 失效），当前本地时间改由 runtime reminder 承载：
+`Current local time: 2026-11-02T14:03+08:00 (Monday)`，分钟精度、本地 UTC 偏移（随 DST）、固定英文星期。
+
+- 通道：`ReminderService.time_context_reminders` 注册为回合开启 provider，排在通知源之后、计划状态与
+  任务快照之前，因此用户消息回合和空闲唤醒回合都带一份；它不是通知源，不会单独触发唤醒。
+  steer 批次写入后在同一 run 追加一份（多条 steer 只追加一份）；它还注册为 summary provider，
+  每次摘要后重新生成。
+- 位置与生命周期：追加在用户消息之后，与其他 reminder 同一入口；`carry=False`，压缩时丢弃旧值而不携带。
+  无显示事件，不进入 TUI、`history()` 可见消息或回放。每次约 30 token，存档保留注入时的值。
+- 开关：`RuntimeOptions.time_reminder` 直接构造时默认 False；CLI 与 SDK 装配经 `resolve_time_reminder`
+  解析，优先级为 `ClientConfig.time_reminder` / Host `time_reminder`（`None` 表示未设置）>
+  [`setting.json` 的 `context.time_reminder`](setting_json/README.md#时间上下文) > 默认开启。explorer 子 agent 固定关闭。
+- 定位：`app/runtime/time_context.py`、`app/runtime/reminders.py`、`app/runtime/steer.py`；
+  测试 `tests/app/test_time_context_reminder.py`。
 
 <a id="background-output"></a>
 ### 后台输出读取与取消

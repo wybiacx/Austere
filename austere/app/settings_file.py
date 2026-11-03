@@ -257,6 +257,17 @@ class TuiSettings:
 
 
 @dataclass(frozen=True)
+class ContextSettings:
+    """Runtime context options.
+
+    ``time_reminder`` toggles the current-local-time runtime reminder; ``None``
+    (unset) keeps the default (on).
+    """
+
+    time_reminder: bool | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     providers: dict[str, ProviderEntry] = field(default_factory=dict)
     active_provider: str | None = None
@@ -269,6 +280,7 @@ class Settings:
     sandbox: SandboxSettings | None = None
     prompts: PromptsSettings | None = None
     tui: TuiSettings | None = None
+    context: ContextSettings | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
         return self.providers.get(alias)
@@ -306,6 +318,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
         prompts=_parse_prompts(raw.get("prompts"), settings_path),
         tui=_parse_tui(raw.get("tui"), settings_path),
+        context=_parse_context(raw.get("context"), settings_path),
     )
 
 
@@ -666,6 +679,18 @@ def _parse_tui(raw: object, settings_path: Path) -> TuiSettings | None:
     if theme is not None and theme not in TUI_THEMES:
         raise SettingsError(f"'tui.theme' in {settings_path} must be one of {', '.join(TUI_THEMES)}")
     return TuiSettings(theme=theme)
+
+
+def _parse_context(raw: object, settings_path: Path) -> ContextSettings | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'context' in {settings_path} must be an object")
+
+    time_reminder = raw.get("time_reminder")
+    if time_reminder is not None and not isinstance(time_reminder, bool):
+        raise SettingsError(f"'context.time_reminder' in {settings_path} must be a boolean")
+    return ContextSettings(time_reminder=time_reminder)
 
 
 def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:

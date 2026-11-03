@@ -102,6 +102,7 @@ class AgentRuntimeV2:
     subagent_executor = _option("subagent_executor")
     subagent_background = _option("subagent_background")
     reminder_tools = _option("reminder_tools")
+    time_reminder = _option("time_reminder")
     subagent_max_concurrent = _option("subagent_max_concurrent")
     git_confine_to_workspace = _option("git_confine_to_workspace")
     tool_vision = _option("tool_vision")

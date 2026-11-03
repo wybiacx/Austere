@@ -84,6 +84,7 @@ export interface SessionConfig {
   settings_file?: string;
   background_explore?: boolean;
   reminders?: boolean;
+  time_reminder?: boolean;
 }
 
 export interface ToolSelectionConfig {

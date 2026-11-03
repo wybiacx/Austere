@@ -12,6 +12,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Literal
 
 from austere.app.runtime.notices import LostSubagentNotice, TurnNotices, UserKillNotice
@@ -24,6 +25,7 @@ from austere.app.runtime.scheduled_reminders import (
 )
 from austere.app.runtime.shared import _approved_file_from_result
 from austere.app.runtime.state import RunSlot, RuntimeResources
+from austere.app.runtime.time_context import TIME_CONTEXT_REMINDER_NAME, local_now, render_time_context
 from austere.core.context import (
     RUNTIME_REMINDER_CLOSE,
     RUNTIME_REMINDER_OPEN,
@@ -298,6 +300,8 @@ class ReminderService:
         # after every summary the engine writes (wired via GraphEngine's
         # summary_reminder_provider by the runners).
         self.summary_reminder_providers: list[RuntimeReminderProvider] = []
+        # Wall clock for the time-context reminder; tests replace it.
+        self.clock: Callable[[], datetime] = local_now
 
     def register_notice_source(self, source: NoticeSource) -> None:
         self.notice_sources.append(source)
@@ -365,16 +369,37 @@ class ReminderService:
         # unless a compaction dropped the previous snapshot).
         self.register_tool_reminder_provider(self.plan_exit_task_reminders)
         self.register_tool_reminder_provider(self.plan_state_tool_reminders)
-        # begin_turn collects the notice sources first; regenerable plan state
-        # and task snapshots follow, and append_split_reminders preserves order
-        # within each carry group.
+        # begin_turn collects the notice sources first; the current time, then
+        # regenerable plan state and task snapshots follow, and
+        # append_split_reminders preserves order within each carry group.
+        self.register_runtime_reminder_provider(self.time_context_reminders)
         self.register_runtime_reminder_provider(self.plan_state_reminders)
         self.register_runtime_reminder_provider(self.task_reminders)
         # The task snapshot is a regenerable projection (carry=False):
         # compaction drops the stale copy and this regenerates a fresh one
         # behind the summary — or nothing, when every task completed mid-turn.
+        # The current time is regenerable too: a summary drops the stale copy
+        # and a fresh one lands behind it.
+        self.register_summary_reminder_provider(self.time_context_reminders)
         self.register_summary_reminder_provider(self.task_reminders)
         self.register_summary_reminder_provider(self.plan_state_reminders)
+
+    def time_context_reminders(self) -> tuple[RuntimeReminder, ...]:
+        """Current local time (no-carry projection); empty when disabled.
+
+        Runs at turn opening (user message and idle wake), behind injected
+        steer, and behind every summary. It never opens a wake turn by itself:
+        it is a provider, not a wake-capable notice source.
+        """
+        if not self._options.time_reminder:
+            return ()
+        return (
+            RuntimeReminder(
+                name=TIME_CONTEXT_REMINDER_NAME,
+                content=render_time_context(self.clock()),
+                carry=False,
+            ),
+        )
 
     def latest_visible_plan_state_text(self) -> str | None:
         """Read the latest complete state reminder in the projected history window."""

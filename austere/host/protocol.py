@@ -118,6 +118,7 @@ class SessionConfig(TypedDict):
     settings_file: NotRequired[str]
     background_explore: NotRequired[bool]
     reminders: NotRequired[bool]
+    time_reminder: NotRequired[bool]
 
 
 class HostContextItem(TypedDict):
