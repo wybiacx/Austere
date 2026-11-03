@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import errno
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
+# Imported at collection time, before isolate_home runs, so the module-level
+# DEFAULT_SETTINGS_PATH is bound to the real HOME unless the fixture rebinds it.
+from austere.app import settings_file
 
 
 def test_create_symlink_forwards_arguments(create_symlink):
@@ -45,3 +50,8 @@ def test_create_symlink_skips_only_unavailable_capabilities(create_symlink, code
     link = SimpleNamespace(symlink_to=Mock(side_effect=error))
     with pytest.raises(pytest.skip.Exception):
         create_symlink(link, "target")
+
+
+def test_isolate_home_rebinds_default_settings_path():
+    assert settings_file.DEFAULT_SETTINGS_PATH == Path.home() / ".austere" / "setting.json"
+    assert settings_file.load_settings() is None

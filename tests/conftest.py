@@ -24,6 +24,13 @@ def isolate_home(monkeypatch, tmp_path_factory):
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+    # DEFAULT_SETTINGS_PATH is bound at import time, usually during collection
+    # (before this fixture), so it would still name the real setting.json and
+    # let the developer's providers leak into default settings loads. A module
+    # imported later already binds the isolated HOME.
+    settings_file = sys.modules.get("austere.app.settings_file")
+    if settings_file is not None:
+        monkeypatch.setattr(settings_file, "DEFAULT_SETTINGS_PATH", home / ".austere" / "setting.json")
 
 
 @pytest.fixture(autouse=True)

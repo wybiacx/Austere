@@ -47,7 +47,7 @@ tests/
 
 | conftest | autouse | 按需 fixture / 钩子 |
 |---|---|---|
-| `tests/conftest.py` | `isolate_home`：改写 `HOME` / `USERPROFILE`，防止写进真实 `~/.austere`；`isolate_display_workspace_root`：每个测试从 cwd 回退开始，防止 CLI 注入的 TUI 路径显示根跨测试泄漏 | `create_symlink`：仅在明确缺少符号链接能力时 skip，其他错误必须失败；`tests/test_fixtures.py` 独立回归这些分支 |
+| `tests/conftest.py` | `isolate_home`：改写 `HOME` / `USERPROFILE`，防止写进真实 `~/.austere`，并把导入时已绑定的 `DEFAULT_SETTINGS_PATH` 改指临时 HOME，防止读到真实 `setting.json`；`isolate_display_workspace_root`：每个测试从 cwd 回退开始，防止 CLI 注入的 TUI 路径显示根跨测试泄漏 | `create_symlink`：仅在明确缺少符号链接能力时 skip，其他错误必须失败；`tests/test_fixtures.py` 独立回归这些分支 |
 | `tests/api/conftest.py` | `isolate_default_settings_path`：替换 `DEFAULT_SETTINGS_PATH` 并设置 dummy `DEEPSEEK_API_KEY` | — |
 | `tests/app/conftest.py` | — | `clean_env`：清掉 resolver 叠加在文件参数上的 provider 环境变量 |
 | `tests/core/tools/conftest.py` | — | `reset_bash_server_state`、`reset_sandbox_bash_state`：bash 与 OS sandbox 测试模块的 shell server 状态复位 |
