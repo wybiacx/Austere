@@ -17,7 +17,8 @@ class _Provider:
         return ToolResult(status="ok", text="x")
 
 
-def test_explorer_profile_rejects_extra_tool_providers(tmp_path):
+def test_explorer_profile_rejects_extra_tool_providers(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
     with pytest.raises(ValueError, match="extra_tool_providers"):
         build_headless_runtime(
             HeadlessRuntimeConfig(
@@ -36,7 +37,8 @@ def test_explorer_profile_rejects_extra_tool_providers(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_extra_providers_join_the_tool_surface_after_first_party(tmp_path):
+async def test_extra_providers_join_the_tool_surface_after_first_party(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
     runtime = build_headless_runtime(
         HeadlessRuntimeConfig(
             provider="deepseek", workspace=str(tmp_path), run_store="memory", extra_tool_providers=(_Provider(),)
