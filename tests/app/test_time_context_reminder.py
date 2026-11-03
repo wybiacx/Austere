@@ -238,7 +238,8 @@ def test_resolve_time_reminder_defaults_on_without_settings():
     assert resolve_time_reminder(None, Settings()) is True
 
 
-def test_headless_runtime_resolves_time_reminder(tmp_path):
+def test_headless_runtime_resolves_time_reminder(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
     base = {"provider": "deepseek", "workspace": tmp_path, "run_store": "memory"}
     settings_off = _write_settings(tmp_path, {"context": {"time_reminder": False}})
 
