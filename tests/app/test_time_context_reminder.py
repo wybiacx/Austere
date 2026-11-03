@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -9,7 +8,7 @@ from austere.app.config import resolve_time_reminder
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.runtime.steer import SteerInbox
-from austere.app.runtime.time_context import render_time_context
+from austere.app.runtime.time_context import local_now, render_time_context
 from austere.app.settings_file import ContextSettings, Settings
 from austere.app.turn_outcome import visible_message
 from austere.core.context import NoticeSource, PendingReminders, RuntimeReminder
@@ -64,10 +63,24 @@ def test_render_uses_minutes_offset_and_english_weekday():
     assert render_time_context(_FIXED) == _FIXED_TEXT
 
 
-def test_render_follows_dst_offset():
-    tz = ZoneInfo("America/New_York")
-    assert render_time_context(datetime(2026, 7, 1, 9, 0, tzinfo=tz)).endswith("2026-07-01T09:00-04:00 (Wednesday)")
-    assert render_time_context(datetime(2026, 12, 1, 9, 0, tzinfo=tz)).endswith("2026-12-01T09:00-05:00 (Tuesday)")
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (datetime(2026, 7, 1, 9, 0, tzinfo=timezone(timedelta(hours=-4))), "2026-07-01T09:00-04:00 (Wednesday)"),
+        (datetime(2026, 12, 1, 9, 0, tzinfo=timezone(timedelta(hours=-5))), "2026-12-01T09:00-05:00 (Tuesday)"),
+        (datetime(2026, 11, 8, 23, 59, tzinfo=UTC), "2026-11-08T23:59+00:00 (Sunday)"),
+    ],
+)
+def test_render_passes_offset_and_weekday_through(now, expected):
+    # The offset (DST included) comes from the aware datetime itself; rendering
+    # only formats it, so fixed offsets cover it without an IANA database.
+    assert render_time_context(now) == f"Current local time: {expected}"
+
+
+def test_local_now_is_timezone_aware():
+    now = local_now()
+    assert now.tzinfo is not None
+    assert now.utcoffset() is not None
 
 
 def test_render_rejects_naive_datetime():
