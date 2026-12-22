@@ -1,6 +1,7 @@
 # GitLab CI/CD
 
-`.gitlab-ci.yml` 是仓库唯一生效的流水线定义。本文说明它为什么这么设计、首次接入需要做什么、以及日常怎么用它发版。
+本文说明 GitLab 的 [`.gitlab-ci.yml`](../.gitlab-ci.yml)、Runner 配置和发布流程。
+GitHub 上的触发条件、手动构建和 Release 见 [GitHub Actions](github_ci.md)。两个平台共用本文的版本机制和 wheel 验证规则。
 
 ## 为什么需要这条流水线
 
@@ -223,7 +224,7 @@ volumes = ["/srv/gitlab-runner/cache:/cache"]
 1. 按[版本机制](#project-version)更新版本，并同步 `uv.lock`
 2. 编写 `release_note/v<aaa>.<bbb>.0/` 下的 `changelog.md`、`changelog.zh.md` 与 `user_guide.md`
 3. 完成提交前检查，提交并合入默认分支
-4. `git tag v<version> && git push origin v<version>`
+4. 创建版本标签并推送到 GitLab 远端，例如 `git tag v<version> && git push local-gitlab v<version>`（按实际远端名替换）。
 
 tag pipeline 会先校验版本号与发布说明，再编译、上传、建 Release。版本号写错或缺少发布说明时，
 `verify:version` 会在**编译开始之前**就失败。Release 描述附带指向该 tag 下发布说明的链接。

@@ -59,7 +59,7 @@ Python 应用使用 `ClientConfig` 和 `Client`，见 [SDK 示例](doc/sdk_examp
 | 项目开发 | [架构](doc/v2_architecture.md)、[按任务查阅的运行时参考](doc/agent_reference.md)、[AGENTS.md](AGENTS.md) |
 | 前端 | [会话与事件接入](doc/frontend_integration.md)、[TUI 契约](doc/tui_contract.md) |
 | Prompt 与研究 | [Prompt 治理](doc/prompt_governance.md)、[研究图](doc/research_graph.md) |
-| 验证与发布 | [0.9.0 发布说明](release_note/v0.9.0/changelog.zh.md)、[测试布局](doc/test_suite_layout.md)、[CI 与 wheel 构建](doc/gitlab_ci.md) |
+| 验证与发布 | [0.9.0 发布说明](release_note/v0.9.0/changelog.zh.md)、[测试布局](doc/test_suite_layout.md)、[GitHub Actions](doc/github_ci.md)、[GitLab CI 与 wheel 构建](doc/gitlab_ci.md) |
 | 历史背景 | [版本日志与指南](release_note/)、[设计笔记](doc/notes/README.md)、[问题记录](doc/issues/README.md)；它们是快照，不代表当前行为 |
 
 ## 项目结构

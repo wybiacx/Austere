@@ -1464,7 +1464,8 @@ memory 不覆盖用户当前请求、安全、secret、审批和工具策略。�
 <a id="build-and-release"></a>
 ## 12. 构建、发布与验证入口
 
-默认发布纯 Python wheel，可显式选择 Cython 平台 wheel；构建过程、模式规则、runner 操作与 CI 故障排查统一在 [GitLab CI/CD](gitlab_ci.md)。
+默认发布纯 Python wheel，可显式选择 Cython 平台 wheel。版本与构建规则见 [GitLab CI/CD](gitlab_ci.md)，
+GitHub 的手动构建与发布见 [GitHub Actions](github_ci.md)。
 这里保留跨层不能误改的约束：
 
 - 推荐 `uv run python scripts/build_wheel.py` 默认构建 `py3-none-any`，追加 `--cython` 才编译：

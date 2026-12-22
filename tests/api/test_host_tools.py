@@ -58,9 +58,7 @@ async def test_round_trip_passes_call_ids_and_text(monkeypatch, tmp_path):
         (object(), "error", "expected HostToolResult or str", "invalid_result"),
     ],
 )
-async def test_handler_replies_map_to_tool_results(
-    monkeypatch, tmp_path, reply, status, text_part, error
-):
+async def test_handler_replies_map_to_tool_results(monkeypatch, tmp_path, reply, status, text_part, error):
     model_calls(monkeypatch)
 
     async def handler(call):

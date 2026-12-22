@@ -64,7 +64,7 @@ and the [TypeScript example](doc/host_example.ts) for a complete session.
 | Contributors | [Architecture](doc/v2_architecture.md), [task-indexed runtime reference](doc/agent_reference.md), [AGENTS.md](AGENTS.md) |
 | Frontends | [Session/events integration](doc/frontend_integration.md), [TUI contract](doc/tui_contract.md) |
 | Prompts and research | [Prompt governance](doc/prompt_governance.md), [research graph](doc/research_graph.md) |
-| Verification and releases | [0.9.0 release notes](release_note/v0.9.0/changelog.md), [test layout](doc/test_suite_layout.md), [CI and wheel builds](doc/gitlab_ci.md) |
+| Verification and releases | [0.9.0 release notes](release_note/v0.9.0/changelog.md), [test layout](doc/test_suite_layout.md), [GitHub Actions](doc/github_ci.md), [GitLab CI and wheel builds](doc/gitlab_ci.md) |
 | Historical context | [Versioned release notes/guides](release_note/), [design notes](doc/notes/README.md), [issue records](doc/issues/README.md) — snapshots, not current behavior |
 
 ## Project layout
