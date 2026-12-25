@@ -4,7 +4,10 @@
 [SDK API 参考](agent_reference.md#sdk-api)，安装与 CLI 用法见[当前用户指南](user_guide.md)。
 配置使用 `ClientConfig`；版本指南中的旧扁平关键字不适用于当前接口。
 
-运行前需要安装 Austere，并通过环境变量或 `setting.json` 配置所用模型的凭据。
+在运行 Python 应用的环境中安装 Austere。CLI 的独立工具环境不会把 SDK 安装到其他 Python 环境。
+CLI 首次向导或 `austere init` 保存的配置可直接用于 `austere.ask("你好")`，无需指定服务商。
+下文显式传入 `provider="deepseek"` 的例子要求配置 DeepSeek，想沿用默认服务时去掉此参数。
+独立应用的隔离选项见[连接与鉴权](setting_json/README.md#连接与鉴权)。
 下面每个 Python 代码块都可以独立保存为脚本运行；如果已经处于异步环境中，直接
 `await main()`，不要再次调用 `asyncio.run()`。示例中的工作区 `.` 指当前目录。
 

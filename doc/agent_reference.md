@@ -52,7 +52,8 @@
 - `app/cli.py` 在解析 provider 配置前加载**当前工作目录**的 `.env`，`override=True`，
   因而文件值覆盖 shell 中的同名值。`uv run --project /path/to/Austere austere` 不改变目标工作区的 cwd。
 - `app/config.py` 与 `app/settings_file.py` 解析 `~/.austere/setting.json`。
-  缺文件使用内置配置，格式错误失败，不静默回退。设置在启动时读一次。
+  缺文件可用内置配置，格式错误失败，不静默回退。交互式首次启动与 `austere init` 见[用户指南](user_guide.md#安装与启动)。
+  向导配置的凭据与地址绑定，详见[连接与鉴权](setting_json/README.md#连接与鉴权)。运行中的会话使用启动时的设置快照。
 - provider/model 选择：显式参数 > 文件 `active` > 内置默认。
   runtime 参数：显式覆盖 > model > provider `defaults` > 内置默认。
   `params` 为 provider 原生透传；capabilities 仅以非空字段覆盖 adapter 默认。
@@ -600,7 +601,7 @@ SDK 复用[会话内切换](#model-switching)的目录、准备后提交事务�
 切换期间其他操作抛 `AustereStateError`。
 
 `llm_options` 绑定启动模型：切回该模型（含只改强度）时先合并 `llm_options`，再应用强度补丁，所选强度优先；
-其他候选只用目录自己的配置，不带 `base_url`、`extra_body` 等覆盖。需要自定义候选的宿主用 `settings_file`
+使用向导凭据时，最终服务地址必须匹配保存的地址。其他候选只用目录自己的配置，不带 `base_url`、`extra_body` 等覆盖。需要自定义候选的宿主用 `settings_file`
 指向自己的设置文件（`read_settings=True`）。子代理跟随新选择，选择只在当前进程有效。
 
 <a id="sdk-wake"></a>

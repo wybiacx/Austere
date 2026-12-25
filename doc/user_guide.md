@@ -15,6 +15,20 @@
 
 ## 安装与启动
 
+### 安装与第一次对话
+
+从 [README 快速开始](../README_ZH.md#快速开始) 选择安装命令。安装脚本从 GitHub Release 获取通用 wheel 和 `austere.sha256`，校验下载内容后安装。运行前可先下载并检查脚本。若使用可信镜像，将 `AUSTERE_RELEASE_URL` 设为同一版本下包含清单和 wheel 的 HTTPS 目录，另从可信位置获取脚本。此选项不改变 uv、Python 或依赖的下载源。
+
+1. 在目标项目打开新终端，运行 `austere`。若找不到命令，请使用安装脚本打印的完整路径，或执行 `uv tool update-shell` 后重开终端。
+2. 英文向导中，按发放密钥的平台选择 **Service**。选择相应的地区及站点。接入中转站或自建服务时，选择 **Custom** 和对应接口，填写 API 根地址，不追加具体的请求路径。远程服务使用 HTTPS，本机回环地址允许 HTTP。
+3. 检查显示的服务地址，粘贴 **API key**，按回车。输入时没有回显。输入服务控制台显示的 **Model ID**。若有方括号中的建议值，可直接按回车采用。
+4. 确认 **Save settings?** 后进入会话。输入「请回复你好」，出现模型回复即可确认连接。向导本身不发送测试请求。保存前可按 Ctrl+C 取消。
+5. 重新运行 `austere` 会沿用配置。在终端用 `austere init` 可以主动重配，保存后退出。更换同一向导服务的密钥会影响共用它的模型和 SDK 应用。详见[凭据与优先级](setting_json/README.md#连接与鉴权)。
+
+已有默认服务或可用的内置 DeepSeek 凭据、指定了 `--provider` / `--model`、恢复会话或管道输入时不会自动弹出向导。配置损坏时先按提示修复文件。若需更新安装，重新运行对应安装命令，用户配置会保留。
+
+在 macOS 和 Linux 上，首次启动会在初始化默认日志前以 `0700` 创建 `~/.austere`。已有目录的权限保持不变。若向导提示目录可被他人写入，请先确认目录归属和共享需求，再收紧权限。
+
 ### 选择运行方式
 
 源码需要 Python ≥ 3.12 和 [uv](https://docs.astral.sh/uv/)。在 Austere 仓库中安装依赖并运行：
@@ -34,11 +48,13 @@ uv run --project /absolute/path/to/Austere austere
 上面的路径需替换成实际目录。`uv sync` 只准备仓库环境，不会自动给所有 shell 安装全局 `austere`。
 也可以先激活仓库虚拟环境，再从目标目录调用命令。
 
-已下载平台 wheel 时，使用 `uv tool install` 加上实际 wheel 路径安装，然后运行 `austere`。
+已下载 wheel 时，也可将 `uv tool install --python 3.12` 后接实际文件路径安装。以下限制适用于平台编译包。
 wheel 文件名中的 Python ABI、操作系统和架构必须匹配；源码支持 Python ≥ 3.12 不代表
 任意 wheel 都能在任意 Python 上安装。不要把 `<platform>` 等占位符作为真实文件名执行。
 
 ### 截图浏览器准备
+
+此项可选，开始对话无需安装浏览器。
 
 内置 `chrome-screenshot` 使用 Playwright 配套 Chromium，不要求系统安装 Google Chrome。
 普通 `uv sync` 已包含 Playwright Python 包，但不会下载浏览器或安装系统库。
@@ -75,6 +91,8 @@ macOS/Windows 的浏览器准备方式不变；默认缓存路径与完整权限
 不要安装到无关的系统 Python。
 
 ### 配置凭据
+
+使用向导后可以跳过本节。以下方式适用于手动配置和自动化。
 
 CLI 读取**启动工作目录**的 `.env`，文件中的同名值覆盖已有 shell 环境变量。
 也可以在启动环境设置凭据；不要把真实 key 放进提交、日志或聊天。
@@ -331,6 +349,11 @@ Enter 打开；面板 x 连按两次终止所选任务，Esc 逐层退出。查�
 |---|---|
 | `austere` 找不到 | 是否只做了源码 uv sync？用 uv run --project 指定仓库或激活其虚拟环境 |
 | 配了 key 仍提示缺失/错误服务 | 当前 cwd 的 .env、provider 别名和 api_key_env；只检查是否存在，不打印值 |
+| 安装时下载失败 | 检查 Release 附件、uv、Python 和包索引的网络访问。校验失败时停止安装，重新从可信来源下载 |
+| 启动时报 tokenizer 错误 | 首次加载分词表需要访问 `openaipublic.blob.core.windows.net`，并需要可写的本地缓存 |
+| Model endpoint redirected the request | 核实服务商的最终 API 根地址，按[连接与鉴权](setting_json/README.md#连接与鉴权)更新设置 |
+| Authentication failed 或 Access denied | 确认站点、账号及模型权限，用 `austere init` 重新配置 |
+| Model or endpoint not found | 核对模型 ID 和服务根地址，确认没有填入具体的请求路径 |
 | 改 setting.json 没生效 | 设置启动时读一次，重启加载；/model 只选已加载候选 |
 | SDK 报意外关键字 workspace/provider | 改用 ClientConfig；对照当前 SDK 示例而非版本快照 |
 | `/compact force` 报用法错误 | 当前只接受无参 /compact |
