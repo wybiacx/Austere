@@ -724,6 +724,7 @@ class OpenAIResponsesLLM(BaseLLM):
         self.client = openai.AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
+            http_client=self._model_http_client(openai.DefaultAsyncHttpxClient),
             timeout=LLM_REQUEST_TIMEOUT,
             max_retries=0,
             default_headers=resolve_default_headers(self.llm_user_agent),

@@ -67,6 +67,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from austere.app.credentials import bound_key
 from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
 from austere.app.reasoning import parse_reasoning_options
 from austere.core.context import validate_compact_threshold
@@ -134,6 +135,8 @@ class ProviderEntry:
     defaults: dict = field(default_factory=dict)
     preset_options: dict = field(default_factory=dict)
     models: dict[str, ModelEntry] = field(default_factory=dict)
+    credential_ref: str | None = None
+    credentials_path: Path | None = None
 
     def default_model(self) -> ModelEntry | None:
         """Return the first enabled model, or None when none are usable."""
@@ -301,10 +304,14 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
     except (OSError, json.JSONDecodeError) as exc:
         raise SettingsError(f"Failed to read settings file {settings_path}: {exc}") from exc
 
+    return parse_settings(raw, settings_path, personal=path is None)
+
+
+def parse_settings(raw: object, settings_path: Path, *, personal: bool = False) -> Settings:
     if not isinstance(raw, dict):
         raise SettingsError(f"Settings file {settings_path} must contain a JSON object")
 
-    providers = _parse_providers(raw.get("providers"), settings_path)
+    providers = _parse_providers(raw.get("providers"), settings_path, personal=personal)
     active_provider, active_model = _parse_active(raw.get("active"), providers, settings_path)
     return Settings(
         providers=providers,
@@ -322,7 +329,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
     )
 
 
-def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntry]:
+def _parse_providers(raw: object, settings_path: Path, *, personal: bool) -> dict[str, ProviderEntry]:
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -363,7 +370,14 @@ def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntr
                 f"Provider '{alias}' of type 'chat_completions' requires a 'base_url' in {settings_path}"
             )
 
+        ref = _opt_non_empty_str(value.get("credential_ref"), f"providers.{alias}.credential_ref", settings_path)
+        if ref is not None:
+            if not base_url or value.get("api_key_env") is not None or value.get("api_key") is not None:
+                raise SettingsError(f"Provider '{alias}' with credential_ref needs base_url and no other key source")
+            _opt_http_url(base_url, f"providers.{alias}.base_url", settings_path)
         providers[alias] = ProviderEntry(
+            credential_ref=ref,
+            credentials_path=settings_path.with_name("credentials.json") if personal and ref else None,
             alias=alias,
             type=ptype,
             preset=preset,
@@ -698,6 +712,7 @@ def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:
 
     Returns ``(key, source)`` where ``source`` is one of:
 
+    - ``"saved"`` — wizard credential bound to a service URL and protocol.
     - ``"env"`` — resolved from the ``api_key_env`` variable.
     - ``"inline"`` — resolved from the inline ``api_key``.
     - ``"env_missing"`` — ``api_key_env`` was configured but the variable is
@@ -708,6 +723,14 @@ def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:
 
     The caller must never log or echo the key value/length.
     """
+    if entry.credential_ref:
+        if entry.credentials_path is None or not entry.base_url:
+            raise SettingsError(
+                "Personal credentials require the default user settings, not an explicit settings file."
+            )
+        return bound_key(
+            entry.credentials_path, entry.credential_ref, entry.preset or entry.type, entry.base_url
+        ), "saved"
     if entry.api_key_env:
         value = os.getenv(entry.api_key_env)
         if value:

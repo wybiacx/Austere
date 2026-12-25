@@ -74,6 +74,24 @@ _TRANSPORT_ERROR_NAMES = frozenset(
 )
 
 
+class LLMServiceError(RuntimeError):
+    """A service configuration problem, without the potentially sensitive response body."""
+
+
+def _service_problem(exc: Exception) -> str | None:
+    status = _status_code(exc) if getattr(exc, "response", None) is not None else None
+    code = getattr(exc, "code", None) or getattr(exc, "error_code", None) or getattr(exc, "error_type", None)
+    if status in (301, 302, 303, 307, 308):
+        return "Model endpoint redirected the request. Configure the final API base URL."
+    if status == 401 or code in ("authentication_error", "invalid_api_key"):
+        return "Authentication failed. Check the API key and service region."
+    if status == 403 or code == "permission_error":
+        return "Access denied. Check model access and account permissions."
+    if status == 404 or code in ("model_not_found", "not_found_error"):
+        return "Model or endpoint not found. Check the exact model ID and API base URL."
+    return None
+
+
 class LLMRetryExhaustedError(RuntimeError):
     pass
 
@@ -118,6 +136,11 @@ async def generate_stream_with_retries(
             raise
         except Exception as exc:
             if not is_retryable_llm_error(exc):
+                problem = _service_problem(exc)
+                if problem:
+                    if yielded_model_delta:
+                        raise LLMStreamInterrupted(problem) from None
+                    raise LLMServiceError(problem) from None
                 rejection = classify_request_rejection(exc, status_code=_status_code(exc), partial=yielded_model_delta)
                 if rejection is not None:
                     safe_error = LLMRequestRejected(rejection)

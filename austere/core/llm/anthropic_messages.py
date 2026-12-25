@@ -505,6 +505,16 @@ _DEFAULT_CAPABILITIES = ModelCapabilities(
 )
 
 
+def _sdk_arguments(payload: dict[str, Any]) -> dict[str, Any]:
+    # The Anthropic SDK no longer accepts these Python keyword arguments.
+    # Keep the existing wire format for servers supporting explicit sampling.
+    arguments = payload.copy()
+    sampling = {key: arguments.pop(key) for key in ("temperature", "top_p", "top_k") if key in arguments}
+    if sampling:
+        arguments["extra_body"] = sampling
+    return arguments
+
+
 class AnthropicMessagesLLM(BaseLLM):
     def __init__(
         self,
@@ -525,6 +535,7 @@ class AnthropicMessagesLLM(BaseLLM):
         self.client = anthropic.AsyncAnthropic(
             api_key=api_key,
             base_url=_normalize_anthropic_sdk_base_url(base_url),
+            http_client=self._model_http_client(anthropic.DefaultAsyncHttpxClient, anthropic=True),
             timeout=LLM_REQUEST_TIMEOUT,
             max_retries=0,
             default_headers=resolve_default_headers(self.llm_user_agent),
@@ -542,7 +553,7 @@ class AnthropicMessagesLLM(BaseLLM):
             capabilities=self.capabilities,
         )
         # Anthropic SDK may reject large non-streaming max_tokens; Austere's runtime uses streaming for agentic work.
-        response = await self.client.messages.create(**request.payload)
+        response = await self.client.messages.create(**_sdk_arguments(request.payload))
         return parse_anthropic_message_response(_sdk_object_to_dict(response))
 
     async def generate_stream(
@@ -559,7 +570,7 @@ class AnthropicMessagesLLM(BaseLLM):
         )
         state = AnthropicStreamParseState()
         try:
-            stream = await self.client.messages.create(**request.payload)
+            stream = await self.client.messages.create(**_sdk_arguments(request.payload))
             async for event in stream:
                 raw = _sdk_object_to_dict(event)
                 for chunk in parse_anthropic_stream_event(raw, state):

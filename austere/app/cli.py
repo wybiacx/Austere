@@ -19,6 +19,7 @@ import asyncio
 import importlib.metadata
 import logging
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -31,9 +32,11 @@ from austere.app.config import (
     resolve_sandbox_writable,
     resolve_tui_theme,
 )
+from austere.app.credentials import ensure_private_directory
 from austere.app.factory import assemble_runtime, build_run_store, resolve_model_setup
 from austere.app.model_selection import ModelSelection
 from austere.app.notices import notice
+from austere.app.onboarding import needs_setup
 from austere.app.repl import repl_v2
 from austere.app.session import AgentSession
 from austere.app.settings_file import TUI_THEMES, Settings, load_settings
@@ -44,7 +47,9 @@ from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.adapter import TerminalAdapter
+from austere.tui.console import interactive_terminal
 from austere.tui.screens import print_fatal
+from austere.tui.setup import run_setup
 
 _IS_WINDOWS = os.name == "nt"
 
@@ -61,6 +66,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="austere",
         description="Austere — LLM agent REPL (v2 graph runtime)",
+    )
+    parser.add_subparsers(dest="command").add_parser(
+        "init",
+        help="Set up a service, API key and default model without starting a session",
     )
     parser.add_argument(
         "--provider",
@@ -224,15 +233,28 @@ def _load_env_file() -> None:
     load_dotenv(dotenv_path=Path.cwd() / ".env", override=True)
 
 
+def _setup() -> bool:
+    try:
+        return run_setup()
+    except (OSError, ValueError) as exc:
+        print_fatal(f"Setup failed: {exc}")
+        raise SystemExit(1) from None
+
+
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.command == "init":
+        if sys.argv[1:] != ["init"]:
+            parser.error("Run 'austere init' without session options.")
+        if _setup():
+            print("Run 'austere' from your project to start chatting.")
+        return
     # Discovery output (--list-prompts) must not write anything; a session run
     # keeps full records — tracebacks included — in the log file, while the
     # terminal shows only one-line notices (see austere.tui.session). When the
     # file cannot be opened the terminal keeps the details instead.
-    log_file = setup_logging(
-        level=logging.WARNING, log_file=None if args.list_prompts else _log_dir(args) / "austere.log"
-    )
+    log_file = setup_logging(level=logging.WARNING, log_file=None if args.list_prompts else _session_log_path(args))
 
     if args.list_prompts:
         try:
@@ -243,6 +265,14 @@ def main():
         return
 
     _load_env_file()
+    if interactive_terminal() and args.resume is None and args.provider is None and args.model is None:
+        try:
+            first_run = needs_setup(load_settings())
+        except ValueError as exc:
+            print_fatal(str(exc))
+            raise SystemExit(1) from None
+        if first_run and not _setup():
+            return
 
     if args.workspace:
         workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
@@ -430,6 +460,19 @@ async def _run_configured(args, adapter, policy, settings, *, workspace, env_all
 
 def _run_store(args: argparse.Namespace) -> RunStore | None:
     return build_run_store(args.run_store, Path(args.run_store_path).expanduser())
+
+
+def _session_log_path(args: argparse.Namespace) -> Path | None:
+    directory = _log_dir(args)
+    root = Path.home() / ".austere"
+    if directory.is_relative_to(root):
+        # A recursive mkdir for logs would otherwise create the settings root
+        # with the process umask (often group-writable on shared machines).
+        try:
+            ensure_private_directory(root)
+        except (OSError, ValueError):
+            return None  # File logging is optional. Setup reports unsafe permissions.
+    return directory / "austere.log"
 
 
 def _log_dir(args: argparse.Namespace) -> Path:

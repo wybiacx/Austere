@@ -5,7 +5,7 @@ from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.errors import request_rejection
 from austere.core.llm.factory import LLMFactory
 from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema, TextBlock, llm_message_text
-from austere.core.llm.retry import LLMRetryExhaustedError
+from austere.core.llm.retry import LLMRetryExhaustedError, LLMServiceError
 from austere.core.llm.router import ModelRouter, SingleModelRouter
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "LLMFactory",
     "LLMMessage",
     "LLMRetryExhaustedError",
+    "LLMServiceError",
     "LLMToolSchema",
     "MAX_IMAGE_ATTACHMENT_BYTES",
     "ModelCapabilities",

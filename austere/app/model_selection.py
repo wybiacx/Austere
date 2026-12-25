@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 
 from austere.app.config import (
     DEFAULT_MODELS,
-    merge_llm_options,
     resolve_config,
     resolve_reasoning_display,
     resolve_runtime_settings,
@@ -122,11 +121,12 @@ class ModelSelection:
     def _config(self, choice: ModelChoice) -> dict:
         if choice not in self.candidates():
             raise ValueError("the selected model is not available in this session")
-        config = resolve_config(choice.provider, choice.model, settings=self._settings)
-        if choice == self._initial:
-            # Before any reasoning patch, so a chosen effort still wins.
-            config = merge_llm_options(config, self._llm_options)
-        return config
+        return resolve_config(
+            choice.provider,
+            choice.model,
+            settings=self._settings,
+            llm_options=self._llm_options if choice == self._initial else None,
+        )
 
     def options(self, choice: ModelChoice) -> dict[str, dict]:
         return self.controls(choice).options

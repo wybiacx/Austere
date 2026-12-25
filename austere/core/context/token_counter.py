@@ -43,7 +43,13 @@ class TiktokenCounter:
     def __init__(self, model: str = "cl100k_base"):
         import tiktoken
 
-        self._encoder = tiktoken.get_encoding(model)
+        try:
+            self._encoder = tiktoken.get_encoding(model)
+        except OSError:
+            raise RuntimeError(
+                "Cannot load the tokenizer. Check network access to openaipublic.blob.core.windows.net "
+                "and write access to the tiktoken cache, then restart."
+            ) from None
         # 逐段文本的计数缓存,按代替换:每次 count() 只保留本次窗口用到的文本,
         # 上一代仅供查找。窗口在每次 build 都会全量重算,而绝大多数历史文本不变;
         # 缓存不改变计数结果,所以不涉及 TOKEN_ESTIMATOR_VERSION。
