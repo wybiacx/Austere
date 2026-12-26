@@ -2,10 +2,23 @@ import os
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from typing import Any
+
+import httpx2
 
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.messages import LLMMessage, LLMToolSchema
+
+
+def _is_loopback(host: str) -> bool:
+    host = host.rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def resolve_default_headers(user_agent: str | None = None) -> dict[str, str] | None:
@@ -49,14 +62,58 @@ class BaseLLM(ABC):
         base_url: str,
         *,
         capabilities: ModelCapabilities | None = None,
+        bind_credentials: bool = False,
         **kwargs,
     ):
         self.model_name = model_name
         self.api_key = api_key
+        self.bind_credentials = bind_credentials
         self.base_url = base_url
         self.llm_user_agent = kwargs.pop("llm_user_agent", None)
         self.kwargs = kwargs
         self._capabilities = capabilities or ModelCapabilities()
+
+    def _model_http_client(
+        self, client_type: type[httpx2.AsyncClient], *, anthropic: bool = False
+    ) -> httpx2.AsyncClient | None:
+        # Keep the SDK transport defaults. Unlike Authorization, X-Api-Key can
+        # survive a cross-origin redirect, including on legacy Messages clients.
+        if not self.bind_credentials:
+            return client_type(follow_redirects=False) if anthropic else None
+
+        endpoint = httpx2.URL(self.base_url)
+        origin = endpoint.origin
+        key = self.api_key
+
+        async def bind_auth(request: httpx2.Request) -> None:
+            # Both SDKs read *_CUSTOM_HEADERS after application config resolution.
+            # Normalize the final, case-insensitive headers without mutating os.environ.
+            if request.url.origin != origin:
+                raise ValueError("Unexpected model service origin")
+            headers = request.headers
+            for name in (
+                "Authorization",
+                "X-Api-Key",
+                "Api-Key",
+                "X-Goog-Api-Key",
+                "Proxy-Authorization",
+                "Cookie",
+                "OpenAI-Organization",
+                "OpenAI-Project",
+            ):
+                headers.pop(name, None)
+            headers["Host"] = request.url.netloc.decode("ascii")
+            if anthropic:
+                headers["X-Api-Key"] = key
+            else:
+                headers["Authorization"] = f"Bearer {key}"
+
+        # Anthropic builds proxy mounts itself unless given an explicit transport.
+        # Bypass environment proxies only for saved loopback endpoints.
+        hooks = {"request": [bind_auth]}
+        if _is_loopback(endpoint.host):
+            return client_type(transport=httpx2.AsyncHTTPTransport(), follow_redirects=False, event_hooks=hooks)
+        return client_type(follow_redirects=False, event_hooks=hooks)
 
     @property
     def capabilities(self) -> ModelCapabilities:

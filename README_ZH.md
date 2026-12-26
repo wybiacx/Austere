@@ -1,39 +1,55 @@
 # Austere
 
-Austere 是 LLM agent 运行时，提供终端 CLI、Python SDK 和供其他语言应用接入的 stdio Host。
-三种入口使用同一套核心，支持流式输出、异步审批／问答、停止／超时和存档恢复。
-Host 通过 JSON-RPC 2.0 开放 SDK 会话，不启动终端界面。
-
 [English](README.md)
+
+Austere 是一款运行在终端中的 Coding Agent，能够理解项目、修改代码、执行命令并验证变更。同时提供 Python SDK 和跨语言 stdio Host，支持构建自己的 Agent 应用。
 
 ## 快速开始
 
-源码开发需要 Python ≥ 3.12 和 [uv](https://docs.astral.sh/uv/)。在 Austere 仓库中执行：
+准备好模型服务商提供的 **API Key 和模型名称**。使用官方服务时，向导会填好接口地址。无需手写 JSON 或配置环境变量。
 
-```bash
-uv sync
+### 1. 安装一次
+
+**一键安装发行版**适用于[最新 Release](https://github.com/wybiacx/Austere/releases/latest) 已附带 `install.sh` 和 `install.ps1` 的版本。若附件尚未发布，请用下方的源码方式。脚本自动准备 uv、Python 和 Austere。
+
+macOS / Linux
+
+```sh
+curl -fsSL https://github.com/wybiacx/Austere/releases/latest/download/install.sh | sh
 ```
 
-在**目标项目**的 `.env` 或 shell 环境中配置凭据：
+Windows PowerShell
 
-```dotenv
-DEEPSEEK_API_KEY=replace-with-your-key
+```powershell
+& ([scriptblock]::Create((New-Object Net.WebClient).DownloadString('https://github.com/wybiacx/Austere/releases/latest/download/install.ps1')))
 ```
 
-CLI 从当前工作目录加载 `.env`，文件值覆盖已有同名 shell 值。
-模型和生成参数写在 `~/.austere/setting.json`，不再使用旧参数类环境变量；不要提交真实 key。
+**使用当前源码**时，先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，在 Austere 仓库根目录执行以下命令。它会自动准备 Python 3.12。
 
-在希望 agent 操作的项目目录中运行：
-
-```bash
-cd /path/to/your/project
-uv run --project /absolute/path/to/Austere austere
+```sh
+uv tool install --python 3.12 .
+uv tool update-shell
 ```
 
-将路径替换为实际目录。`uv sync` 只准备仓库环境，不安装全局命令。
-如果已经用 `uv tool install` 安装兼容的平台 wheel，则可直接使用 `austere`。
+### 2. 在目标项目开始对话
 
-启动后直接对话。`/help` 列出命令和快捷键，`/exit` 退出。
+在希望 Austere 操作的项目目录打开新终端，运行：
+
+```sh
+austere
+```
+
+首次启动会显示英文向导。选择发放密钥的服务商，确认地址后输入 API Key（输入时不显示），再输入模型 ID，按回车保存。部分服务还需区分站点。自定义服务选择对应的 Custom 选项并填写 API 地址。
+
+看到输入框后，试试说「你好，请只回复已连接」。收到回复就表示模型连接成功。下次在任意项目运行 `austere` 即可。
+
+| 想做什么 | 操作 |
+|---|---|
+| 更换默认模型、服务商或密钥 | 在终端运行 `austere init` |
+| 查看帮助、临时切换模型、退出 | 在会话中输入 `/help`、`/model`、`/exit` |
+| 恢复最近的会话 | 在终端运行 `austere --resume` |
+
+向导把密钥以明文保存在仅限当前用户访问的 `~/.austere/credentials.json`，CLI 与 Python SDK 默认共用。已有可用配置会跳过向导。详见[安装与排障](doc/user_guide.md#安装与启动)和[凭据规则](doc/setting_json/README.md#连接与鉴权)。
 
 > OS 沙箱限制写入，不隔离网络或所有读取；工具执行设置 `tool_mode="host"` 关闭 OS 隔离。
 > 该设置与 stdio Host 进程是两个不同概念。

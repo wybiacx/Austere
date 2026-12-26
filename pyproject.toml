@@ -1,6 +1,6 @@
 [project]
 name = "austere"
-version = "0.9.261222"
+version = "0.9.261226"
 description = "Austere LLM agent runtime and REPL"
 readme = "PACKAGE_README.md"
 license = "MIT"
@@ -17,6 +17,7 @@ dependencies = [
     "playwright>=1.63.0,<2",
     "prompt-toolkit>=3.0.53,<4",
     "python-dotenv>=1.2.4,<2",
+    "pywin32>=310; sys_platform == 'win32'",
     "rich>=15.0.0,<16",
     "tavily>=1.1.0,<2",
     "tiktoken>=0.14.0,<0.15",

@@ -161,3 +161,22 @@ def test_uncertain_parameter_and_structured_non_effort_parameter_stay_uncertain(
 def test_recognizes_only_safe_parameter_identifiers(parameter):
     rejection = classify_request_rejection(_error("openai", 400, parameter), status_code=400, partial=False)
     assert rejection.parameter == parameter
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize(
+    "status, message", [(307, "redirected"), (401, "Authentication"), (403, "Access denied"), (404, "Model")]
+)
+async def test_service_diagnostics_do_not_include_response(provider, status, message):
+    import traceback
+
+    from austere.core.llm import LLMServiceError
+
+    async def stream():
+        raise _error(provider, status, "model")
+        yield  # pragma: no cover
+
+    with pytest.raises(LLMServiceError, match=message) as error:
+        [_ async for _ in generate_stream_with_retries(stream)]
+    assert "sensitive-provider-data" not in "".join(traceback.format_exception(error.value))

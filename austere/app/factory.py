@@ -8,7 +8,6 @@ from typing import Any, Literal
 from dotenv import load_dotenv
 
 from austere.app.config import (
-    merge_llm_options,
     resolve_config,
     resolve_prompt_profile,
     resolve_provider_model_selection,
@@ -196,7 +195,7 @@ def resolve_model_setup(
         settings=settings,
         model=model,
     )
-    llm_config = merge_llm_options(resolve_config(provider, model, settings=settings), llm_options)
+    llm_config = resolve_config(provider, model, settings=settings, llm_options=llm_options)
     return ModelSetup(provider, model, llm_config, token_budget, compact_threshold, max_steps, retry_delays)
 
 

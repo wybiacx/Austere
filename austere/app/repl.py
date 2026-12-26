@@ -32,7 +32,7 @@ from austere.app.views import (
     ToolsView,
     build_rollback_preview_view,
 )
-from austere.core.llm import LLMRetryExhaustedError, request_rejection
+from austere.core.llm import LLMRetryExhaustedError, LLMServiceError, request_rejection
 from austere.core.orchestration import StepLimitExceeded
 
 
@@ -519,6 +519,8 @@ def _print_repl_error(exc: Exception, session: AgentSession, repl_ui: ReplUI) ->
         repl_ui.print_notice(notice("turn.error", error=exc))
     if isinstance(exc, LLMRetryExhaustedError):
         repl_ui.print_notice(notice("turn.resume_failed_node"))
+    elif isinstance(exc, LLMServiceError):
+        repl_ui.print_info("Use /exit, run 'austere init' to correct the service settings, then restart Austere.")
     elif isinstance(exc, StepLimitExceeded):
         repl_ui.print_notice(notice("turn.step_limit"))
 

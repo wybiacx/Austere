@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from types import ModuleType
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 
 def main() -> int:
@@ -316,6 +317,10 @@ def _check_prompt_presets(module: ModuleType) -> None:
 async def _check_llm_clients() -> None:
     import httpx2
 
+    from austere.app import settings_file
+    from austere.app.config import resolve_config
+    from austere.app.onboarding import save_setup, setup_snapshot
+    from austere.app.provider_presets import SETUP_SERVICES
     from austere.core.llm import LLMFactory
     from austere.core.llm.messages import LLMMessage, TextBlock
 
@@ -390,14 +395,64 @@ async def _check_llm_clients() -> None:
             ],
         ),
     )
-    for provider, path, body, events in cases:
-        # Construct the actual adapter before replacing its network transport.
-        llm = LLMFactory.create_llm(
-            provider=provider, model_name="test", api_key="test-only", base_url="https://test.invalid/v1"
+    # Keep the direct adapter checks. Also exercise the actual wizard defaults
+    # through each SDK: a valid config can still pass unsupported request kwargs.
+    checks = [
+        (
+            provider,
+            path,
+            body,
+            events,
+            dict(provider=provider, model_name="test", api_key="test-only", base_url="https://test.invalid/v1"),
         )
+        for provider, path, body, events in cases
+    ]
+    fixtures = {kind: (path, body, events) for kind, path, body, events in cases}
+    with (
+        TemporaryDirectory() as root,
+        patch.object(settings_file, "DEFAULT_SETTINGS_PATH", Path(root) / "setting.json"),
+    ):
+        for service in SETUP_SERVICES:
+            url = service.url or "https://test.invalid/v1"
+            save_setup(setup_snapshot(), service, url, "test", "test-only")
+            settings = settings_file.load_settings()
+            config = resolve_config(settings.active_provider, settings.active_model, settings=settings)
+            path, body, events = fixtures.get(service.protocol, fixtures["chat_completions"])
+            base = urlsplit(url).path
+            if service.protocol == "anthropic_messages":
+                base = base.removesuffix("/v1")
+            else:
+                path = path.removeprefix("/v1")
+            checks.append((service.name, base + path, body, events, config))
+
+    for provider, path, body, events, config in checks:
+        with patch.dict(
+            os.environ,
+            {
+                "ANTHROPIC_CUSTOM_HEADERS": "X-Api-Key: other-test-only",
+                "OPENAI_CUSTOM_HEADERS": "Authorization: Bearer other-test-only",
+            },
+        ):
+            llm = LLMFactory.create_llm(**config)
         requests = []
 
-        def respond(request, *, expected_path=path, response_body=body, stream_events=events, recorded=requests):
+        async def respond(
+            transport,
+            request,
+            *,
+            expected_path=path,
+            response_body=body,
+            stream_events=events,
+            recorded=requests,
+            saved=provider not in fixtures,
+            kind=config["provider"],
+        ):
+            if saved:
+                if kind == "anthropic_messages":
+                    valid = request.headers.get_list("x-api-key") == ["test-only"]
+                else:
+                    valid = request.headers.get_list("authorization") == ["Bearer test-only"]
+                _require(valid, "SDK changed the saved authentication")
             payload = json.loads(request.content)
             recorded.append(payload)
             _require(request.url.path == expected_path, "LLM SDK request path changed")
@@ -417,10 +472,8 @@ async def _check_llm_clients() -> None:
                 llm.client.timeout.as_dict() == {"connect": 10.0, "read": 180.0, "write": 60.0, "pool": 30.0},
                 f"{provider} changed timeout values",
             )
-            original_client = llm.client
-            async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond), trust_env=False) as http:
-                llm.client = original_client.with_options(http_client=http)
-                await original_client.close()
+            # Replace only network I/O. Swapping the SDK client would bypass its request hooks.
+            with patch.object(httpx2.AsyncHTTPTransport, "handle_async_request", respond):
                 messages = [LLMMessage(role="user", content=[TextBlock("hello")])]
                 result = await llm.generate(messages, max_tokens=2)
                 _require(result.message_raw.get("content") == "ok", f"{provider} lost the response text")

@@ -226,3 +226,22 @@ async def test_notification_during_a_switch_wakes_once_the_switch_ends(monkeypat
         await switch
         await asyncio.wait_for(waiter, timeout=1)
         assert client.status().wake_pending is True
+
+
+@pytest.mark.asyncio
+async def test_open_client_can_switch_after_same_service_reconfiguration(monkeypatch, tmp_path):
+    from austere.app.onboarding import save_setup, setup_snapshot
+    from austere.app.provider_presets import SETUP_SERVICES
+
+    _install(monkeypatch)
+    service = SETUP_SERVICES[0]
+    for model in ("model-b", "model-a"):
+        save_setup(setup_snapshot(), service, service.url, model, "first-test-only")
+    async with austere.Client(_config(tmp_path, read_settings=True)) as client:
+        client.reasoning_options(service.name, "model-a")
+        save_setup(setup_snapshot(), service, service.url, "model-c", "second-test-only")
+        client.reasoning_options(service.name, "model-a")
+        result = await client.set_model(service.name, "model-b")
+        assert result.status == "changed"
+        assert (await client.ask("hello")).answer == "answer from model-b"
+        assert {model.model for model in client.models()} == {"model-a", "model-b"}

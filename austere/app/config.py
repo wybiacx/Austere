@@ -458,6 +458,7 @@ def resolve_config(
     model: str | None,
     *,
     settings: Settings | None = None,
+    llm_options: dict[str, Any] | None = None,
 ) -> dict:
     selection = _resolve_selection(provider, model, settings)
     provider_type = selection.type
@@ -491,8 +492,11 @@ def resolve_config(
         "provider": provider_type,
         "model_name": selection.model_name,
         "api_key": api_key,
-        "temperature": 0.3,
     }
+    # New profiles let the selected model choose its sampling defaults.
+    # Some services reject temperature entirely. Preserve legacy profiles.
+    if selection.api_key_source != "saved":
+        llm_config["temperature"] = 0.3
 
     if provider_type == "openrouter":
         llm_config["base_url"] = (
@@ -537,6 +541,16 @@ def resolve_config(
     if selection.capabilities is not None:
         llm_config["capabilities"] = selection.capabilities
 
+    llm_config = merge_llm_options(llm_config, llm_options)
+    if selection.api_key_source == "saved":
+        if (
+            llm_config["base_url"] != selection.base_url_override
+            or llm_config["provider"] != provider_type
+            or llm_config["api_key"] != api_key
+        ):
+            raise ValueError("Cannot redirect a saved credential. Run 'austere init' to configure a different service.")
+        # Enforce after all caller overrides. The SDK still merges ambient headers later.
+        llm_config["bind_credentials"] = True
     return llm_config
 
 

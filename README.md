@@ -1,43 +1,55 @@
 # Austere
 
-Austere is an LLM agent runtime with a terminal CLI, a Python SDK, and a stdio Host
-for applications written in other languages. All three share the same core for
-streaming, asynchronous approval/questions, stop/timeout, and saved-run recovery.
-The Host exposes SDK sessions through JSON-RPC 2.0 without a terminal UI.
-
 [中文说明](README_ZH.md)
+
+Austere is a terminal-based coding agent that can explore your codebase, edit files, run commands, and verify changes. It also provides a Python SDK and a stdio Host for building your own agent applications.
 
 ## Quickstart
 
-Source development requires Python ≥ 3.12 and [uv](https://docs.astral.sh/uv/).
-In the Austere repository:
+Have your provider’s **API key and model ID** ready. The setup wizard supplies the API address for listed services. You can start without editing JSON or setting environment variables.
 
-```bash
-uv sync
+### 1. Install once
+
+**One-command release install** works once the [latest release](https://github.com/wybiacx/Austere/releases/latest) includes `install.sh` and `install.ps1`. Until then, use the checkout instructions below. The installer sets up uv, Python and Austere.
+
+macOS / Linux
+
+```sh
+curl -fsSL https://github.com/wybiacx/Austere/releases/latest/download/install.sh | sh
 ```
 
-Provide credentials in the **target project's** `.env` or shell environment:
+Windows PowerShell
 
-```dotenv
-DEEPSEEK_API_KEY=replace-with-your-key
+```powershell
+& ([scriptblock]::Create((New-Object Net.WebClient).DownloadString('https://github.com/wybiacx/Austere/releases/latest/download/install.ps1')))
 ```
 
-The CLI loads `.env` from its current working directory, overriding existing
-shell values. Configure models and generation parameters in `~/.austere/setting.json`,
-not in legacy parameter environment variables. Never commit real API keys.
+**From this checkout**, [install uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands in the Austere repository. uv can fetch Python 3.12 for you.
 
-From the project you want the agent to work on, run:
-
-```bash
-cd /path/to/your/project
-uv run --project /absolute/path/to/Austere austere
+```sh
+uv tool install --python 3.12 .
+uv tool update-shell
 ```
 
-Replace those paths with your directories. `uv sync` prepares the repository's
-environment; it does not install a global command. If you have installed a compatible
-platform wheel with `uv tool install`, use `austere` directly instead.
+### 2. Start a chat in your project
 
-Then talk to it. `/help` lists commands and shortcuts; `/exit` quits.
+Open a new terminal in the project you want Austere to work on and run:
+
+```sh
+austere
+```
+
+Choose the service that issued your key, including its region if listed. Check the address, enter your API key (hidden) and model ID, then press Enter to save. For a custom endpoint, select the matching Custom option and supply its API base URL.
+
+Try “Reply with the word hello.” A reply confirms the connection. Next time, run `austere` in any project.
+
+| Task | Command |
+|---|---|
+| Change the default model, service or key | Run `austere init` in your terminal |
+| See help, switch models temporarily or quit | Enter `/help`, `/model` or `/exit` in a session |
+| Resume the latest session | Run `austere --resume` in your terminal |
+
+The wizard saves keys in plain text in the owner-only file `~/.austere/credentials.json`. The CLI and Python SDK share these settings by default. Existing working configurations skip setup. See [installation and troubleshooting](doc/user_guide.md#安装与启动) and [credential rules](doc/setting_json/README.md#连接与鉴权) (Chinese).
 
 > The OS sandbox confines writes, not network access or all reads. The tool execution
 > setting `tool_mode="host"` disables OS isolation. This setting is separate from the

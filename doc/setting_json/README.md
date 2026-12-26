@@ -3,12 +3,27 @@
 用这个文件选择模型，设置模型参数，并配置审查、网页阅读、网页搜索、探索子代理和角色等可选功能。
 **首次使用只需阅读“快速开始”。** 其他设置可以在需要时添加。
 
-- [快速开始](#快速开始)：配置 DeepSeek 主模型和辅助模型。
+- [快速开始](#快速开始)：用向导选择服务和模型。
+- [手动配置示例](#手动配置示例)：为 DeepSeek 设置多个模型和辅助任务。
 - [常见任务](#常见任务)：添加模型、切换默认模型、修改参数。
 - [完整参考](#完整参考)：查字段位置、默认值、取值限制和优先级。
 - [常见问题](#常见问题)：配置不生效或启动失败时检查什么。
 
 ## 快速开始
+
+按[安装指南](../user_guide.md#安装与启动)安装后，在目标项目运行 `austere`。首次使用时选择服务商、输入密钥和模型名称即可，不需要创建配置文件。用 `austere init` 可以重新配置。向导生成的模型别名与输入的模型 ID 相同。
+
+配置在启动时读取。默认文件 `~/.austere/setting.json` 存放服务地址、模型和选择项，独立的 `~/.austere/credentials.json` 保存密钥。查看[连接与鉴权](#连接与鉴权)了解生效范围。请勿分享凭据文件。
+
+### 仅使用环境变量
+
+已有 `DEEPSEEK_API_KEY` 时可以直接运行 `austere`。只有 `OPENROUTER_API_KEY` 时，运行 `austere --provider openrouter`。想将内置 OpenRouter 设为默认服务时，最小配置如下。已有配置时按需合并。
+
+```json
+{ "active": { "provider": "openrouter" } }
+```
+
+## 手动配置示例
 
 以下步骤以 DeepSeek 为例。使用其他服务时，先看[接口类型与预设](#接口类型与预设)。
 
@@ -140,7 +155,7 @@ austere
 
 ### 添加与选择模型
 
-例如，为 Pro 增加一个使用 `high` 强度的别名，不改变快速开始中的 `pro` 配置。
+例如，为 Pro 增加一个使用 `high` 强度的别名，不改变手动配置示例中的 `pro` 配置。
 
 **配置片段：** 将下面的条目加入 `providers.deepseek.models`，保留已有模型。
 
@@ -233,6 +248,7 @@ austere --provider deepseek --model pro-high
 | `preset` | 复用内置连接和参数默认值。 | 不使用预设。 | `deepseek` 或 `openrouter`；若同时写 `type`，必须与预设一致。 |
 | `preset_options` | 预设专用选项。 | `{}`。 | 当前支持 OpenRouter 的 `openrouter_session` 布尔值。 |
 | `base_url` | API 地址。 | 普通 `chat_completions` 必填。 | 其他类型的回退地址见下表。 |
+| `credential_ref` | 向导生成的用户凭据引用。 | 默认不使用。 | 需要固定的 `base_url`，与 `api_key_env`、`api_key` 互斥。 |
 | `api_key_env` | 保存密钥的环境变量名。 | 使用[鉴权回退规则](#连接与鉴权)。 | 填变量名，不是密钥值。 |
 | `api_key` | 直接提供密钥。 | 未设置。 | 字符串；不推荐在文件保存真实密钥。 |
 | `enabled` | 是否允许选择此提供方。 | `true`。 | 布尔值；选择被禁用的提供方会报错。 |
@@ -276,7 +292,7 @@ austere --provider deepseek --model pro-high
 | `openrouter` | `OPENROUTER_BASE_URL` → `https://openrouter.ai/api/v1` | `extra_body.reasoning.effort="medium"`，自动附加当前 run 的 `session_id`。 |
 
 文件里的 `base_url` 优先于上表的回退值。普通 `type` 配置不会自动获得预设的专用生成参数或专用行为。
-所有类型都会先得到 `temperature=0.3`，再按文件参数覆盖；接口仍可能过滤它，见[生成参数](#生成参数)。
+向导创建的服务默认让模型自行决定采样参数。未使用凭据引用的原有配置会先得到 `temperature=0.3`，再按文件参数覆盖；接口仍可能过滤它，见[生成参数](#生成参数)。
 
 **配置片段：** 将下面的条目加入顶层 `providers`，接入本地 Chat Completions 服务。
 
@@ -326,7 +342,17 @@ OpenRouter 预设默认把当前 Austere `run.id` 写入 `extra_body.session_id`
 <a id="1-传输--鉴权"></a>
 ### 连接与鉴权
 
-密钥按以下顺序解析：
+**向导生成的服务**使用 `credential_ref`。密钥以明文存放在用户目录，macOS / Linux 文件权限为 `0600`，Windows 仅授予当前用户访问权限。同一系统账号下运行的进程仍可能读取文件。不要提交、上传或将该文件内容粘贴到对话中。
+
+CLI 和 Python SDK 默认共用向导保存的模型和凭据。SDK 的 `read_settings=False` 禁止读取默认配置。显式指定的独立配置文件不能使用个人凭据引用，stdio Host 也不自动读取个人配置。
+
+- **地址和账号**。向导把密钥绑定到服务协议和地址。项目 `.env`、shell 中的密钥、地址和 SDK 自定义请求头不能替换向导保存的鉴权信息。发送前会按绑定的凭据设置鉴权头，并移除冲突的鉴权、组织及项目请求头。密钥缺失、文件权限不正确或绑定不匹配时会报错，不回退到环境变量。
+- **代理选择**。使用向导凭据访问 `localhost` 或回环 IP（如 `127.0.0.1`、`::1`）时，模型请求直接连接本机，不经过项目 `.env` 或系统环境指定的代理。远程服务和未使用向导凭据的配置沿用 SDK 原有代理规则。判断依据是模型服务地址。例如，远程 HTTPS 模型仍可通过 `HTTPS_PROXY=http://127.0.0.1:7890` 使用本机代理，端口按实际情况填写。要让个别远程服务直连，可将其主机名加入 `NO_PROXY`。
+- **重定向**。使用向导凭据的模型请求和所有 Anthropic Messages 模型请求都不自动跟随 HTTP 重定向。若网关返回跳转，请核实并配置最终 API 根地址。向导用户可运行 `austere init` 重新配置。
+- **更换密钥**。再次配置同一向导服务时，若协议和地址未变且凭据引用由该服务独占，向导沿用原引用。已创建的客户端仍持有原密钥，之后切换模型或新建客户端时可读取新密钥。若原引用由多个服务共用，向导为本次配置分配独立引用，其他服务继续使用原密钥。重启才能加载新增模型和默认选择。
+- **保存失败**。向导在轮换密钥前检查设置能否编码为 UTF-8。若随后写入 `setting.json` 抛出异常，向导会尝试恢复原凭据并报告错误。
+
+**未使用凭据引用的手写配置**按以下顺序解析密钥。
 
 1. 如果设置了 `api_key_env`，先读取它指定的环境变量。
 2. 如果该变量未设置或为空，则尝试内联 `api_key`。
@@ -340,7 +366,7 @@ OpenRouter 预设默认把当前 Austere `run.id` 写入 `extra_body.session_id`
 | `openrouter` | `OPENROUTER_API_KEY` |
 | `anthropic_messages` | `ANTHROPIC_API_KEY` |
 | `openai_responses` | `OPENAI_API_KEY` |
-| 普通 `chat_completions` | 无；必须设置 `api_key_env` 或 `api_key`。 |
+| 普通 `chat_completions` | 无；手写时需要 `api_key_env` 或 `api_key`。 |
 
 `llm_user_agent` 控制 LLM SDK 的 `User-Agent`。文件未设置时读取 `LLM_USER_AGENT`。
 Austere 的密钥检查只应报告是否存在，不应输出内容、长度或任何变换形式。
@@ -393,7 +419,7 @@ Anthropic 使用 `thinking` 和 `output_config.effort`，不使用 Chat Completi
 - Sonnet 4.6 支持 adaptive thinking；Sonnet 4.5 使用旧式 manual thinking，不能直接套用此例。
 - 旧式写法为 `thinking: {"type": "enabled", "budget_tokens": 10000}`，例如与 `max_tokens: 16000` 配合使用。
   使用此配置前，确认模型支持 manual thinking。Austere 的推理选项要求预算至少为 1024，且小于有效输出上限。
-- 开启 thinking 时，不发送 `temperature`。未开启时，适配器会保留它；仍需确认模型接受该参数。
+- 开启 thinking 时，不发送 `temperature`。未开启时，适配器会保留它。适配器通过 SDK 的扩展请求体传递配置中保留的 `temperature`、`top_p` 和 `top_k`，仍需确认模型接受这些参数。
 
 模型支持范围见 [Anthropic API 说明](https://platform.claude.com/docs/en/claude_api_primer)。
 不同模型的同名强度不代表相同 token 预算，本地解析成功也不保证远端接受。
@@ -597,7 +623,7 @@ Chat Completions 系接口中，`extra_body.reasoning_effort` 覆盖顶层同名
 | `model` | 审查模型。 | 可省略。 | 所选提供方的模型别名，或内置预设的真实模型名。 |
 | `timeout_seconds` | 单次审查时限，单位为秒。 | `12`。 | 正数。 |
 
-**配置片段：** 合并到文件顶层，使用快速开始中的 `flash-review`（`deepseek-flash`，`high` 强度）。
+**配置片段：** 合并到文件顶层，使用手动配置示例中的 `flash-review`（`deepseek-flash`，`high` 强度）。
 
 ```json
 {
@@ -626,7 +652,7 @@ host/sandbox 对应的提示配置及审批边界见[审批契约](../agent_refe
 | `model` | 阅读模型。 | 可省略。 | 设置时必须同时设置 `provider`。 |
 | `timeout_seconds` | 获取、阅读、汇总和重试的总时限。 | `180` 秒。 | 有限正数。 |
 
-**配置片段：** 合并到文件顶层，使用快速开始中的 `flash-review`（`deepseek-flash`，`high` 强度）。
+**配置片段：** 合并到文件顶层，使用手动配置示例中的 `flash-review`（`deepseek-flash`，`high` 强度）。
 
 ```json
 {
@@ -660,7 +686,7 @@ host/sandbox 对应的提示配置及审批边界见[审批契约](../agent_refe
 | `timeout_seconds` | 单次探索总时限。 | `1200` 秒。 | 正数。 |
 | `max_concurrent` | 同时运行的后台子代理上限。 | `8`。 | 正整数；不限制同步探索。 |
 
-**配置片段：** 合并到文件顶层，使用快速开始中的 `flash`（`deepseek-flash`，`max` 强度）。
+**配置片段：** 合并到文件顶层，使用手动配置示例中的 `flash`（`deepseek-flash`，`max` 强度）。
 
 ```json
 {
@@ -915,6 +941,8 @@ austere --prompt intelligence
 4. 未在文件中定义的内置预设使用其默认模型：DeepSeek 为 `deepseek-v4-pro`，OpenRouter 为 `openai/gpt-5.4-mini`。
 
 文件中的同名提供方优先于内置预设。因此，定义了 `providers.deepseek` 后，选择 `deepseek` 会使用该文件配置。
+
+向导会避开手写提供方及 `active`、`safety_review`、`web_fetch` 和 `subagent` 已引用的内置名称。例如，原先用内置 `deepseek` 审查命令时，向导可将新服务命名为 `deepseek-2` 并选为主会话默认值。审查仍按内置规则解析原模型和账号。
 
 | 设置 | 从高到低的优先级 |
 |---|---|

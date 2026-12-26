@@ -168,7 +168,7 @@ wheels = [
 
 [[package]]
 name = "austere"
-version = "0.9.261222"
+version = "0.9.261226"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
@@ -181,6 +181,7 @@ dependencies = [
     { name = "playwright" },
     { name = "prompt-toolkit" },
     { name = "python-dotenv" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "rich" },
     { name = "tavily" },
     { name = "tiktoken" },
@@ -206,6 +207,7 @@ requires-dist = [
     { name = "playwright", specifier = ">=1.63.0,<2" },
     { name = "prompt-toolkit", specifier = ">=3.0.53,<4" },
     { name = "python-dotenv", specifier = ">=1.2.4,<2" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=310" },
     { name = "rich", specifier = ">=15.0.0,<16" },
     { name = "tavily", specifier = ">=1.1.0,<2" },
     { name = "tiktoken", specifier = ">=0.14.0,<0.15" },

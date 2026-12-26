@@ -81,6 +81,10 @@ async def test_phase1_anthropic_sdk_base_url_accepts_optional_v1_suffix(base_url
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         seen_urls.append(str(request.url))
+        body = json.loads(request.content)
+        assert body["temperature"] == 0.3
+        assert body["top_p"] == 0.8
+        assert body["top_k"] == 5
         return httpx2.Response(
             200,
             json={
@@ -97,7 +101,9 @@ async def test_phase1_anthropic_sdk_base_url_accepts_optional_v1_suffix(base_url
         )
 
     http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="test-key", base_url=base_url)
+    llm = AnthropicMessagesLLM(
+        model_name="claude-test", api_key="test-key", base_url=base_url, temperature=0.3, top_p=0.8, top_k=5
+    )
     llm.client = anthropic.AsyncAnthropic(
         api_key="test-key",
         base_url=llm.client.base_url,
