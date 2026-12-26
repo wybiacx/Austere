@@ -1465,8 +1465,7 @@ memory 不覆盖用户当前请求、安全、secret、审批和工具策略。�
 <a id="build-and-release"></a>
 ## 12. 构建、发布与验证入口
 
-默认发布纯 Python wheel，可显式选择 Cython 平台 wheel。版本与构建规则见 [GitLab CI/CD](gitlab_ci.md)，
-GitHub 的手动构建与发布见 [GitHub Actions](github_ci.md)。
+[GitHub Actions](github_ci.md) 仅发布通用 Python wheel。[GitLab CI/CD](gitlab_ci.md) 和本地构建另有可选的 Cython 编译模式。
 这里保留跨层不能误改的约束：
 
 - 推荐 `uv run python scripts/build_wheel.py` 默认构建 `py3-none-any`，追加 `--cython` 才编译：
@@ -1480,7 +1479,7 @@ GitHub 的手动构建与发布见 [GitHub Actions](github_ci.md)。
   升级需重新验证，不凭过往的上游状态推断已修复；函数局部变量避免重复注解声明。
 - clean_build 清 build/egg-info/可编辑扩展，dist 只有 --include-dist 才删。
   清理不是日常文档检查步骤，不为验证随意删除构建产物。
-- CI 默认产纯 Python wheel；显式开启 Cython 时产 Linux x86_64 编译包。tag 自动构建，
+- GitLab CI 默认产纯 Python wheel；显式开启 Cython 时产 Linux x86_64 编译包。tag 自动构建，
   MR 手动构建，不运行就没有产物门禁覆盖。编译分支保留 manylinux 解释器固定与 auditwheel repair，
   两种模式都保留 tag/version 对齐；其他平台编译包需本地验证。
 

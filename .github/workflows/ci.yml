@@ -6,11 +6,6 @@ on:
     branches: [master]
     tags: ['**']
   workflow_dispatch:
-    inputs:
-      cython:
-        description: Build a CPython 3.12 manylinux wheel
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -80,39 +75,21 @@ jobs:
     needs: verify
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted)
     runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        mode: ${{ fromJSON((inputs.cython || (github.event_name == 'push' && vars.AUSTERE_BUILD_CYTHON == '1')) && '["pure","cython"]' || '["pure"]') }}
-    container: quay.io/pypa/manylinux_2_28_x86_64
-    env:
-      AUSTERE_BUILD_CYTHON: ${{ matrix.mode == 'cython' && '1' || '0' }}
-      UV_PYTHON: /opt/python/cp312-cp312/bin/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and verify installed wheel
-        shell: bash
-        run: |
-          export PATH="${UV_PYTHON%/*}:$PATH"
-          python -m pip install --quiet "uv==$UV_VERSION"
-          uv build --wheel --no-python-downloads --out-dir build/wheel-raw
-          mode=()
-          if [[ "$AUSTERE_BUILD_CYTHON" == 1 ]]; then
-            auditwheel repair build/wheel-raw/*.whl --wheel-dir dist
-          else
-            mkdir -p dist
-            cp build/wheel-raw/*.whl dist/
-            mode=(--pure-python)
-          fi
-          python scripts/check_platform_wheel.py dist "${mode[@]}"
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/python -m pip install --quiet dist/*.whl
-          /tmp/smoke/bin/python -I -c "import austere; import austere.app.factory"
-          /tmp/smoke/bin/austere --help > /dev/null
-          /tmp/smoke/bin/python -I scripts/check_wheel_runtime.py "${mode[@]}"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Build and verify the universal wheel
+        run: python scripts/build_wheel.py --skip-clean
       - name: Package installer assets
-        if: matrix.mode == 'pure'
         shell: bash
         run: |
           cp scripts/install.sh scripts/install.ps1 dist/
@@ -120,8 +97,12 @@ jobs:
           sha256sum austere-*-py3-none-any.whl > austere.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: austere-wheel-${{ matrix.mode }}
-          path: dist/*
+          name: austere-wheel-pure
+          path: |
+            dist/austere-*-py3-none-any.whl
+            dist/austere.sha256
+            dist/install.sh
+            dist/install.ps1
           if-no-files-found: error
           retention-days: 7
 
@@ -152,13 +133,19 @@ jobs:
           PYTHONUTF8: '1'
         shell: python
         run: |
-          import os, pathlib, subprocess, sys
+          import os, pathlib, subprocess, sys, tomllib
           release = pathlib.Path("dist").resolve()
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          cli = pathlib.Path(os.environ["UV_TOOL_BIN_DIR"]) / ("austere.exe" if os.name == "nt" else "austere")
           os.environ["AUSTERE_RELEASE_URL"] = release.as_uri()
           cmd = (["powershell", "-NoProfile", "-File", release / "install.ps1"]
                  if os.name == "nt" else ["sh", release / "install.sh"])
           for _ in range(2):
               subprocess.run(cmd, check=True)
+              installed = subprocess.check_output([cli, "--version"], text=True).strip()
+              if installed != f"austere {version}":
+                  raise SystemExit(f"Expected austere {version}, got {installed}")
+          subprocess.run([cli, "--help"], check=True)
           subprocess.run([sys.executable, "scripts/check_onboarding.py"], check=True)
 
   release:
@@ -170,14 +157,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: austere-wheel-*
-          merge-multiple: true
+          name: austere-wheel-pure
           path: dist
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
           if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
             echo "Tag $GITHUB_REF_NAME points to $tag_sha, but this wheel was built from $GITHUB_SHA" >&2
             exit 1
@@ -187,7 +173,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Austere $GITHUB_REF_NAME" --notes-file - <<EOF
-          默认提供纯 Python wheel（Python >=3.12）。启用 Cython 时额外提供 Linux x86_64 编译 wheel（CPython 3.12），以附件文件名为准。
+          Austere ships a universal Python wheel for Python 3.12+ and installers for macOS, Linux and Windows.
+
+          [Quickstart]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#quickstart) · [中文快速开始]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README_ZH.md#快速开始)
 
           [中文更新日志]($notes/changelog.zh.md) · [English changelog]($notes/changelog.md) · [用户指南与升级说明]($notes/user_guide.md)
           EOF
